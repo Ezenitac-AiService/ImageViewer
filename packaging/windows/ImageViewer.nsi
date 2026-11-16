@@ -22,40 +22,43 @@ Unicode true
 ManifestDPIAware true
 
 !ifndef VERSION
-  !define VERSION "1.0.6"
+  !define VERSION "1.1.0"
 !endif
 !ifndef PUBLISH_DIR
-  !define PUBLISH_DIR "..\..\artifacts\publish\win-x64"
+  !define PUBLISH_DIR "dist"
 !endif
 
-!define APP_NAME     "ImageViewer"
-!define APP_EXE      "ImageViewer.exe"
-!define MENU_TEXT    "ImageViewer에서 보기"
-!define UNINST_KEY   "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
-!define CLASSES      "Software\Classes"
+!define APP_NAME      "ImageViewer"
+!define APP_EXE       "ImageViewer.exe"
+!define APP_PUBLISHER "Ezenitac-AiService"
+!define APP_URL       "https://github.com/Ezenitac-AiService/ImageViewer"
+!define MENU_TEXT     "ImageViewer에서 보기"
+!define UNINST_KEY    "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
+!define CLASSES       "Software\Classes"
 
 Name "${APP_NAME}"
-OutFile "..\..\artifacts\installer\${APP_NAME}-${VERSION}-setup.exe"
+OutFile "dist\${APP_NAME}-${VERSION}-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
 InstallDirRegKey HKCU "${UNINST_KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-BrandingText "${APP_NAME} ${VERSION}"
+BrandingText "${APP_NAME} ${VERSION} (${APP_PUBLISHER})"
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=1042 "ProductName" "${APP_NAME}"
+VIAddVersionKey /LANG=1042 "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey /LANG=1042 "FileDescription" "${APP_NAME} 설치 프로그램"
 VIAddVersionKey /LANG=1042 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1042 "ProductVersion" "${VERSION}"
-VIAddVersionKey /LANG=1042 "LegalCopyright" "GPL-3.0"
+VIAddVersionKey /LANG=1042 "LegalCopyright" "GPL-3.0-only (Ezenitac-AiService / edith2580)"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
 
-!define MUI_ICON   "..\ImageViewer\Resources\ImageViewer.ico"
-!define MUI_UNICON "..\ImageViewer\Resources\ImageViewer.ico"
+!define MUI_ICON   "ImageViewer.ico"
+!define MUI_UNICON "ImageViewer.ico"
 !define MUI_ABORTWARNING
 !define MUI_COMPONENTSPAGE_SMALLDESC
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
@@ -156,6 +159,8 @@ Section "${APP_NAME} (필수)" SecApp
   ; 프로그램 추가/제거 정보
   WriteRegStr   HKCU "${UNINST_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr   HKCU "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr   HKCU "${UNINST_KEY}" "Publisher" "${APP_PUBLISHER}"
+  WriteRegStr   HKCU "${UNINST_KEY}" "URLInfoAbout" "${APP_URL}"
   WriteRegStr   HKCU "${UNINST_KEY}" "DisplayIcon" '"$INSTDIR\${APP_EXE}",0'
   WriteRegStr   HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr   HKCU "${UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
@@ -206,7 +211,7 @@ Function .onInstSuccess
 FunctionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecApp}     "${APP_NAME} 프로그램 파일 (.NET 런타임 포함)"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecApp}     "${APP_NAME} 실행 파일 및 리소스"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecShell}   "폴더, ZIP / CBZ, 이미지 파일의 우클릭 메뉴에 '${MENU_TEXT}' 를 추가합니다. (현재 사용자 레지스트리)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "바탕 화면에 바로 가기를 만듭니다."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
