@@ -116,6 +116,14 @@ public struct ThumbnailLRUCache<Value> {
         totalBytes = 0
     }
 
+    @discardableResult
+    public mutating func removeValue(forKey key: ThumbnailCacheKey) -> Value? {
+        guard let removed = storage.removeValue(forKey: key) else { return nil }
+        order.removeAll { $0 == key }
+        totalBytes = max(0, totalBytes - removed.bytes)
+        return removed.value
+    }
+
     private mutating func moveToFront(_ key: ThumbnailCacheKey) {
         order.removeAll { $0 == key }
         order.insert(key, at: 0)
