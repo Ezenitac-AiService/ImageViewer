@@ -1,0 +1,41 @@
+import Foundation
+
+/// Safe bilingual localization keys and fallback messages for `ViewerError`.
+public enum LocalizedStrings {
+    public static func message(for error: ViewerError, locale: AppLocale = .system) -> String {
+        let useKorean: Bool
+        switch locale {
+        case .ko:
+            useKorean = true
+        case .en:
+            useKorean = false
+        case .system:
+            useKorean = Locale.preferredLanguages.first?.lowercased().hasPrefix("ko") == true
+        }
+
+        switch error {
+        case .unsupportedFormat:
+            return useKorean ? "지원하지 않는 이미지 형식입니다." : "Unsupported image format."
+        case .spoofedOrScriptablePayload:
+            return useKorean ? "보안상 허용되지 않는 파일 내용입니다." : "File content is rejected for security reasons."
+        case .fileTooLarge:
+            return useKorean ? "파일 크기가 안전 상한을 초과했습니다." : "File size exceeds the safety limit."
+        case .pixelLimitExceeded:
+            return useKorean ? "이미지 해상도가 픽셀 상한을 초과했습니다." : "Image dimensions exceed the pixel safety limit."
+        case .arithmeticOverflow:
+            return useKorean ? "이미지 크기 계산 중 오버플로가 감지되었습니다." : "Overflow detected while validating image dimensions."
+        case .symlinkRejected:
+            return useKorean ? "보안상 심볼릭 링크는 허용되지 않습니다." : "Symbolic links are rejected for security reasons."
+        case .pathEscapeRejected:
+            return useKorean ? "허용된 폴더 범위를 벗어난 경로입니다." : "Path escapes the permitted folder boundary."
+        case .decodeFailed:
+            return useKorean ? "이미지를 디코딩하지 못했습니다." : "Failed to decode the image."
+        case .sandboxAccessDenied:
+            return useKorean ? "파일 또는 폴더 접근 권한이 없습니다." : "Access to the file or folder was denied."
+        case .bookmarkInvalidated:
+            return useKorean ? "저장된 폴더 권한이 만료되었습니다. 폴더를 다시 선택해 주세요." : "Saved folder permission expired. Please select the folder again."
+        case .settingsCorruptedOrOversized:
+            return useKorean ? "설정 파일이 손상되었거나 상한을 초과하여 기본값으로 복구했습니다." : "Settings were corrupted or oversized and reset to safe defaults."
+        }
+    }
+}

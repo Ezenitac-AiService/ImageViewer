@@ -31,54 +31,63 @@ page (`*.md`)**, paired with a synchronized **English counterpart (`*.en.md`)** 
 
 Internal reasoning, technical analysis, architectural design thought, Spec-Kit artifacts under
 `.agents/`, `.specify/`, and `specs/`, and all new or modified code implementation MUST default
-to English. All Rust crate names, modules, structs, enums, traits, functions, parameters,
-locals, test names, rustdoc comments (`///`), and inline implementation comments MUST be
-written in English.
+to English. All Swift package names, targets, modules, structs, classes, actors, enums,
+protocols, functions, parameters, locals, test names, DocC/documentation comments (`///`), and
+inline implementation comments MUST be written in English.
 
 - **Localization & Documentation Boundary**: Root GitHub-facing documents follow Principle I's
   Korean-default (`*.md`) + English-counterpart (`*.en.md`) policy; user-facing UI strings,
-  localized error messages, and resource tables MUST preserve complete Korean (`ko`) and
+  localized error messages, and string catalogs MUST preserve complete Korean (`ko`) and
   English (`en`) localization.
-- **Compliance Check**: Diffs across workspace crates (`crates/`, `packaging/`) and Spec-Kit
-  directories (`.agents/`, `.specify/`, `specs/`) contain English identifiers, specs, tests,
-  rustdoc, and comments across all added or modified lines.
+- **Compliance Check**: Diffs across source packages, app targets, packaging scripts, and
+  Spec-Kit directories (`.agents/`, `.specify/`, `specs/`) contain English identifiers, specs,
+  tests, doc comments, and inline comments across all added or modified lines.
 
 ### III. Test-Driven Development (NON-NEGOTIABLE)
 
 All new features, bug fixes, and architectural modules MUST follow Classical (Detroit-school)
-Test-Driven Development (TDD) using Cargo workspace unit and integration test suites
-(`cargo test`). This principle explicitly supersedes any downstream Spec Kit template default
-marking tests as optional.
+Test-Driven Development (TDD) using native Swift unit, component, contract, integration,
+parameterized property/fuzz, negative security, concurrency/sanitizer, pixel-invariant,
+fault-injection, and regression test suites (**Swift Testing** `import Testing` by default;
+**`Swift Testing` + `ContinuousClock`** by default for portability on Command Line Tools-only
+hosts, with optional **`XCTest`** / `XCTMetric` when running inside full Xcode). This principle explicitly
+supersedes any downstream Spec Kit template default marking tests as optional.
 
 - **Red-Green-Refactor**: Contributors MUST write failing unit or integration tests first,
   observe the failure for the expected reason, implement the minimal authentic production
   code required to pass, and refactor only while keeping the entire test suite green.
 - **State Over Interaction**: Tests MUST assert observable state, outputs, decoded pixels,
-  rendered geometry invariants, and security rejections against real fixtures rather than
-  brittle internal call-order expectations.
+  rendered geometry invariants, sandbox/bookmark fallbacks, and security rejections against
+  real fixtures rather than brittle internal call-order expectations.
+- **Sanitizer Isolation**: Thread Sanitizer (`--sanitize=thread`) and Address Sanitizer
+  (`--sanitize=address`) runs on Apple Silicon `macOS` MUST use isolated `--scratch-path`
+  directories (or a clean build between modes) to prevent `swiftpm-xctest-helper` hangs.
 - **Compliance Check**: Task lists order test tasks prior to implementation tasks, and final
-  verification runs `cargo test --workspace` after the last edit with zero ignored (`#[ignore]`)
-  or weakened assertions.
+  verification runs the full test suite (including isolated TSan/ASan passes) after the last
+  edit with zero skipped/disabled tests or weakened assertions.
 
 ### IV. Zero Hardcoding, Mocking, or Test-Bypass Logic (NON-NEGOTIABLE)
 
 Hardcoded outputs, mock objects or mocking frameworks substituting for real domain behavior,
 stubbed production paths, and conditional compilation or environment bypass logic written
-solely to pass tests MUST NOT be introduced anywhere in production crates.
+solely to pass tests MUST NOT be introduced anywhere in production targets.
 
-- **Prohibited Practices**: Hardcoded test-matching return values in production crates,
-  interaction-scripted mocks substituting for owned decoders/archives/caches/state machines,
-  `#[cfg(test)]`, `#[cfg(debug_assertions)]`, or environment variables inside production code
-  that weaken security checks (such as bypassing HTTPS/checksum verification or limits), and
-  `#[ignore]` or loosened tolerances added to force a passing test run.
-- **Safe Rust & Authentic OS Boundaries**: Core security validation, archive parsing, path
-  canonicalization, settings normalization, and state orchestration modules MUST avoid `unsafe`
-  code wherever practical. External OS boundaries that cannot execute identically across all
-  headless test hosts (modal file dialogs, host OS platform image codecs, OS shell/default-app/
-  bundle registration, timers/clock, UI dispatcher) MAY sit behind narrow, domain-owned traits
-  backed by contract-faithful implementations and audited `// SAFETY:` invariants on FFI calls.
+- **Prohibited Practices**: Hardcoded test-matching return values in production code,
+  interaction-scripted mocks substituting for owned decoders/caches/settings/state machines,
+  `#if DEBUG`, compiler flags, or environment variables inside production code that weaken
+  security checks (such as disabling App Sandbox rules, format allowlists, or limits), and
+  skipped tests or loosened tolerances added to force a passing test run.
+- **Memory/Concurrency Safety & Authentic OS Boundaries**: Core security validation, path
+  canonicalization, settings normalization, and state orchestration MUST enforce Swift 6 strict
+  concurrency (`-swift-version 6`, `Sendable`, actor isolation, `@MainActor` on UI/AppKit
+  bridges), guard post-macOS-15 APIs with explicit `#available` checks to prevent drift from
+  newer local toolchains, and avoid unsafe pointer APIs or unreviewed `@unchecked Sendable`
+  suppressions. External OS boundaries that cannot execute identically across all headless test
+  hosts (modal file panels, Security-Scoped Bookmark persistence, clock/timers, Launch Services
+  hooks) MAY sit behind narrow, domain-owned protocols backed by contract-faithful
+  implementations.
 - **Compliance Check**: Diff inspection confirms zero test-only production behavior flags, zero
-  `#[ignore]` bypasses, minimal isolated `unsafe` blocks with documented invariants, and
+  disabled tests, zero unreviewed `@unchecked Sendable` or unsafe pointer bypasses, and
   authentic input-to-output assertions.
 
 ### V. Evidence-Based Research & Verification (NON-NEGOTIABLE)
@@ -86,229 +95,214 @@ solely to pass tests MUST NOT be introduced anywhere in production crates.
 During code review, verification, evaluation, benchmarking, architectural planning, and
 root-cause analysis, contributors MUST NOT rely solely on unaided intuition, memory, or
 unverified assumptions. Following Evidence-Based Software Engineering (EBSE) discipline,
-every technical claim, crate selection, performance benchmark claim, and evaluation verdict
-MUST be grounded in evidence actively retrieved via research tools or direct codebase/runtime
-inspection.
+every technical claim, framework/API choice, OS deployment target, performance benchmark claim,
+and evaluation verdict MUST be grounded in evidence actively retrieved via research tools or
+direct codebase/runtime inspection.
 
-- **Mandatory Source Hierarchy**: Every architectural choice, Rust crate selection (GUI/GPU
-  rendering, SIMD scaling, core image/archive decoders, EXIF, async runtimes, OS bindings),
-  platform codec integration (`ImageIO` on macOS and iOS, and optional fallback codecs on
-  build-only Linux and Android targets), security control, and performance claim MUST cite
-  primary evidence from official crate/OS documentation, authoritative benchmarks,
+- **Mandatory Source Hierarchy**: Every architectural decision, Apple framework integration
+  (SwiftUI, AppKit, CoreAnimation, `ImageIO`, App Sandbox, Hardened Runtime), OS N-2 security
+  lifecycle policy, CI runner selection, security control, and performance claim MUST cite
+  primary evidence from official Apple/GitHub documentation, authoritative benchmarks,
   peer-reviewed guidance, or industry standards.
 - **Traceable Reporting**: Research artifacts (`research.md`), design plans (`plan.md`), and
   review evaluations MUST cite exact sources or measured tool outputs and MUST separate
-  directly observed facts on the current host OS from inferences or unverified target-OS gaps.
+  directly observed facts on the current host OS from inferences or unverified target gaps.
 - **Compliance Check**: Every research artifact, plan, and review evaluation lists traceable
   external citations or empirical command outputs backing each technical judgment.
 
 ### VI. Skeptical Verification & Fallibility Awareness (NON-NEGOTIABLE)
 
-No implementation, passing test suite, third-party crate, OS codec, specification, or
-AI-generated output MAY ever be assumed complete, bug-free, or infallible ("nothing is
-perfect; always question"). Grounded in Edsger W. Dijkstra's falsification principle and
-reliability engineering ("hope is not a strategy"), every artifact MUST be treated as a
-fallible hypothesis subject to adversarial scrutiny and defense-in-depth safeguards.
+No implementation, passing test suite, system framework, specification, or AI-generated output
+MAY ever be assumed complete, bug-free, or infallible ("nothing is perfect; always question").
+Grounded in Edsger W. Dijkstra's falsification principle and reliability engineering ("hope is
+not a strategy"), every artifact MUST be treated as a fallible hypothesis subject to
+adversarial scrutiny and defense-in-depth safeguards.
 
 - **Reliability & Concurrency Scrutiny**: Contributors MUST actively seek counter-examples
-  across async task cancellation races, out-of-order decode completions, deterministic RAII
-  `Drop` resource/GPU-texture cleanup, bounded-channel/LRU eviction edges, high-DPI scaling,
-  macOS/iOS app and window lifecycle, pointer/touch, and drag-and-drop differences, and
-  missing OS platform codecs rather than validating happy paths alone.
+  across async `Task` cancellation races, out-of-order decode completions, ARC retain cycles,
+  transient decoding memory spikes (`autoreleasepool`), `CALayer`/`CAMetalLayer` cleanup,
+  bounded-cache eviction edges, high-DPI Retina scaling, App Sandbox single-file vs. folder
+  access, Security-Scoped Bookmark staleness/ad-hoc invalidation, and `ImageIO` frame-timing
+  quirks (`WebP`, `public.heics`, `AVIF`) rather than validating happy paths alone.
 - **Defense in Depth & Fail-Safe Defaults**: Critical invariants (cancellation versioning,
-  pixel/memory budgets, settings recovery, bounded channels, graceful shutdown flushes) MUST
+  pixel/memory budgets, atomic settings recovery, bounded caches, graceful shutdown) MUST
   enforce fail-safe defaults and independent guards instead of assuming upstream callers or
-  external libraries behave safely.
-- **No False Confidence from Green Runs**: Passing tests on a single developer host OS MUST
-  NOT be cited as proof that all top-priority targets (`macOS`, `iOS`) are verified, and
-  passing library tests MUST NOT be cited as proof that a packaged artifact launches;
-  build-only lower-priority targets (`Linux`, `Android`), unverified hardware rendering paths,
-  and residual risks MUST be disclosed explicitly as unverified.
+  system frameworks behave safely.
+- **No False Confidence from Green Runs**: Passing tests on a single local host or simulator
+  MUST NOT be cited as proof that packaged release artifacts launch, passing pure core tests
+  MUST NOT be cited as proof that sandboxed `.app` bundles work, and unverified `iOS` app
+  slices, headless-CI-blocked interactive `AXUIElement`/VoiceOver/`XCUITest` checks (macOS TCC
+  `kTCCServiceAccessibility`), or unmeasured performance paths MUST be disclosed explicitly as
+  pending/unverified.
 - **Compliance Check**: Specifications, plans, and reviews document explicit failure-mode
-  analyses, negative/boundary test coverage, and residual cross-OS risks.
+  analyses, negative/boundary test coverage, and residual risks (including in-process `ImageIO`
+  parsing until XPC isolation ships).
 
 ### VII. Zero Trust Security & Untrusted Input Stance (NON-NEGOTIABLE)
 
 Contributors MUST NEVER assume users are rational, benign, or operating within normal usage
 patterns; the first principle of security is Zero Trust ("never trust, always verify" and
 "assume breach", per NIST SP 800-207 and OWASP Input Validation guidance). Every external
-input, user action, file, archive, remote release feed, and OS boundary MUST be treated as
-potentially malformed, hostile, or compromised.
+input, user action, file, archive, URL, drag-and-drop payload, and OS boundary MUST be treated
+as potentially malformed, hostile, or compromised.
 
-- **Never Trust User or File Metadata**: CLI arguments, drag-and-drop URIs/paths, directory
-  entries, ZIP/CBZ archive headers, image payloads, EXIF/ICC tags, OS file-association/shell
-  commands, remote update manifests/packages, and persisted `settings.json` files MUST be
-  validated as untrusted data. Formats MUST be verified via leading binary signatures before
-  decoding, strictly rejecting disguised scriptable/document payloads (SVG, MVG, PDF, PS, HTML).
-- **Resource, Path, Arithmetic, Transport & Shell Boundaries**: Pipelines MUST use
-  overflow-safe checked dimension/stride arithmetic (CWE-190) and enforce pre-allocation
-  pixel-count and streaming uncompressed/HTTP byte caps (CWE-400 / CWE-409 decompression bombs).
-  Path canonicalization MUST enforce root-boundary delimiter checks and reject symlinks or
-  filesystem link/reparse escapes in archives and app-managed config/log/temp dirs while safely
-  skipping symlinks during folder enumeration (CWE-22 / Zip Slip). OS command/shell/bundle
-  integrations MUST reject injection characters and perform exact command matching (CWE-88),
-  remote updates MUST enforce unconditional `https://` + SHA-256 verification (CWE-494), and
-  logs/UI error prompts MUST redact full host directory paths and strip CR/LF control chars
-  against log injection (CWE-532 / CWE-117).
-- **Fail Closed & Safe Recovery**: Malformed inputs, spoofed headers, missing optional OS
-  codecs, corrupted/oversized settings (`> 64 KB`), and ambiguous trust checks MUST fail
-  closed with safe localized diagnostics or secure finite defaults without crashing.
-- **Compliance Check**: Every specification, plan, and change touching inputs, files,
-  archives, decoders, updates, CLI/OS hooks, or persistence documents trust boundaries and
-  includes automated negative security tests.
+- **Never Trust User or File Metadata**: Launch arguments, AppleEvents/Launch Services URLs,
+  drag-and-drop payloads, directory entries, image headers/payloads, EXIF/ICC tags, Security-
+  Scoped Bookmarks, and persisted settings files MUST be validated as untrusted data. Formats
+  MUST be verified via leading binary magic bytes and strict UTI allowlisting before decoding,
+  explicitly rejecting scriptable/document payloads (`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`).
+- **Process, Sandbox, Resource, Path & Log Boundaries**:
+  - **Least-Privilege App Sandbox & Hardened Runtime**: macOS builds MUST enable
+    `com.apple.security.app-sandbox`, `com.apple.security.files.user-selected.read-only`
+    (never `read-write` for read-only viewing), and `com.apple.security.files.bookmarks.app-scope`,
+    and MUST omit `com.apple.security.network.client` while no network feature ships.
+  - **`ImageIO` Defense in Depth**: Apps MUST invoke `CGImageSourceSetAllowableTypes` (natively
+    available on `macOS 14.2+` / `iOS 17.2+`) exactly once at earliest startup (or once per test
+    process bootstrap) using **concrete leaf UTIs only** (never abstract types such as
+    `public.image`), set `kCGImageSourceShouldCache: false`, enforce a compressed input byte cap
+    prior to decoding, and use overflow-safe checked dimension/stride arithmetic (CWE-190)
+    alongside pre-allocation pixel-count and byte caps (CWE-400 / CWE-409 decompression bombs).
+    Bundle metadata and allowed file associations MUST maintain a single source of truth
+    (`packaging/macos/Info.plist.in`). Dedicated XPC helper isolation remains a required
+    direction for follow-up hardening of untrusted parsing.
+  - **Path, Persistence & Diagnostic Safety**: Path canonicalization MUST enforce root-boundary
+    delimiter checks and safely reject or skip symlinks (CWE-22). Settings MUST be stored
+    atomically as a validated JSON file inside the sandbox container's Application Support
+    directory (not `UserDefaults`) enforcing the `64 KB` cap and symlink rejection. Logs and UI
+    error prompts MUST redact full host directory paths and strip CR/LF control characters
+    (CWE-532 / CWE-117).
+- **Fail Closed & Safe Recovery**: Malformed inputs, spoofed headers, stale or ad-hoc-
+  invalidated bookmarks, corrupted/oversized settings (`> 64 KB`), and ambiguous trust checks
+  MUST fail closed with safe localized diagnostics or secure finite defaults without crashing.
+- **Compliance Check**: Every specification, plan, and change touching inputs, files, decoders,
+  bookmarks, or persistence documents trust boundaries and includes automated negative security
+  tests.
 
 ### VIII. License Compliance, Attribution & Independent Stewardship (NON-NEGOTIABLE)
 
-`Ezenitac-AiService/ImageViewer` operates as an independent, detached cross-platform fork of
+`Ezenitac-AiService/ImageViewer` operates as an independent, detached fork of
 `edith2580/ImageViewer` (`v1.0.6`). Contributors MUST uphold legal copyleft compliance, full
 third-party attribution, and courteous upstream boundaries at all times.
 
-- **GPLv3 Continuity & §5 Notices**: The repository root `LICENSE` (`GNU GPLv3`) and all workspace
-  package manifests (`Cargo.toml` `license = "GPL-3.0-only"`) MUST remain consistent. Original
-  `edith2580` copyright notices MUST be preserved intact alongside `Ezenitac-AiService` notices
-  and prominent GPLv3 §5(a)/(d) modification and date notices (`NOTICE` / `NOTICE.en.md`,
-  `CHANGELOG.md` / `CHANGELOG.en.md`, `README.md` / `README.en.md`, and the in-app `About` dialog).
-- **Third-Party Dependency & Compatibility Gate**: All bundled and transitive dependencies MUST be
-  compatible with `GPL-3.0-only` (verified via `deny.toml` / `cargo-deny`), with framework and
-  library notices published in both `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_NOTICES.en.md`.
-- **Detached Identity & Courteous Boundaries**: Runtime update feeds, releases, and OS bundle
-  identifiers (`com.ezenitac.imageviewer`) MUST target exclusively `Ezenitac-AiService/ImageViewer`.
-  Direct `git merge upstream` synchronization is prohibited; desired upstream ideas MUST be
-  re-specified and re-implemented independently, and `README.md` / `.github/ISSUE_TEMPLATE/` MUST
-  courteously route cross-platform fork issues away from the upstream maintainer.
-- **Compliance Check**: Audits confirm zero non-GPLv3 manifest declarations, zero unlicensed or
-  GPLv3-incompatible dependencies, and zero stray upstream or placeholder update endpoints.
+- **GPLv3 Continuity & §5 Notices**: The repository root `LICENSE` (`GNU GPLv3`) MUST remain
+  intact. Original `edith2580` copyright notices MUST be preserved alongside
+  `Ezenitac-AiService` notices and prominent GPLv3 §5(a)/(d) modification and date notices
+  (`NOTICE` / `NOTICE.en.md`, `CHANGELOG.md` / `CHANGELOG.en.md`, `README.md` /
+  `README.en.md`, and the in-app `About` dialog).
+- **Zero-Dependency Default & License Gate**: Milestone 1 of the native Apple-platform
+  architecture ships with **zero external Swift package dependencies** (Apple system frameworks
+  only), enforced automatically in CI. Any future third-party dependency MUST be compatible
+  with `GPL-3.0-only`, pinned, audited before merge, and documented in both
+  `THIRD_PARTY_NOTICES.md` and `THIRD_PARTY_NOTICES.en.md`.
+- **Detached Identity & Courteous Boundaries**: Bundle identifiers
+  (`com.ezenitac.imageviewer`), repository links, and releases MUST target exclusively
+  `Ezenitac-AiService/ImageViewer`. Direct `git merge upstream` synchronization is prohibited;
+  desired upstream ideas MUST be re-specified and re-implemented independently, and
+  `README.md` / `.github/ISSUE_TEMPLATE/` MUST courteously route fork issues away from the
+  upstream maintainer.
+- **Compliance Check**: Audits confirm `GPL-3.0-only` consistency, zero unauthorized external
+  dependencies, intact attribution/modification notices, and zero stray upstream endpoints.
 
 ## Technical Stack & Architectural Constraints
 
-- **Target Platforms (Tiered)**: Desktop and mobile targets are classified strictly into three
-  governance categories:
-  - **Top Priority (Supported — Build & Verification)**: **`macOS` (Apple Silicon `aarch64` &
-    Intel `x86_64`)** and **`iOS` (`aarch64`)**. Every release artifact for a top-priority target
-    MUST be built AND pass build-result / launch verification on that target (the packaged
-    artifact starts, displays its UI window, renders a reference image, and exits cleanly)
-    before publication; any failure MUST block publication. Build-result verification is
-    performed **exclusively** for this tier.
-  - **Lower Priority (Build-Only — No Verification)**: **`Linux` (`x86_64`, X11 & Wayland)**
-    and **`Android` (`aarch64` / configured Android ABIs)**. Lower-priority targets provide
-    **build artifacts only**; CI and release pipelines MUST NOT perform build-result or launch
-    verification on them, MUST NOT block publication on their runtime behavior, and MUST label
-    them as build-only and unverified in release notes and documentation (Principle VI).
-  - **Excluded**: **`Windows`** is excluded from both supported and build-only targets. Active
-    development, packaging, and verification pipelines MUST NOT require Windows support
-    (historical Windows C#/.NET `v1.0.6` source remains preserved solely under `legacy-v1.0.6`
-    and `specs/001-*`).
-  - **Promotion**: A lower-priority target may be promoted to top priority only after passing
-    the full build-result and launch verification required of top-priority targets, recorded as
-    evidence, and only through a formal amendment of this section.
-  - **Rationale**: Concentrating build-result verification exclusively on top-priority Apple
-    platforms (`macOS`, `iOS`) keeps release-blocking quality gates enforceable and focused,
-    while continuing to supply `Linux` and `Android` as build-only artifacts with honest
-    unverified disclosure (Principle VI) and retiring `Windows` from active maintenance.
-- **Language & Workspace Architecture**: Stable **Rust** Cargo workspace separating
-  UI-independent core logic (domain models, path/format/stream security guards, layout/zoom
-  math, session/prefetch/slideshow orchestration, decoder pipeline, settings/logging) from
-  cross-platform GPU-accelerated UI presentation (`wgpu` / native-feeling UI framework) and
-  narrow OS adapter modules (Apple AppKit/UIKit/Foundation for `macOS`/`iOS`, and build-only
-  adapters for `Linux`/`Android`).
-- **Media Decoding Strategy (Target, Delivered by Capability Tier)**: The **end-state target** is
-  built-in memory-safe pure-Rust/SIMD core decoders for standard raster, animated, layered,
-  multi-page, and HDR formats (JPEG with fast viewport-scaled decoding, PNG/APNG, GIF, BMP, TIFF,
-  WebP, ICO/CUR, JXL, TGA, PSD, DDS, PCX, QOI, PNM, HDR, EXR) plus read-only `.zip`/`.cbz`
-  streaming, and host OS platform imaging codecs (`ImageIO` on `macOS` and `iOS`, with graceful
-  fallback or unsupported-format messages on build-only `Linux` and `Android` targets) for
-  camera RAW (8 extensions), `.heic`/`.heif`, `.avif`, and `.jp2`. Delivery is governed by
-  capability tiers:
-  - **Tiers**: Every user-facing capability, including each format family and the OS-codec
-    bridge, is classified **Core** (verified on all top-priority targets: `macOS`, `iOS`),
-    **Extended** (verified individually), or **Unavailable**, in a published bilingual capability
-    register.
-  - **Shipped artifact**: A release MUST ship only Core and verified Extended capabilities.
-    Unavailable decoders MUST remain in the workspace behind default-off build features, MUST
-    compile and pass the full test suite in CI with all features enabled, and MUST NOT be
-    reachable or advertised in the shipped product.
-  - **Promotion to Extended**: A capability is promoted only with (a) automated tests on real
-    sample fixtures, (b) automated hostile/malformed-input tests meeting Principle VII, (c) a
-    passing launch-verification record on every top-priority target (`macOS`, `iOS`), and (d)
-    user documentation in Korean and English. Demotion is immediate when any of that evidence is
-    invalidated.
-  - **Principle IV boundary**: Capability-tier build features are product-scope controls, not
-    test bypasses. They MUST NOT weaken, skip, or alter any security check in any configuration,
-    and the shipped (default) configuration MUST itself be fully tested.
-  - **Rationale**: `v1.1.0-alpha.1` advertised the full format set with no format verified end to
-    end on a packaged artifact (`specs/004-launch-reliability-refactor/feasibility-review.md`).
-    Tiers keep the target while ensuring that everything shipped has evidence behind it.
-- **Safety Caps (Mandatory) & Performance Parity Baseline (Target, Gated by Measurement)**:
+- **Target Platforms (Apple-Only, Apple Silicon `arm64`)**:
+  - **Top Priority (Supported — Build & Verification)**: **`macOS` (Apple Silicon `arm64`,
+    `macOS 15 Sequoia` or later)** and **`iOS` (`arm64`)**. Every release artifact for an
+    active shipped platform MUST build AND pass Launch Services / launch verification (starts,
+    displays UI window, renders reference image, exits cleanly) before publication; any failure
+    blocks publication. Where `iOS` app UI and device launch verification are not yet delivered,
+    releases MUST explicitly disclose `iOS` as pending/unverified (Principle VI).
+  - **Rolling N-2 OS Support Policy**: The minimum supported `macOS` deployment target is
+    governed by Apple's **N-2 security support window** (as of December 2026: `macOS 27`,
+    `macOS 26`, and `macOS 15`). When Apple drops security updates for the oldest supported major
+    version, contributors MUST re-evaluate the deployment target promptly so untrusted image
+    parsing never depends on EOL OS codecs.
+  - **Retired / Excluded Platforms**: **`Linux Ubuntu Desktop`**, **`Android`**, **Intel
+    `x86_64` `macOS`**, and **`Windows`** are retired/excluded from active code, packaging, CI,
+    and releases. Historical implementations remain preserved strictly under immutable Git
+    archive tags (`legacy-v1.0.6` for C#/.NET `v1.0.6`; `legacy-rust-*` for the retired Rust
+    workspace and Linux assets) and archived specs (`specs/001-*`–`specs/006-*`).
+- **Language & Project Architecture**: Native **Swift 6+** with strict concurrency
+  (`-swift-version 6`, `Sendable`, `@MainActor`), cleanly separating a platform-independent
+  **shared Apple-platform core module** (domain models, security guards, resource caps,
+  settings, localization keys) from native presentation layers (**SwiftUI** for app shell,
+  chrome, settings, and dialogs; **AppKit/CoreAnimation** `CALayer`/`CAMetalLayer` hybrid
+  canvas for image/animation rendering to avoid per-frame SwiftUI view invalidation).
+  Localization resources MUST NOT require third-party compiler tools (preferring plain
+  `.lproj/*.strings` so milestone 1 preserves zero external dependencies).
+- **Media Decoding Strategy (`ImageIO` Core First, Capability Tiers)**:
+  - **Baseline**: Core formats decoded through Apple **`ImageIO`** (`JPEG`, `PNG`/`APNG`, `GIF`,
+    `BMP`, `TIFF`, `WebP`, `ICO`, `HEIC`/`HEICS`, `AVIF`, respecting EXIF orientation and ICC/
+    wide-gamut color profiles, distinguishing `public.heics` from static `public.heic`, and
+    applying safe zero-delta frame-duration fallbacks such as `0.1 s` for animated `WebP`).
+  - **Tiers**: Every user-facing format/capability is classified **Core** (verified on shipped
+    top-priority targets), **Extended** (verified individually), or **Unavailable** in a
+    published bilingual capability register. Exotic non-`ImageIO` decoders (`PSD`, `DDS`, `PCX`,
+    `JXL`, `EXR`) and read-only `.zip`/`.cbz` archives remain deferred until promoted with real
+    fixtures, hostile-input tests, launch verification, and Korean/English docs.
+  - **Auto-Updater**: Retired/`Unavailable` in milestone 1; zero bundled network clients ship.
+- **App Sandbox, Signing & Bookmark Persistence**: macOS releases MUST embed least-privilege
+  App Sandbox entitlements (`read-only` user-selected files, `bookmarks.app-scope`, no
+  `network.client`) and **Hardened Runtime**. Single-file Finder/Dock launches MUST start in
+  single-file mode until explicit user folder consent enables sibling browsing via Security-
+  Scoped Bookmarks. Unsigned/ad-hoc CI artifacts MUST disclose that bookmarks do not persist
+  across ad-hoc rebuilds (CDHash change); persistent cross-update bookmarks require a stable
+  Developer ID signing identity.
+- **Safety Caps (Mandatory) & Performance Baseline**:
   - **Safety caps, mandatory now**: Every release MUST enforce the `150 MP` default pre-decode
-    pixel cap (`10-1000 MP` clamp), `512 MB` stream/animation cap (`128 MB` forward ring buffer),
-    `<= 8` decoded LRU cache, `300`-thumbnail cap (when thumbnails ship), `64 KB` settings cap,
-    and `ko`/`en` bilingual localization. These caps admit no tier or deferral.
-  - **Performance targets**: The measured `v1.0.6` reference figures remain the target
-    (`<= 36 ms` avg single-frame decode+display windowed, `<= 49 ms` avg fullscreen `2560x1440`,
-    `<= 22 ms` rapid navigation, `<= 16 ms` slideshow transition, `<= 470 MB` RAM and `<= 5%` CPU
-    on high-frame `1080x1920` animated WebP).
-  - **Not release-blocking until measurable**: Until an automated end-to-end measurement harness
-    runs these scenarios against a packaged artifact on a top-priority target, the figures MUST
-    NOT block a release. They also MUST NOT be claimed as met in documentation or release notes;
-    claims require harness output (Principle V).
-  - **Becomes a regression gate**: Once the harness exists and has recorded a baseline on a
-    top-priority target, a release MUST NOT regress any figure beyond that recorded baseline (or
-    beyond the `v1.0.6` target, whichever is stricter) without a recorded, reviewed justification.
-  - **Interim responsiveness floor**: Until then, releases MUST meet the responsiveness criteria
-    of the active feature specification (for `specs/004`: on-screen controls respond within
-    `100 ms`; first image of a 10,000-file folder within `1 s`).
-- **Legacy Reference Boundary**: Prior C#/.NET 10 WPF `v1.0.6` source is preserved under the
-  immutable `legacy-v1.0.6` archive tag and `specs/001-*` (archived baseline) once cut over to
-  the pure-Rust workspace on `main`.
+    pixel cap (`10–1000 MP` clamp), `512 MB` stream/animation cap, `<= 8` decoded LRU cache,
+    `64 KB` validated JSON settings cap (in Application Support), compressed input file size cap
+    prior to `ImageIO`, and `ko`/`en` bilingual localization.
+  - **Responsiveness floor & performance targets**: Releases MUST meet the interim responsiveness
+    floor (`<= 100 ms` on-screen control response; `<= 1 s` first image in a 10,000-file
+    folder). Historical `v1.0.6` figures (`<= 36 ms` windowed, `<= 49 ms` fullscreen
+    `2560x1440`, `<= 22 ms` rapid navigation, `<= 16 ms` slideshow, `<= 470 MB` RAM) remain
+    aspirational targets and MUST NOT be claimed as met until measured by an automated native
+    end-to-end harness on Apple Silicon hardware.
+- **Legacy Reference Boundary**: Historical C#/.NET (`legacy-v1.0.6`) and Rust/Linux
+  (`legacy-rust-*`) implementations remain immutable in Git history and tags only and MUST NOT
+  remain active on `main` after cutover.
 
 ## Development Workflow & Quality Gates
 
-- **Phase 0 Research Gate (`/speckit-plan`)**: Every architectural decision, Rust crate,
-  SIMD/GPU rendering path, OS codec adapter, security control, and performance claim MUST cite
-  verified official references or empirical measurements (Principle V).
+- **Phase 0 Research Gate (`/speckit-plan`)**: Every architectural choice, Apple API/framework,
+  N-2 deployment target, security control, and performance claim MUST cite verified official
+  references or empirical measurements (Principle V).
 - **TDD & Task Ordering Gate (`/speckit-tasks`, `/speckit-implement`)**: Test tasks MUST
-  precede production implementation tasks per feature story, enforcing Red-Green-Refactor
-  without skipping (`#[ignore]`) or weakening assertions (Principle III).
-- **Anti-Bypass & `unsafe` Audit Gate (`/speckit-analyze`, Review)**: All diffs MUST confirm
-  zero hardcoding, zero mocking of owned logic, zero test-only production flags, minimal
-  audited `unsafe` code with `// SAFETY:` comments, and authentic assertions (Principle IV).
+  precede production implementation tasks per story, enforcing Red-Green-Refactor without
+  disabled tests or weakened assertions (Principle III).
+- **Anti-Bypass & Concurrency Safety Gate (`/speckit-analyze`, Review)**: All diffs MUST
+  confirm zero hardcoding, zero mocking of owned logic, zero `#if DEBUG`/env security bypasses,
+  strict Swift 6 concurrency compliance, and authentic assertions (Principle IV).
 - **Skeptical & Adversarial Review Gate (`/speckit-analyze`, Review)**: Every design, diff,
-  and test suite MUST be challenged for async cancellation races, RAII `Drop`/GPU leaks,
-  boundary states, and unverified OS platform paths (Principle VI).
-- **Zero Trust Security Gate (`/speckit-specify`, `/speckit-plan`, Review)**: All input,
-  archive, decoder, remote update, CLI/OS hook, and persistence boundaries MUST document threat
-  assumptions, enforce magic-byte/arithmetic/resource/path/HTTPS bounds, fail closed, and
-  include negative security tests (Principle VII).
-- **Cross-Platform Build, Lint & Test Verification Gate**: `cargo check --workspace`,
-  `cargo clippy --workspace --all-targets`, and `cargo test --workspace` MUST pass cleanly on
-  the active host after the final edit; any top-priority target (`macOS`, `iOS`) not executed
-  natively on the local machine MUST be disclosed explicitly until verified on that OS or CI
-  runner. Lower-priority targets (`Linux`, `Android`) require build checks only with zero runtime
-  verification; `Windows` is excluded from build and verification gates.
-- **Launch Verification Gate (Release)**: Before any release is published, build-result and
-  launch verification MUST execute **only** for top-priority targets (`macOS`, `iOS`) as
-  defined under Target Platforms; any failure MUST block publication. Lower-priority targets
-  (`Linux`, `Android`) deliver build artifacts only without build-result verification, MUST NOT
-  run launch verification checks, and MUST be disclosed as build-only/unverified in release
-  notes. `Windows` is excluded from release builds and verification. Release notes MUST list
-  verified top-priority targets, any unverified top-priority slice, and build-only lower-priority
-  targets.
-- **Capability Tier Gate (`/speckit-plan`, `/speckit-analyze`, Release)**: Every capability that is
-  reachable in the shipped product or claimed in documentation MUST appear in the capability
-  register as Core or verified Extended, with links to its evidence. CI MUST build and test both
-  the shipped (default) configuration and the all-features configuration.
-- **Performance Regression Gate (activates with the measurement harness)**: Once an end-to-end
-  performance harness exists, release CI MUST run it on at least one top-priority target and
-  fail on regressions as defined under Safety Caps & Performance Parity Baseline. Until then,
-  plans and release notes MUST state that performance parity is unmeasured.
+  and test suite MUST be challenged for cancellation races, ARC/memory spikes, sandbox/bookmark
+  edge cases, `ImageIO` quirks, and residual in-process parsing risk (Principle VI).
+- **Zero Trust Security Gate (`/speckit-specify`, `/speckit-plan`, Review)**: All inputs,
+  launch URLs, bookmarks, decoders, and settings persistence MUST document trust boundaries,
+  enforce least-privilege sandbox entitlements + one-shot `CGImageSourceSetAllowableTypes` +
+  resource/path caps, fail closed, and include negative security tests (Principle VII).
+- **Apple Silicon Build, Lint & Test Gate**: Build, Swift 6 strict concurrency checks
+  (`-swift-version 6`), linting, full automated test suites, and isolated `--scratch-path`
+  TSan/ASan sanitizer passes MUST pass cleanly on official GitHub Actions Apple Silicon
+  runners (`macos-15` and `macos-26`). Hosts lacking full Xcode (Command Line Tools only) MAY
+  verify pure core package tests locally, and MUST disclose unverified `.app`/bundle steps
+  explicitly until verified on CI or an Xcode host.
+- **Launch Verification Gate (Release)**: Before any release is published, the packaged
+  Apple Silicon (`arm64`) `.app`/`.dmg` MUST pass TCC-free Launch Services (`open -a`) +
+  `CGWindowListCopyWindowInfo` launch verification (starts, opens fixture safely under App
+  Sandbox, displays window, renders image, exits cleanly) on both active CI runner OS versions
+  (`macos-15`, `macos-26`); any failure blocks publication. Release notes MUST disclose `iOS`
+  pending status, interactive clean-Mac acceptance status (`AXUIElement`/VoiceOver/`XCUITest`
+  where not automated in headless CI), signing/notarization status (ad-hoc vs. Developer ID),
+  and retired targets.
+- **Zero-Dependency & License Gate**: CI MUST confirm zero external Swift package dependencies
+  in milestone 1 (or enforce pinned `GPL-3.0-only` license/advisory checks for any future
+  approved dependency) alongside `THIRD_PARTY_NOTICES.md` / `THIRD_PARTY_NOTICES.en.md` parity
+  (Principle VIII).
 - **Language & GitHub Documentation Gate**: User-facing Q&A and Git commit messages MUST be
-  Korean, and root GitHub documents (`README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`,
-  `THIRD_PARTY_NOTICES.md`, `NOTICE`) MUST maintain Korean default (`*.md`) and synchronized
-  English (`*.en.md`) pages with bidirectional links (Principle I), while `.agents/`, `.specify/`,
-  `specs/`, and Rust code/tests/rustdoc/comments MUST default to English (Principle II).
-- **License & Attribution Gate**: `cargo deny check licenses` (`deny.toml`) and manifest/URL audits
-  MUST confirm `GPL-3.0-only` compliance, `THIRD_PARTY_NOTICES.md` / `THIRD_PARTY_NOTICES.en.md`
-  currency, and zero upstream update-feed coupling (Principle VIII).
+  Korean; root GitHub documents MUST maintain synchronized Korean default (`*.md`) and English
+  (`*.en.md`) pages with bidirectional links (Principle I); `.agents/`, `.specify/`, `specs/`,
+  and Swift code/tests/doc comments MUST default to English (Principle II).
 
 ## Governance
 
@@ -330,4 +324,4 @@ third-party attribution, and courteous upstream boundaries at all times.
   `/speckit-tasks`, `/speckit-analyze`, `/speckit-implement`) and code review MUST verify
   adherence to Principles I–VIII and record verification evidence explicitly.
 
-**Version**: 3.0.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-11-24
+**Version**: 4.1.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-21

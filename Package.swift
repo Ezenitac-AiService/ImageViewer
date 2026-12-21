@@ -1,0 +1,55 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "ImageViewer",
+    defaultLocalization: "ko",
+    platforms: [
+        .macOS(.v15),
+    ],
+    products: [
+        .library(name: "ImageViewerCore", targets: ["ImageViewerCore"]),
+        .executable(name: "ImageViewerMacApp", targets: ["ImageViewerMacApp"]),
+    ],
+    dependencies: [],
+    targets: [
+        .target(
+            name: "ImageViewerCore",
+            dependencies: [],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+        .executableTarget(
+            name: "ImageViewerMacApp",
+            dependencies: ["ImageViewerCore"],
+            resources: [
+                .process("Resources"),
+            ],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+        .testTarget(
+            name: "ImageViewerCoreTests",
+            dependencies: ["ImageViewerCore"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+        .testTarget(
+            name: "ImageViewerMacAppTests",
+            dependencies: ["ImageViewerCore", "ImageViewerMacApp"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+        .testTarget(
+            name: "ImageViewerPerfTests",
+            dependencies: ["ImageViewerCore"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+    ]
+)

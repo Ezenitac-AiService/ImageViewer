@@ -1,0 +1,16 @@
+"app.title" = "ImageViewer";
+"menu.open" = "Open Image or Folder…";
+"menu.grantFolder" = "Grant Parent Folder Access…";
+"menu.next" = "Next Image";
+"menu.previous" = "Previous Image";
+"menu.slideshow" = "Toggle Slideshow";
+"menu.settings" = "Settings…";
+"menu.about" = "About ImageViewer";
+"banner.singleFile" = "Opened in single-file mode. Grant parent folder access to browse sibling images.";
+"settings.maxPixels" = "Maximum Pixel Cap (MP)";
+"settings.slideshowInterval" = "Slideshow Interval (sec)";
+"settings.language" = "Language";
+"about.license" = "Licensed under GNU GPLv3 — Original author edith2580, independent fork Ezenitac-AiService";
+"about.iosPending" = "Note: iOS app verification is currently pending (unverified).";
+"about.adHocBookmark" = "Note: Ad-hoc signed builds do not persist folder bookmarks across updates.";
+"empty.prompt" = "Open an image file or folder to begin.";
