@@ -9,7 +9,146 @@ public enum BrowserViewMode: String, Equatable, Sendable {
 /// User-selectable Thumbnail Browser layout style (`013`, `Q1: A`).
 public enum BrowserLayoutStyle: String, Codable, CaseIterable, Equatable, Sendable {
     case grid      // default uniform tile grid
-    case waterfall // multi-column LazyVStack masonry
+    case waterfall // multi-column LazyVStack masonry ("Column Waterfall")
+    case justified // `017` row-balanced flush rows (`JustifiedRowLayout`)
+}
+
+/// Archive container format badge (`017`).
+public enum ArchiveFormat: String, Codable, Equatable, Hashable, Sendable {
+    case zip
+    case cbz
+
+    public init?(pathExtension: String) {
+        self.init(rawValue: pathExtension.lowercased())
+    }
+}
+
+/// Kind of a browser item (`017`, data-model §1 `BrowserItem.kind`).
+public enum ItemKind: Equatable, Hashable, Sendable {
+    case folder
+    case archive(ArchiveFormat)
+    case image
+    case video
+
+    public var isContainer: Bool {
+        switch self {
+        case .folder, .archive: return true
+        case .image, .video: return false
+        }
+    }
+}
+
+/// One card in the gallery browser (`017`, data-model §1 `BrowserItem`).
+public struct BrowserItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let kind: ItemKind
+    public let name: String
+    public let url: URL
+    /// Pre-folded once at scan time (R6).
+    public let searchKey: String
+    public let fileSize: Int64?
+    public let modifiedAt: Date?
+    public let tags: Set<FinderColorTag>
+    /// `nil` until known; containers are always `1.0`.
+    public var aspectRatio: Double?
+    /// Filled asynchronously from XPC metadata (R7).
+    public var captureDate: Date?
+    public var isEncryptedArchive: Bool
+    public let entry: ImageEntry?
+
+    public init(
+        id: String,
+        kind: ItemKind,
+        name: String,
+        url: URL,
+        fileSize: Int64? = nil,
+        modifiedAt: Date? = nil,
+        tags: Set<FinderColorTag> = [],
+        aspectRatio: Double? = nil,
+        captureDate: Date? = nil,
+        isEncryptedArchive: Bool = false,
+        entry: ImageEntry? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.url = url
+        self.searchKey = Self.foldedSearchKey(name)
+        self.fileSize = fileSize
+        self.modifiedAt = modifiedAt
+        self.tags = tags
+        self.aspectRatio = kind.isContainer ? 1.0 : aspectRatio
+        self.captureDate = captureDate
+        self.isEncryptedArchive = isEncryptedArchive
+        self.entry = entry
+    }
+
+    public static func foldedSearchKey(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+}
+
+/// Exact counts used for the filtered half of the toolbar summary.
+public struct MediaCounts: Equatable, Sendable {
+    public var folders: Int
+    public var archives: Int
+    public var images: Int
+    public var videos: Int
+
+    public init(folders: Int = 0, archives: Int = 0, images: Int = 0, videos: Int = 0) {
+        self.folders = folders
+        self.archives = archives
+        self.images = images
+        self.videos = videos
+    }
+
+    public init(items: [BrowserItem]) {
+        self.init()
+        for item in items {
+            switch item.kind {
+            case .folder: folders += 1
+            case .archive: archives += 1
+            case .image: images += 1
+            case .video: videos += 1
+            }
+        }
+    }
+}
+
+/// Toolbar media summary (`017`, data-model §1 `MediaSummary`). `nil` counts mean "counting…" (Q14).
+public struct MediaSummary: Equatable, Sendable {
+    public var folders: Int?
+    public var archives: Int?
+    public var images: Int?
+    public var videos: Int?
+    /// Present while a filter is active (`12 / 45 images`, Q7).
+    public var filtered: MediaCounts?
+
+    public static let counting = MediaSummary(folders: nil, archives: nil, images: nil, videos: nil)
+
+    public init(folders: Int?, archives: Int?, images: Int?, videos: Int?, filtered: MediaCounts? = nil) {
+        self.folders = folders
+        self.archives = archives
+        self.images = images
+        self.videos = videos
+        self.filtered = filtered
+    }
+
+    /// Archive count is omitted while recursive mode is on (Q21).
+    public init(items: [BrowserItem], recursive: Bool, filteredItems: [BrowserItem]? = nil) {
+        let counts = MediaCounts(items: items)
+        self.init(
+            folders: counts.folders,
+            archives: recursive ? nil : counts.archives,
+            images: counts.images,
+            videos: counts.videos,
+            filtered: filteredItems.map { MediaCounts(items: $0) }
+        )
+    }
+
+    public var isCounting: Bool {
+        images == nil || videos == nil || folders == nil
+    }
 }
 
 /// Clean-room pure masonry column distributor avoiding eager SwiftUI `Layout` passes (`P1`).

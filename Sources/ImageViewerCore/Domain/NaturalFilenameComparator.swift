@@ -23,20 +23,46 @@ public enum NaturalFilenameComparator {
     private static let koreanLocale = Locale(identifier: "ko_KR")
 
     public static func compare(_ lhs: String, _ rhs: String, mode: NaturalSortMode = .windowsCompatible) -> ComparisonResult {
-        switch mode {
+        compare(sortKey(lhs, mode: mode), sortKey(rhs, mode: mode))
+    }
+
+    public static func isOrderedBefore(_ lhs: String, _ rhs: String, mode: NaturalSortMode = .windowsCompatible) -> Bool {
+        compare(lhs, rhs, mode: mode) == .orderedAscending
+    }
+
+    /// Normalizes and tokenizes `name` once so sorting `n` names costs `n` preparations instead of
+    /// `O(n log n)` (`017` SC-006). Ordering is identical to `compare(_:_:mode:)`, which uses it.
+    public static func sortKey(_ name: String, mode: NaturalSortMode = .windowsCompatible) -> NaturalSortKey {
+        let normalized = normalize(name)
+        guard mode == .windowsCompatible else {
+            return NaturalSortKey(mode: mode, normalized: normalized, segments: [])
+        }
+        let parts = normalized.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        let segments = parts.enumerated().map { index, part -> PreparedSegment in
+            if index == parts.count - 1 {
+                let (base, ext) = splitBaseAndExtension(part)
+                return PreparedSegment(raw: part, tokens: [], leaf: (PreparedText(base), PreparedText(ext)))
+            }
+            return PreparedSegment(raw: part, tokens: tokenize(part), leaf: nil)
+        }
+        return NaturalSortKey(mode: mode, normalized: normalized, segments: segments)
+    }
+
+    public static func compare(_ lhs: NaturalSortKey, _ rhs: NaturalSortKey) -> ComparisonResult {
+        switch lhs.mode {
         case .finderStandard:
-            let normL = normalize(lhs)
-            let normR = normalize(rhs)
-            let result = normL.localizedStandardCompare(normR)
+            let result = lhs.normalized.localizedStandardCompare(rhs.normalized)
             if result != .orderedSame { return result }
-            return scalarCompare(normL, normR)
+            return scalarCompare(lhs.normalized, rhs.normalized)
         case .windowsCompatible:
             return compareWindowsCompatible(lhs, rhs)
         }
     }
 
-    public static func isOrderedBefore(_ lhs: String, _ rhs: String, mode: NaturalSortMode = .windowsCompatible) -> Bool {
-        compare(lhs, rhs, mode: mode) == .orderedAscending
+    /// Stable natural sort of arbitrary values by a name, preparing each name once.
+    public static func sorted<T>(_ values: [T], mode: NaturalSortMode, name: (T) -> String) -> [T] {
+        let keyed = values.map { (key: sortKey(name($0), mode: mode), value: $0) }
+        return keyed.sorted { compare($0.key, $1.key) == .orderedAscending }.map(\.value)
     }
 
     public static func normalize(_ input: String) -> String {
@@ -58,23 +84,20 @@ public enum NaturalFilenameComparator {
         return result.precomposedStringWithCanonicalMapping
     }
 
-    private static func compareWindowsCompatible(_ lhs: String, _ rhs: String) -> ComparisonResult {
-        let normL = normalize(lhs)
-        let normR = normalize(rhs)
-        if normL == normR { return .orderedSame }
-
-        let partsL = normL.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        let partsR = normR.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+    private static func compareWindowsCompatible(_ lhs: NaturalSortKey, _ rhs: NaturalSortKey) -> ComparisonResult {
+        if lhs.normalized == rhs.normalized { return .orderedSame }
+        let partsL = lhs.segments
+        let partsR = rhs.segments
         let minSegments = min(partsL.count, partsR.count)
 
         for i in 0..<minSegments {
-            let isLeafL = (i == partsL.count - 1)
-            let isLeafR = (i == partsR.count - 1)
             let cmp: ComparisonResult
-            if isLeafL && isLeafR {
-                cmp = compareLeafFilename(partsL[i], partsR[i])
+            if let leafL = partsL[i].leaf, let leafR = partsR[i].leaf {
+                cmp = compareLeafFilename(partsL[i].raw, leafL, partsR[i].raw, leafR)
             } else {
-                cmp = compareSegment(partsL[i], partsR[i])
+                let l = partsL[i].leaf.map { _ in PreparedText(partsL[i].raw) } ?? PreparedText(raw: partsL[i].raw, tokens: partsL[i].tokens)
+                let r = partsR[i].leaf.map { _ in PreparedText(partsR[i].raw) } ?? PreparedText(raw: partsR[i].raw, tokens: partsR[i].tokens)
+                cmp = compareSegment(l, r)
             }
             if cmp != .orderedSame { return cmp }
         }
@@ -82,20 +105,21 @@ public enum NaturalFilenameComparator {
         if partsL.count != partsR.count {
             return partsL.count < partsR.count ? .orderedAscending : .orderedDescending
         }
-        return scalarCompare(normL, normR)
+        return scalarCompare(lhs.normalized, rhs.normalized)
     }
 
-    private static func compareLeafFilename(_ lhs: String, _ rhs: String) -> ComparisonResult {
-        let (baseL, extL) = splitBaseAndExtension(lhs)
-        let (baseR, extR) = splitBaseAndExtension(rhs)
-        let baseCmp = compareSegment(baseL, baseR)
+    private static func compareLeafFilename(
+        _ lhs: String, _ leafL: (base: PreparedText, ext: PreparedText),
+        _ rhs: String, _ leafR: (base: PreparedText, ext: PreparedText)
+    ) -> ComparisonResult {
+        let baseCmp = compareSegment(leafL.base, leafR.base)
         if baseCmp != .orderedSame { return baseCmp }
-        let extCmp = compareSegment(extL, extR)
+        let extCmp = compareSegment(leafL.ext, leafR.ext)
         if extCmp != .orderedSame { return extCmp }
         return scalarCompare(lhs, rhs)
     }
 
-    private static func splitBaseAndExtension(_ name: String) -> (String, String) {
+    static func splitBaseAndExtension(_ name: String) -> (String, String) {
         guard let dotIndex = name.lastIndex(of: "."), dotIndex != name.startIndex else {
             return (name, "")
         }
@@ -104,7 +128,7 @@ public enum NaturalFilenameComparator {
         return (base, ext)
     }
 
-    private enum Token: Equatable {
+    enum Token: Equatable, Sendable {
         case dot
         case digits(significant: String, leadingZeroCount: Int)
         case text(String)
@@ -123,10 +147,12 @@ public enum NaturalFilenameComparator {
         }
     }
 
-    private static func compareSegment(_ lhs: String, _ rhs: String) -> ComparisonResult {
+    private static func compareSegment(_ lhsText: PreparedText, _ rhsText: PreparedText) -> ComparisonResult {
+        let lhs = lhsText.raw
+        let rhs = rhsText.raw
         if lhs == rhs { return .orderedSame }
-        let tokensL = tokenize(lhs)
-        let tokensR = tokenize(rhs)
+        let tokensL = lhsText.tokens
+        let tokensR = rhsText.tokens
         let count = min(tokensL.count, tokensR.count)
         var deferredZeroTie: ComparisonResult = .orderedSame
 
@@ -148,7 +174,15 @@ public enum NaturalFilenameComparator {
                     deferredZeroTie = zL > zR ? .orderedAscending : .orderedDescending
                 }
             case (.text(let sL), .text(let sR)) where tL.rank == tR.rank:
-                let cmp = sL.compare(sR, options: [.caseInsensitive], range: nil, locale: koreanLocale)
+                if sL == sR { continue }
+                let cmp: ComparisonResult
+                if tL.rank == 3 {
+                    // ASCII letters only: case-insensitive alphabetical order equals the locale
+                    // collation, without the ICU call per comparison (SC-006).
+                    cmp = asciiCaseInsensitiveCompare(sL, sR)
+                } else {
+                    cmp = sL.compare(sR, options: [.caseInsensitive], range: nil, locale: koreanLocale)
+                }
                 if cmp != .orderedSame { return cmp }
             default:
                 if tL.rank != tR.rank {
@@ -166,7 +200,7 @@ public enum NaturalFilenameComparator {
         return scalarCompare(lhs, rhs)
     }
 
-    private static func tokenize(_ input: String) -> [Token] {
+    static func tokenize(_ input: String) -> [Token] {
         var tokens: [Token] = []
         let scalars = Array(input.unicodeScalars)
         var i = 0
@@ -231,6 +265,22 @@ public enum NaturalFilenameComparator {
             || (v >= 0x3130 && v <= 0x318F) // Compatibility Jamo
     }
 
+    private static func asciiCaseInsensitiveCompare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        var itL = lhs.utf8.makeIterator()
+        var itR = rhs.utf8.makeIterator()
+        while true {
+            switch (itL.next(), itR.next()) {
+            case (nil, nil): return .orderedSame
+            case (nil, _): return .orderedAscending
+            case (_, nil): return .orderedDescending
+            case (let l?, let r?):
+                let lower = { (b: UInt8) -> UInt8 in (b >= 0x41 && b <= 0x5A) ? b + 0x20 : b }
+                let a = lower(l), b = lower(r)
+                if a != b { return a < b ? .orderedAscending : .orderedDescending }
+            }
+        }
+    }
+
     private static func scalarCompare(_ lhs: String, _ rhs: String) -> ComparisonResult {
         var itL = lhs.unicodeScalars.makeIterator()
         var itR = rhs.unicodeScalars.makeIterator()
@@ -244,4 +294,31 @@ public enum NaturalFilenameComparator {
             }
         }
     }
+}
+
+/// A name prepared once for natural comparison (`NaturalFilenameComparator.sortKey`).
+public struct NaturalSortKey: Sendable {
+    public let mode: NaturalSortMode
+    let normalized: String
+    let segments: [PreparedSegment]
+}
+
+struct PreparedText: Sendable {
+    let raw: String
+    let tokens: [NaturalFilenameComparator.Token]
+
+    init(raw: String, tokens: [NaturalFilenameComparator.Token]) {
+        self.raw = raw
+        self.tokens = tokens
+    }
+
+    init(_ raw: String) {
+        self.init(raw: raw, tokens: NaturalFilenameComparator.tokenize(raw))
+    }
+}
+
+struct PreparedSegment: Sendable {
+    let raw: String
+    let tokens: [NaturalFilenameComparator.Token]
+    let leaf: (base: PreparedText, ext: PreparedText)?
 }

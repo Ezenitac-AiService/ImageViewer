@@ -1,0 +1,173 @@
+import AppKit
+import Foundation
+import Testing
+@testable import ImageViewerCore
+@testable import ImageViewerMacApp
+
+@Suite("017 Archive container flow (T020, contract C2)", .serialized)
+@MainActor
+struct ArchiveContainerFlowTests {
+    private func setUp() throws -> (GalleryFixtureBuilder.SiblingTree, MacViewerModel) {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        let model = GalleryTestModel.make(settingsDir: tree.root)
+        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        return (tree, model)
+    }
+
+    @Test("Scope policy keeps the lease for in-root archives and releases it otherwise (R1)")
+    func scopePolicy() throws {
+        let (tree, model) = try setUp()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        #expect(!SecurityScopePolicy.shouldReleaseScope(openingArchive: tree.archiveB, authorizedRoot: tree.parent))
+        #expect(SecurityScopePolicy.shouldReleaseScope(openingArchive: tree.archiveB, authorizedRoot: nil))
+        let outside = try GalleryFixtureBuilder.makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        #expect(SecurityScopePolicy.shouldReleaseScope(openingArchive: tree.archiveB, authorizedRoot: outside))
+        #expect(model.authorizedParentRootURL?.path == tree.parent.path)
+    }
+
+    @Test("Folder → archive → ⌘↑ keeps the authorized root and restores the selection (SC-001)")
+    func enterArchiveAndGoUp() async throws {
+        let (tree, model) = try setUp()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        await model.openContainer(try #require(ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent)), origin: .user)
+        model.selectEntry(at: 1)
+        let selectedBefore = model.session.currentEntry?.id
+
+        await model.openContainer(try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)), origin: .user)
+        #expect(model.isArchiveSession)
+        #expect(model.authorizedParentRootURL?.path == tree.parent.path)
+        #expect(model.session.entries.map(\.id) == ["p1.png", "p2.png", "p10.png"])
+        #expect(model.currentContainer?.breadcrumb(authorizedRoot: tree.parent).last?.name == "B.zip")
+
+        await model.goUp()
+        #expect(model.currentContainer == ContainerLocation.folder(tree.parent, authorizedRoot: tree.parent))
+        #expect(model.authorizedParentRootURL?.path == tree.parent.path)
+
+        await model.navigateBack()   // → B.zip
+        await model.navigateBack()   // → A, selection restored
+        #expect(model.currentContainer == ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent))
+        #expect(model.session.currentEntry?.id == selectedBefore)
+        #expect(model.gallery.history.canGoForward)
+    }
+
+    @Test("Cancelling the password restores the previous location and pushes no history")
+    func passwordCancelRestores() async throws {
+        let (tree, model) = try setUp()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        await model.openContainer(try #require(ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent)), origin: .user)
+        let historyCount = model.gallery.history.entries.count
+
+        await model.openContainer(try #require(ContainerLocation.archive(tree.archiveC, authorizedRoot: tree.parent)), origin: .user)
+        #expect(model.isArchivePasswordPresented)
+        await model.cancelArchivePasswordAndRestore()
+        #expect(!model.isArchivePasswordPresented)
+        #expect(model.currentContainer == ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent))
+        #expect(model.gallery.history.entries.count == historyCount)
+    }
+
+    @Test("Archive entries reject Rename, Move, Trash and Tag")
+    func archiveIsReadOnly() async throws {
+        let (tree, model) = try setUp()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        await model.openContainer(try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)), origin: .user)
+        let readOnly = model.localized("error.archiveReadOnly")
+        model.requestRename()
+        #expect(!model.isRenamePresented && model.diagnosticMessage == readOnly)
+        model.diagnosticMessage = nil
+        model.requestMoveToTrash()
+        #expect(model.trashConfirmation == nil && model.diagnosticMessage == readOnly)
+        model.diagnosticMessage = nil
+        model.moveCurrentToFolder(destinationFolderURL: tree.root)
+        #expect(model.diagnosticMessage == readOnly)
+        model.diagnosticMessage = nil
+        model.toggleColorTag(.red)
+        #expect(model.diagnosticMessage == readOnly)
+    }
+
+    @Test("Container jumps open the target's first image and show a notice naming it (FR-006)")
+    func jumpOpensFirstImageWithNotice() async throws {
+        let (tree, model) = try setUp()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        await model.openContainer(try #require(ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent)), origin: .user)
+        model.selectEntry(at: 1)
+        await model.jumpContainer(.next)
+        #expect(model.currentContainer == ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+        #expect(model.session.currentIndex == 0)
+        #expect(model.gallery.notice?.text.contains("B.zip") == true)
+    }
+
+    @Test("Boundary advance: hint first, advance on the second press; cancel on an encrypted target returns to the last image")
+    func boundaryAdvanceIntoEncrypted() async throws {
+        let (tree, model) = try setUp()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        await model.openContainer(try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)), origin: .user)
+        model.selectEntry(at: 2)  // last page
+
+        await model.navigateItem(.next)
+        #expect(model.gallery.arbiter.isArmed)
+        #expect(model.isArchiveSession && model.session.currentIndex == 2)
+        #expect(model.gallery.notice?.kind == .boundaryHint)
+        #expect(model.gallery.notice?.text.contains("C.cbz") == true)
+
+        await model.navigateItem(.next)
+        #expect(model.currentContainer == ContainerLocation.archive(tree.archiveC, authorizedRoot: tree.parent))
+        #expect(model.isArchivePasswordPresented)
+        #expect(model.gallery.notice?.kind == .jumped)
+
+        await model.cancelArchivePasswordAndRestore()
+        #expect(model.currentContainer == ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+        #expect(model.session.currentEntry?.id == "p10.png")
+    }
+
+    @Test("Previous at the first image advances to the previous container's last image")
+    func boundaryBackwardLandsOnLast() async throws {
+        let (tree, model) = try setUp()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        await model.openContainer(try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)), origin: .user)
+        model.selectEntry(at: 0)
+        await model.navigateItem(.previous)
+        await model.navigateItem(.previous)
+        #expect(model.currentContainer == ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent))
+        #expect(model.session.currentEntry?.id == "a2.png")
+    }
+
+    @Test("Side buttons follow mouseSideButtonAction (Q18)")
+    func sideButtons() async throws {
+        let (tree, model) = try setUp()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        await model.openContainer(try #require(ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent)), origin: .user)
+
+        await model.handleSideButton(.next)   // default: container jump
+        #expect(model.currentContainer == ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+
+        model.settings.mouseSideButtonAction = .history
+        await model.handleSideButton(.previous)  // history Back
+        #expect(model.currentContainer == ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent))
+    }
+
+    @Test("Single-file mode shows the Grant Folder Access hint and enumerates nothing (Q25)")
+    func singleFileMode() async throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let model = GalleryTestModel.make(settingsDir: tree.root)
+        model.openSingleFile(url: tree.folderA.appendingPathComponent("a1.png"))
+        await model.jumpContainer(.next)
+        await model.goUp()
+        #expect(model.currentContainer == nil)
+        #expect(model.session.entries.count == 1)
+        #expect(model.gallery.notice?.kind == .needsFolderAccess)
+        #expect(model.gallery.notice?.text == model.localized("container.grantFolderAccess"))
+    }
+}
+
+@Suite("017 Gallery key map (T027, Q18)")
+struct GalleryKeyMapTests {
+    @Test("A jumps to the previous container and D to the next; other keys pass through")
+    func keyMap() {
+        #expect(GalleryKeyMap.containerJumpDirection(for: "a") == .previous)
+        #expect(GalleryKeyMap.containerJumpDirection(for: "D") == .next)
+        #expect(GalleryKeyMap.containerJumpDirection(for: "s") == nil)
+        #expect(GalleryKeyMap.containerJumpDirection(for: nil) == nil)
+    }
+}

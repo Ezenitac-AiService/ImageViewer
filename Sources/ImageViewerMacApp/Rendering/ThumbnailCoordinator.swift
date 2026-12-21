@@ -12,7 +12,8 @@ import IOSurface
 /// - Caps visible thumbnail requests at **max `2` concurrent** (`FR-005`).
 /// - Bounded idle lookahead prefetch (`±6` entries, **max `1` concurrent at `.utility`**)
 ///   strictly when `volumeIsLocalKey == true` (`nil`/`false` = OFF, fail-closed `P1`).
-/// - Separate `ThumbnailLRUCache` (`<= 64` entries / `<= 16 MB`).
+/// - Separate `ThumbnailLRUCache` (`<= 64` entries / `<= 16 MB`) for the strip, and a separate
+///   browser cache (`<= 512` / `<= 96 MB`) with bucketed sizes (`017`, research R4).
 /// - Safe `IOSurfaceLock(.readOnly)` pixel copy into owned `NSImage` (zero dangling pointers).
 @MainActor
 public final class ThumbnailCoordinator: ObservableObject {
@@ -20,9 +21,15 @@ public final class ThumbnailCoordinator: ObservableObject {
     @Published public private(set) var states: [String: ThumbnailItemState] = [:]
 
     private let client: IsolatedDecoderClient
-    private var cache = ThumbnailLRUCache<NSImage>()
+    private var cache = ThumbnailLRUCache<NSImage>(profile: .strip)
+    private var browserCache = ThumbnailLRUCache<NSImage>(profile: .browser)
     private var inFlightTasks: [String: Task<Void, Never>] = [:]
-    private var pendingQueue: [ImageEntry] = []
+    private struct PendingRequest {
+        let entry: ImageEntry
+        let key: ThumbnailCacheKey
+        let profile: ThumbnailCacheProfile
+    }
+    private var pendingQueue: [PendingRequest] = []
     private var prefetchTask: Task<Void, Never>?
     private var nextGenerationID: UInt64 = 1
     public var activeArchivePasswordData: Data?
@@ -30,6 +37,7 @@ public final class ThumbnailCoordinator: ObservableObject {
     public var activeVisibleCount: Int { inFlightTasks.count }
     public var pendingVisibleCount: Int { pendingQueue.count }
     public var cachedCount: Int { cache.count }
+    public var browserCachedCount: Int { browserCache.count }
 
     public init(client: IsolatedDecoderClient = IsolatedDecoderClient(timeoutDuration: .seconds(10))) {
         self.client = client
@@ -38,6 +46,7 @@ public final class ThumbnailCoordinator: ObservableObject {
     public func resetForNewSession() {
         cancelAll()
         cache.removeAll()
+        browserCache.removeAll()
         images.removeAll()
         states.removeAll()
         activeArchivePasswordData = nil
@@ -54,27 +63,44 @@ public final class ThumbnailCoordinator: ObservableObject {
     }
 
     public func requestThumbnail(for entry: ImageEntry) {
-        let key = ThumbnailCacheKey(entryID: entry.id, maxPixelSize: ThumbnailCacheKey.defaultPixelSize)
-        if let cached = cache.value(for: key) {
+        requestThumbnail(for: entry, pixelSize: ThumbnailCacheKey.defaultPixelSize, profile: .strip)
+    }
+
+    /// Browser cards request a bucketed size (`ThumbnailSizeBucket`) into the browser cache.
+    public func requestThumbnail(for entry: ImageEntry, pixelSize: Int, profile: ThumbnailCacheProfile) {
+        let key = ThumbnailCacheKey(entryID: entry.id, maxPixelSize: pixelSize)
+        if let cached = cachedValue(for: key, profile: profile) {
             images[entry.id] = cached
             states[entry.id] = .ready
             return
         }
         guard inFlightTasks[entry.id] == nil else { return }
-        guard !pendingQueue.contains(where: { $0.id == entry.id }) else { return }
+        guard !pendingQueue.contains(where: { $0.entry.id == entry.id }) else { return }
 
         if inFlightTasks.count >= ThumbnailPrefetchPolicy.maxConcurrentVisible {
-            pendingQueue.append(entry)
+            pendingQueue.append(PendingRequest(entry: entry, key: key, profile: profile))
             if states[entry.id] == nil || states[entry.id] == .idle {
                 states[entry.id] = .loading
             }
             return
         }
 
-        startVisibleDecode(for: entry, key: key)
+        startVisibleDecode(for: entry, key: key, profile: profile)
     }
 
-    private func startVisibleDecode(for entry: ImageEntry, key: ThumbnailCacheKey) {
+    private func cachedValue(for key: ThumbnailCacheKey, profile: ThumbnailCacheProfile) -> NSImage? {
+        profile == .strip ? cache.value(for: key) : browserCache.value(for: key)
+    }
+
+    private func store(_ image: NSImage, for key: ThumbnailCacheKey, byteCount: Int64, profile: ThumbnailCacheProfile) {
+        if profile == .strip {
+            cache.insert(image, for: key, byteCount: byteCount)
+        } else {
+            browserCache.insert(image, for: key, byteCount: byteCount)
+        }
+    }
+
+    private func startVisibleDecode(for entry: ImageEntry, key: ThumbnailCacheKey, profile: ThumbnailCacheProfile = .strip) {
         states[entry.id] = .loading
         let genID = nextGenerationID
         nextGenerationID &+= 1
@@ -90,7 +116,7 @@ public final class ThumbnailCoordinator: ObservableObject {
                 self?.drainPendingQueue()
             }
             if entry.mediaKind == .video {
-                await self?.generateVideoThumbnail(url: url, entryID: entryID, key: key)
+                await self?.generateVideoThumbnail(url: url, entryID: entryID, key: key, profile: profile)
                 return
             }
             do {
@@ -101,14 +127,14 @@ public final class ThumbnailCoordinator: ObservableObject {
                         generationID: genID,
                         descriptor: archiveDesc,
                         passwordData: passwordData,
-                        maxPixelSize: ThumbnailCacheKey.defaultPixelSize,
+                        maxPixelSize: key.maxPixelSize,
                         limits: .default
                     )
                 } else {
                     frame = try await decoderClient.decodeThumbnail(
                         url: url,
                         generationID: genID,
-                        maxPixelSize: ThumbnailCacheKey.defaultPixelSize,
+                        maxPixelSize: key.maxPixelSize,
                         limits: .default
                     )
                 }
@@ -118,7 +144,7 @@ public final class ThumbnailCoordinator: ObservableObject {
                     return
                 }
                 let byteEstimate = Int64(IOSurfaceGetAllocSize(frame.surface))
-                self?.cache.insert(nsImage, for: key, byteCount: byteEstimate)
+                self?.store(nsImage, for: key, byteCount: byteEstimate, profile: profile)
                 self?.images[entryID] = nsImage
                 self?.states[entryID] = .ready
             } catch is CancellationError {
@@ -135,21 +161,20 @@ public final class ThumbnailCoordinator: ObservableObject {
         while inFlightTasks.count < ThumbnailPrefetchPolicy.maxConcurrentVisible,
               !pendingQueue.isEmpty {
             let next = pendingQueue.removeFirst()
-            let key = ThumbnailCacheKey(entryID: next.id, maxPixelSize: ThumbnailCacheKey.defaultPixelSize)
-            if let cached = cache.value(for: key) {
-                images[next.id] = cached
-                states[next.id] = .ready
+            if let cached = cachedValue(for: next.key, profile: next.profile) {
+                images[next.entry.id] = cached
+                states[next.entry.id] = .ready
                 continue
             }
-            if inFlightTasks[next.id] != nil {
+            if inFlightTasks[next.entry.id] != nil {
                 continue
             }
-            startVisibleDecode(for: next, key: key)
+            startVisibleDecode(for: next.entry, key: next.key, profile: next.profile)
         }
     }
 
     public func cancelThumbnail(for entryID: String) {
-        if let idx = pendingQueue.firstIndex(where: { $0.id == entryID }) {
+        if let idx = pendingQueue.firstIndex(where: { $0.entry.id == entryID }) {
             pendingQueue.remove(at: idx)
             if states[entryID] == .loading {
                 states[entryID] = .idle
@@ -167,6 +192,9 @@ public final class ThumbnailCoordinator: ObservableObject {
         cancelThumbnail(for: entryID)
         let key = ThumbnailCacheKey(entryID: entryID, maxPixelSize: ThumbnailCacheKey.defaultPixelSize)
         cache.removeValue(forKey: key)
+        for bucket in ThumbnailSizeBucket.all {
+            browserCache.removeValue(forKey: ThumbnailCacheKey(entryID: entryID, maxPixelSize: bucket))
+        }
         images.removeValue(forKey: entryID)
         states.removeValue(forKey: entryID)
     }
@@ -234,7 +262,7 @@ public final class ThumbnailCoordinator: ObservableObject {
         }
     }
 
-    private static func copyNSImage(from frame: IsolatedDecodedFrame) -> NSImage? {
+    static func copyNSImage(from frame: IsolatedDecodedFrame) -> NSImage? {
         let surface = frame.surface
         let width = IOSurfaceGetWidth(surface)
         let height = IOSurfaceGetHeight(surface)
@@ -253,7 +281,7 @@ public final class ThumbnailCoordinator: ObservableObject {
 
         let bytesPerRow = IOSurfaceGetBytesPerRow(surface)
         let byteCount = bytesPerRow * height
-        guard byteCount > 0, Int64(byteCount) <= ThumbnailLRUCache<NSImage>.hardMaxTotalBytes else {
+        guard byteCount > 0, Int64(byteCount) <= ThumbnailLRUCache<NSImage>.absoluteMaxTotalBytes else {
             return nil
         }
         let copied = Data(bytes: IOSurfaceGetBaseAddress(surface), count: byteCount)
@@ -278,7 +306,7 @@ public final class ThumbnailCoordinator: ObservableObject {
 
     /// Generates a bounded video preview thumbnail using the modern async `image(at:)` API
     /// (avoiding `macOS 15`-deprecated synchronous `copyCGImage`, `016`, `V1`).
-    private func generateVideoThumbnail(url: URL, entryID: String, key: ThumbnailCacheKey) async {
+    private func generateVideoThumbnail(url: URL, entryID: String, key: ThumbnailCacheKey, profile: ThumbnailCacheProfile) async {
         guard url.isFileURL,
               (try? PathGuard.rejectSymlink(at: url)) != nil,
               (try? VideoMagicByteSniffer.detect(url: url)) != nil else {
@@ -288,13 +316,13 @@ public final class ThumbnailCoordinator: ObservableObject {
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: ThumbnailCacheKey.defaultPixelSize, height: ThumbnailCacheKey.defaultPixelSize)
+        generator.maximumSize = CGSize(width: key.maxPixelSize, height: key.maxPixelSize)
         do {
             let (cgImage, _) = try await generator.image(at: .zero)
             guard !Task.isCancelled else { return }
             let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
             let byteEstimate = Int64(max(1, cgImage.bytesPerRow * cgImage.height))
-            cache.insert(nsImage, for: key, byteCount: byteEstimate)
+            store(nsImage, for: key, byteCount: byteEstimate, profile: profile)
             images[entryID] = nsImage
             states[entryID] = .ready
         } catch is CancellationError {

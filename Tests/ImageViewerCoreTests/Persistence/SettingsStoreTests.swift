@@ -123,3 +123,82 @@ struct SettingsStoreTests {
         #expect(loadedUnknown.settings.slideshowTransitionDurationSeconds == 2.0)
     }
 }
+
+@Suite("017 AppSettings gallery fields (T009)")
+struct GallerySettingsFieldsTests {
+    private func tempStore() throws -> (SettingsStore, URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("iv-017-settings-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return (SettingsStore(fileURL: dir.appendingPathComponent("settings.json")), dir)
+    }
+
+    @Test("A 016-era settings.json decodes every 017 field to its default")
+    func legacyDefaults() throws {
+        let (store, dir) = try tempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let legacy = #"{"schemaVersion":1,"locale":"ko","naturalSortMode":"finderStandard","browserLayoutStyle":"waterfall"}"#
+        try Data(legacy.utf8).write(to: store.fileURL)
+        let s = store.load().settings
+        #expect(s.thumbnailCardSize == 180)
+        #expect(s.showCardMetadataLine == false)
+        #expect(s.folderPreviewStyle == .collage)
+        #expect(s.containerBoundaryBehavior == .confirmThenAdvance)
+        #expect(s.keepFiltersAcrossFolders == false)
+        #expect(s.keepRecursiveAcrossFolders == true)
+        #expect(s.favoriteFolders.isEmpty)
+        #expect(s.browserSortKey == .name)
+        #expect(s.browserSortAscending == true)
+        #expect(s.autoHideCursorInFullscreen == false)
+        #expect(s.mouseSideButtonAction == .containerJump)
+        // Existing saved choices are preserved (FR-011).
+        #expect(s.naturalSortMode == .finderStandard)
+        #expect(s.browserLayoutStyle == .waterfall)
+    }
+
+    @Test("Unknown enum raw values fall back to defaults and card size is clamped")
+    func unknownValuesFallBack() throws {
+        let (store, dir) = try tempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let json = #"""
+        {"schemaVersion":1,"browserLayoutStyle":"spiral","folderPreviewStyle":"random",
+         "containerBoundaryBehavior":"teleport","browserSortKey":"color","mouseSideButtonAction":"zoom",
+         "thumbnailCardSize":9999}
+        """#
+        try Data(json.utf8).write(to: store.fileURL)
+        let s = store.load().settings
+        #expect(s.browserLayoutStyle == .grid)
+        #expect(s.folderPreviewStyle == .collage)
+        #expect(s.containerBoundaryBehavior == .confirmThenAdvance)
+        #expect(s.browserSortKey == .name)
+        #expect(s.mouseSideButtonAction == .containerJump)
+        #expect(s.thumbnailCardSize == AppSettings.maxThumbnailCardSize)
+        #expect(AppSettings(thumbnailCardSize: 1).thumbnailCardSize == AppSettings.minThumbnailCardSize)
+        #expect(AppSettings(thumbnailCardSize: .nan).thumbnailCardSize == AppSettings.defaultThumbnailCardSize)
+        #expect(AppSettings.default.naturalSortMode == .windowsCompatible)
+    }
+
+    @Test("017 fields round-trip through save and load within 64 KB")
+    func roundTrip() throws {
+        let (store, dir) = try tempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var s = AppSettings.default
+        s.thumbnailCardSize = 240
+        s.showCardMetadataLine = true
+        s.folderPreviewStyle = .icon
+        s.containerBoundaryBehavior = .wrapWithinContainer
+        s.keepFiltersAcrossFolders = true
+        s.keepRecursiveAcrossFolders = false
+        s.browserSortKey = .finderTag
+        s.browserSortAscending = false
+        s.autoHideCursorInFullscreen = true
+        s.mouseSideButtonAction = .history
+        s.browserLayoutStyle = .justified
+        s.favoriteFolders = [FavoriteFolder(bookmark: Data(repeating: 7, count: 900), displayName: "Pictures")]
+        try store.save(s)
+        let loaded = store.load()
+        #expect(loaded.recoveredFromError == nil)
+        #expect(loaded.settings == s)
+        let size = try Data(contentsOf: store.fileURL).count
+        #expect(size <= ResourceLimits.defaultMaxSettingsBytes)
+    }
+}

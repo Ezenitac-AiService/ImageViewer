@@ -8,6 +8,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public static let maxMegapixels = 1000
     public static let minSlideshowInterval = 0.5
     public static let maxSlideshowInterval = 60.0
+    public static let minThumbnailCardSize = 100.0
+    public static let maxThumbnailCardSize = 360.0
+    public static let defaultThumbnailCardSize = 180.0
+    public static let maxFavoriteFolders = 20
 
     public var schemaVersion: Int
     public var locale: AppLocale
@@ -25,6 +29,31 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var videoMutedByDefault: Bool
     public var videoLoopEnabled: Bool
     public var lastFolderBookmarkData: Data?
+    // `017` gallery fields (data-model §6; all `decodeIfPresent ?? default`).
+    public var thumbnailCardSize: Double {
+        didSet { thumbnailCardSize = Self.clampCardSize(thumbnailCardSize) }
+    }
+    public var showCardMetadataLine: Bool
+    public var folderPreviewStyle: FolderPreviewStyle
+    public var containerBoundaryBehavior: ContainerBoundaryBehavior
+    public var keepFiltersAcrossFolders: Bool
+    public var keepRecursiveAcrossFolders: Bool
+    public var favoriteFolders: [FavoriteFolder] {
+        didSet {
+            if favoriteFolders.count > Self.maxFavoriteFolders {
+                favoriteFolders = Array(favoriteFolders.prefix(Self.maxFavoriteFolders))
+            }
+        }
+    }
+    public var browserSortKey: BrowserSortKey
+    public var browserSortAscending: Bool
+    public var autoHideCursorInFullscreen: Bool
+    public var mouseSideButtonAction: MouseSideButtonAction
+
+    public static func clampCardSize(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultThumbnailCardSize }
+        return min(max(value, minThumbnailCardSize), maxThumbnailCardSize)
+    }
 
     public static let `default` = AppSettings(
         schemaVersion: currentSchemaVersion,
@@ -61,7 +90,18 @@ public struct AppSettings: Codable, Equatable, Sendable {
         videoAutoplayEnabled: Bool = true,
         videoMutedByDefault: Bool = true,
         videoLoopEnabled: Bool = true,
-        lastFolderBookmarkData: Data? = nil
+        lastFolderBookmarkData: Data? = nil,
+        thumbnailCardSize: Double = AppSettings.defaultThumbnailCardSize,
+        showCardMetadataLine: Bool = false,
+        folderPreviewStyle: FolderPreviewStyle = .collage,
+        containerBoundaryBehavior: ContainerBoundaryBehavior = .confirmThenAdvance,
+        keepFiltersAcrossFolders: Bool = false,
+        keepRecursiveAcrossFolders: Bool = true,
+        favoriteFolders: [FavoriteFolder] = [],
+        browserSortKey: BrowserSortKey = .name,
+        browserSortAscending: Bool = true,
+        autoHideCursorInFullscreen: Bool = false,
+        mouseSideButtonAction: MouseSideButtonAction = .containerJump
     ) {
         self.schemaVersion = schemaVersion
         self.locale = locale
@@ -90,6 +130,50 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.videoMutedByDefault = videoMutedByDefault
         self.videoLoopEnabled = videoLoopEnabled
         self.lastFolderBookmarkData = lastFolderBookmarkData
+        self.thumbnailCardSize = Self.clampCardSize(thumbnailCardSize)
+        self.showCardMetadataLine = showCardMetadataLine
+        self.folderPreviewStyle = folderPreviewStyle
+        self.containerBoundaryBehavior = containerBoundaryBehavior
+        self.keepFiltersAcrossFolders = keepFiltersAcrossFolders
+        self.keepRecursiveAcrossFolders = keepRecursiveAcrossFolders
+        self.favoriteFolders = Array(favoriteFolders.prefix(Self.maxFavoriteFolders))
+        self.browserSortKey = browserSortKey
+        self.browserSortAscending = browserSortAscending
+        self.autoHideCursorInFullscreen = autoHideCursorInFullscreen
+        self.mouseSideButtonAction = mouseSideButtonAction
+    }
+
+    /// Copy re-validated through the clamping initializer (used by `SettingsStore.save`).
+    public func normalized() -> AppSettings {
+        AppSettings(
+            schemaVersion: AppSettings.currentSchemaVersion,
+            locale: locale,
+            maxPixelMegapixels: maxPixelMegapixels,
+            slideshowIntervalSeconds: slideshowIntervalSeconds,
+            slideshowTransitionEffect: slideshowTransitionEffect,
+            slideshowTransitionDurationSeconds: slideshowTransitionDurationSeconds,
+            thumbnailStripMode: thumbnailStripMode,
+            confirmBeforeTrash: confirmBeforeTrash,
+            naturalSortMode: naturalSortMode,
+            browserLayoutStyle: browserLayoutStyle,
+            recursiveSubfoldersEnabled: recursiveSubfoldersEnabled,
+            hdrDisplayEnabled: hdrDisplayEnabled,
+            videoAutoplayEnabled: videoAutoplayEnabled,
+            videoMutedByDefault: videoMutedByDefault,
+            videoLoopEnabled: videoLoopEnabled,
+            lastFolderBookmarkData: lastFolderBookmarkData,
+            thumbnailCardSize: thumbnailCardSize,
+            showCardMetadataLine: showCardMetadataLine,
+            folderPreviewStyle: folderPreviewStyle,
+            containerBoundaryBehavior: containerBoundaryBehavior,
+            keepFiltersAcrossFolders: keepFiltersAcrossFolders,
+            keepRecursiveAcrossFolders: keepRecursiveAcrossFolders,
+            favoriteFolders: favoriteFolders,
+            browserSortKey: browserSortKey,
+            browserSortAscending: browserSortAscending,
+            autoHideCursorInFullscreen: autoHideCursorInFullscreen,
+            mouseSideButtonAction: mouseSideButtonAction
+        )
     }
 
     public init(from decoder: Decoder) throws {
@@ -122,6 +206,22 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let videoMuted = try container.decodeIfPresent(Bool.self, forKey: .videoMutedByDefault) ?? true
         let videoLoop = try container.decodeIfPresent(Bool.self, forKey: .videoLoopEnabled) ?? true
         let bookmark = try container.decodeIfPresent(Data.self, forKey: .lastFolderBookmarkData)
+        // `017` fields: missing keys and unknown raw values fall back to defaults (FR-010).
+        let cardSize = (try? container.decodeIfPresent(Double.self, forKey: .thumbnailCardSize)) ?? nil
+        let metadataLine = try container.decodeIfPresent(Bool.self, forKey: .showCardMetadataLine) ?? false
+        let previewStyle = (try container.decodeIfPresent(String.self, forKey: .folderPreviewStyle))
+            .flatMap { FolderPreviewStyle(rawValue: $0) } ?? .collage
+        let boundary = (try container.decodeIfPresent(String.self, forKey: .containerBoundaryBehavior))
+            .flatMap { ContainerBoundaryBehavior(rawValue: $0) } ?? .confirmThenAdvance
+        let keepFilters = try container.decodeIfPresent(Bool.self, forKey: .keepFiltersAcrossFolders) ?? false
+        let keepRecursive = try container.decodeIfPresent(Bool.self, forKey: .keepRecursiveAcrossFolders) ?? true
+        let favorites = (try? container.decodeIfPresent([FavoriteFolder].self, forKey: .favoriteFolders)) ?? nil
+        let sortKey = (try container.decodeIfPresent(String.self, forKey: .browserSortKey))
+            .flatMap { BrowserSortKey(rawValue: $0) } ?? .name
+        let sortAscending = try container.decodeIfPresent(Bool.self, forKey: .browserSortAscending) ?? true
+        let hideCursor = try container.decodeIfPresent(Bool.self, forKey: .autoHideCursorInFullscreen) ?? false
+        let sideButton = (try container.decodeIfPresent(String.self, forKey: .mouseSideButtonAction))
+            .flatMap { MouseSideButtonAction(rawValue: $0) } ?? .containerJump
         self.init(
             schemaVersion: version,
             locale: locale,
@@ -138,10 +238,43 @@ public struct AppSettings: Codable, Equatable, Sendable {
             videoAutoplayEnabled: videoAutoplay,
             videoMutedByDefault: videoMuted,
             videoLoopEnabled: videoLoop,
-            lastFolderBookmarkData: bookmark
+            lastFolderBookmarkData: bookmark,
+            thumbnailCardSize: cardSize ?? AppSettings.defaultThumbnailCardSize,
+            showCardMetadataLine: metadataLine,
+            folderPreviewStyle: previewStyle,
+            containerBoundaryBehavior: boundary,
+            keepFiltersAcrossFolders: keepFilters,
+            keepRecursiveAcrossFolders: keepRecursive,
+            favoriteFolders: (favorites ?? []).filter { $0.bookmark.count <= FavoriteFolder.maxBookmarkBytes },
+            browserSortKey: sortKey,
+            browserSortAscending: sortAscending,
+            autoHideCursorInFullscreen: hideCursor,
+            mouseSideButtonAction: sideButton
         )
     }
 }
+
+/// Subfolder card preview (`017`, Q2/Q12; data-model §6 `AppSettings.folderPreviewStyle`).
+public enum FolderPreviewStyle: String, Codable, CaseIterable, Equatable, Sendable {
+    case collage
+    case singleCover
+    case icon
+}
+
+/// Next/Previous behavior at a container boundary (`017`, Q17; data-model §6 `AppSettings.containerBoundaryBehavior`).
+public enum ContainerBoundaryBehavior: String, Codable, CaseIterable, Equatable, Sendable {
+    case confirmThenAdvance
+    case stop
+    case autoAdvance
+    case wrapWithinContainer
+}
+
+/// Mouse buttons 3/4 mapping (`017`, Q18; data-model §6 `AppSettings.mouseSideButtonAction`).
+public enum MouseSideButtonAction: String, Codable, CaseIterable, Equatable, Sendable {
+    case containerJump
+    case history
+}
+
 
 /// Atomic, symlink-safe, size-capped (`<= 64 KB`) JSON settings store.
 public final class SettingsStore: SettingsPersisting {
@@ -199,24 +332,7 @@ public final class SettingsStore: SettingsPersisting {
             throw ViewerError.symlinkRejected
         }
 
-        let normalized = AppSettings(
-            schemaVersion: AppSettings.currentSchemaVersion,
-            locale: settings.locale,
-            maxPixelMegapixels: settings.maxPixelMegapixels,
-            slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
-            slideshowTransitionEffect: settings.slideshowTransitionEffect,
-            slideshowTransitionDurationSeconds: settings.slideshowTransitionDurationSeconds,
-            thumbnailStripMode: settings.thumbnailStripMode,
-            confirmBeforeTrash: settings.confirmBeforeTrash,
-            naturalSortMode: settings.naturalSortMode,
-            browserLayoutStyle: settings.browserLayoutStyle,
-            recursiveSubfoldersEnabled: settings.recursiveSubfoldersEnabled,
-            hdrDisplayEnabled: settings.hdrDisplayEnabled,
-            videoAutoplayEnabled: settings.videoAutoplayEnabled,
-            videoMutedByDefault: settings.videoMutedByDefault,
-            videoLoopEnabled: settings.videoLoopEnabled,
-            lastFolderBookmarkData: settings.lastFolderBookmarkData
-        )
+        let normalized = settings.normalized()
         let encoded = try JSONEncoder().encode(normalized)
         guard encoded.count <= maxBytes else {
             throw ViewerError.settingsCorruptedOrOversized

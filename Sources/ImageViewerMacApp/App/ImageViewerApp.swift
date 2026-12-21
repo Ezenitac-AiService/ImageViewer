@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -57,10 +58,32 @@ public final class MacViewerModel: ObservableObject {
     @Published public var renameError: String?
     @Published public var entryTags: [String: Set<FinderColorTag>] = [:]
     @Published public var tagFilter: TagFilterState = TagFilterState()
+    /// `⌘F` bar state (`017`, FR-008): text and kind join `tagFilter` in one `BrowserFilter`.
+    @Published public var filterText: String = ""
+    @Published public var filterKind: MediaKindFilter = .all
+    @Published public var isFilterBarVisible: Bool = false
+    @Published public var sidebarMode: SidebarMode = .folders
+    /// Folded filenames by entry id, so filtering never re-folds every name per keystroke (R6).
+    var foldedNameCache: [String: String] = [:]
+
+    public var browserFilter: BrowserFilter {
+        BrowserFilter(text: filterText, tags: tagFilter, kind: filterKind)
+    }
+
+    /// The single navigation set (Q7): browser, strip, `[Files]`, and `←`/`→` all use it.
     public var filteredEntries: [(index: Int, entry: ImageEntry)] {
-        session.entries.enumerated().compactMap { idx, entry in
-            let tags = entryTags[entry.id] ?? []
-            return tagFilter.matches(entryTags: tags) ? (idx, entry) : nil
+        let filter = browserFilter
+        guard filter.isActive else { return session.entries.enumerated().map { ($0.offset, $0.element) } }
+        return session.entries.enumerated().compactMap { idx, entry in
+            let key: String
+            if let cached = foldedNameCache[entry.id] {
+                key = cached
+            } else {
+                key = BrowserItem.foldedSearchKey(URL(fileURLWithPath: entry.id).lastPathComponent)
+                foldedNameCache[entry.id] = key
+            }
+            let matches = filter.matchesMedia(searchKey: key, isVideo: entry.mediaKind == .video, tags: entryTags[entry.id] ?? [])
+            return matches ? (idx, entry) : nil
         }
     }
     private var undoMoveDestinationScopeURL: URL?
@@ -77,14 +100,28 @@ public final class MacViewerModel: ObservableObject {
     }
     public let thumbnailCoordinator = ThumbnailCoordinator()
     public let videoController = VideoPlayerController()
+    /// `017` container / history / boundary state (`GalleryNavigationModel.swift`).
+    public let gallery: GalleryNavigationModel
+    /// `017` browser background fill (counts, collages, archive covers, durations).
+    public let scanCoordinator: ContainerScanCoordinator
+    /// Keyboard (`↑`/`↓`) selection in the browser; `nil` follows the current entry.
+    @Published public var browserSelectedID: String?
+    /// Number of single re-sorts after EXIF loading (Q22; observable in tests).
+    public internal(set) var captureDateResortCount = 0
+    /// Width of the browser content area, reported by `ThumbnailBrowserView`.
+    public var browserContentWidth: CGFloat = 0
+    /// Size of the single-image canvas, reported by `MainViewerView` (keyboard pan clamping).
+    public var canvasViewportSize: CGSize = .zero
+    /// Set by text fields (`⌘F` bar) so `ShortcutGate` suppresses navigation keys.
+    @Published public var isTextInputFocused: Bool = false
     @Published public var transitionTrigger: Int = 0
     @Published public var activeTransitionEffect: SlideshowTransitionEffect = .none
 
-    private let settingsStore: SettingsPersisting
-    private let bookmarkStore: FolderBookmarkStoring
+    let settingsStore: SettingsPersisting
+    let bookmarkStore: FolderBookmarkStoring
     private let enumerator: DirectoryEnumerating
     private let decoder: ImageDecoding
-    private let filePanel: FilePanelPresenting?
+    let filePanel: FilePanelPresenting?
     private let generationCoordinator = GenerationCoordinator()
     private let isolatedDecoderClient: IsolatedDecoderClient
     private let trashOperator: TrashFileOperator
@@ -94,8 +131,9 @@ public final class MacViewerModel: ObservableObject {
     private let animationPlayer = AnimationPlayer()
     private var decodeTask: Task<Void, Never>?
     private var slideshowTask: Task<Void, Never>?
-    private var activeSecurityScopedURL: URL?
+    public private(set) var activeSecurityScopedURL: URL?
     private var lastRandomTransition: SlideshowTransitionEffect?
+    private var galleryChangeForwarder: AnyCancellable?
     private var transitionSeed: UInt64 = 1
 
     public init(
@@ -108,8 +146,13 @@ public final class MacViewerModel: ObservableObject {
         trashOperator: TrashFileOperator = SystemTrashFileOperator(),
         fileOrganizer: FileOrganizing = SystemFileOrganizer(),
         finderTagOperator: FinderTagging = SystemFinderTagOperator(),
-        clipboardPresenter: ClipboardAndFinderPresenting? = nil
+        clipboardPresenter: ClipboardAndFinderPresenting? = nil,
+        archiveQualifier: ArchiveQualifying? = nil
     ) {
+        self.gallery = GalleryNavigationModel(
+            qualifier: archiveQualifier ?? XPCArchiveQualifier(client: isolatedDecoderClient)
+        )
+        self.scanCoordinator = ContainerScanCoordinator(client: isolatedDecoderClient)
         self.settingsStore = settingsStore
         self.bookmarkStore = bookmarkStore
         self.enumerator = enumerator
@@ -129,6 +172,10 @@ public final class MacViewerModel: ObservableObject {
         )
         if let err = loadResult.recoveredFromError {
             self.diagnosticMessage = LocalizedStrings.message(for: err, locale: loadResult.settings.locale)
+        }
+        // Menu enablement (Back/Forward) observes the viewer model only.
+        galleryChangeForwarder = gallery.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
         }
     }
 
@@ -164,6 +211,8 @@ public final class MacViewerModel: ObservableObject {
             localePreference: settings.locale
         )
         thumbnailCoordinator.resetForNewSession()
+        scanCoordinator.reset()
+        browserSelectedID = nil
         clearActiveArchivePassword()
         currentImage = nil
         currentSurface = nil
@@ -204,6 +253,8 @@ public final class MacViewerModel: ObservableObject {
             localePreference: settings.locale
         )
         thumbnailCoordinator.resetForNewSession()
+        scanCoordinator.reset()
+        browserSelectedID = nil
         clearActiveArchivePassword()
         lastTrashedRecord = nil
         trashConfirmation = nil
@@ -214,9 +265,12 @@ public final class MacViewerModel: ObservableObject {
         url: URL,
         persistBookmark: Bool = true,
         acquireSecurityScope: Bool = false,
-        authorizedParentRoot: URL? = nil
+        authorizedParentRoot: URL? = nil,
+        landing: BoundaryLandingPosition = .first,
+        selectedItemID: String? = nil
     ) {
         stopSlideshow()
+        gallery.arbiter.disarm()
         videoController.teardown()
         if authorizedParentRoot == nil {
             releaseActiveSecurityScope()
@@ -228,7 +282,7 @@ public final class MacViewerModel: ObservableObject {
             authorizedParentRootURL = authorizedParentRoot
         }
         do {
-            let entries: [ImageEntry]
+            var entries: [ImageEntry]
             if let dirEnum = enumerator as? DirectoryEnumerator {
                 entries = try dirEnum.enumerateImages(
                     in: url,
@@ -244,14 +298,18 @@ public final class MacViewerModel: ObservableObject {
                 try? settingsStore.save(settings)
                 bookmarkState = .active
             }
+            browserSelectedID = nil
+            scanCoordinator.scan(folder: url, sortMode: settings.naturalSortMode, previewStyle: settings.folderPreviewStyle)
+            entries = sortedForBrowser(entries)  // FR-002 Sort, before choosing the landing entry
             session = ViewerSession(
                 accessMode: .folder(rootURL: url, bookmarkState: bookmarkState),
                 entries: entries,
-                currentIndex: entries.isEmpty ? nil : 0,
+                currentIndex: landingIndex(in: entries, landing: landing, selectedItemID: selectedItemID),
                 slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
                 localePreference: settings.locale
             )
             thumbnailCoordinator.resetForNewSession()
+            startCaptureDateLoadingIfNeeded()
             clearActiveArchivePassword()
             lastTrashedRecord = nil
             trashConfirmation = nil
@@ -418,54 +476,71 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func openArchive(url: URL, acquireSecurityScope: Bool = false) {
+        Task { @MainActor [weak self] in
+            await self?.loadArchive(url: url, acquireSecurityScope: acquireSecurityScope, authorizedRoot: nil)
+        }
+    }
+
+    /// Indexes an archive inside `DecoderService.xpc` and shows it as a read-only container.
+    /// Inside the authorized root the root's security-scope lease is kept (R1, contract C2);
+    /// a directly opened archive releases it and runs without folder consent (Q25).
+    public func loadArchive(
+        url: URL,
+        acquireSecurityScope: Bool,
+        authorizedRoot: URL?,
+        landing: BoundaryLandingPosition = .first,
+        selectedItemID: String? = nil
+    ) async {
         stopSlideshow()
         videoController.teardown()
-        releaseActiveSecurityScope()
-        clearActiveArchivePassword()
-        if acquireSecurityScope, url.startAccessingSecurityScopedResource() {
-            activeSecurityScopedURL = url
-        }
-        let sortMode = settings.naturalSortMode
-        let decoderClient = self.isolatedDecoderClient
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                let index = try await decoderClient.indexArchive(
-                    url: url,
-                    generationID: 1,
-                    maxEntries: ZipArchiveReader.maxAllowedEntries,
-                    sortMode: sortMode
-                )
-                let entries = index.entries.map { desc in
-                    ImageEntry(
-                        id: desc.id,
-                        url: url,
-                        detectedFormat: nil,
-                        fileSizeBytes: Int64(min(desc.uncompressedSize, UInt64(Int64.max))),
-                        archiveDescriptor: desc
-                    )
-                }
-                self.session = ViewerSession(
-                    accessMode: .archive(archiveURL: url, entryCount: entries.count),
-                    entries: entries,
-                    currentIndex: entries.isEmpty ? nil : 0,
-                    slideshowIntervalSeconds: self.settings.slideshowIntervalSeconds,
-                    localePreference: self.settings.locale
-                )
-                self.thumbnailCoordinator.resetForNewSession()
-                self.lastTrashedRecord = nil
-                self.trashConfirmation = nil
-                self.diagnosticMessage = nil
-
-                if index.hasEncryptedEntries {
-                    self.pendingEncryptedArchiveURL = url
-                    self.archivePasswordError = nil
-                } else if let first = self.session.currentEntry {
-                    self.scheduleDecode(url: first.url, isSlideshowAdvance: false)
-                }
-            } catch {
-                self.diagnosticMessage = self.localized("error.archiveCorrupt")
+        gallery.arbiter.disarm()
+        if SecurityScopePolicy.shouldReleaseScope(openingArchive: url, authorizedRoot: authorizedRoot) {
+            releaseActiveSecurityScope()
+            authorizedParentRootURL = nil
+            if acquireSecurityScope, url.startAccessingSecurityScopedResource() {
+                activeSecurityScopedURL = url
             }
+        }
+        clearActiveArchivePassword()
+        let sortMode = settings.naturalSortMode
+        do {
+            let index = try await isolatedDecoderClient.indexArchive(
+                url: url,
+                generationID: 1,
+                maxEntries: ZipArchiveReader.maxAllowedEntries,
+                sortMode: sortMode
+            )
+            let entries = index.entries.map { desc in
+                ImageEntry(
+                    id: desc.id,
+                    url: url,
+                    detectedFormat: nil,
+                    fileSizeBytes: Int64(min(desc.uncompressedSize, UInt64(Int64.max))),
+                    archiveDescriptor: desc
+                )
+            }
+            session = ViewerSession(
+                accessMode: .archive(archiveURL: url, entryCount: entries.count),
+                entries: entries,
+                currentIndex: landingIndex(in: entries, landing: landing, selectedItemID: selectedItemID),
+                slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
+                localePreference: settings.locale
+            )
+            thumbnailCoordinator.resetForNewSession()
+            scanCoordinator.reset()
+            browserSelectedID = nil
+            lastTrashedRecord = nil
+            trashConfirmation = nil
+            diagnosticMessage = nil
+
+            if index.hasEncryptedEntries {
+                pendingEncryptedArchiveURL = url
+                archivePasswordError = nil
+            } else if let current = session.currentEntry {
+                scheduleDecode(url: current.url, isSlideshowAdvance: false)
+            }
+        } catch {
+            diagnosticMessage = localized("error.archiveCorrupt")
         }
     }
 
@@ -475,13 +550,20 @@ public final class MacViewerModel: ObservableObject {
         thumbnailCoordinator.activeArchivePasswordData = data
         pendingEncryptedArchiveURL = nil
         archivePasswordError = nil
+        commitPendingArchiveHistory()
         if let first = session.currentEntry {
             scheduleDecode(url: first.url, isSlideshowAdvance: false)
         }
     }
 
     public func cancelArchivePasswordPrompt() {
-        clearActiveArchivePassword()
+        guard gallery.pendingRestore != nil else {
+            clearActiveArchivePassword()
+            return
+        }
+        Task { @MainActor [weak self] in
+            await self?.cancelArchivePasswordAndRestore()
+        }
     }
 
     public func requestMoveToTrash() {
@@ -972,7 +1054,18 @@ public final class MacViewerModel: ObservableObject {
             videoAutoplayEnabled: videoAutoplayEnabled ?? settings.videoAutoplayEnabled,
             videoMutedByDefault: videoMutedByDefault ?? settings.videoMutedByDefault,
             videoLoopEnabled: videoLoopEnabled ?? settings.videoLoopEnabled,
-            lastFolderBookmarkData: settings.lastFolderBookmarkData
+            lastFolderBookmarkData: settings.lastFolderBookmarkData,
+            thumbnailCardSize: settings.thumbnailCardSize,
+            showCardMetadataLine: settings.showCardMetadataLine,
+            folderPreviewStyle: settings.folderPreviewStyle,
+            containerBoundaryBehavior: settings.containerBoundaryBehavior,
+            keepFiltersAcrossFolders: settings.keepFiltersAcrossFolders,
+            keepRecursiveAcrossFolders: settings.keepRecursiveAcrossFolders,
+            favoriteFolders: settings.favoriteFolders,
+            browserSortKey: settings.browserSortKey,
+            browserSortAscending: settings.browserSortAscending,
+            autoHideCursorInFullscreen: settings.autoHideCursorInFullscreen,
+            mouseSideButtonAction: settings.mouseSideButtonAction
         )
         settings = updated
         session.setSlideshowInterval(updated.slideshowIntervalSeconds)
@@ -1150,6 +1243,15 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     public weak var model: MacViewerModel?
     private var observers: [NSObjectProtocol] = []
     private var mouseMonitor: Any?
+    private var keyMonitor: Any?
+    private var moveMonitor: Any?
+    private let cursorHider = CursorAutoHider()
+
+    private func refreshCursorHider() {
+        guard let model else { return }
+        let suspended = model.shortcutContext.hasBlockingFocus
+        cursorHider.update(isFullscreen: model.isFullscreen, isEnabled: model.settings.autoHideCursorInFullscreen, isSuspended: suspended)
+    }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -1158,13 +1260,42 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown) { [weak self] event in
             guard let model = self?.model else { return event }
             if event.buttonNumber == 3 {
-                model.navigateSiblingFolder(direction: .previous)
+                Task { @MainActor in await model.handleSideButton(.previous) }
                 return nil
             } else if event.buttonNumber == 4 {
-                model.navigateSiblingFolder(direction: .next)
+                Task { @MainActor in await model.handleSideButton(.next) }
                 return nil
             }
             return event
+        }
+
+        // Fullscreen cursor auto-hide restarts its 2 s idle timer on every movement (R11).
+        moveMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .keyDown, .leftMouseDown, .scrollWheel]) { [weak self] event in
+            self?.refreshCursorHider()
+            return event
+        }
+
+        // `A`/`D` container jump (Q18). Never while a text field edits (`ShortcutGate`, FR-023).
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let model = self?.model,
+                  event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]).isEmpty,
+                  !(NSApp.keyWindow?.firstResponder is NSText)
+            else { return event }
+            // `↑`/`↓`: browser row selection, or a vertical pan step in the zoomed single view (FR-012).
+            if let vertical = GalleryArrowKey.direction(forKeyCode: event.keyCode) {
+                if model.viewMode == .browser {
+                    model.moveBrowserSelection(vertical)
+                    return nil
+                }
+                if ShortcutGate.allows(vertical == .up ? .panUp : .panDown, context: model.shortcutContext) {
+                    model.panVertically(vertical)
+                    return nil
+                }
+                return event
+            }
+            guard let direction = GalleryKeyMap.containerJumpDirection(for: event.charactersIgnoringModifiers) else { return event }
+            Task { @MainActor in await model.jumpContainer(direction) }
+            return nil
         }
 
         let enterObs = NotificationCenter.default.addObserver(
@@ -1174,6 +1305,8 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.model?.isFullscreen = true
+                NSApp.keyWindow?.acceptsMouseMovedEvents = true
+                self?.refreshCursorHider()
                 NSApp.presentationOptions = [.fullScreen, .autoHideMenuBar, .autoHideDock]
             }
         }
@@ -1184,6 +1317,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.model?.isFullscreen = false
+                self?.cursorHider.stop()
                 self?.model?.isTopHovering = false
                 NSApp.presentationOptions = []
             }
@@ -1210,6 +1344,15 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
             NSEvent.removeMonitor(monitor)
             mouseMonitor = nil
         }
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
+        if let monitor = moveMonitor {
+            NSEvent.removeMonitor(monitor)
+            moveMonitor = nil
+        }
+        cursorHider.stop()
         for obs in observers {
             NotificationCenter.default.removeObserver(obs)
         }
@@ -1287,12 +1430,25 @@ public struct ImageViewerApp: App {
                     .disabled(!model.tagFilter.isActive)
             }
             CommandMenu("Navigation") {
-                Button(model.localized("menu.previous")) { model.previousImage() }
+                Button(model.localized("menu.previous")) { Task { await model.navigateItem(.previous) } }
                     .keyboardShortcut(.leftArrow, modifiers: [])
-                    .disabled(!model.session.canNavigateSiblings || model.isTrashConfirmationPresented)
-                Button(model.localized("menu.next")) { model.nextImage() }
+                    .disabled(!model.session.canNavigateSiblings || !ShortcutGate.allows(.previousItem, context: model.shortcutContext))
+                Button(model.localized("menu.next")) { Task { await model.navigateItem(.next) } }
                     .keyboardShortcut(.rightArrow, modifiers: [])
-                    .disabled(!model.session.canNavigateSiblings || model.isTrashConfirmationPresented)
+                    .disabled(!model.session.canNavigateSiblings || !ShortcutGate.allows(.nextItem, context: model.shortcutContext))
+                Divider()
+                Button(model.localized("menu.filter")) { model.toggleFilterBar() }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .disabled(!model.isFilterBarVisible && !ShortcutGate.allows(.openFilter, context: model.shortcutContext))
+                Button(model.localized("menu.back")) { Task { await model.navigateBack() } }
+                    .keyboardShortcut("[", modifiers: .command)
+                    .disabled(!model.gallery.history.canGoBack || !ShortcutGate.allows(.historyBack, context: model.shortcutContext))
+                Button(model.localized("menu.forward")) { Task { await model.navigateForward() } }
+                    .keyboardShortcut("]", modifiers: .command)
+                    .disabled(!model.gallery.history.canGoForward || !ShortcutGate.allows(.historyForward, context: model.shortcutContext))
+                Button(model.localized("menu.goUp")) { Task { await model.goUp() } }
+                    .keyboardShortcut(.upArrow, modifiers: .command)
+                    .disabled(ShortcutGate.decide(.goUp, context: model.shortcutContext) == .deny)
                 Divider()
                 Button(model.localized("menu.slideshow")) { model.toggleSpaceAction() }
                     .keyboardShortcut(" ", modifiers: [])
@@ -1333,12 +1489,12 @@ public struct ImageViewerApp: App {
                 Button(model.localized("menu.browserMode")) { model.toggleBrowserMode() }
                     .keyboardShortcut("g", modifiers: .command)
                     .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
-                Button(model.localized("menu.prevFolder")) { model.navigateSiblingFolder(direction: .previous) }
+                Button(model.localized("menu.prevFolder")) { Task { await model.jumpContainer(.previous) } }
                     .keyboardShortcut(.leftArrow, modifiers: .option)
-                    .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
-                Button(model.localized("menu.nextFolder")) { model.navigateSiblingFolder(direction: .next) }
+                    .disabled(ShortcutGate.decide(.containerJumpPrevious, context: model.shortcutContext) == .deny)
+                Button(model.localized("menu.nextFolder")) { Task { await model.jumpContainer(.next) } }
                     .keyboardShortcut(.rightArrow, modifiers: .option)
-                    .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
+                    .disabled(ShortcutGate.decide(.containerJumpNext, context: model.shortcutContext) == .deny)
             }
         }
 
@@ -1356,14 +1512,20 @@ public struct MainViewerView: View {
     public var body: some View {
         HStack(spacing: 0) {
             if model.session.isSidebarVisible {
-                SidebarView(model: model)
-                    .frame(width: 220)
+                GallerySidebarView(model: model)
+                    .frame(width: 240)
                 Divider()
             }
 
             VStack(spacing: 0) {
                 let showTopChrome = !model.isFullscreen || model.isTopHovering
                 if showTopChrome {
+                    UnifiedToolbarView(model: model)
+                    Divider()
+                    if model.isFilterBarVisible {
+                        FilterBarView(model: model)
+                        Divider()
+                    }
                     if case .singleFile = model.session.accessMode {
                         HStack {
                             Text(model.localized("banner.singleFile"))
@@ -1419,6 +1581,8 @@ public struct MainViewerView: View {
                             .padding(12)
                     }
 
+                    GalleryNoticeOverlay(gallery: model.gallery)
+
                     // 12 pt top-edge hover zone revealing fullscreen chrome cleanly (`FR-002`, `T036`).
                     if model.isFullscreen {
                         VStack {
@@ -1446,6 +1610,9 @@ public struct MainViewerView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                    model.canvasViewportSize = size
+                }
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
                         .stroke(model.isDropTargeted ? Color.accentColor : Color.clear, lineWidth: 3)
@@ -1780,6 +1947,10 @@ public struct SettingsView: View {
                     .labelsHidden()
                     .frame(width: 180)
                 }
+
+                Divider()
+                GallerySettingsSection(model: model)
+                Divider()
 
                 HStack {
                     Text(model.localized("settings.language"))

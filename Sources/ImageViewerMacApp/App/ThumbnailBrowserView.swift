@@ -1,132 +1,170 @@
 import AppKit
+import Combine
 import ImageViewerCore
 import SwiftUI
 
-/// Clean-room responsive Grid / multi-column `LazyVStack` Waterfall thumbnail browser (`013`).
-/// Never uses eager custom SwiftUI `Layout` (`P1`). Single-click opens immediately (`Q2: A`).
+/// Clean-room Grid / Waterfall / Justified gallery browser (`013`, `017` US2).
+/// Rows and columns are virtualized `LazyVStack`s; no eager custom `Layout` (`P1`).
+/// Frames come from `BrowserLayoutFrames`, the same source `↑`/`↓` navigation uses.
 public struct ThumbnailBrowserView: View {
     @ObservedObject var model: MacViewerModel
     @ObservedObject var coordinator: ThumbnailCoordinator
+    @ObservedObject var scan: ContainerScanCoordinator
+    /// Aspect ratios coalesced to at most one relayout per 100 ms (research R3).
+    @StateObject private var ratios = AspectRatioSnapshot()
+
+    private let padding: CGFloat = 12
 
     public init(model: MacViewerModel, coordinator: ThumbnailCoordinator) {
         self.model = model
         self.coordinator = coordinator
+        self.scan = model.scanCoordinator
     }
 
     public var body: some View {
-        GeometryReader { proxy in
-            let spacing: CGFloat = 10
-            let padding: CGFloat = 12
-            let availableWidth = max(120, proxy.size.width - padding * 2)
-            let colCount = MasonryColumnDistributor.columnCount(forWidth: Double(availableWidth))
-            let totalSpacing = spacing * CGFloat(max(0, colCount - 1))
-            let columnWidth = max(60, (availableWidth - totalSpacing) / CGFloat(colCount))
-
-            ScrollView(.vertical, showsIndicators: true) {
-                let visibleEntries = model.filteredEntries.map(\.entry)
-                if model.settings.browserLayoutStyle == .waterfall {
-                    let ratios = aspectRatios()
-                    let columns = MasonryColumnDistributor.distribute(
-                        entries: visibleEntries,
-                        aspectRatios: ratios,
-                        columnCount: colCount,
-                        columnWidth: Double(columnWidth),
-                        spacing: Double(spacing)
-                    )
-                    HStack(alignment: .top, spacing: spacing) {
-                        ForEach(Array(columns.enumerated()), id: \.offset) { _, colEntries in
-                            LazyVStack(spacing: spacing) {
-                                ForEach(colEntries) { entry in
-                                    let ratio = ratios[entry.id] ?? 1.0
-                                    let cardHeight = max(60, min(columnWidth * 2.5, columnWidth / CGFloat(max(0.25, ratio))))
-                                    cardView(for: entry, width: columnWidth, height: cardHeight)
-                                }
-                            }
-                        }
+        VStack(spacing: 0) {
+            sizeBar
+            Divider()
+            GeometryReader { proxy in
+                let width = max(120, proxy.size.width - padding * 2)
+                let items = itemsWithSnapshotRatios()
+                let frames = model.browserFrames(for: items, width: width)
+                ScrollViewReader { reader in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        content(items: items, frames: frames, width: width)
+                            .padding(padding)
                     }
-                    .padding(padding)
-                } else {
-                    let gridColumns = Array(repeating: GridItem(.fixed(columnWidth), spacing: spacing), count: colCount)
-                    LazyVGrid(columns: gridColumns, spacing: spacing) {
-                        ForEach(visibleEntries) { entry in
-                            cardView(for: entry, width: columnWidth, height: columnWidth)
-                        }
+                    .onChange(of: model.browserSelectedID) { _, id in
+                        if let id { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(id, anchor: .center) } }
                     }
-                    .padding(padding)
                 }
+                .onAppear { model.browserContentWidth = width }
+                .onChange(of: width) { _, newWidth in model.browserContentWidth = newWidth }
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .onReceive(coordinator.$images.throttle(for: .milliseconds(100), scheduler: RunLoop.main, latest: true)) { images in
+            var ratios: [String: Double] = [:]
+            for (id, image) in images where image.size.height > 0 {
+                ratios[id] = Double(image.size.width / image.size.height)
+            }
+            if ratios != self.ratios.values { self.ratios.values = ratios }
+        }
     }
 
-    private func aspectRatios() -> [String: Double] {
-        var map: [String: Double] = [:]
-        for (key, img) in coordinator.images where img.size.height > 0 {
-            map[key] = Double(img.size.width / img.size.height)
+    private var sizeBar: some View {
+        HStack(spacing: 8) {
+            Spacer()
+            Image(systemName: "photo").imageScale(.small).foregroundStyle(.secondary)
+            Slider(
+                value: Binding(
+                    get: { model.settings.thumbnailCardSize },
+                    set: { value in model.updateGallerySettings { $0.thumbnailCardSize = value.rounded() } }
+                ),
+                in: AppSettings.minThumbnailCardSize...AppSettings.maxThumbnailCardSize
+            )
+            .frame(width: 140)
+            .controlSize(.small)
+            .accessibilityLabel(model.localized("browser.cardSize"))
+            Image(systemName: "photo").imageScale(.large).foregroundStyle(.secondary)
         }
-        return map
+        .padding(.horizontal, padding)
+        .padding(.vertical, 5)
+    }
+
+    private func itemsWithSnapshotRatios() -> [BrowserItem] {
+        model.browserItems.map { item in
+            guard !item.kind.isContainer else { return item }
+            var copy = item
+            copy.aspectRatio = ratios.values[item.id]
+            return copy
+        }
     }
 
     @ViewBuilder
-    private func cardView(for entry: ImageEntry, width: CGFloat, height: CGFloat) -> some View {
-        let isSelected = (model.session.currentEntry?.id == entry.id)
-        let safeName = LogRedactor.sanitize(entry.id)
-
-        Button {
-            if let idx = model.session.entries.firstIndex(where: { $0.id == entry.id }) {
-                model.openEntryFromBrowser(at: idx)
-            }
-        } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Color.secondary.opacity(0.14))
-                if let thumb = coordinator.images[entry.id] {
-                    Image(nsImage: thumb)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: width, height: height)
-                        .clipped()
-                        .cornerRadius(8)
-                } else if coordinator.states[entry.id] == .failedPlaceholder {
-                    Image(systemName: "exclamationmark.triangle")
-                        .foregroundColor(.secondary)
-                        .accessibilityLabel(model.localized("thumbnail.placeholder"))
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
+    private func content(items: [BrowserItem], frames: [CGRect], width: CGFloat) -> some View {
+        let spacing = MacViewerModel.browserSpacing
+        switch model.settings.browserLayoutStyle {
+        case .waterfall:
+            let columnCount = BrowserLayoutFrames.columnCount(containerWidth: width, cardSize: CGFloat(model.settings.thumbnailCardSize), spacing: spacing)
+            let columns = BrowserLayoutFrames.waterfallColumns(frames: frames, columnCount: columnCount, spacing: spacing)
+            HStack(alignment: .top, spacing: spacing) {
+                ForEach(columns.indices, id: \.self) { column in
+                    LazyVStack(spacing: spacing) {
+                        ForEach(columns[column], id: \.self) { index in
+                            card(items[index], frame: frames[index])
+                        }
+                    }
+                    .frame(width: frames[columns[column].first ?? 0].width)
                 }
             }
-            .frame(width: width, height: height)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 2.5)
-            )
-            .overlay(alignment: .topTrailing) {
-                if let tags = model.entryTags[entry.id], !tags.isEmpty {
-                    Text("●")
-                        .font(.caption2)
-                        .foregroundColor(.accentColor)
-                        .padding(4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        case .grid, .justified:
+            let rows = Self.rowRanges(frames: frames)
+            LazyVStack(alignment: .leading, spacing: spacing) {
+                ForEach(rows, id: \.lowerBound) { row in
+                    HStack(alignment: .top, spacing: spacing) {
+                        ForEach(Array(row), id: \.self) { index in
+                            card(items[index], frame: frames[index])
+                        }
+                    }
                 }
             }
-            .overlay(alignment: .bottomTrailing) {
-                if entry.mediaKind == .video {
-                    Image(systemName: "play.circle.fill")
-                        .font(.callout)
-                        .foregroundColor(.white)
-                        .shadow(radius: 3)
-                        .padding(6)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .help(safeName)
-        .accessibilityLabel(safeName)
-        .onAppear {
-            coordinator.requestThumbnail(for: entry)
-        }
-        .onDisappear {
-            coordinator.cancelThumbnail(for: entry.id)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    /// Consecutive frames sharing a top edge form one rendered row.
+    static func rowRanges(frames: [CGRect]) -> [Range<Int>] {
+        var ranges: [Range<Int>] = []
+        var start = 0
+        for i in frames.indices where i > 0 && abs(frames[i].minY - frames[start].minY) > 0.5 {
+            ranges.append(start..<i)
+            start = i
+        }
+        if !frames.isEmpty { ranges.append(start..<frames.count) }
+        return ranges
+    }
+
+    private func card(_ item: BrowserItem, frame: CGRect) -> some View {
+        let content = BrowserCardContent(
+            item: item,
+            thumbnail: item.kind.isContainer ? scan.archiveCovers[item.id] : coordinator.images[item.id],
+            isFailed: coordinator.states[item.id] == .failedPlaceholder,
+            folderPreviews: scan.folderPreviews[item.id] ?? [],
+            archiveState: scan.archiveStates[item.id],
+            durationSeconds: scan.videoDurations[item.id],
+            isSelected: model.browserHighlightedID == item.id
+        )
+        return Button {
+            Task { await model.openBrowserItem(item) }
+        } label: {
+            BrowserCardView(
+                content: content,
+                width: frame.width,
+                imageHeight: frame.height,
+                showMetadataLine: model.settings.showCardMetadataLine,
+                folderPreviewStyle: model.settings.folderPreviewStyle,
+                localize: model.localized
+            )
+        }
+        .buttonStyle(.plain)
+        .help(LogRedactor.sanitize(item.name))
+        .id(item.id)
+        .onAppear {
+            guard let entry = item.entry else { return }
+            let scale = Double(NSScreen.main?.backingScaleFactor ?? 2)
+            let pixels = ThumbnailSizeBucket.pixelSize(forCardSize: Double(max(frame.width, frame.height)), scale: scale)
+            coordinator.requestThumbnail(for: entry, pixelSize: pixels, profile: .browser)
+            scan.requestDuration(for: entry)
+        }
+        .onDisappear {
+            if item.entry != nil { coordinator.cancelThumbnail(for: item.id) }
+        }
+    }
+}
+
+/// Coalesced aspect ratios driving relayout (`ObservableObject`, no `@State` macro needed).
+final class AspectRatioSnapshot: ObservableObject {
+    @Published var values: [String: Double] = [:]
 }

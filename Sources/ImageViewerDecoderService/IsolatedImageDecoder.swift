@@ -370,7 +370,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
             exifOrientation: orientation,
             frameDurationSeconds: duration,
             colorSpace: ColorSpacePayload(canonicalName: profileName, iccProfileData: nil),
-            declaredPixelFormat: surfaceFormat
+            declaredPixelFormat: surfaceFormat,
+            captureDate: ExifCaptureDate.parse((props[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal])
         )
     }
 

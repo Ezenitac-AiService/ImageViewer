@@ -101,8 +101,6 @@ public struct DirectoryEnumerator: DirectoryEnumerating {
             }
         }
 
-        return entries.sorted {
-            NaturalFilenameComparator.isOrderedBefore($0.id, $1.id, mode: sortMode)
-        }
+        return NaturalFilenameComparator.sorted(entries, mode: sortMode) { $0.id }
     }
 }

@@ -1,0 +1,73 @@
+import AppKit
+import Foundation
+import SwiftUI
+import Testing
+@testable import ImageViewerCore
+@testable import ImageViewerMacApp
+
+@Suite("017 Sidebar and filter bar (T055)", .serialized)
+@MainActor
+struct SidebarLayoutBoundsTests {
+    @Test("Hosted sidebar and filter bar lay out inside 640/1280 pt windows", arguments: [CGFloat(640), 1280])
+    func hosted(width: CGFloat) throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let model = GalleryTestModel.make(settingsDir: tree.root)
+        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        let sidebar = NSHostingView(rootView: GallerySidebarView(model: model).frame(width: 240, height: 600))
+        sidebar.layoutSubtreeIfNeeded()
+        #expect(sidebar.fittingSize.width <= 240.5)
+        let bar = NSHostingView(rootView: FilterBarView(model: model).frame(width: width))
+        bar.frame = CGRect(x: 0, y: 0, width: width, height: 36)
+        bar.layoutSubtreeIfNeeded()
+        #expect(bar.fittingSize.width <= width + 0.5)
+    }
+
+    @Test("Lazy expansion lists only non-symlink folders and archive leaves, natural order, rooted at the authorized root")
+    func lazyTree() throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        try GalleryFixtureBuilder.writeImage("loose.png", in: tree.parent)
+        let model = FolderTreeModel()
+        model.setRoot(tree.parent, sortMode: .windowsCompatible)
+        #expect(model.root?.path == ContainerLocation.canonicalize(tree.parent).path)
+        let top = model.children[ContainerLocation.canonicalize(tree.parent).path] ?? []
+        #expect(top.map(\.name) == ["A", "B.zip", "C.cbz", "D", "E.zip", "F"])
+        #expect(model.children.count == 1)  // nothing below loads until expanded
+        model.toggle(tree.folderA, sortMode: .windowsCompatible)
+        #expect(model.expanded.contains(ContainerLocation.canonicalize(tree.folderA).path))
+        #expect((model.children[ContainerLocation.canonicalize(tree.folderA).path] ?? []).isEmpty)
+        // Never lists outside the root.
+        #expect(model.load(tree.root, sortMode: .windowsCompatible).isEmpty)
+    }
+
+    @Test("No tree in single-file mode (Q25)")
+    func noTreeInSingleFile() throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let model = GalleryTestModel.make(settingsDir: tree.root)
+        model.openSingleFile(url: tree.folderA.appendingPathComponent("a1.png"))
+        #expect(model.authorizedParentRootURL == nil)
+        let treeModel = FolderTreeModel()
+        treeModel.setRoot(model.authorizedParentRootURL, sortMode: .windowsCompatible)
+        #expect(treeModel.root == nil && treeModel.children.isEmpty)
+    }
+
+    @Test("⌘F opens the bar; Esc clears the text first, then closes")
+    func filterBarToggle() throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let model = GalleryTestModel.make(settingsDir: tree.root)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+        model.toggleFilterBar()
+        #expect(model.isFilterBarVisible)
+        model.filterText = "a1"
+        model.escapeFilterBar()
+        #expect(model.filterText.isEmpty && model.isFilterBarVisible)
+        model.escapeFilterBar()
+        #expect(!model.isFilterBarVisible)
+        model.isRenamePresented = true
+        model.toggleFilterBar()
+        #expect(!model.isFilterBarVisible)
+    }
+}

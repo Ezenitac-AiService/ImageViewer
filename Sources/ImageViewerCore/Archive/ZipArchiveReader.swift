@@ -175,9 +175,7 @@ public enum ZipArchiveReader {
             throw ArchiveError.emptyArchive
         }
 
-        entries.sort {
-            NaturalFilenameComparator.isOrderedBefore($0.id, $1.id, mode: sortMode)
-        }
+        entries = NaturalFilenameComparator.sorted(entries, mode: sortMode) { $0.id }
         return ArchiveIndexResult(entries: entries, hasEncryptedEntries: hasEncrypted)
     }
 
