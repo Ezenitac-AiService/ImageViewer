@@ -24,7 +24,46 @@ public final class MacViewerModel: ObservableObject {
     @Published public var viewMode: BrowserViewMode = .singleImage
     @Published public var authorizedParentRootURL: URL?
     @Published public var trashConfirmation: TrashConfirmationState?
-    @Published public var lastTrashedRecord: LastTrashedRecord?
+    @Published public var lastUndoableAction: UndoableActionRecord?
+    public var lastTrashedRecord: LastTrashedRecord? {
+        get {
+            guard case .trash(let entry, let idx, let orig, let trashed, let single) = lastUndoableAction else {
+                return nil
+            }
+            return LastTrashedRecord(
+                entry: entry,
+                originalIndex: idx,
+                originalURL: orig,
+                trashedURL: trashed,
+                isSingleFileMode: single
+            )
+        }
+        set {
+            if let r = newValue {
+                setUndoableAction(.trash(
+                    entry: r.entry,
+                    originalIndex: r.originalIndex,
+                    originalURL: r.originalURL,
+                    trashedURL: r.trashedURL,
+                    isSingleFileMode: r.isSingleFileMode
+                ))
+            } else {
+                setUndoableAction(nil)
+            }
+        }
+    }
+    @Published public var isRenamePresented: Bool = false
+    @Published public var renameBaseNameInput: String = ""
+    @Published public var renameError: String?
+    @Published public var entryTags: [String: Set<FinderColorTag>] = [:]
+    @Published public var tagFilter: TagFilterState = TagFilterState()
+    public var filteredEntries: [(index: Int, entry: ImageEntry)] {
+        session.entries.enumerated().compactMap { idx, entry in
+            let tags = entryTags[entry.id] ?? []
+            return tagFilter.matches(entryTags: tags) ? (idx, entry) : nil
+        }
+    }
+    private var undoMoveDestinationScopeURL: URL?
     @Published public var pendingEncryptedArchiveURL: URL?
     @Published public var archivePasswordError: String?
     @Published public var archivePasswordInput: String = ""
@@ -48,6 +87,9 @@ public final class MacViewerModel: ObservableObject {
     private let generationCoordinator = GenerationCoordinator()
     private let isolatedDecoderClient: IsolatedDecoderClient
     private let trashOperator: TrashFileOperator
+    private let fileOrganizer: FileOrganizing
+    private let finderTagOperator: FinderTagging
+    private let clipboardPresenter: ClipboardAndFinderPresenting
     private let animationPlayer = AnimationPlayer()
     private var decodeTask: Task<Void, Never>?
     private var slideshowTask: Task<Void, Never>?
@@ -62,7 +104,10 @@ public final class MacViewerModel: ObservableObject {
         decoder: ImageDecoding = ImageIODecoder(),
         filePanel: FilePanelPresenting? = nil,
         isolatedDecoderClient: IsolatedDecoderClient = IsolatedDecoderClient(),
-        trashOperator: TrashFileOperator = SystemTrashFileOperator()
+        trashOperator: TrashFileOperator = SystemTrashFileOperator(),
+        fileOrganizer: FileOrganizing = SystemFileOrganizer(),
+        finderTagOperator: FinderTagging = SystemFinderTagOperator(),
+        clipboardPresenter: ClipboardAndFinderPresenting? = nil
     ) {
         self.settingsStore = settingsStore
         self.bookmarkStore = bookmarkStore
@@ -71,6 +116,9 @@ public final class MacViewerModel: ObservableObject {
         self.filePanel = filePanel
         self.isolatedDecoderClient = isolatedDecoderClient
         self.trashOperator = trashOperator
+        self.fileOrganizer = fileOrganizer
+        self.finderTagOperator = finderTagOperator
+        self.clipboardPresenter = clipboardPresenter ?? SystemClipboardAndFinderPresenter()
         let loadResult = settingsStore.load()
         self.settings = loadResult.settings
         self.session = ViewerSession(
@@ -434,21 +482,291 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func undoLastTrash() {
-        guard !isTrashConfirmationPresented, let record = lastTrashedRecord else { return }
-        if record.isSingleFileMode {
-            diagnosticMessage = localized("error.trashUndoFinder")
+        undoLastAction()
+    }
+
+    public func undoLastAction() {
+        guard !isTrashConfirmationPresented, !isRenamePresented, let action = lastUndoableAction else { return }
+        switch action {
+        case .trash(let entry, let originalIndex, let originalURL, let trashedURL, let isSingleFileMode):
+            if isSingleFileMode {
+                diagnosticMessage = localized("error.trashUndoFinder")
+                return
+            }
+            do {
+                try trashOperator.restoreFromTrash(at: trashedURL, to: originalURL)
+                setUndoableAction(nil)
+                session.insertRestoredEntry(entry, at: originalIndex)
+                diagnosticMessage = nil
+                scheduleDecode(url: originalURL, isSlideshowAdvance: false)
+            } catch let err as TrashDeletionError {
+                diagnosticMessage = localizedTrashError(err)
+            } catch {
+                diagnosticMessage = localized("error.trashUndoFinder")
+            }
+
+        case .rename(let oldEntryID, let originalURL, let renamedURL):
+            do {
+                decodeTask?.cancel()
+                try fileOrganizer.renameItem(at: renamedURL, to: originalURL)
+                let newEntryID = renamedURL.lastPathComponent
+                let restoredEntry = ImageEntry(
+                    id: oldEntryID,
+                    url: originalURL,
+                    detectedFormat: session.currentEntry?.detectedFormat,
+                    fileSizeBytes: session.currentEntry?.fileSizeBytes ?? 0
+                )
+                thumbnailCoordinator.purgeThumbnail(for: newEntryID)
+                if let tags = entryTags.removeValue(forKey: newEntryID) {
+                    entryTags[oldEntryID] = tags
+                }
+                session.replaceEntry(id: newEntryID, with: restoredEntry)
+                setUndoableAction(nil)
+                diagnosticMessage = nil
+                scheduleDecode(url: originalURL, isSlideshowAdvance: false)
+            } catch let err as FileOrganizationError {
+                diagnosticMessage = localizedOrganizeError(err)
+            } catch {
+                diagnosticMessage = localized("error.organizeFailed")
+            }
+
+        case .move(let entry, let originalIndex, let originalURL, let movedURL):
+            do {
+                decodeTask?.cancel()
+                try fileOrganizer.moveItem(at: movedURL, to: originalURL)
+                setUndoableAction(nil)
+                session.insertRestoredEntry(entry, at: originalIndex)
+                diagnosticMessage = nil
+                scheduleDecode(url: originalURL, isSlideshowAdvance: false)
+            } catch let err as FileOrganizationError {
+                diagnosticMessage = localizedOrganizeError(err)
+            } catch {
+                diagnosticMessage = localized("error.organizeFailed")
+            }
+        }
+    }
+
+    // MARK: - 015 Finder Reveal, Clipboard, Organize & Color Tags
+
+    public func revealCurrentInFinder() {
+        switch session.accessMode {
+        case .archive(let archiveURL, _):
+            clipboardPresenter.revealInFinder(url: archiveURL)
+        case .singleFile(let url):
+            clipboardPresenter.revealInFinder(url: url)
+        case .folder:
+            guard let entry = session.currentEntry else { return }
+            clipboardPresenter.revealInFinder(url: entry.url)
+        }
+    }
+
+    public func copyCurrentFile() {
+        if isArchiveSession {
+            diagnosticMessage = localized("error.archiveReadOnly")
             return
         }
+        guard let entry = session.currentEntry else { return }
+        if !clipboardPresenter.copyFileReference(url: entry.url) {
+            diagnosticMessage = localized("error.organizeFailed")
+        }
+    }
+
+    public func copyCurrentImage() {
+        let cgImage: CGImage?
+        if let current = currentImage {
+            cgImage = current
+        } else if let frame = currentSurface {
+            cgImage = CanvasHostNSView.copyCGImage(from: frame)
+        } else {
+            cgImage = nil
+        }
+        guard let cgImage else {
+            diagnosticMessage = localized("error.copyImageUnavailable")
+            return
+        }
+        if !clipboardPresenter.copyImage(cgImage) {
+            diagnosticMessage = localized("error.organizeFailed")
+        }
+    }
+
+    public func requestRename() {
+        guard !isTrashConfirmationPresented, !isArchivePasswordPresented else { return }
+        if isArchiveSession {
+            diagnosticMessage = localized("error.archiveReadOnly")
+            return
+        }
+        guard let entry = session.currentEntry else { return }
+        stopSlideshow()
+        renameBaseNameInput = entry.url.deletingPathExtension().lastPathComponent
+        renameError = nil
+        isRenamePresented = true
+    }
+
+    public func cancelRename() {
+        isRenamePresented = false
+        renameError = nil
+    }
+
+    public func confirmRename() {
+        guard isRenamePresented, let entry = session.currentEntry else { return }
+        if isArchiveSession {
+            isRenamePresented = false
+            diagnosticMessage = localized("error.archiveReadOnly")
+            return
+        }
+        let originalURL = entry.url
         do {
-            try trashOperator.restoreFromTrash(at: record.trashedURL, to: record.originalURL)
-            lastTrashedRecord = nil
-            session.insertRestoredEntry(record.entry, at: record.originalIndex)
+            let renamedURL = try RenameFilenameValidator.buildRenamedURL(for: originalURL, newBaseName: renameBaseNameInput)
+            // Cancel in-flight decode & purge stale thumbnail cache before renaming (`A2`).
+            decodeTask?.cancel()
+            thumbnailCoordinator.purgeThumbnail(for: entry.id)
+
+            try fileOrganizer.renameItem(at: originalURL, to: renamedURL)
+            let newID = renamedURL.lastPathComponent
+            let updatedEntry = ImageEntry(
+                id: newID,
+                url: renamedURL,
+                detectedFormat: entry.detectedFormat,
+                fileSizeBytes: entry.fileSizeBytes
+            )
+            if let tags = entryTags.removeValue(forKey: entry.id) {
+                entryTags[newID] = tags
+            }
+            session.replaceEntry(id: entry.id, with: updatedEntry)
+            setUndoableAction(.rename(entryID: entry.id, originalURL: originalURL, renamedURL: renamedURL))
+            isRenamePresented = false
+            renameError = nil
             diagnosticMessage = nil
-            scheduleDecode(url: record.originalURL, isSlideshowAdvance: false)
-        } catch let err as TrashDeletionError {
-            diagnosticMessage = localizedTrashError(err)
+            scheduleDecode(url: renamedURL, isSlideshowAdvance: false)
+        } catch let err as FileOrganizationError {
+            renameError = localizedOrganizeError(err)
         } catch {
-            diagnosticMessage = localized("error.trashUndoFinder")
+            renameError = localized("error.organizeFailed")
+        }
+    }
+
+    public func moveCurrentToFolder(destinationFolderURL: URL? = nil) {
+        guard !isTrashConfirmationPresented, !isArchivePasswordPresented, !isRenamePresented else { return }
+        if isArchiveSession {
+            diagnosticMessage = localized("error.archiveReadOnly")
+            return
+        }
+        guard let entry = session.currentEntry else { return }
+        stopSlideshow()
+        let pickedFolder = destinationFolderURL ?? clipboardPresenter.chooseDestinationFolder(suggestedURL: entry.url.deletingLastPathComponent())
+        guard let folderURL = pickedFolder else { return }
+
+        let scoped = folderURL.startAccessingSecurityScopedResource()
+        let destinationURL = folderURL.appendingPathComponent(entry.url.lastPathComponent, isDirectory: false)
+        do {
+            // Cancel in-flight decode & purge stale thumbnail cache before moving (`A2`).
+            decodeTask?.cancel()
+            thumbnailCoordinator.purgeThumbnail(for: entry.id)
+
+            try fileOrganizer.moveItem(at: entry.url, to: destinationURL)
+            if let removed = session.removeEntry(id: entry.id) {
+                // Retain destination folder security scope while `.move` occupies Undo slot (`A3`).
+                setUndoableAction(
+                    .move(entry: removed.entry, originalIndex: removed.index, originalURL: entry.url, movedURL: destinationURL),
+                    retainedScopeURL: scoped ? folderURL : nil
+                )
+            } else if scoped {
+                folderURL.stopAccessingSecurityScopedResource()
+            }
+            diagnosticMessage = nil
+            if let next = session.currentEntry {
+                scheduleDecode(url: next.url, isSlideshowAdvance: false)
+            } else {
+                currentImage = nil
+                currentSurface = nil
+                currentInfo = nil
+            }
+        } catch let err as FileOrganizationError {
+            if scoped { folderURL.stopAccessingSecurityScopedResource() }
+            diagnosticMessage = localizedOrganizeError(err)
+        } catch {
+            if scoped { folderURL.stopAccessingSecurityScopedResource() }
+            diagnosticMessage = localized("error.organizeFailed")
+        }
+    }
+
+    public func copyCurrentToFolder(destinationFolderURL: URL? = nil) {
+        guard !isTrashConfirmationPresented, !isArchivePasswordPresented, !isRenamePresented else { return }
+        if isArchiveSession {
+            diagnosticMessage = localized("error.archiveReadOnly")
+            return
+        }
+        guard let entry = session.currentEntry else { return }
+        let pickedFolder = destinationFolderURL ?? clipboardPresenter.chooseDestinationFolder(suggestedURL: entry.url.deletingLastPathComponent())
+        guard let folderURL = pickedFolder else { return }
+        let scoped = folderURL.startAccessingSecurityScopedResource()
+        defer { if scoped { folderURL.stopAccessingSecurityScopedResource() } }
+        let destinationURL = folderURL.appendingPathComponent(entry.url.lastPathComponent, isDirectory: false)
+        do {
+            try fileOrganizer.copyItem(at: entry.url, to: destinationURL)
+            diagnosticMessage = nil
+        } catch let err as FileOrganizationError {
+            diagnosticMessage = localizedOrganizeError(err)
+        } catch {
+            diagnosticMessage = localized("error.organizeFailed")
+        }
+    }
+
+    public func toggleColorTag(_ color: FinderColorTag, for entry: ImageEntry? = nil) {
+        if isArchiveSession {
+            diagnosticMessage = localized("error.archiveReadOnly")
+            return
+        }
+        guard let target = entry ?? session.currentEntry else { return }
+        do {
+            let existing = try finderTagOperator.readTagNames(at: target.url)
+            let preferred = localized("tag.\(color.rawValue)")
+            let updated = FinderColorTag.toggleTag(color, in: existing, preferredName: preferred)
+            try finderTagOperator.writeTagNames(updated, at: target.url)
+            entryTags[target.id] = FinderColorTag.canonicalSet(from: updated)
+            diagnosticMessage = nil
+        } catch {
+            diagnosticMessage = localized("error.tagFailed")
+        }
+    }
+
+    public func toggleTagFilter(_ color: FinderColorTag) {
+        if tagFilter.selectedColors.contains(color) {
+            tagFilter.selectedColors.remove(color)
+        } else {
+            tagFilter.selectedColors.insert(color)
+        }
+    }
+
+    public func toggleUntaggedFilter() {
+        tagFilter.includeUntagged.toggle()
+    }
+
+    public func clearTagFilter() {
+        tagFilter = TagFilterState()
+    }
+
+    private func setUndoableAction(_ action: UndoableActionRecord?, retainedScopeURL: URL? = nil) {
+        if let prev = undoMoveDestinationScopeURL {
+            prev.stopAccessingSecurityScopedResource()
+            undoMoveDestinationScopeURL = nil
+        }
+        lastUndoableAction = action
+        undoMoveDestinationScopeURL = retainedScopeURL
+    }
+
+    private func localizedOrganizeError(_ error: FileOrganizationError) -> String {
+        switch error {
+        case .invalidFileName: return localized("error.organizeInvalidName")
+        case .nameCollision: return localized("error.organizeCollision")
+        case .crossVolumeMoveUnsupported: return localized("error.organizeCrossVolume")
+        case .outsideAuthorizedRoot: return localized("error.trashOutsideRoot")
+        case .symlinkRejected: return localized("error.trashOutsideRoot")
+        case .archiveReadOnly: return localized("error.archiveReadOnly")
+        case .fileMissing: return localized("error.trashMissing")
+        case .permissionDenied: return localized("error.trashPermissionDenied")
+        case .undoCollision: return localized("error.trashUndoCollision")
+        case .failed: return localized("error.organizeFailed")
         }
     }
 
@@ -734,6 +1052,10 @@ public final class MacViewerModel: ObservableObject {
     public func releaseActiveSecurityScope() {
         activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
         activeSecurityScopedURL = nil
+        if let undoScope = undoMoveDestinationScopeURL {
+            undoScope.stopAccessingSecurityScopedResource()
+            undoMoveDestinationScopeURL = nil
+        }
     }
 }
 
@@ -854,9 +1176,35 @@ public struct ImageViewerApp: App {
                 Button(model.localized("menu.moveToTrash")) { model.requestMoveToTrash() }
                     .keyboardShortcut(.delete, modifiers: .command)
                     .disabled(model.session.currentEntry == nil || model.isTrashConfirmationPresented || model.isArchiveSession)
-                Button(model.localized("menu.undoTrash")) { model.undoLastTrash() }
+                Button(model.localized("menu.undoTrash")) { model.undoLastAction() }
                     .keyboardShortcut("z", modifiers: .command)
-                    .disabled(model.lastTrashedRecord == nil || model.isTrashConfirmationPresented)
+                    .disabled(model.lastUndoableAction == nil || model.isTrashConfirmationPresented || model.isRenamePresented)
+                Divider()
+                Button(model.localized("menu.revealInFinder")) { model.revealCurrentInFinder() }
+                    .disabled(model.session.currentEntry == nil && !model.isArchiveSession)
+                Button(model.localized("menu.copyFile")) { model.copyCurrentFile() }
+                    .disabled(model.session.currentEntry == nil || model.isArchiveSession)
+                Button(model.localized("menu.copyImage")) { model.copyCurrentImage() }
+                    .disabled(model.currentImage == nil && model.currentSurface == nil)
+                Divider()
+                Button(model.localized("menu.rename")) { model.requestRename() }
+                    .disabled(model.session.currentEntry == nil || model.isArchiveSession || model.isTrashConfirmationPresented)
+                Button(model.localized("menu.moveToFolder")) { model.moveCurrentToFolder() }
+                    .disabled(model.session.currentEntry == nil || model.isArchiveSession || model.isTrashConfirmationPresented)
+                Button(model.localized("menu.copyToFolder")) { model.copyCurrentToFolder() }
+                    .disabled(model.session.currentEntry == nil || model.isArchiveSession || model.isTrashConfirmationPresented)
+            }
+            CommandMenu("Tags") {
+                ForEach(FinderColorTag.allCases, id: \.self) { color in
+                    Button(model.localized("tag.\(color.rawValue)")) {
+                        model.toggleColorTag(color)
+                    }
+                    .disabled(model.session.currentEntry == nil || model.isArchiveSession)
+                }
+                Divider()
+                Button(model.localized("menu.filterUntagged")) { model.toggleUntaggedFilter() }
+                Button(model.localized("menu.clearTagFilter")) { model.clearTagFilter() }
+                    .disabled(!model.tagFilter.isActive)
             }
             CommandMenu("Navigation") {
                 Button(model.localized("menu.previous")) { model.previousImage() }
@@ -1035,6 +1383,8 @@ public struct MainViewerView: View {
         .overlay {
             if let trashState = model.trashConfirmation {
                 TrashConfirmationOverlay(model: model, state: trashState)
+            } else if model.isRenamePresented, let entry = model.session.currentEntry {
+                RenameOverlay(model: model, originalExtension: entry.url.pathExtension)
             } else if let archiveURL = model.pendingEncryptedArchiveURL {
                 ArchivePasswordOverlay(
                     model: model,
@@ -1086,6 +1436,16 @@ public struct InfoHUDView: View {
             Text("\(model.localized("info.frames")): \(info.frameCount)")
             Text("\(model.localized("info.orientation")): \(info.exifOrientation.rawValue)")
             Text("\(model.localized("info.zoom")): \(info.zoomPercent)%")
+            if let entryID = model.session.currentEntry?.id,
+               let tags = model.entryTags[entryID],
+               !tags.isEmpty {
+                let labels = FinderColorTag.allCases
+                    .filter { tags.contains($0) }
+                    .map { model.localized("tag.\($0.rawValue)") }
+                    .joined(separator: ", ")
+                Text("● \(labels)")
+                    .foregroundColor(.accentColor)
+            }
         }
         .font(.caption.monospacedDigit())
         .padding(10)
@@ -1105,18 +1465,26 @@ public struct SidebarView: View {
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(model.session.entries.enumerated()), id: \.element.id) { idx, entry in
+                    ForEach(model.filteredEntries, id: \.entry.id) { idx, entry in
                         Button {
                             model.selectEntry(at: idx)
                         } label: {
-                            Text(LogRedactor.sanitize(entry.id))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(model.session.currentIndex == idx ? Color.accentColor.opacity(0.2) : Color.clear)
-                                .cornerRadius(4)
+                            HStack(spacing: 6) {
+                                Text(LogRedactor.sanitize(entry.id))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                if let tags = model.entryTags[entry.id], !tags.isEmpty {
+                                    Text("●")
+                                        .font(.caption2)
+                                        .foregroundColor(.accentColor)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(model.session.currentIndex == idx ? Color.accentColor.opacity(0.2) : Color.clear)
+                            .cornerRadius(4)
                         }
                         .buttonStyle(.plain)
                     }
