@@ -109,7 +109,15 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                     kCGImageSourceThumbnailMaxPixelSize: clampedSize,
                 ]
                 guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-                      let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else {
+                      let props = CGImageSourceCopyPropertiesAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any] else {
+                    reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                    return
+                }
+                let sourceWidth = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+                let sourceHeight = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+                try OverflowMath.validatePixelCount(width: sourceWidth, height: sourceHeight, limit: limits.maxPixelCount)
+
+                guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else {
                     reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
                     return
                 }

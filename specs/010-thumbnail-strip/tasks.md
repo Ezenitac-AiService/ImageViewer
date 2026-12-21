@@ -73,3 +73,11 @@ description: "Actionable TDD-ordered task list for 010-thumbnail-strip"
 - **Phase 2 (`T004`–`T008`)** blocks `T010`–`T011`.
 - **Phase 3 (`T009`–`T012`)** delivers full `010-thumbnail-strip` UI and settings.
 - **Phase 4 (`T013`–`T017`)** verifies everything after Phases 1–3 complete.
+
+---
+
+## Phase 5: Convergence
+
+- [X] T018 [US1] Queue pending visible thumbnail requests in `ThumbnailCoordinator` when `activeVisibleCount >= 2` and drain the queue on completion/cancellation (cancelling queued entries in `cancelThumbnail(for:)`) so all visible items load without dropping per FR-005 (`partial`)
+- [X] T019 [US3] Validate source image dimensions with `OverflowMath.validatePixelCount(width:height:limit:)` in `IsolatedImageDecoder.decodeThumbnail` before calling `CGImageSourceCreateThumbnailAtIndex` per FR-006 and Constitution VII (`missing`)
+- [X] T020 [US3] Resolve `CGColorSpace` from `frame.metadata.colorSpace.canonicalName` (falling back safely to `CGColorSpace.sRGB`) inside `ThumbnailCoordinator.copyNSImage(from:)` instead of hardcoding `sRGB` per FR-006 (`partial`)

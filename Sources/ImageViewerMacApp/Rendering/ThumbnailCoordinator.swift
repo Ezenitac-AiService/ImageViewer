@@ -21,10 +21,12 @@ public final class ThumbnailCoordinator: ObservableObject {
     private let client: IsolatedDecoderClient
     private var cache = ThumbnailLRUCache<NSImage>()
     private var inFlightTasks: [String: Task<Void, Never>] = [:]
+    private var pendingQueue: [ImageEntry] = []
     private var prefetchTask: Task<Void, Never>?
     private var nextGenerationID: UInt64 = 1
 
     public var activeVisibleCount: Int { inFlightTasks.count }
+    public var pendingVisibleCount: Int { pendingQueue.count }
     public var cachedCount: Int { cache.count }
 
     public init(client: IsolatedDecoderClient = IsolatedDecoderClient(timeoutDuration: .seconds(10))) {
@@ -41,6 +43,7 @@ public final class ThumbnailCoordinator: ObservableObject {
     public func cancelAll() {
         prefetchTask?.cancel()
         prefetchTask = nil
+        pendingQueue.removeAll()
         for (_, task) in inFlightTasks {
             task.cancel()
         }
@@ -55,8 +58,20 @@ public final class ThumbnailCoordinator: ObservableObject {
             return
         }
         guard inFlightTasks[entry.id] == nil else { return }
-        guard inFlightTasks.count < ThumbnailPrefetchPolicy.maxConcurrentVisible else { return }
+        guard !pendingQueue.contains(where: { $0.id == entry.id }) else { return }
 
+        if inFlightTasks.count >= ThumbnailPrefetchPolicy.maxConcurrentVisible {
+            pendingQueue.append(entry)
+            if states[entry.id] == nil || states[entry.id] == .idle {
+                states[entry.id] = .loading
+            }
+            return
+        }
+
+        startVisibleDecode(for: entry, key: key)
+    }
+
+    private func startVisibleDecode(for entry: ImageEntry, key: ThumbnailCacheKey) {
         states[entry.id] = .loading
         let genID = nextGenerationID
         nextGenerationID &+= 1
@@ -67,6 +82,7 @@ public final class ThumbnailCoordinator: ObservableObject {
         inFlightTasks[entryID] = Task { [weak self] in
             defer {
                 self?.inFlightTasks.removeValue(forKey: entryID)
+                self?.drainPendingQueue()
             }
             do {
                 let frame = try await decoderClient.decodeThumbnail(
@@ -94,9 +110,33 @@ public final class ThumbnailCoordinator: ObservableObject {
         }
     }
 
+    private func drainPendingQueue() {
+        while inFlightTasks.count < ThumbnailPrefetchPolicy.maxConcurrentVisible,
+              !pendingQueue.isEmpty {
+            let next = pendingQueue.removeFirst()
+            let key = ThumbnailCacheKey(entryID: next.id, maxPixelSize: ThumbnailCacheKey.defaultPixelSize)
+            if let cached = cache.value(for: key) {
+                images[next.id] = cached
+                states[next.id] = .ready
+                continue
+            }
+            if inFlightTasks[next.id] != nil {
+                continue
+            }
+            startVisibleDecode(for: next, key: key)
+        }
+    }
+
     public func cancelThumbnail(for entryID: String) {
+        if let idx = pendingQueue.firstIndex(where: { $0.id == entryID }) {
+            pendingQueue.remove(at: idx)
+            if states[entryID] == .loading {
+                states[entryID] = .idle
+            }
+        }
         inFlightTasks[entryID]?.cancel()
         inFlightTasks.removeValue(forKey: entryID)
+        drainPendingQueue()
     }
 
     /// Triggers bounded idle lookahead (`±6`, local volumes only, max `1` concurrent at `.utility`).
@@ -163,7 +203,14 @@ public final class ThumbnailCoordinator: ObservableObject {
         let width = IOSurfaceGetWidth(surface)
         let height = IOSurfaceGetHeight(surface)
         guard width > 0, height > 0 else { return nil }
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        let colorSpace: CGColorSpace = {
+            if let canonical = frame.metadata.colorSpace.canonicalName as CFString?,
+               let resolved = CGColorSpace(name: canonical),
+               resolved.model == .rgb {
+                return resolved
+            }
+            return CGColorSpace(name: CGColorSpace.sRGB)!
+        }()
 
         IOSurfaceLock(surface, .readOnly, nil)
         defer { IOSurfaceUnlock(surface, .readOnly, nil) }
