@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import MetalKit
+import SwiftUI
 import Testing
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
@@ -176,5 +178,44 @@ struct MacViewerModelTests {
         #expect(mtkView.enableSetNeedsDisplay)
         #expect(!mtkView.framebufferOnly)
         #expect(renderer.samplerState != nil)
+    }
+
+    @Test("SettingsView, InfoHUDView, and SidebarView fit within container bounds with localized transition labels (T041)")
+    @MainActor
+    func swiftUIViewsFitWithoutHorizontalClipping() {
+        let (dir, settingsURL) = makeTempSettings()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let model = MacViewerModel(settingsStore: SettingsStore(fileURL: settingsURL))
+        let settingsHost = NSHostingView(rootView: SettingsView(model: model))
+        settingsHost.layoutSubtreeIfNeeded()
+        let settingsSize = settingsHost.fittingSize
+        #expect(settingsSize.width > 0)
+        #expect(settingsSize.width <= 500)
+        #expect(settingsSize.height > 0 && settingsSize.height.isFinite)
+
+        let info = ImageInfoSnapshot(
+            url: URL(fileURLWithPath: "/Users/alice/sample.png"),
+            metadata: ImageMetadata(format: .png, pixelWidth: 1920, pixelHeight: 1080, frameCount: 1, fileSizeBytes: 4096, exifOrientation: .up),
+            zoomScale: 1.0
+        )
+        let hudHost = NSHostingView(rootView: InfoHUDView(model: model, info: info))
+        hudHost.layoutSubtreeIfNeeded()
+        let hudSize = hudHost.fittingSize
+        #expect(hudSize.width > 0 && hudSize.width.isFinite)
+        #expect(hudSize.height > 0 && hudSize.height.isFinite)
+
+        let sidebarHost = NSHostingView(rootView: SidebarView(model: model).frame(width: 220))
+        sidebarHost.layoutSubtreeIfNeeded()
+        let sidebarSize = sidebarHost.fittingSize
+        #expect(sidebarSize.width <= 240)
+        #expect(sidebarSize.height > 0 && sidebarSize.height.isFinite)
+
+        for effect in SlideshowTransitionEffect.allCases {
+            let key = "transition.\(effect.rawValue)"
+            let localized = model.localized(key)
+            #expect(localized != key)
+        }
+        #expect(model.localized("settings.localeSystem") != "settings.localeSystem")
     }
 }

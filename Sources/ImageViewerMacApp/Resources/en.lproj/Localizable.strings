@@ -21,6 +21,15 @@
 "settings.transitionEffect" = "Transition Effect";
 "settings.transitionDuration" = "Transition Duration (sec)";
 "settings.language" = "Language";
+"settings.localeSystem" = "System Default";
+"transition.none" = "None";
+"transition.crossfade" = "Crossfade";
+"transition.push" = "Push";
+"transition.wipe" = "Wipe";
+"transition.zoomFade" = "Zoom Fade";
+"transition.centerOpen" = "Center Open";
+"transition.iris" = "Iris";
+"transition.random" = "Random";
 "info.title" = "Image Info";
 "info.dimensions" = "Dimensions";
 "info.format" = "Format";
