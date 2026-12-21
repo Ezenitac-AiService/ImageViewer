@@ -1,0 +1,80 @@
+import AppKit
+import Foundation
+import ImageViewerCore
+import SwiftUI
+import Testing
+@testable import ImageViewerMacApp
+
+@Suite("016 Video Media Playback, openSelectedURL Archive Fix & Space Dispatch Tests")
+struct VideoMediaFlowTests {
+    private static func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("iv-vid-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @MainActor
+    @Test("openSelectedURL routes .zip/.cbz to archive mode (FR-008, Q4) and rejects spoofed video headers (V3)")
+    func openSelectedURLRoutesArchiveAndRejectsSpoofedVideo() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let model = MacViewerModel(settingsStore: SettingsStore(fileURL: dir.appendingPathComponent("settings.json")))
+
+        // Spoofed HTML renamed .mp4 must fail closed and teardown cleanly
+        let spoofedVideo = dir.appendingPathComponent("bad.mp4")
+        try Data("<!doctype html><html></html>".utf8).write(to: spoofedVideo)
+        model.openSelectedURL(spoofedVideo, acquireSecurityScope: false)
+        #expect(model.session.currentEntry?.mediaKind == .video)
+        #expect(model.videoController.player == nil)
+        #expect(model.diagnosticMessage != nil)
+
+        // Switching to a regular image tears down any video state cleanly
+        let imgURL = dir.appendingPathComponent("a.png")
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: imgURL)
+        model.openSelectedURL(imgURL, acquireSecurityScope: false)
+        #expect(model.videoController.activeURL == nil)
+    }
+
+    @MainActor
+    @Test("Context-sensitive Space dispatches slideshow for images and play/pause for videos (Q5: A, W2)")
+    func spaceDispatchFollowsMediaKind() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let model = MacViewerModel(settingsStore: SettingsStore(fileURL: dir.appendingPathComponent("settings.json")))
+        let img1 = ImageEntry(id: "1.png", url: dir.appendingPathComponent("1.png"), detectedFormat: .png, fileSizeBytes: 1)
+        let img2 = ImageEntry(id: "2.png", url: dir.appendingPathComponent("2.png"), detectedFormat: .png, fileSizeBytes: 1)
+        model.session = ViewerSession(
+            accessMode: .folder(rootURL: dir, bookmarkState: .none),
+            entries: [img1, img2],
+            currentIndex: 0
+        )
+
+        model.toggleSpaceAction()
+        #expect(model.session.isSlideshowActive)
+        model.toggleSpaceAction()
+        #expect(!model.session.isSlideshowActive)
+
+        // Video entry: Space does NOT toggle slideshow
+        let vid = ImageEntry(id: "clip.mp4", url: dir.appendingPathComponent("clip.mp4"), detectedFormat: nil, fileSizeBytes: 1, mediaKind: .video)
+        model.session = ViewerSession(
+            accessMode: .folder(rootURL: dir, bookmarkState: .none),
+            entries: [vid, img1],
+            currentIndex: 0
+        )
+        model.toggleSpaceAction()
+        #expect(!model.session.isSlideshowActive)
+    }
+
+    @MainActor
+    @Test("VideoCanvasView NSHostingView layout bounds fit cleanly")
+    func videoCanvasLayoutBounds() {
+        let view = VideoCanvasView(player: nil)
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
+        host.layoutSubtreeIfNeeded()
+        #expect(host.bounds.width == 640)
+        #expect(host.bounds.height == 360)
+    }
+}

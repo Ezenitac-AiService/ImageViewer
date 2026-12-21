@@ -46,6 +46,15 @@ public struct ThumbnailStripView: View {
                                 RoundedRectangle(cornerRadius: 6)
                                     .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 2.5)
                             )
+                            .overlay(alignment: .bottomTrailing) {
+                                if entry.mediaKind == .video {
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.caption2)
+                                        .foregroundColor(.white)
+                                        .shadow(radius: 2)
+                                        .padding(3)
+                                }
+                            }
                         }
                         .buttonStyle(.plain)
                         .id(idx)

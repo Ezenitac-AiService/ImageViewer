@@ -114,3 +114,7 @@
 "error.organizeFailed" = "파일 작업을 완료할 수 없습니다.";
 "error.tagFailed" = "Finder 태그를 변경할 수 없습니다.";
 "error.copyImageUnavailable" = "복사할 이미지가 없습니다.";
+"settings.videoAutoplay" = "동영상 자동 재생";
+"settings.videoMuted" = "동영상 기본 음소거";
+"settings.videoLoop" = "동영상 반복 재생";
+"error.videoUnsupported" = "지원하지 않거나 손상된 동영상 파일입니다.";
