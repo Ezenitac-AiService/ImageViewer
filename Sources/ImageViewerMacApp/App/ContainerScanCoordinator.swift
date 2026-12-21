@@ -148,8 +148,12 @@ public final class ContainerScanCoordinator: ObservableObject {
             maxPixelSize: ThumbnailSizeBucket.all[1],
             limits: .default
         ) {
-            let image = await MainActor.run { ThumbnailCoordinator.copyNSImage(from: frame) }
-            if let image { await apply(cover: image, for: item.id, generation: gen) }
+            // `NSImage` is not `Sendable` on the macOS 15 SDK: build and store it in one main-actor hop.
+            await MainActor.run {
+                if let image = ThumbnailCoordinator.copyNSImage(from: frame) {
+                    self.apply(cover: image, for: item.id, generation: gen)
+                }
+            }
         }
     }
 
@@ -157,8 +161,11 @@ public final class ContainerScanCoordinator: ObservableObject {
         guard !Task.isCancelled,
               let frame = try? await client.decodeThumbnail(url: url, generationID: gen, maxPixelSize: ThumbnailSizeBucket.all[0], limits: .default)
         else { return }
-        let image = await MainActor.run { ThumbnailCoordinator.copyNSImage(from: frame) }
-        if let image { await apply(preview: image, for: id, generation: gen) }
+        await MainActor.run {
+            if let image = ThumbnailCoordinator.copyNSImage(from: frame) {
+                self.apply(preview: image, for: id, generation: gen)
+            }
+        }
     }
 
     private func apply(archiveState: ArchiveQualification, for id: String, generation gen: UInt64) {
