@@ -38,7 +38,7 @@ jobs:
           packaging/verify/assert-macos-bundle.sh dist/ImageViewer.app
       - name: Launch Services E2E check (open -a, TCC-free)
         run: |
-          packaging/verify/launch-check.sh dist/ImageViewer.app packaging/verify/fixtures/reference.png launch-verification-${{ matrix.os }}-arm64.json
+          packaging/verify/launch-check.sh dist/ImageViewer.app packaging/verify/reference.png launch-verification-${{ matrix.os }}-arm64.json
           python3 packaging/verify/e2e-acceptance-check.py launch-verification-${{ matrix.os }}-arm64.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
