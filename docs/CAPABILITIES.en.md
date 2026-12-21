@@ -9,4 +9,4 @@
 | `iOS` app UI & device verification | **Unavailable** | Shared core layout prepared; verification pending |
 | PSD, DDS, PCX, JXL, EXR, `.zip`/`.cbz` | **Unavailable** | Deferred to subsequent milestones |
 | Auto-updater | **Unavailable** | Zero bundled network clients |
-| XPC decoder helper isolation | **Unavailable** | Deferred to subsequent security-hardening milestone |
+| XPC decoder helper isolation (`DecoderService.xpc`) | **Core** | Standalone minimal sandbox (`app-sandbox` only, no `inherit`), zero-CPU-copy `IOSurface` + kernel-property cross-check, `15 s` timeout, `0` same-file retries |

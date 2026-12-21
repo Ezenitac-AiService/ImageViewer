@@ -36,6 +36,12 @@ public enum LocalizedStrings {
             return useKorean ? "저장된 폴더 권한이 만료되었습니다. 폴더를 다시 선택해 주세요." : "Saved folder permission expired. Please select the folder again."
         case .settingsCorruptedOrOversized:
             return useKorean ? "설정 파일이 손상되었거나 상한을 초과하여 기본값으로 복구했습니다." : "Settings were corrupted or oversized and reset to safe defaults."
+        case .helperCrashed:
+            return useKorean ? "이미지 디코더 프로세스가 비정상 종료되었습니다. 다음 이미지를 선택하면 자동 복구됩니다." : "The image decoder helper terminated unexpectedly. Select another image to recover automatically."
+        case .helperTimedOut:
+            return useKorean ? "이미지 디코딩 시간이 제한(15초)을 초과했습니다." : "Image decoding exceeded the 15-second safety timeout."
+        case .helperUnavailable:
+            return useKorean ? "격리된 이미지 디코더 서비스를 시작할 수 없습니다." : "The isolated image decoder service is unavailable."
         }
     }
 }

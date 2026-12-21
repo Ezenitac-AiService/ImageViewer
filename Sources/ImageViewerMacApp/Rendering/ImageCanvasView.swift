@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import ImageViewerCore
+import IOSurface
 import MetalKit
 import SwiftUI
 
@@ -13,6 +14,7 @@ import SwiftUI
 /// fallback (`FR-001`, `FR-002`, `FR-010`, `FR-014`, `FR-016`, `T040`).
 public struct ImageCanvasView: NSViewRepresentable {
     public let image: CGImage?
+    public let surfaceFrame: IsolatedDecodedFrame?
     public let transform: ViewTransform
     public let transitionTrigger: Int
     public let activeTransitionEffect: SlideshowTransitionEffect
@@ -24,6 +26,7 @@ public struct ImageCanvasView: NSViewRepresentable {
 
     public init(
         image: CGImage?,
+        surfaceFrame: IsolatedDecodedFrame? = nil,
         transform: ViewTransform,
         transitionTrigger: Int = 0,
         activeTransitionEffect: SlideshowTransitionEffect = .none,
@@ -34,6 +37,7 @@ public struct ImageCanvasView: NSViewRepresentable {
         onDoubleClick: @escaping @MainActor () -> Void = {}
     ) {
         self.image = image
+        self.surfaceFrame = surfaceFrame
         self.transform = transform
         self.transitionTrigger = transitionTrigger
         self.activeTransitionEffect = activeTransitionEffect
@@ -60,6 +64,7 @@ public struct ImageCanvasView: NSViewRepresentable {
         nsView.onDoubleClick = onDoubleClick
         nsView.display(
             image: image,
+            surfaceFrame: surfaceFrame,
             transform: transform,
             transitionTrigger: transitionTrigger,
             transitionEffect: activeTransitionEffect,
@@ -201,6 +206,7 @@ public final class CanvasHostNSView: NSView {
 
     public func display(
         image: CGImage?,
+        surfaceFrame: IsolatedDecodedFrame? = nil,
         transform: ViewTransform,
         transitionTrigger: Int,
         transitionEffect: SlideshowTransitionEffect,
@@ -210,7 +216,7 @@ public final class CanvasHostNSView: NSView {
         isZoomedIn = (transform.fitMode == .manual && transform.zoomScale > 1.0)
 
         let shouldAnimate = transitionTrigger != lastTransitionTrigger
-            && image !== lastImageRef
+            && (image !== lastImageRef || surfaceFrame != nil)
             && transitionEffect != .none
         lastTransitionTrigger = transitionTrigger
         lastImageRef = image
@@ -237,15 +243,81 @@ public final class CanvasHostNSView: NSView {
         }
 
         if let renderer = metalRenderer, let mtk = metalView {
-            let uploaded = renderer.update(image: image, transform: transform, in: mtk)
-            if !uploaded && image != nil {
-                // Keep view clean if texture exceeded memory budget.
-                mtk.needsDisplay = true
+            if let frame = surfaceFrame {
+                _ = renderer.update(
+                    surface: frame.surface,
+                    colorSpace: frame.metadata.colorSpace,
+                    pixelFormat: frame.metadata.declaredPixelFormat,
+                    transform: transform,
+                    in: mtk
+                )
+            } else {
+                _ = renderer.update(image: image, transform: transform, in: mtk)
             }
         } else {
-            imageLayer.contents = image
+            if let frame = surfaceFrame {
+                imageLayer.contents = Self.copyCGImage(from: frame)
+            } else {
+                imageLayer.contents = image
+            }
             applyFallbackLayerLayout()
         }
+    }
+
+    /// Safely copies pixels from a validated `IOSurface` under `.readOnly` lock into an
+    /// owned `CGImage` for non-Metal `CALayer` fallback (`T024`, prevents Use-After-Unlock).
+    private static func copyCGImage(from frame: IsolatedDecodedFrame) -> CGImage? {
+        let surface = frame.surface
+        let width = IOSurfaceGetWidth(surface)
+        let height = IOSurfaceGetHeight(surface)
+        guard width > 0, height > 0 else { return nil }
+        let colorSpace: CGColorSpace
+        if let icc = frame.metadata.colorSpace.iccProfileData,
+           let parsed = CGColorSpace(iccData: icc as CFData) {
+            colorSpace = parsed
+        } else if let name = frame.metadata.colorSpace.canonicalName,
+                  let parsed = CGColorSpace(name: name as CFString) {
+            colorSpace = parsed
+        } else {
+            colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        }
+
+        let bpc = (frame.metadata.declaredPixelFormat == .rgba16Half) ? 16 : 8
+        let bitmapInfo: UInt32
+        if frame.metadata.declaredPixelFormat == .rgba16Half {
+            bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+                | CGBitmapInfo.floatComponents.rawValue
+                | CGBitmapInfo.byteOrder16Little.rawValue
+        } else {
+            bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue
+                | CGBitmapInfo.byteOrder32Little.rawValue
+        }
+
+        IOSurfaceLock(surface, .readOnly, nil)
+        defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+
+        let bytesPerRow = IOSurfaceGetBytesPerRow(surface)
+        let byteCount = bytesPerRow * height
+        guard byteCount > 0, Int64(byteCount) <= ResourceLimits.defaultMaxAnimationStreamBytes else {
+            return nil
+        }
+        let copiedBytes = Data(bytes: IOSurfaceGetBaseAddress(surface), count: byteCount)
+        guard let provider = CGDataProvider(data: copiedBytes as CFData) else {
+            return nil
+        }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: bpc,
+            bitsPerPixel: Int(frame.metadata.declaredPixelFormat.bytesPerPixel) * 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
     }
 
     private func applyFallbackLayerLayout() {

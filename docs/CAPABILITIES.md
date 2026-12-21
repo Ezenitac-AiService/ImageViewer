@@ -9,4 +9,4 @@
 | `iOS` 앱 UI 및 실기기 검증 | **Unavailable** | 공유 코어 구조만 준비, 검증 미완료(Pending) |
 | PSD, DDS, PCX, JXL, EXR, `.zip`/`.cbz` | **Unavailable** | 후속 마일스톤으로 이관 |
 | 자동 업데이터 | **Unavailable** | 외부 네트워크 클라이언트 `0개` |
-| XPC 디코더 헬퍼 격리 | **Unavailable** | 후속 보안 강화 마일스톤으로 이관 |
+| XPC 디코더 헬퍼 격리 (`DecoderService.xpc`) | **Core** | 독립 최소 샌드박스 (`app-sandbox` 단독, `inherit` 없음), `IOSurface` 제로 CPU 복사 + 커널 속성 교차 검증, `15 s` 타임아웃, 동일 파일 `0`회 재시도 |

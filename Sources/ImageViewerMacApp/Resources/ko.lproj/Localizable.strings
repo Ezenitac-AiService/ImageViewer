@@ -43,3 +43,7 @@
 "about.iosPending" = "참고: iOS 앱 검증은 현재 진행 전(후순위·미검증) 상태입니다.";
 "about.adHocBookmark" = "참고: ad-hoc 서명 빌드는 업데이트 후 폴더 권한 북마크가 유지되지 않습니다.";
 "empty.prompt" = "이미지 파일 또는 폴더를 열거나 창으로 끌어다 놓으세요.";
+"error.helperCrashed" = "이미지 디코더 프로세스가 비정상 종료되었습니다. 다음 이미지를 선택하면 자동 복구됩니다.";
+"error.helperTimedOut" = "이미지 디코딩 시간이 제한(15초)을 초과했습니다.";
+"error.helperUnavailable" = "격리된 이미지 디코더 서비스를 시작할 수 없습니다.";
+"error.surfaceValidationFailed" = "전달된 이미지 버퍼의 보안 검증에 실패했습니다.";

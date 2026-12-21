@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageViewerCore
+import IOSurface
 import Metal
 import MetalKit
 import MetalPerformanceShaders
@@ -95,6 +96,128 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
             return (.rgba16Float, p3)
         }
         return (.bgra8Unorm_srgb, cs)
+    }
+
+    /// Zero-CPU-copy import of a validated `IOSurface` into a private mipmapped `MTLTexture`
+    /// via GPU-side blit + `generateMipmaps(for:)` (`009-xpc-decoder-isolation`, `FR-006`, `S2`).
+    @discardableResult
+    public func update(
+        surface: IOSurfaceRef,
+        colorSpace: ColorSpacePayload,
+        pixelFormat: SurfacePixelFormat,
+        transform: ViewTransform,
+        in mtkView: MTKView
+    ) -> Bool {
+        currentTransform = transform
+        let width = IOSurfaceGetWidth(surface)
+        let height = IOSurfaceGetHeight(surface)
+        let metalFormat: MTLPixelFormat
+        switch pixelFormat {
+        case .bgra8: metalFormat = .bgra8Unorm_srgb
+        case .rgb10a2Packed: metalFormat = .bgr10a2Unorm
+        case .rgba16Half: metalFormat = .rgba16Float
+        }
+
+        let srcDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: metalFormat,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        srcDesc.storageMode = .shared
+        srcDesc.usage = [.shaderRead]
+
+        let dstDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: metalFormat,
+            width: width,
+            height: height,
+            mipmapped: true
+        )
+        dstDesc.storageMode = .private
+        dstDesc.usage = [.shaderRead]
+        guard let mipTexture = device.makeTexture(descriptor: dstDesc),
+              let cmd = commandQueue.makeCommandBuffer(),
+              let blit = cmd.makeBlitCommandEncoder() else {
+            return false
+        }
+
+        // Defense-in-depth: guard against `_mtlValidateStrideTextureParameters` SIGABRT on unaligned IOSurface strides.
+        let requiredAlignment = max(1, device.minimumLinearTextureAlignment(for: metalFormat))
+        let actualStride = IOSurfaceGetBytesPerRow(surface)
+        let isAligned = (actualStride > 0) && (actualStride % requiredAlignment == 0)
+        if isAligned, let sharedTexture = device.makeTexture(descriptor: srcDesc, iosurface: surface, plane: 0) {
+            blit.copy(
+                from: sharedTexture,
+                sourceSlice: 0,
+                sourceLevel: 0,
+                sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                sourceSize: MTLSize(width: width, height: height, depth: 1),
+                to: mipTexture,
+                destinationSlice: 0,
+                destinationLevel: 0,
+                destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+            )
+        } else {
+            // Safe aligned upload via a `.shared` staging texture when an external IOSurface stride isn't Metal-aligned.
+            let stagingDesc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: metalFormat,
+                width: width,
+                height: height,
+                mipmapped: false
+            )
+            stagingDesc.storageMode = .shared
+            stagingDesc.usage = [.shaderRead]
+            guard let staging = device.makeTexture(descriptor: stagingDesc) else {
+                blit.endEncoding()
+                return false
+            }
+            IOSurfaceLock(surface, .readOnly, nil)
+            staging.replace(
+                region: MTLRegionMake2D(0, 0, width, height),
+                mipmapLevel: 0,
+                withBytes: IOSurfaceGetBaseAddress(surface),
+                bytesPerRow: actualStride
+            )
+            IOSurfaceUnlock(surface, .readOnly, nil)
+            blit.copy(
+                from: staging,
+                sourceSlice: 0,
+                sourceLevel: 0,
+                sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                sourceSize: MTLSize(width: width, height: height, depth: 1),
+                to: mipTexture,
+                destinationSlice: 0,
+                destinationLevel: 0,
+                destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+            )
+        }
+        blit.generateMipmaps(for: mipTexture)
+        blit.endEncoding()
+        cmd.commit()
+
+        let resolvedCS = resolveColorSpace(from: colorSpace)
+
+        sourceTexture = mipTexture
+        sourceImageRef = nil
+        currentSourceColorSpace = resolvedCS
+        currentPixelFormat = metalFormat
+        mtkView.colorPixelFormat = metalFormat
+        if let metalLayer = mtkView.layer as? CAMetalLayer {
+            metalLayer.colorspace = resolvedCS
+            metalLayer.pixelFormat = metalFormat
+        }
+        mtkView.needsDisplay = true
+        return true
+    }
+
+    private func resolveColorSpace(from colorSpace: ColorSpacePayload) -> CGColorSpace? {
+        if let icc = colorSpace.iccProfileData, let fromICC = CGColorSpace(iccData: icc as CFData) {
+            return fromICC
+        } else if let name = colorSpace.canonicalName {
+            return CGColorSpace(name: name as CFString)
+        } else {
+            return CGColorSpace(name: CGColorSpace.sRGB)
+        }
     }
 
     /// Uploads a new `CGImage` only if the identity changed, enforcing the `<= 512 MB` budget (`FR-009`).

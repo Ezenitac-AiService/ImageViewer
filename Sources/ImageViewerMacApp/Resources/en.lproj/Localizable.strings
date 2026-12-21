@@ -43,3 +43,7 @@
 "about.iosPending" = "Note: iOS app verification is currently lower-priority / pending (unverified).";
 "about.adHocBookmark" = "Note: Ad-hoc signed builds do not persist folder bookmarks across updates.";
 "empty.prompt" = "Open or drop an image file or folder to begin.";
+"error.helperCrashed" = "The image decoder helper terminated unexpectedly. Select another image to recover automatically.";
+"error.helperTimedOut" = "Image decoding exceeded the 15-second safety timeout.";
+"error.helperUnavailable" = "The isolated image decoder service is unavailable.";
+"error.surfaceValidationFailed" = "Security validation failed for the decoded image buffer.";

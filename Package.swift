@@ -10,6 +10,7 @@ let package = Package(
     products: [
         .library(name: "ImageViewerCore", targets: ["ImageViewerCore"]),
         .executable(name: "ImageViewerMacApp", targets: ["ImageViewerMacApp"]),
+        .executable(name: "ImageViewerDecoderService", targets: ["ImageViewerDecoderService"]),
     ],
     dependencies: [],
     targets: [
@@ -26,6 +27,13 @@ let package = Package(
             resources: [
                 .process("Resources"),
             ],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+        .executableTarget(
+            name: "ImageViewerDecoderService",
+            dependencies: ["ImageViewerCore"],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
             ]

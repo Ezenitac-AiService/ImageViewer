@@ -56,4 +56,52 @@ for forbidden in \
   fi
 done
 
-echo "OK: bundle verified (arm64, macOS 15.0+, least-privilege App Sandbox)."
+# Verify embedded standalone-sandboxed XPC decoder helper (`009-xpc-decoder-isolation`, Constitution v4.2.0).
+XPC_PATH="${APP_PATH}/Contents/XPCServices/DecoderService.xpc"
+XPC_BIN="${XPC_PATH}/Contents/MacOS/ImageViewerDecoderService"
+XPC_PLIST="${XPC_PATH}/Contents/Info.plist"
+
+[[ -x "${XPC_BIN}" ]] || { echo "FAIL: missing XPC helper executable ${XPC_BIN}" >&2; exit 1; }
+[[ -f "${XPC_PLIST}" ]] || { echo "FAIL: missing XPC helper Info.plist ${XPC_PLIST}" >&2; exit 1; }
+
+XPC_ARCHS="$(lipo -archs "${XPC_BIN}")"
+if [[ "${XPC_ARCHS}" != "arm64" ]]; then
+  echo "FAIL: expected arm64-only XPC helper, got '${XPC_ARCHS}'" >&2
+  exit 1
+fi
+
+XPC_MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "${XPC_PLIST}")"
+if [[ "${XPC_MIN_OS}" != "15.0" ]]; then
+  echo "FAIL: expected XPC LSMinimumSystemVersion 15.0, got '${XPC_MIN_OS}'" >&2
+  exit 1
+fi
+
+XPC_NON_SYSTEM_DYLIBS="$(otool -L "${XPC_BIN}" | tail -n +2 | awk '{print $1}' | grep -vE '^(/System/Library/|/usr/lib/|@rpath/|@executable_path/)' || true)"
+if [[ -n "${XPC_NON_SYSTEM_DYLIBS}" ]]; then
+  echo "FAIL: non-system dynamic libraries linked in XPC helper:" >&2
+  echo "${XPC_NON_SYSTEM_DYLIBS}" >&2
+  exit 1
+fi
+
+XPC_ENTS="$(codesign -d --entitlements :- "${XPC_PATH}" 2>/dev/null)"
+if ! grep -q "com.apple.security.app-sandbox" <<< "${XPC_ENTS}"; then
+  echo "FAIL: XPC helper missing required com.apple.security.app-sandbox entitlement" >&2
+  exit 1
+fi
+
+for xpc_forbidden in \
+  "com.apple.security.inherit" \
+  "com.apple.security.files.user-selected.read-only" \
+  "com.apple.security.files.user-selected.read-write" \
+  "com.apple.security.files.bookmarks.app-scope" \
+  "com.apple.security.network.client" \
+  "com.apple.security.network.server" \
+  "com.apple.security.cs.disable-library-validation" \
+  "com.apple.security.cs.allow-jit"; do
+  if grep -q "${xpc_forbidden}" <<< "${XPC_ENTS}"; then
+    echo "FAIL: forbidden entitlement present on XPC helper: ${xpc_forbidden}" >&2
+    exit 1
+  fi
+done
+
+echo "OK: bundle verified (arm64, macOS 15.0+, least-privilege App Sandbox + standalone XPC helper)."
