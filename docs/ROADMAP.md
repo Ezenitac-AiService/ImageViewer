@@ -1,0 +1,77 @@
+**언어 / Language**: **[한국어](ROADMAP.md)** | [English](ROADMAP.en.md)
+
+# ImageViewer 로드맵 · 분석 · 리서치 기록
+
+> 마지막 갱신: `2026-12-21` (`main` @ `a733ea0`, 헌장 `v4.4.0`)
+> 새 세션에서 프로젝트 현황, 리서치 근거, 미뤄진 마일스톤을 즉시 복원하기 위한 기준 문서입니다.
+
+---
+
+## 1. 완료 및 머지된 마일스톤 (`main` @ `a733ea0`)
+
+| 기능 | PR / 커밋 | 핵심 내용 |
+|------|-----------|-----------|
+| `007-macos-native-refactor` | PR #10 (`372df32`) | 무외부 의존성 Swift 6 / Apple Silicon `macOS 15+` 네이티브 전환 |
+| `008-core-viewer-ux` | PR #11 (`43b870d`) | 줌/팬, 전체화면, EXIF, 슬라이드쇼, `MetalImageRenderer` |
+| `009-xpc-decoder-isolation` | PR #11 (`43b870d`) | 독립 최소 샌드박스 `DecoderService.xpc` (`IOSurface` 제로 CPU 복사) |
+| `010-thumbnail-strip` | PR #12 (`0cc6784`) | 하단 고정 `84 pt` 썸네일 바 (`alwaysShow` 기본, `⌥⌘T`) |
+| `011-trash-deletion` | PR #13 (`1289cda`) | 휴지통 이동 삭제 (`Delete`/`⌘⌫`), 인윈도우 확인 창, `⌘Z` 복원 |
+| `012-archive-viewer` | PR #14 (`04a57e0`) | `.zip`/`.cbz` 스트리밍 뷰어 (`64 KB` raw DEFLATE, `CP949`/`CP932`, `ZipCrypto`/`AES`, 5원칙 자연 정렬) |
+| `013-waterfall-and-folder-nav` | PR #15 (`71a9e30`) | 그리드·메이슨리 브라우저(`⌘G`), 형제 폴더 점프(`⌥←`/`⌥→`, 마우스 사이드 버튼), 재귀 열람 |
+| `014-hdr-and-extended-formats` | PR #16 (`4f142e0`) | HDR/EDR 표시 토글(기본 ON, 3요소 동시 활성화), `JXL`/`EXR`/`PSD`/`DDS`/`HDR` 확장 포맷 |
+| `015-finder-organize-and-tags` | PR #17 (`eac98c2`) | 헌장 `v4.4.0`, Reveal/복사(PNG), 이름 변경(확장자 보존·APFS 2단계 롤백), 이동/복사, 통합 단일 슬롯 `⌘Z` Undo, Finder 7색 태그 & OR 필터 |
+| `016-video-media` | PR #18 (`a733ea0`) | `.mp4`/`.mov`/`.m4v` 네이티브 썸네일(`image(at:)`) 및 인라인 재생(음소거 자동·반복 기본), `Space` 문맥 분기, `⌘O` 압축 파일 열기 수정 |
+
+---
+
+## 2. 진행 중 / 초안 완료 마일스톤
+
+### `017-flowvision-ui-ux-parity` (스펙 확정 완료, `/speckit-plan` 대기)
+- 경로: `specs/017-flowvision-ui-ux-parity/spec.md` (`16/16` 체크리스트 통과)
+- **클린룸 원칙**: `FlowVision` GPL 소스 코드 복제·이식 금지, 공개 UX 패턴만 재설계
+- **확정된 결정 (`Q1`–`Q5`)**:
+  - `Q1: B`: 1단계 + 2단계 통합 (통합 상단 툴바 + 브레드크럼 + 미디어 요약 카운트 + `.justified` 행 정렬 워터폴 + 리치 카드 + 하위 폴더/압축 컨테이너 카드 + 썸네일 크기 슬라이더 + `[폴더 | 파일]` 사이드바 트리 + `⌘F` 실시간 검색/필터 + 혼합 컨테이너 연속 순회)
+  - `Q2: A`: 하위 폴더 카드 기본 미리보기 **콜라주/타일형** (최대 3~4장)
+  - `Q3: A`: 컨테이너 경계 기본 동작 **정지** (`autoAdvanceAcrossContainers = false`, 설정 토글 제공)
+  - `Q4: A`: 모든 브라우저 카드(이미지/동영상/하위 폴더/`.zip`/`.cbz`) **단일 클릭 즉시 진입**
+  - `Q5: A`: 즐겨찾기 Security-Scoped Bookmark는 `settings.json` 내부 저장, **최대 20개** 상한 (`64 KB` 안전 유지)
+- **차별화 포인트**: `.zip`/`.cbz`를 하위 폴더와 동등한 가상 컨테이너로 취급 (카드·트리 노드·브레드크럼·혼합 연속 순회, `DecoderService.xpc` 읽기 전용 격리 유지)
+
+---
+
+## 3. 계획된 / 미뤄진 마일스톤
+
+1. **`018-gestures-and-view-locks` (P2)** — `017`에서 분리된 3단계
+   - 좌클릭 길게 100% 줌 / 우클릭 길게 창 맞춤
+   - 선택 토글형 우클릭 드래그 제스처 및 `W/A/S/D` 보조 단축키
+   - 회전 잠금 / 줌 잠금, 마우스 휠 동작 선택(전환 vs 확대/축소) 및 감도, 가장자리 클릭 이동, 호버 툴팁 끄기
+   - 브라우저 다중 선택(`Shift`/`⌘`), 컨텍스트 메뉴 확장(선택 항목으로 새 폴더, Show Info 통계 팝오버 — 영구 삭제 `Shift+Delete`는 제외)
+2. **`019-tabs-and-vision-tools` (P3, 선택)** — `017`에서 분리된 4단계
+   - 네이티브 `NSWindow` 탭(`⌘` 클릭 백그라운드 탭, `⌘⇧T` 복구), 항상 위(Floating)
+   - 온디바이스 Apple `Vision` OCR / QR 인식 (외부 의존성·네트워크 0)
+3. **`020-release-hardening` — 서명·공증 및 수동 수용 검증**
+   - Developer ID 서명·Apple 공증 (ad-hoc 재빌드 시 북마크 초기화 해소)
+   - 실제 HDR/EDR 디스플레이 밝기 출력 검증
+   - 실제 `JXL`/`EXR`/`PSD`/`DDS`/`HDR`/동영상 샘플 파일 육안 디코딩/재생 확인
+   - Finder `Reveal`, `NSOpenPanel`, 타 앱 `Cmd+V`, `AXUIElement`/VoiceOver 수동 확인
+4. **`021-perf-harness` — Apple Silicon 실측 성능 하네스**
+   - 10,000장 폴더 첫 이미지 `<= 1 s`, 제어 응답 `<= 100 ms`, 메모리 목표(`<= 470 MB`) 실측
+5. **보류 / `Unavailable` 포맷**
+   - `.7z`, `.rar` 확장 압축 포맷 (GPLv3 호환성·보안 감사 및 외부 의존성 결정 선행 필요)
+   - `.pcx`, `.mkv`, `.avi` 비네이티브 포맷
+   - `iOS` (헌장 `v4.4.0` 기준 미지원)
+
+---
+
+## 4. 핵심 리서치 및 검증된 기술 함정 (재발 방지)
+
+- **macOS 한국어 Finder 컬러 태그명 (`_kMDItemUserTags`)**: 실제 기본값은 `"빨강"/"초록"`이 아닌 **`"빨간색"`, `"주황색"`, `"노란색"`, `"녹색"`, `"파란색"`, `"보라색"`, `"회색"`** (인덱스 `6,7,5,2,4,3,1`), 영어는 `Gray`/`Grey` 공존. 태그 삭제 시 `nil` 대신 **빈 배열 `[String]()`** 전달 필수. 커스텀 태그 보존 필수.
+- **APFS & 파일명 정규화**: APFS는 정규화 비구분·보존 방식. 기본 대소문자 비구분 APFS에서 `photo.jpg` → `Photo.jpg` 리네임은 `volumeSupportsCaseSensitiveNamesKey == false`일 때 **임시 UUID 2단계 이동 + 실패 시 롤백** 필수.
+- **`FileManager.moveItem` 크로스 볼륨 위험**: 서로 다른 볼륨 간 `moveItem`은 비원자적 `copy` + `remove`로 동작함. `volumeIdentifierKey`로 동일 볼륨 확인 후 크로스 볼륨은 fail-closed 처리.
+- **`NSPasteboard` 이미지 복사**: `clearContents()` 선행 호출 필수. `NSImage` 직접 전달 시 비압축 TIFF 블로트가 발생하므로 `NSPasteboardItem` `.png` 우선 기록.
+- **`AVFoundation` (`macOS 15+`)**: 동기 `AVAssetImageGenerator.copyCGImage(at:actualTime:)`는 **deprecated** → 비동기 `image(at:)` 사용. `AVPlayerLooper`/`AVQueuePlayer`/`AVPlayerView`는 명시적 `teardown()`(`pause` → `disableLooping` → `removeAllItems` → `player = nil`) 및 `dismantleNSView` 필수.
+- **ISO BMFF `ftyp` 충돌 방지**: `HEIC`/`HEICS`/`AVIF`도 `offset 4`의 `ftyp`를 사용함. `VideoMagicByteSniffer`는 스크립트 거부 우선 검사 후 비디오 브랜드(`isom`, `mp42`, `qt  `, `M4V ` 등)만 허용해야 하며, `videoExtensions`는 `candidateExtensions`(압축 파일용)와 엄격 분리.
+- **Xcode 16.4 (`macos-15` CI) SILGen 크래시 회피**: `@StateObject` 생성 경로에서 `MacViewerModel.init`에 `@MainActor` 기본 인자를 두면 컴파일러가 크래시(`signal 11/10`)함 → 항상 옵셔널 `= nil` 기본값 사용.
+- **CLT 전용 로컬 환경 `SwiftUIMacros` 제약**: SwiftUI 뷰에서 `@State` 사용 시 컴파일 실패 → `ObservableObject`의 `@Published` 사용.
+- **GitHub Ruleset**: 저장소 Ruleset은 `--admin` 우회까지 차단하며 `pull_request` `macos-26` 필수 체크가 `SUCCESS`여야 머지 가능.
+- **파일 정렬 5원칙 (`012`)**: CP949/CP932 폴백 → NFC/전각→반각(한글 자소 분해 방지 위해 순수 Swift ASCII 매핑) → 경로 세그먼트 분리 → 본문/확장자 분리 → 숫자 토큰 + 지연 선행 0 타이브레이커.
