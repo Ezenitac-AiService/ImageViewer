@@ -79,3 +79,11 @@
 "error.archiveWrongPassword" = "비밀번호가 올바르지 않습니다.";
 "error.archiveCorrupt" = "손상되었거나 지원하지 않는 압축 파일입니다.";
 "error.archiveReadOnly" = "압축 파일 내부 항목은 삭제할 수 없습니다.";
+"menu.browserMode" = "썸네일 브라우저 전환";
+"menu.prevFolder" = "이전 폴더로 이동";
+"menu.nextFolder" = "다음 폴더로 이동";
+"settings.browserLayoutStyle" = "브라우저 레이아웃";
+"browser.grid" = "그리드";
+"browser.waterfall" = "폭포수 (Waterfall)";
+"settings.recursiveSubfolders" = "하위 폴더 재귀 열람";
+"error.folderJumpNeedsParent" = "이전/다음 폴더로 이동하려면 상위 폴더 접근을 먼저 허용해 주세요.";

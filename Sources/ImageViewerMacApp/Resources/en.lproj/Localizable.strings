@@ -79,3 +79,11 @@
 "error.archiveWrongPassword" = "Incorrect password.";
 "error.archiveCorrupt" = "The archive is corrupted or unsupported.";
 "error.archiveReadOnly" = "Entries inside an archive are read-only and cannot be deleted.";
+"menu.browserMode" = "Toggle Thumbnail Browser";
+"menu.prevFolder" = "Previous Sibling Folder";
+"menu.nextFolder" = "Next Sibling Folder";
+"settings.browserLayoutStyle" = "Browser Layout";
+"browser.grid" = "Grid";
+"browser.waterfall" = "Waterfall";
+"settings.recursiveSubfolders" = "Include Subfolders (Recursive)";
+"error.folderJumpNeedsParent" = "Grant access to the parent folder to jump between sibling folders.";
