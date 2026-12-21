@@ -159,9 +159,10 @@ as potentially malformed, hostile, or compromised.
 - **Process, Sandbox, Resource, Path & Log Boundaries**:
   - **Least-Privilege App Sandbox & Hardened Runtime**: macOS builds MUST enable
     `com.apple.security.app-sandbox`, `com.apple.security.files.user-selected.read-write`
-    (solely to support explicit user-initiated reversible system Trash movement; permanent
-    unlinking, silent background modification, and writes outside user-selected regular files
-    remain strictly prohibited), and `com.apple.security.files.bookmarks.app-scope`,
+    (solely to support explicit user-initiated reversible system Trash movement, in-scope
+    file Rename/Move/Copy with collision checks, and Finder color tag writes inside
+    user-selected folders; permanent unlinking, silent background modification, and writes
+    outside user-selected regular files remain strictly prohibited), and `com.apple.security.files.bookmarks.app-scope`,
     and MUST omit `com.apple.security.network.client` while no network feature ships.
   - **`ImageIO` Defense in Depth**: Apps MUST invoke `CGImageSourceSetAllowableTypes` (natively
     available on `macOS 14.2+` / `iOS 17.2+`) exactly once at earliest startup (or once per test
@@ -260,8 +261,9 @@ third-party attribution, and courteous upstream boundaries at all times.
     verification, and Korean/English docs.
   - **Auto-Updater**: Retired/`Unavailable` in milestone 1; zero bundled network clients ship.
 - **App Sandbox, Signing & Bookmark Persistence**: macOS releases MUST embed least-privilege
-  App Sandbox entitlements (`user-selected.read-write` in the main app solely for reversible
-  user-initiated Trash movement, `bookmarks.app-scope`, no `network.client`, and strictly
+  App Sandbox entitlements (`user-selected.read-write` in the main app solely for explicit
+  user-initiated reversible Trash movement, in-scope Rename/Move/Copy, and Finder color tag
+  writes; `bookmarks.app-scope`, no `network.client`, and strictly
   read-only `DecoderService.xpc` with zero write/trash entitlements) and **Hardened Runtime**. Single-file Finder/Dock launches MUST start in
   single-file mode until explicit user folder consent enables sibling browsing via Security-
   Scoped Bookmarks. Unsigned/ad-hoc CI artifacts MUST disclose that bookmarks do not persist
@@ -345,4 +347,4 @@ third-party attribution, and courteous upstream boundaries at all times.
   `/speckit-tasks`, `/speckit-analyze`, `/speckit-implement`) and code review MUST verify
   adherence to Principles I–VIII and record verification evidence explicitly.
 
-**Version**: 4.3.1 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-21
+**Version**: 4.4.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-21

@@ -16,7 +16,7 @@ public struct ThumbnailStripView: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: true) {
                 LazyHStack(spacing: 8) {
-                    ForEach(Array(model.session.entries.enumerated()), id: \.element.id) { idx, entry in
+                    ForEach(model.filteredEntries, id: \.entry.id) { idx, entry in
                         let isSelected = (model.session.currentIndex == idx)
                         let safeName = LogRedactor.sanitize(entry.id)
                         Button {
