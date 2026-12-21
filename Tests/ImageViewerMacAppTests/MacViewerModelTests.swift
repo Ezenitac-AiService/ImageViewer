@@ -249,4 +249,46 @@ struct MacViewerModelTests {
         )
         #expect(ok)
     }
+
+    @Test("ThumbnailStripView fits cleanly on landscape and narrow portrait widths and ⌥⌘T cycles mode (010)")
+    @MainActor
+    func thumbnailStripLayoutAndModeCycle() {
+        let (dir, settingsURL) = makeTempSettings()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = SettingsStore(fileURL: settingsURL)
+        let model = MacViewerModel(settingsStore: store)
+        #expect(model.settings.thumbnailStripMode == .alwaysShow)
+        model.cycleThumbnailStripMode()
+        #expect(model.settings.thumbnailStripMode == .autoHide)
+        #expect(store.load().settings.thumbnailStripMode == .autoHide)
+        model.cycleThumbnailStripMode()
+        #expect(model.settings.thumbnailStripMode == .hidden)
+        model.cycleThumbnailStripMode()
+        #expect(model.settings.thumbnailStripMode == .alwaysShow)
+
+        let landscapeHost = NSHostingView(
+            rootView: ThumbnailStripView(model: model, coordinator: model.thumbnailCoordinator)
+                .frame(width: 1280)
+        )
+        landscapeHost.layoutSubtreeIfNeeded()
+        #expect(landscapeHost.fittingSize.width <= 1280)
+        #expect(landscapeHost.fittingSize.height <= 90)
+
+        let portraitHost = NSHostingView(
+            rootView: ThumbnailStripView(model: model, coordinator: model.thumbnailCoordinator)
+                .frame(width: 640)
+        )
+        portraitHost.layoutSubtreeIfNeeded()
+        #expect(portraitHost.fittingSize.width <= 640)
+        #expect(portraitHost.fittingSize.height <= 90)
+
+        for mode in ThumbnailStripMode.allCases {
+            let key = "thumbnail.\(mode.rawValue)"
+            #expect(model.localized(key) != key)
+        }
+        #expect(model.localized("settings.thumbnailStripMode") != "settings.thumbnailStripMode")
+        #expect(model.localized("menu.thumbnailStrip") != "menu.thumbnailStrip")
+        #expect(model.localized("thumbnail.placeholder") != "thumbnail.placeholder")
+    }
 }

@@ -48,6 +48,10 @@ private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sen
         }
     }
 
+    func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        try await decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: 0, limits: limits)
+    }
+
     private func recordInvalidate() {
         lock.lock()
         invalidateCount += 1

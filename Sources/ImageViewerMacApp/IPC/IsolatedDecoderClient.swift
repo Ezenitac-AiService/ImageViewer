@@ -18,6 +18,13 @@ public protocol DecoderXPCTransport: Sendable {
         limits: ResourceLimits
     ) async throws -> IsolatedDecodedFrame
 
+    func decodeThumbnail(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxPixelSize: Int,
+        limits: ResourceLimits
+    ) async throws -> IsolatedDecodedFrame
+
     func invalidate() async
 }
 
@@ -175,6 +182,62 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
             }
         }
     }
+
+    public func decodeThumbnail(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxPixelSize: Int,
+        limits: ResourceLimits
+    ) async throws -> IsolatedDecodedFrame {
+        try await withCheckedThrowingContinuation { continuation in
+            let conn = activeConnection {}
+            let guardBox = ReplyGuard()
+            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
+                guard guardBox.tryFinish() else { return }
+                continuation.resume(throwing: ViewerError.helperCrashed)
+            }) as? ImageViewerDecoderXPCProtocol else {
+                guard guardBox.tryFinish() else { return }
+                continuation.resume(throwing: ViewerError.helperUnavailable)
+                return
+            }
+
+            proxy.decodeThumbnail(
+                generationID: generationID,
+                fileHandle: fileHandle,
+                maxPixelSize: maxPixelSize,
+                maxCompressedBytes: limits.maxCompressedFileBytes,
+                maxOutputBytes: limits.maxAnimationStreamBytes
+            ) { surface, data, errorCode in
+                guard guardBox.tryFinish() else { return }
+                if let code = errorCode?.intValue, let err = ViewerError(rawValue: code) {
+                    continuation.resume(throwing: err)
+                    return
+                }
+                guard let surface,
+                      let data, data.count <= ColorSpacePayload.maxICCBytes + 16_384,
+                      let decoded = try? JSONDecoder().decode(DecodedFrameMetadata.self, from: data),
+                      decoded.generationID == generationID else {
+                    continuation.resume(throwing: ViewerError.decodeFailed)
+                    return
+                }
+                do {
+                    try IOSurfaceValidator.validate(
+                        surface: surface as IOSurfaceRef,
+                        expectedWidth: decoded.pixelWidth,
+                        expectedHeight: decoded.pixelHeight,
+                        declaredFormat: decoded.declaredPixelFormat,
+                        colorSpace: decoded.colorSpace,
+                        limits: limits
+                    )
+                    continuation.resume(returning: IsolatedDecodedFrame(surface: surface as IOSurfaceRef, metadata: decoded))
+                } catch let err as ViewerError {
+                    continuation.resume(throwing: err)
+                } catch {
+                    continuation.resume(throwing: ViewerError.decodeFailed)
+                }
+            }
+        }
+    }
 }
 
 private final class ReplyGuard: @unchecked Sendable {
@@ -271,6 +334,43 @@ public actor IsolatedDecoderClient {
             throw CancellationError()
         } catch {
             await handleFault(error: .helperCrashed, fileKey: fileKey, transport: transport)
+            throw ViewerError.helperCrashed
+        }
+    }
+
+    public func decodeThumbnail(
+        url: URL,
+        generationID: UInt64,
+        maxPixelSize: Int = ThumbnailCacheKey.defaultPixelSize,
+        limits: ResourceLimits = .default
+    ) async throws -> IsolatedDecodedFrame {
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            throw ViewerError.sandboxAccessDenied
+        }
+        defer { try? handle.close() }
+
+        let transport = getOrSpawnTransport()
+        do {
+            return try await withTimeout(timeoutDuration) {
+                try await transport.decodeThumbnail(
+                    generationID: generationID,
+                    fileHandle: handle,
+                    maxPixelSize: maxPixelSize,
+                    limits: limits
+                )
+            }
+        } catch let err as ViewerError {
+            if err == .helperCrashed || err == .helperTimedOut {
+                activeTransport = nil
+                await transport.invalidate()
+            }
+            throw err
+        } catch {
+            activeTransport = nil
+            await transport.invalidate()
             throw ViewerError.helperCrashed
         }
     }

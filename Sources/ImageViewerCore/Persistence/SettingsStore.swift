@@ -15,6 +15,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var slideshowIntervalSeconds: Double
     public var slideshowTransitionEffect: SlideshowTransitionEffect
     public var slideshowTransitionDurationSeconds: Double
+    public var thumbnailStripMode: ThumbnailStripMode
     public var lastFolderBookmarkData: Data?
 
     public static let `default` = AppSettings(
@@ -24,6 +25,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         slideshowIntervalSeconds: 3.0,
         slideshowTransitionEffect: .crossfade,
         slideshowTransitionDurationSeconds: SlideshowTransitionSettings.defaultDuration,
+        thumbnailStripMode: .alwaysShow,
         lastFolderBookmarkData: nil
     )
 
@@ -34,6 +36,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         slideshowIntervalSeconds: Double = 3.0,
         slideshowTransitionEffect: SlideshowTransitionEffect = .crossfade,
         slideshowTransitionDurationSeconds: Double = SlideshowTransitionSettings.defaultDuration,
+        thumbnailStripMode: ThumbnailStripMode = .alwaysShow,
         lastFolderBookmarkData: Data? = nil
     ) {
         self.schemaVersion = schemaVersion
@@ -53,6 +56,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         } else {
             self.slideshowTransitionDurationSeconds = SlideshowTransitionSettings.defaultDuration
         }
+        self.thumbnailStripMode = thumbnailStripMode
         self.lastFolderBookmarkData = lastFolderBookmarkData
     }
 
@@ -67,6 +71,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let effect = rawEffect.flatMap { SlideshowTransitionEffect(rawValue: $0) } ?? .crossfade
         let duration = try container.decodeIfPresent(Double.self, forKey: .slideshowTransitionDurationSeconds)
             ?? SlideshowTransitionSettings.defaultDuration
+        // Safe fallback for legacy 007-009 JSON or unknown strip modes (`FR-003`).
+        let rawStripMode = try container.decodeIfPresent(String.self, forKey: .thumbnailStripMode)
+        let stripMode = rawStripMode.flatMap { ThumbnailStripMode(rawValue: $0) } ?? .alwaysShow
         let bookmark = try container.decodeIfPresent(Data.self, forKey: .lastFolderBookmarkData)
         self.init(
             schemaVersion: version,
@@ -75,6 +82,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             slideshowIntervalSeconds: interval,
             slideshowTransitionEffect: effect,
             slideshowTransitionDurationSeconds: duration,
+            thumbnailStripMode: stripMode,
             lastFolderBookmarkData: bookmark
         )
     }
@@ -143,6 +151,7 @@ public final class SettingsStore: SettingsPersisting {
             slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
             slideshowTransitionEffect: settings.slideshowTransitionEffect,
             slideshowTransitionDurationSeconds: settings.slideshowTransitionDurationSeconds,
+            thumbnailStripMode: settings.thumbnailStripMode,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         let encoded = try JSONEncoder().encode(normalized)

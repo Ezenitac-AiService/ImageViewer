@@ -5,7 +5,7 @@
 | 기능 / 포맷 | 등급 | 비고 |
 |-------------|------|------|
 | JPEG, PNG/APNG, GIF, BMP, TIFF, WebP, ICO, HEIC, HEICS, AVIF | **Core** | Apple `ImageIO` 구체적 리프 UTI 기반 (`macOS 15+`, `arm64`) |
-| 단일 파일 실행 / 폴더 탐색 / 확대·축소·이동 / 드래그 앤 드롭 / EXIF 자동 회전·보기 회전 / 정보 HUD·사이드바 / 슬라이드쇼 전환 / 몰입형 전체화면 / 광색역 색 관리 / `ko`·`en` UI | **Core** | 최소 권한 App Sandbox (`read-only`, `bookmarks.app-scope`), Mos 호환 휠 디바운스, 만화 톤 고품질 다운샘플링 |
+| 단일 파일 실행 / 폴더 탐색 / 확대·축소·이동 / 드래그 앤 드롭 / EXIF 자동 회전·보기 회전 / 정보 HUD·사이드바·하단 고정 썸네일 바(`alwaysShow` 기본) / 슬라이드쇼 전환 / 몰입형 전체화면 / 광색역 색 관리 / `ko`·`en` UI | **Core** | 최소 권한 App Sandbox (`read-only`, `bookmarks.app-scope`), Mos 호환 휠 디바운스, Metal 선형 광원 밉맵, `⌥⌘T` 썸네일 모드 순환 |
 | `iOS` 앱 UI 및 실기기 검증 | **Unavailable** | 공유 코어 구조만 준비, 검증 미완료(Pending) |
 | PSD, DDS, PCX, JXL, EXR, `.zip`/`.cbz` | **Unavailable** | 후속 마일스톤으로 이관 |
 | 자동 업데이터 | **Unavailable** | 외부 네트워크 클라이언트 `0개` |
