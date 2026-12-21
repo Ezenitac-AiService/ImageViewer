@@ -6,18 +6,22 @@ APP_PATH="${1:?Usage: launch-check.sh <ImageViewer.app> <fixture> <output-json>}
 FIXTURE_PATH="${2:?Usage: launch-check.sh <ImageViewer.app> <fixture> <output-json>}"
 OUT_JSON="${3:?Usage: launch-check.sh <ImageViewer.app> <fixture> <output-json>}"
 
+# macOS Launch Services `open -a` requires absolute paths for non-installed bundles.
+APP_ABS="$(cd "$(dirname "${APP_PATH}")" && pwd)/$(basename "${APP_PATH}")"
+FIXTURE_ABS="$(cd "$(dirname "${FIXTURE_PATH}")" && pwd)/$(basename "${FIXTURE_PATH}")"
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROBE_SWIFT="${SCRIPT_DIR}/window-probe.swift"
 
 OS_VERSION="$(sw_vers -productVersion)"
 ARCH="$(uname -m)"
-SIGN_INFO="$(codesign -dvvv "${APP_PATH}" 2>&1 || true)"
+SIGN_INFO="$(codesign -dvvv "${APP_ABS}" 2>&1 || true)"
 SIGN_MODE="ad-hoc"
 if grep -q "Developer ID Application" <<< "${SIGN_INFO}"; then
   SIGN_MODE="developer-id"
 fi
 
-open -a "${APP_PATH}" "${FIXTURE_PATH}"
+open -n -a "${APP_ABS}" "${FIXTURE_ABS}"
 sleep 3
 
 APP_PID="$(pgrep -n ImageViewerMacApp || true)"
