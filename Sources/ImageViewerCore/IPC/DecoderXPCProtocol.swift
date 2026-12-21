@@ -23,10 +23,19 @@ import IOSurface
         maxOutputBytes: Int64,
         reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
     )
+
+    func decodeThumbnail(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxPixelSize: Int,
+        maxCompressedBytes: Int64,
+        maxOutputBytes: Int64,
+        reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
+    )
 }
 
 /// Single shared `NSXPCInterface` factory ensuring client and helper register identical
-/// `NSSecureCoding` allowlists (`T026`).
+/// `NSSecureCoding` allowlists (`T026`, `010-thumbnail-strip` `S3`).
 public enum DecoderXPCInterface {
     public static func make() -> NSXPCInterface {
         let interface = NSXPCInterface(with: ImageViewerDecoderXPCProtocol.self)
@@ -34,6 +43,12 @@ public enum DecoderXPCInterface {
             interface.setClasses(
                 allowedSurfaceClasses,
                 for: #selector(ImageViewerDecoderXPCProtocol.decodeFrame(generationID:fileHandle:frameIndex:maxPixelCount:maxCompressedBytes:maxOutputBytes:reply:)),
+                argumentIndex: 0,
+                ofReply: true
+            )
+            interface.setClasses(
+                allowedSurfaceClasses,
+                for: #selector(ImageViewerDecoderXPCProtocol.decodeThumbnail(generationID:fileHandle:maxPixelSize:maxCompressedBytes:maxOutputBytes:reply:)),
                 argumentIndex: 0,
                 ofReply: true
             )

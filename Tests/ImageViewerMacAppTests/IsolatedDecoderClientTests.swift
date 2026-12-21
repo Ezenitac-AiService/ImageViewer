@@ -48,6 +48,10 @@ private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sen
         }
     }
 
+    func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        try await decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: 0, limits: limits)
+    }
+
     private func recordInvalidate() {
         lock.lock()
         invalidateCount += 1
@@ -176,5 +180,41 @@ struct IsolatedDecoderClientTests {
         }
         let metrics = await client.metrics
         #expect(metrics.staleResponseDroppedCount == 1)
+    }
+
+    @MainActor
+    @Test("ThumbnailCoordinator queues visible requests beyond 2 and drains all entries (T018)")
+    func thumbnailCoordinatorQueuesAndDrainsVisibleRequests() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("thumb-queue-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var entries: [ImageEntry] = []
+        for idx in 1...4 {
+            let url = dir.appendingPathComponent("img\(idx).png")
+            try Data([0x89, 0x50, 0x4E, 0x47]).write(to: url)
+            entries.append(ImageEntry(id: "img\(idx).png", url: url, detectedFormat: .png, fileSizeBytes: 4))
+        }
+
+        let transport = FaultInjectingTransport(mode: .success(width: 16, height: 16))
+        let client = IsolatedDecoderClient(timeoutDuration: .seconds(2)) { transport }
+        let coordinator = ThumbnailCoordinator(client: client)
+
+        for entry in entries {
+            coordinator.requestThumbnail(for: entry)
+        }
+        #expect(coordinator.activeVisibleCount == 2)
+        #expect(coordinator.pendingVisibleCount == 2)
+
+        for _ in 0..<50 {
+            if entries.allSatisfy({ coordinator.states[$0.id] == .ready }) {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(coordinator.pendingVisibleCount == 0)
+        #expect(coordinator.activeVisibleCount == 0)
+        #expect(entries.allSatisfy { coordinator.states[$0.id] == .ready })
     }
 }

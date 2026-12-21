@@ -19,7 +19,9 @@ public final class MacViewerModel: ObservableObject {
     @Published public var diagnosticMessage: String?
     @Published public var isFullscreen: Bool = false
     @Published public var isTopHovering: Bool = false
+    @Published public var isBottomHovering: Bool = false
     @Published public var isDropTargeted: Bool = false
+    public let thumbnailCoordinator = ThumbnailCoordinator()
     @Published public var transitionTrigger: Int = 0
     @Published public var activeTransitionEffect: SlideshowTransitionEffect = .none
 
@@ -80,6 +82,7 @@ public final class MacViewerModel: ObservableObject {
             slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
             localePreference: settings.locale
         )
+        thumbnailCoordinator.resetForNewSession()
         scheduleDecode(url: url, isSlideshowAdvance: false)
     }
 
@@ -104,6 +107,7 @@ public final class MacViewerModel: ObservableObject {
                 slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
                 localePreference: settings.locale
             )
+            thumbnailCoordinator.resetForNewSession()
             if let first = session.currentEntry {
                 scheduleDecode(url: first.url, isSlideshowAdvance: false)
             } else {
@@ -198,6 +202,16 @@ public final class MacViewerModel: ObservableObject {
         session.isSidebarVisible.toggle()
     }
 
+    public func cycleThumbnailStripMode() {
+        let next = settings.thumbnailStripMode.nextMode()
+        updateSettings(
+            maxPixelMegapixels: settings.maxPixelMegapixels,
+            slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
+            locale: settings.locale,
+            thumbnailStripMode: next
+        )
+    }
+
     public func toggleFullscreen() {
         guard let window = NSApp.keyWindow ?? NSApp.windows.first else { return }
         window.toggleFullScreen(nil)
@@ -234,7 +248,8 @@ public final class MacViewerModel: ObservableObject {
         slideshowIntervalSeconds: Double,
         locale: AppLocale,
         slideshowTransitionEffect: SlideshowTransitionEffect? = nil,
-        slideshowTransitionDurationSeconds: Double? = nil
+        slideshowTransitionDurationSeconds: Double? = nil,
+        thumbnailStripMode: ThumbnailStripMode? = nil
     ) {
         let updated = AppSettings(
             schemaVersion: AppSettings.currentSchemaVersion,
@@ -243,6 +258,7 @@ public final class MacViewerModel: ObservableObject {
             slideshowIntervalSeconds: slideshowIntervalSeconds,
             slideshowTransitionEffect: slideshowTransitionEffect ?? settings.slideshowTransitionEffect,
             slideshowTransitionDurationSeconds: slideshowTransitionDurationSeconds ?? settings.slideshowTransitionDurationSeconds,
+            thumbnailStripMode: thumbnailStripMode ?? settings.thumbnailStripMode,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         settings = updated
@@ -501,6 +517,8 @@ public struct ImageViewerApp: App {
                 Divider()
                 Button(model.localized("menu.fullscreen")) { model.toggleFullscreen() }
                     .keyboardShortcut("f", modifiers: [.control, .command])
+                Button(model.localized("menu.thumbnailStrip")) { model.cycleThumbnailStripMode() }
+                    .keyboardShortcut("t", modifiers: [.option, .command])
             }
         }
 
@@ -586,6 +604,19 @@ public struct MainViewerView: View {
                             Spacer(minLength: 0)
                         }
                     }
+
+                    // 12 pt bottom-edge hover zone revealing thumbnail strip in `autoHide` mode (`010-thumbnail-strip`).
+                    if model.settings.thumbnailStripMode == .autoHide {
+                        VStack {
+                            Spacer(minLength: 0)
+                            Color.clear
+                                .frame(height: 12)
+                                .contentShape(Rectangle())
+                                .onHover { hovering in
+                                    model.isBottomHovering = hovering
+                                }
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(
@@ -593,6 +624,14 @@ public struct MainViewerView: View {
                         .stroke(model.isDropTargeted ? Color.accentColor : Color.clear, lineWidth: 3)
                         .padding(4)
                 )
+
+                // Persistent `84 pt` bottom thumbnail strip (`alwaysShow` default, `FR-001`, `FR-002`).
+                let showStrip = (model.settings.thumbnailStripMode == .alwaysShow)
+                    || (model.settings.thumbnailStripMode == .autoHide && model.isBottomHovering)
+                if showStrip && !model.session.entries.isEmpty {
+                    Divider()
+                    ThumbnailStripView(model: model, coordinator: model.thumbnailCoordinator)
+                }
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $model.isDropTargeted) { providers in
@@ -748,6 +787,24 @@ public struct SettingsView: View {
                         step: 0.2
                     )
                     .labelsHidden()
+                }
+
+                HStack {
+                    Text(model.localized("settings.thumbnailStripMode"))
+                    Spacer()
+                    Picker(
+                        "",
+                        selection: Binding(
+                            get: { model.settings.thumbnailStripMode },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, thumbnailStripMode: $0) }
+                        )
+                    ) {
+                        ForEach(ThumbnailStripMode.allCases, id: \.self) { mode in
+                            Text(model.localized("thumbnail.\(mode.rawValue)")).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 180)
                 }
 
                 HStack {

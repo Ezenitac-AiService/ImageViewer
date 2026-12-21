@@ -47,3 +47,9 @@
 "error.helperTimedOut" = "이미지 디코딩 시간이 제한(15초)을 초과했습니다.";
 "error.helperUnavailable" = "격리된 이미지 디코더 서비스를 시작할 수 없습니다.";
 "error.surfaceValidationFailed" = "전달된 이미지 버퍼의 보안 검증에 실패했습니다.";
+"menu.thumbnailStrip" = "썸네일 바 표시 모드 전환";
+"settings.thumbnailStripMode" = "하단 썸네일 바";
+"thumbnail.alwaysShow" = "항상 표시";
+"thumbnail.autoHide" = "자동 숨김";
+"thumbnail.hidden" = "숨김";
+"thumbnail.placeholder" = "썸네일을 불러올 수 없습니다";

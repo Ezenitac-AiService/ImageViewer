@@ -81,6 +81,76 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         }
     }
 
+    /// Dedicated small-thumbnail decoding (`maxPixelSize: 32...256`) inside the sandboxed helper
+    /// (`010-thumbnail-strip`, `FR-006`). Uses `kCGImageSourceCreateThumbnailWithTransform: true`
+    /// and intentionally skips `applyOrientation` to avoid double rotation (`S2`).
+    public func decodeThumbnail(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxPixelSize: Int,
+        maxCompressedBytes: Int64,
+        maxOutputBytes: Int64,
+        reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
+    ) {
+        autoreleasepool {
+            do {
+                let clampedSize = min(max(maxPixelSize, ThumbnailCacheKey.minPixelSize), ThumbnailCacheKey.maxPixelSizeAllowed)
+                let data = try readBoundedData(from: fileHandle, maxBytes: maxCompressedBytes)
+                let format = try MagicByteSniffer.detect(leadingBytes: data.prefix(64))
+                let limits = ResourceLimits(
+                    maxPixelCount: ResourceLimits.defaultPixelCount,
+                    maxCompressedFileBytes: maxCompressedBytes,
+                    maxAnimationStreamBytes: maxOutputBytes
+                )
+                let opts: [CFString: Any] = [
+                    kCGImageSourceShouldCache: false,
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: clampedSize,
+                ]
+                guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+                      let props = CGImageSourceCopyPropertiesAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any] else {
+                    reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                    return
+                }
+                let sourceWidth = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+                let sourceHeight = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+                try OverflowMath.validatePixelCount(width: sourceWidth, height: sourceHeight, limit: limits.maxPixelCount)
+
+                guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else {
+                    reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                    return
+                }
+                let colorManaged = ImageIODecoder.ensureColorManaged(thumb)
+                let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+                let effectiveCS: CGColorSpace = (colorManaged.colorSpace?.model == .rgb) ? colorManaged.colorSpace! : srgb
+                let canonicalName = effectiveCS.name.map { $0 as String }
+                let envelope = DecodedFrameMetadata(
+                    generationID: generationID,
+                    format: format,
+                    pixelWidth: colorManaged.width,
+                    pixelHeight: colorManaged.height,
+                    frameCount: max(1, CGImageSourceGetCount(source)),
+                    fileSizeBytes: Int64(data.count),
+                    exifOrientation: .up,
+                    frameDurationSeconds: 0.1,
+                    colorSpace: ColorSpacePayload(canonicalName: canonicalName, iccProfileData: nil),
+                    declaredPixelFormat: .bgra8
+                )
+                guard let surface = makeIOSurface(from: colorManaged, envelope: envelope, maxBytes: limits.maxAnimationStreamBytes) else {
+                    reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                    return
+                }
+                let encoded = try JSONEncoder().encode(envelope)
+                reply(surface as IOSurface, encoded, nil)
+            } catch let err as ViewerError {
+                reply(nil, nil, NSNumber(value: err.rawValue))
+            } catch {
+                reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+            }
+        }
+    }
+
     private func readBoundedData(from handle: FileHandle, maxBytes: Int64) throws -> Data {
         let cap = max(1, min(maxBytes, ResourceLimits.defaultMaxCompressedBytes))
         try handle.seek(toOffset: 0)
