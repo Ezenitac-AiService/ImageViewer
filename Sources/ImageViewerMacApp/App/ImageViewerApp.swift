@@ -495,7 +495,6 @@ public struct ImageViewerApp: App {
 
         Settings {
             SettingsView(model: model)
-                .frame(width: 460)
         }
     }
 }
@@ -668,67 +667,94 @@ public struct SidebarView: View {
     }
 }
 
-/// Wrapped bilingual Settings & About view (`460 pt`, zero overlapping controls).
+/// Wrapped bilingual Settings & About view (`480 pt`, single outer container width,
+/// full-width About section outside `Form` so left labels and right text never clip).
 public struct SettingsView: View {
     @ObservedObject var model: MacViewerModel
 
     public var body: some View {
-        Form {
-            Stepper(
-                value: Binding(
-                    get: { model.settings.maxPixelMegapixels },
-                    set: { model.updateSettings(maxPixelMegapixels: $0, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale) }
-                ),
-                in: AppSettings.minMegapixels...AppSettings.maxMegapixels,
-                step: 10
-            ) {
-                Text("\(model.localized("settings.maxPixels")): \(model.settings.maxPixelMegapixels)")
-            }
-
-            Stepper(
-                value: Binding(
-                    get: { model.settings.slideshowIntervalSeconds },
-                    set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: $0, locale: model.settings.locale) }
-                ),
-                in: AppSettings.minSlideshowInterval...AppSettings.maxSlideshowInterval,
-                step: 0.5
-            ) {
-                Text("\(model.localized("settings.slideshowInterval")): \(String(format: "%.1f", model.settings.slideshowIntervalSeconds))")
-            }
-
-            Picker(
-                model.localized("settings.transitionEffect"),
-                selection: Binding(
-                    get: { model.settings.slideshowTransitionEffect },
-                    set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, slideshowTransitionEffect: $0) }
-                )
-            ) {
-                ForEach(SlideshowTransitionEffect.allCases, id: \.self) { effect in
-                    Text(effect.rawValue).tag(effect)
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("\(model.localized("settings.maxPixels")): \(model.settings.maxPixelMegapixels)")
+                    Spacer()
+                    Stepper(
+                        "",
+                        value: Binding(
+                            get: { model.settings.maxPixelMegapixels },
+                            set: { model.updateSettings(maxPixelMegapixels: $0, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale) }
+                        ),
+                        in: AppSettings.minMegapixels...AppSettings.maxMegapixels,
+                        step: 10
+                    )
+                    .labelsHidden()
                 }
-            }
 
-            Stepper(
-                value: Binding(
-                    get: { model.settings.slideshowTransitionDurationSeconds },
-                    set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, slideshowTransitionDurationSeconds: $0) }
-                ),
-                in: SlideshowTransitionSettings.minDuration...SlideshowTransitionSettings.maxDuration,
-                step: 0.2
-            ) {
-                Text("\(model.localized("settings.transitionDuration")): \(String(format: "%.1f", model.settings.slideshowTransitionDurationSeconds))")
-            }
+                HStack {
+                    Text("\(model.localized("settings.slideshowInterval")): \(String(format: "%.1f", model.settings.slideshowIntervalSeconds))")
+                    Spacer()
+                    Stepper(
+                        "",
+                        value: Binding(
+                            get: { model.settings.slideshowIntervalSeconds },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: $0, locale: model.settings.locale) }
+                        ),
+                        in: AppSettings.minSlideshowInterval...AppSettings.maxSlideshowInterval,
+                        step: 0.5
+                    )
+                    .labelsHidden()
+                }
 
-            Picker(
-                model.localized("settings.language"),
-                selection: Binding(
-                    get: { model.settings.locale },
-                    set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: $0) }
-                )
-            ) {
-                Text("System").tag(AppLocale.system)
-                Text("한국어").tag(AppLocale.ko)
-                Text("English").tag(AppLocale.en)
+                HStack {
+                    Text(model.localized("settings.transitionEffect"))
+                    Spacer()
+                    Picker(
+                        "",
+                        selection: Binding(
+                            get: { model.settings.slideshowTransitionEffect },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, slideshowTransitionEffect: $0) }
+                        )
+                    ) {
+                        ForEach(SlideshowTransitionEffect.allCases, id: \.self) { effect in
+                            Text(model.localized("transition.\(effect.rawValue)")).tag(effect)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 180)
+                }
+
+                HStack {
+                    Text("\(model.localized("settings.transitionDuration")): \(String(format: "%.1f", model.settings.slideshowTransitionDurationSeconds))")
+                    Spacer()
+                    Stepper(
+                        "",
+                        value: Binding(
+                            get: { model.settings.slideshowTransitionDurationSeconds },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, slideshowTransitionDurationSeconds: $0) }
+                        ),
+                        in: SlideshowTransitionSettings.minDuration...SlideshowTransitionSettings.maxDuration,
+                        step: 0.2
+                    )
+                    .labelsHidden()
+                }
+
+                HStack {
+                    Text(model.localized("settings.language"))
+                    Spacer()
+                    Picker(
+                        "",
+                        selection: Binding(
+                            get: { model.settings.locale },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: $0) }
+                        )
+                    ) {
+                        Text(model.localized("settings.localeSystem")).tag(AppLocale.system)
+                        Text("한국어").tag(AppLocale.ko)
+                        Text("English").tag(AppLocale.en)
+                    }
+                    .labelsHidden()
+                    .frame(width: 180)
+                }
             }
 
             Divider()
@@ -737,14 +763,17 @@ public struct SettingsView: View {
                 Text(model.localized("about.license"))
                     .font(.footnote)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text(model.localized("about.iosPending"))
                     .font(.caption)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text(model.localized("about.adHocBookmark"))
                     .font(.caption)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Link(
                     model.localized("about.sourceLink"),
                     destination: URL(string: "https://github.com/Ezenitac-AiService/ImageViewer")!
@@ -752,7 +781,7 @@ public struct SettingsView: View {
                 .padding(.top, 2)
             }
         }
-        .padding()
-        .frame(width: 460)
+        .padding(20)
+        .frame(width: 480, alignment: .leading)
     }
 }
