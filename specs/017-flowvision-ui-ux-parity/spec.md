@@ -184,6 +184,6 @@ As a power user inspecting images, I want hold-to-zoom (`100%` / fit), optional 
 
 ## Assumptions
 
-- Built on top of merged `main` (note: PR #18 `016-video-media` is currently pending runner completion on branch `016-video-media`; branch separation should be resolved before committing `017`).
+- Built on top of `main` after `016-video-media` (PR #18) was merged; this spec itself was merged in PR #19 (`d6aa3f0`), and `017` implementation proceeds on branch `017-flowvision-ui-ux-parity` cut from that `main`.
 - Strict clean-room policy (`Constitution v4.4.0`, Principle VIII): zero verbatim code copied from `FlowVision` or `IINA`.
 - Optional P3 items (`Vision` OCR/QR, native `NSWindow` tabs / `⌘⇧T` / Always-on-Top) remain deferred to a separate future milestone unless explicitly promoted.
