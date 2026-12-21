@@ -87,3 +87,5 @@
 "browser.waterfall" = "폭포수 (Waterfall)";
 "settings.recursiveSubfolders" = "하위 폴더 재귀 열람";
 "error.folderJumpNeedsParent" = "이전/다음 폴더로 이동하려면 상위 폴더 접근을 먼저 허용해 주세요.";
+"menu.hdrDisplay" = "HDR (EDR) 표시";
+"settings.hdrDisplay" = "HDR (EDR) 표시 활성화";

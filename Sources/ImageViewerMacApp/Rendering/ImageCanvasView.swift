@@ -19,6 +19,7 @@ public struct ImageCanvasView: NSViewRepresentable {
     public let transitionTrigger: Int
     public let activeTransitionEffect: SlideshowTransitionEffect
     public let transitionDuration: Double
+    public let hdrDisplayEnabled: Bool
     public let onMagnify: @MainActor (Double) -> Void
     public let onPanDelta: @MainActor (CGPoint) -> Void
     public let onWheelNavigate: @MainActor (WheelNavigationAction) -> Void
@@ -31,6 +32,7 @@ public struct ImageCanvasView: NSViewRepresentable {
         transitionTrigger: Int = 0,
         activeTransitionEffect: SlideshowTransitionEffect = .none,
         transitionDuration: Double = 0.6,
+        hdrDisplayEnabled: Bool = true,
         onMagnify: @escaping @MainActor (Double) -> Void = { _ in },
         onPanDelta: @escaping @MainActor (CGPoint) -> Void = { _ in },
         onWheelNavigate: @escaping @MainActor (WheelNavigationAction) -> Void = { _ in },
@@ -42,6 +44,7 @@ public struct ImageCanvasView: NSViewRepresentable {
         self.transitionTrigger = transitionTrigger
         self.activeTransitionEffect = activeTransitionEffect
         self.transitionDuration = transitionDuration
+        self.hdrDisplayEnabled = hdrDisplayEnabled
         self.onMagnify = onMagnify
         self.onPanDelta = onPanDelta
         self.onWheelNavigate = onWheelNavigate
@@ -68,7 +71,8 @@ public struct ImageCanvasView: NSViewRepresentable {
             transform: transform,
             transitionTrigger: transitionTrigger,
             transitionEffect: activeTransitionEffect,
-            transitionDuration: transitionDuration
+            transitionDuration: transitionDuration,
+            hdrDisplayEnabled: hdrDisplayEnabled
         )
     }
 }
@@ -210,10 +214,12 @@ public final class CanvasHostNSView: NSView {
         transform: ViewTransform,
         transitionTrigger: Int,
         transitionEffect: SlideshowTransitionEffect,
-        transitionDuration: Double
+        transitionDuration: Double,
+        hdrDisplayEnabled: Bool = true
     ) {
         lastTransform = transform
         isZoomedIn = (transform.fitMode == .manual && transform.zoomScale > 1.0)
+        metalRenderer?.hdrDisplayEnabled = hdrDisplayEnabled
 
         let shouldAnimate = transitionTrigger != lastTransitionTrigger
             && (image !== lastImageRef || surfaceFrame != nil)
