@@ -1,5 +1,5 @@
-ImageViewer (크로스 플랫폼 Rust 에디션)
-언어 / Language: 한국어 (NOTICE) | English (NOTICE.en.md)
+ImageViewer (Apple Silicon macOS 네이티브 Swift 에디션)
+언어 / Language: [한국어](NOTICE) | [English](NOTICE.en.md)
 
 Copyright (C) edith2580
 Copyright (C) 2026 Ezenitac-AiService
@@ -20,7 +20,7 @@ Copyright (C) 2026 Ezenitac-AiService
   https://github.com/edith2580/ImageViewer (Windows C#/.NET v1.0.6 기준선)
 
 독립 포크 및 변경 일자:
-  2026-11-16 (최초 독립 포크 분리) · 2026-11-17 (실행 안정성 리팩터링) · 2026-11-24 (플랫폼 우선순위 재정렬 — Constitution v3.0.0)
+  2026-11-16 · 2026-11-17 · 2026-11-24 · 2026-12-21 (Apple Silicon macOS 네이티브 Swift 6 전환, Linux/Android/Intel/Rust 은퇴 — Constitution v4.1.0)
   Ezenitac-AiService (https://github.com/Ezenitac-AiService/ImageViewer)
 
 주요 변경 사항 요약:

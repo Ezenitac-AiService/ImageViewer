@@ -1,0 +1,103 @@
+import Foundation
+import Testing
+@testable import ImageViewerCore
+
+@Suite("SettingsStore Persistence & Security Tests")
+struct SettingsStoreTests {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("iv-settings-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test("Round-trips valid AppSettings atomically")
+    func roundTripSaveAndLoad() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fileURL = dir.appendingPathComponent("settings.json")
+        let store = SettingsStore(fileURL: fileURL)
+
+        let custom = AppSettings(
+            schemaVersion: 1,
+            locale: .ko,
+            maxPixelMegapixels: 250,
+            slideshowIntervalSeconds: 5.0,
+            lastFolderBookmarkData: nil
+        )
+        try store.save(custom)
+
+        let loaded = store.load()
+        #expect(loaded.settings == custom)
+        #expect(loaded.recoveredFromError == nil)
+    }
+
+    @Test("Clamps out-of-range settings values safely")
+    func clampsOutOfRangeValues() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fileURL = dir.appendingPathComponent("settings.json")
+        let store = SettingsStore(fileURL: fileURL)
+
+        let json = """
+        {"schemaVersion":1,"locale":"en","maxPixelMegapixels":99999,"slideshowIntervalSeconds":0.01}
+        """
+        try Data(json.utf8).write(to: fileURL)
+
+        let loaded = store.load()
+        #expect(loaded.settings.maxPixelMegapixels == 1000)
+        #expect(loaded.settings.slideshowIntervalSeconds == 0.5)
+        #expect(loaded.settings.locale == .en)
+    }
+
+    @Test("Rejects oversized settings files (> 64 KB) and recovers to defaults")
+    func rejectsOversizedFile() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fileURL = dir.appendingPathComponent("settings.json")
+        let store = SettingsStore(fileURL: fileURL)
+
+        let oversized = Data(repeating: 0x20, count: 65_537)
+        try oversized.write(to: fileURL)
+
+        let loaded = store.load()
+        #expect(loaded.settings == .default)
+        #expect(loaded.recoveredFromError == .settingsCorruptedOrOversized)
+    }
+
+    @Test("Rejects symlinked settings.json on load and save")
+    func rejectsSymlinkSettings() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let target = dir.appendingPathComponent("real.json")
+        try Data("{}".utf8).write(to: target)
+        let link = dir.appendingPathComponent("settings.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let store = SettingsStore(fileURL: link)
+        let loaded = store.load()
+        #expect(loaded.settings == .default)
+        #expect(loaded.recoveredFromError == .symlinkRejected)
+
+        #expect(throws: ViewerError.symlinkRejected) {
+            try store.save(.default)
+        }
+    }
+
+    @Test("Recovers cleanly from unknown schemaVersion or truncated JSON")
+    func recoversFromCorruptOrUnknownSchema() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fileURL = dir.appendingPathComponent("settings.json")
+        let store = SettingsStore(fileURL: fileURL)
+
+        try Data(#"{"schemaVersion":99}"#.utf8).write(to: fileURL)
+        let v99 = store.load()
+        #expect(v99.settings == .default)
+        #expect(v99.recoveredFromError == .settingsCorruptedOrOversized)
+
+        try Data("{broken".utf8).write(to: fileURL)
+        let broken = store.load()
+        #expect(broken.settings == .default)
+        #expect(broken.recoveredFromError == .settingsCorruptedOrOversized)
+    }
+}
