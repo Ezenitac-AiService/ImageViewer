@@ -5,7 +5,7 @@
 | 기능 / 포맷 | 등급 | 비고 |
 |-------------|------|------|
 | JPEG, PNG/APNG, GIF, BMP, TIFF, WebP, ICO, HEIC, HEICS, AVIF | **Core** | Apple `ImageIO` 구체적 리프 UTI 기반 (`macOS 15+`, `arm64`) |
-| 단일 파일 실행 / 폴더 탐색 / 확대·축소·이동 / 드래그 앤 드롭 / EXIF 자동 회전·보기 회전 / 정보 HUD·사이드바·하단 고정 썸네일 바(`alwaysShow` 기본) / 휴지통 이동 삭제(`Delete`/`⌘⌫`, `←`/`→` 확인 창, `⌘Z` 복원) / 슬라이드쇼 전환 / 몰입형 전체화면 / 광색역 색 관리 / `ko`·`en` UI | **Core** | 최소 권한 App Sandbox (`user-selected.read-write` 휴지통 전용, `bookmarks.app-scope`), Mos 호환 휠 디바운스, Metal 선형 광원 밉맵, `⌥⌘T` 썸네일 모드 순환 |
+| 단일 파일 실행 / 폴더 탐색 / 그리드·폭포수 브라우저(`⌘G`) / 이전·다음 폴더(`⌥←`/`⌥→`·마우스 사이드 버튼) / 하위 폴더 재귀 열람 / 확대·축소·이동 / 드래그 앤 드롭 / EXIF 자동 회전·보기 회전 / 정보 HUD·사이드바·하단 고정 썸네일 바(`alwaysShow` 기본) / 휴지통 이동 삭제(`Delete`/`⌘⌫`, `←`/`→` 확인 창, `⌘Z` 복원) / 슬라이드쇼 전환 / 몰입형 전체화면 / 광색역 색 관리 / `ko`·`en` UI | **Core** | 최소 권한 App Sandbox (`user-selected.read-write` 휴지통 전용, `bookmarks.app-scope`), Mos 호환 휠 디바운스, Metal 선형 광원 밉맵, `⌥⌘T` 썸네일 모드 순환, 다중 컬럼 `LazyVStack` 메이슨리 |
 | `iOS` | **Unavailable** | 현재 미지원 (`macOS 15+ arm64` 전용) |
 | `.zip`, `.cbz` 읽기 전용 압축 파일 뷰어 | **Core** | `DecoderService.xpc` 내부 랜덤 액세스 스트리밍, `64 KB` raw DEFLATE(`CWE-409` 방어), `ZipCrypto` + WinZip `AES` `AE-2`, `CP949`/`CP932` 폴백 + 5원칙 자연 정렬 기본 |
 | PSD, DDS, PCX, JXL, EXR, `.7z`, `.rar` | **Unavailable** | 후속 마일스톤(`013`–`016`)으로 이관 |

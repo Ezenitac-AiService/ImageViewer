@@ -21,6 +21,8 @@ public final class MacViewerModel: ObservableObject {
     @Published public var isTopHovering: Bool = false
     @Published public var isBottomHovering: Bool = false
     @Published public var isDropTargeted: Bool = false
+    @Published public var viewMode: BrowserViewMode = .singleImage
+    @Published public var authorizedParentRootURL: URL?
     @Published public var trashConfirmation: TrashConfirmationState?
     @Published public var lastTrashedRecord: LastTrashedRecord?
     @Published public var pendingEncryptedArchiveURL: URL?
@@ -105,16 +107,30 @@ public final class MacViewerModel: ObservableObject {
         scheduleDecode(url: url, isSlideshowAdvance: false)
     }
 
-    public func openFolder(url: URL, persistBookmark: Bool = true, acquireSecurityScope: Bool = false) {
+    public func openFolder(
+        url: URL,
+        persistBookmark: Bool = true,
+        acquireSecurityScope: Bool = false,
+        authorizedParentRoot: URL? = nil
+    ) {
         stopSlideshow()
-        releaseActiveSecurityScope()
-        if acquireSecurityScope, url.startAccessingSecurityScopedResource() {
-            activeSecurityScopedURL = url
+        if authorizedParentRoot == nil {
+            releaseActiveSecurityScope()
+            if acquireSecurityScope, url.startAccessingSecurityScopedResource() {
+                activeSecurityScopedURL = url
+            }
+            authorizedParentRootURL = url
+        } else {
+            authorizedParentRootURL = authorizedParentRoot
         }
         do {
             let entries: [ImageEntry]
             if let dirEnum = enumerator as? DirectoryEnumerator {
-                entries = try dirEnum.enumerateImages(in: url, sortMode: settings.naturalSortMode)
+                entries = try dirEnum.enumerateImages(
+                    in: url,
+                    sortMode: settings.naturalSortMode,
+                    recursive: settings.recursiveSubfoldersEnabled
+                )
             } else {
                 entries = try enumerator.enumerateImages(in: url)
             }
@@ -237,7 +253,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func cycleThumbnailStripMode() {
-        guard !isTrashConfirmationPresented else { return }
+        guard !isTrashConfirmationPresented, !isArchivePasswordPresented else { return }
         let next = settings.thumbnailStripMode.nextMode()
         updateSettings(
             maxPixelMegapixels: settings.maxPixelMegapixels,
@@ -245,6 +261,34 @@ public final class MacViewerModel: ObservableObject {
             locale: settings.locale,
             thumbnailStripMode: next
         )
+    }
+
+    public func toggleBrowserMode() {
+        guard !isTrashConfirmationPresented, !isArchivePasswordPresented else { return }
+        viewMode = (viewMode == .singleImage) ? .browser : .singleImage
+    }
+
+    public func openEntryFromBrowser(at index: Int) {
+        guard !isTrashConfirmationPresented, !isArchivePasswordPresented else { return }
+        guard session.selectIndex(index), let entry = session.currentEntry else { return }
+        viewMode = .singleImage
+        scheduleDecode(url: entry.url, isSlideshowAdvance: false)
+    }
+
+    public func navigateSiblingFolder(direction: FolderNavigationDirection) {
+        guard !isTrashConfirmationPresented, !isArchivePasswordPresented else { return }
+        guard case .folder(let currentRoot, _) = session.accessMode,
+              let authRoot = authorizedParentRootURL,
+              let target = SiblingFolderNavigator.adjacentImageFolder(
+                  from: currentRoot,
+                  insideAuthorizedRoot: authRoot,
+                  direction: direction,
+                  sortMode: settings.naturalSortMode
+              ) else {
+            diagnosticMessage = localized("error.folderJumpNeedsParent")
+            return
+        }
+        openFolder(url: target, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: authRoot)
     }
 
     public func clearActiveArchivePassword() {
@@ -515,8 +559,11 @@ public final class MacViewerModel: ObservableObject {
         slideshowTransitionDurationSeconds: Double? = nil,
         thumbnailStripMode: ThumbnailStripMode? = nil,
         confirmBeforeTrash: Bool? = nil,
-        naturalSortMode: NaturalSortMode? = nil
+        naturalSortMode: NaturalSortMode? = nil,
+        browserLayoutStyle: BrowserLayoutStyle? = nil,
+        recursiveSubfoldersEnabled: Bool? = nil
     ) {
+        let recursiveChanged = (recursiveSubfoldersEnabled != nil && recursiveSubfoldersEnabled != settings.recursiveSubfoldersEnabled)
         let updated = AppSettings(
             schemaVersion: AppSettings.currentSchemaVersion,
             locale: locale,
@@ -527,11 +574,16 @@ public final class MacViewerModel: ObservableObject {
             thumbnailStripMode: thumbnailStripMode ?? settings.thumbnailStripMode,
             confirmBeforeTrash: confirmBeforeTrash ?? settings.confirmBeforeTrash,
             naturalSortMode: naturalSortMode ?? settings.naturalSortMode,
+            browserLayoutStyle: browserLayoutStyle ?? settings.browserLayoutStyle,
+            recursiveSubfoldersEnabled: recursiveSubfoldersEnabled ?? settings.recursiveSubfoldersEnabled,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         settings = updated
         session.setSlideshowInterval(updated.slideshowIntervalSeconds)
         session.localePreference = updated.locale
+        if recursiveChanged, case .folder(let currentRoot, _) = session.accessMode {
+            openFolder(url: currentRoot, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: authorizedParentRootURL)
+        }
         do {
             try settingsStore.save(updated)
         } catch let err as ViewerError {
@@ -680,10 +732,23 @@ public final class MacViewerModel: ObservableObject {
 public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     public weak var model: MacViewerModel?
     private var observers: [NSObjectProtocol] = []
+    private var mouseMonitor: Any?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown) { [weak self] event in
+            guard let model = self?.model else { return event }
+            if event.buttonNumber == 3 {
+                model.navigateSiblingFolder(direction: .previous)
+                return nil
+            } else if event.buttonNumber == 4 {
+                model.navigateSiblingFolder(direction: .next)
+                return nil
+            }
+            return event
+        }
 
         let enterObs = NotificationCenter.default.addObserver(
             forName: NSWindow.didEnterFullScreenNotification,
@@ -714,6 +779,8 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: first.path, isDirectory: &isDir), isDir.boolValue {
             model?.openFolder(url: first, persistBookmark: true, acquireSecurityScope: true)
+        } else if DirectoryEnumerator.archiveExtensions.contains(first.pathExtension.lowercased()) {
+            model?.openArchive(url: first, acquireSecurityScope: true)
         } else {
             model?.openSingleFile(url: first, acquireSecurityScope: true)
         }
@@ -721,6 +788,10 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillTerminate(_ notification: Notification) {
         model?.releaseActiveSecurityScope()
+        if let monitor = mouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseMonitor = nil
+        }
         for obs in observers {
             NotificationCenter.default.removeObserver(obs)
         }
@@ -816,7 +887,17 @@ public struct ImageViewerApp: App {
                     .keyboardShortcut("f", modifiers: [.control, .command])
                 Button(model.localized("menu.thumbnailStrip")) { model.cycleThumbnailStripMode() }
                     .keyboardShortcut("t", modifiers: [.option, .command])
-                    .disabled(model.isTrashConfirmationPresented)
+                    .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
+                Divider()
+                Button(model.localized("menu.browserMode")) { model.toggleBrowserMode() }
+                    .keyboardShortcut("g", modifiers: .command)
+                    .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
+                Button(model.localized("menu.prevFolder")) { model.navigateSiblingFolder(direction: .previous) }
+                    .keyboardShortcut(.leftArrow, modifiers: .option)
+                    .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
+                Button(model.localized("menu.nextFolder")) { model.navigateSiblingFolder(direction: .next) }
+                    .keyboardShortcut(.rightArrow, modifiers: .option)
+                    .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
             }
         }
 
@@ -864,7 +945,10 @@ public struct MainViewerView: View {
                 }
 
                 ZStack(alignment: .topTrailing) {
-                    ImageCanvasView(
+                    if model.viewMode == .browser {
+                        ThumbnailBrowserView(model: model, coordinator: model.thumbnailCoordinator)
+                    } else {
+                        ImageCanvasView(
                         image: model.currentImage,
                         surfaceFrame: model.currentSurface,
                         transform: model.session.transform,
@@ -878,8 +962,9 @@ public struct MainViewerView: View {
                         },
                         onDoubleClick: { model.toggleFullscreen() }
                     )
+                    }
 
-                    if model.currentImage == nil && model.currentSurface == nil {
+                    if model.viewMode == .singleImage && model.currentImage == nil && model.currentSurface == nil {
                         Text(model.localized("empty.prompt"))
                             .foregroundColor(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -923,9 +1008,10 @@ public struct MainViewerView: View {
                         .padding(4)
                 )
 
-                // Persistent `84 pt` bottom thumbnail strip (`alwaysShow` default, `FR-001`, `FR-002`).
-                let showStrip = (model.settings.thumbnailStripMode == .alwaysShow)
-                    || (model.settings.thumbnailStripMode == .autoHide && model.isBottomHovering)
+                // Auto-hide bottom thumbnail strip while Thumbnail Browser is active (`P3`).
+                let showStrip = model.viewMode == .singleImage
+                    && ((model.settings.thumbnailStripMode == .alwaysShow)
+                        || (model.settings.thumbnailStripMode == .autoHide && model.isBottomHovering))
                 if showStrip && !model.session.entries.isEmpty {
                     Divider()
                     ThumbnailStripView(model: model, coordinator: model.thumbnailCoordinator)
@@ -1129,6 +1215,36 @@ public struct SettingsView: View {
                         isOn: Binding(
                             get: { model.settings.confirmBeforeTrash },
                             set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, confirmBeforeTrash: $0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                    Spacer()
+                }
+
+                HStack {
+                    Text(model.localized("settings.browserLayoutStyle"))
+                    Spacer()
+                    Picker(
+                        "",
+                        selection: Binding(
+                            get: { model.settings.browserLayoutStyle },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, browserLayoutStyle: $0) }
+                        )
+                    ) {
+                        ForEach(BrowserLayoutStyle.allCases, id: \.self) { style in
+                            Text(model.localized("browser.\(style.rawValue)")).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 180)
+                }
+
+                HStack {
+                    Toggle(
+                        model.localized("settings.recursiveSubfolders"),
+                        isOn: Binding(
+                            get: { model.settings.recursiveSubfoldersEnabled },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, recursiveSubfoldersEnabled: $0) }
                         )
                     )
                     .toggleStyle(.checkbox)

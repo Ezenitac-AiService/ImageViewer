@@ -19,38 +19,75 @@ public struct DirectoryEnumerator: DirectoryEnumerating {
 
     public static let archiveExtensions: Set<String> = ["zip", "cbz"]
 
+    public static let defaultMaxRecursiveDepth = 8
+    public static let defaultMaxEntries = 10_000
+
     public init() {}
 
     public func enumerateImages(in rootURL: URL) throws -> [ImageEntry] {
-        try enumerateImages(in: rootURL, sortMode: .windowsCompatible)
+        try enumerateImages(in: rootURL, sortMode: .windowsCompatible, recursive: false)
     }
 
-    public func enumerateImages(in rootURL: URL, sortMode: NaturalSortMode) throws -> [ImageEntry] {
+    public func enumerateImages(
+        in rootURL: URL,
+        sortMode: NaturalSortMode,
+        recursive: Bool = false,
+        maxDepth: Int = defaultMaxRecursiveDepth,
+        maxEntries: Int = defaultMaxEntries
+    ) throws -> [ImageEntry] {
         let fm = FileManager.default
-        let contents = try fm.contentsOfDirectory(
-            at: rootURL,
-            includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey],
-            options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
-        )
+        let clampedDepth = max(0, min(maxDepth, Self.defaultMaxRecursiveDepth))
+        let clampedEntries = max(1, min(maxEntries, Self.defaultMaxEntries))
+        let rootPath = rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
 
         var entries: [ImageEntry] = []
-        for url in contents {
-            // Safely skip symbolic links during folder enumeration (CWE-22).
-            let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey])
-            if values?.isSymbolicLink == true || values?.isRegularFile != true {
-                continue
+        var stack: [(url: URL, depth: Int)] = [(rootURL, 0)]
+
+        while let current = stack.popLast() {
+            guard entries.count < clampedEntries else { break }
+            let contents = try fm.contentsOfDirectory(
+                at: current.url,
+                includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey, .fileSizeKey],
+                options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
+            )
+
+            for url in contents {
+                guard entries.count < clampedEntries else { break }
+                // Explicitly reject symlinks at both file and directory level (`CWE-22`, `P2`).
+                let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey, .fileSizeKey])
+                if values?.isSymbolicLink == true {
+                    continue
+                }
+                if values?.isDirectory == true {
+                    if recursive && current.depth < clampedDepth {
+                        stack.append((url, current.depth + 1))
+                    }
+                    continue
+                }
+                guard values?.isRegularFile == true else { continue }
+                let ext = url.pathExtension.lowercased()
+                guard Self.candidateExtensions.contains(ext) else { continue }
+
+                let size = Int64(values?.fileSize ?? 0)
+                let entryID: String
+                if recursive {
+                    let fullPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+                    if fullPath.hasPrefix(rootPrefix) {
+                        entryID = String(fullPath.dropFirst(rootPrefix.count))
+                    } else {
+                        entryID = url.lastPathComponent
+                    }
+                } else {
+                    entryID = url.lastPathComponent
+                }
+                entries.append(ImageEntry(
+                    id: entryID,
+                    url: url,
+                    detectedFormat: nil,
+                    fileSizeBytes: max(0, size)
+                ))
             }
-            let ext = url.pathExtension.lowercased()
-            guard Self.candidateExtensions.contains(ext) else {
-                continue
-            }
-            let size = Int64(values?.fileSize ?? 0)
-            entries.append(ImageEntry(
-                id: url.lastPathComponent,
-                url: url,
-                detectedFormat: nil,
-                fileSizeBytes: max(0, size)
-            ))
         }
 
         return entries.sorted {
