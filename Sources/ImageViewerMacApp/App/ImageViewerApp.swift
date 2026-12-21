@@ -160,7 +160,14 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func localized(_ key: String) -> String {
-        NSLocalizedString(key, bundle: .module, comment: "")
+        let bundle: Bundle
+        if Bundle.main.bundleURL.pathExtension == "app",
+           Bundle.main.path(forResource: "Localizable", ofType: "strings") != nil {
+            bundle = .main
+        } else {
+            bundle = .module
+        }
+        return NSLocalizedString(key, bundle: bundle, comment: "")
     }
 
     private func scheduleDecode(url: URL) {
@@ -228,6 +235,11 @@ public final class MacViewerModel: ObservableObject {
 @MainActor
 public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     public weak var model: MacViewerModel?
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     public func application(_ application: NSApplication, open urls: [URL]) {
         guard let first = urls.first else { return }
