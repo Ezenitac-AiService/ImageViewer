@@ -67,3 +67,15 @@
 "error.trashFailed" = "Failed to move the file to Trash.";
 "error.trashUndoCollision" = "Cannot restore because a file with the same name already exists.";
 "error.trashUndoFinder" = "Cannot restore from inside the sandbox. Please restore this file from Trash in Finder.";
+"settings.naturalSortMode" = "Filename Sort Order";
+"sort.windowsCompatible" = "Windows-Compatible (Default)";
+"sort.finderStandard" = "macOS Finder Standard";
+"archive.password.title" = "Encrypted Archive";
+"archive.password.message" = "Enter the password for '%@'. The password stays in memory only and is never saved.";
+"archive.password.placeholder" = "Password";
+"archive.password.cancel" = "Cancel";
+"archive.password.unlock" = "Unlock";
+"error.archiveEmpty" = "This archive contains no supported images.";
+"error.archiveWrongPassword" = "Incorrect password.";
+"error.archiveCorrupt" = "The archive is corrupted or unsupported.";
+"error.archiveReadOnly" = "Entries inside an archive are read-only and cannot be deleted.";

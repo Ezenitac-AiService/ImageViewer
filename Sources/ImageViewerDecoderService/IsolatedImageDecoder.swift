@@ -151,6 +151,167 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         }
     }
 
+    public func indexArchive(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxEntries: Int,
+        sortModeRaw: String,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    ) {
+        autoreleasepool {
+            do {
+                let mode = NaturalSortMode(rawValue: sortModeRaw) ?? .windowsCompatible
+                let result = try ZipArchiveReader.indexArchive(
+                    fileHandle: fileHandle,
+                    maxEntries: maxEntries,
+                    sortMode: mode
+                )
+                let encoded = try JSONEncoder().encode(result)
+                reply(encoded, nil)
+            } catch let err as ArchiveError {
+                reply(nil, NSNumber(value: Self.mapArchiveError(err).rawValue))
+            } catch {
+                reply(nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+            }
+        }
+    }
+
+    public func decodeArchiveEntry(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        descriptorData: Data,
+        passwordData: Data?,
+        maxPixelCount: Int64,
+        maxOutputBytes: Int64,
+        reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
+    ) {
+        autoreleasepool {
+            do {
+                guard let descriptor = try? JSONDecoder().decode(ArchiveEntryDescriptor.self, from: descriptorData) else {
+                    reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                    return
+                }
+                let data = try ZipArchiveReader.extractEntryData(
+                    fileHandle: fileHandle,
+                    descriptor: descriptor,
+                    passwordData: passwordData
+                )
+                let format = try MagicByteSniffer.detect(leadingBytes: data.prefix(64))
+                let limits = ResourceLimits(
+                    maxPixelCount: maxPixelCount,
+                    maxCompressedFileBytes: max(Int64(data.count), 1),
+                    maxAnimationStreamBytes: maxOutputBytes
+                )
+                let (cgImage, envelope) = try decodeCGImageAndEnvelope(
+                    data: data,
+                    format: format,
+                    generationID: generationID,
+                    frameIndex: 0,
+                    limits: limits
+                )
+                guard let surface = makeIOSurface(from: cgImage, envelope: envelope, maxBytes: limits.maxAnimationStreamBytes) else {
+                    reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                    return
+                }
+                let encoded = try JSONEncoder().encode(envelope)
+                reply(surface as IOSurface, encoded, nil)
+            } catch let err as ArchiveError {
+                reply(nil, nil, NSNumber(value: Self.mapArchiveError(err).rawValue))
+            } catch let err as ViewerError {
+                reply(nil, nil, NSNumber(value: err.rawValue))
+            } catch {
+                reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+            }
+        }
+    }
+
+    public func decodeArchiveThumbnail(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        descriptorData: Data,
+        passwordData: Data?,
+        maxPixelSize: Int,
+        maxOutputBytes: Int64,
+        reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
+    ) {
+        autoreleasepool {
+            do {
+                guard let descriptor = try? JSONDecoder().decode(ArchiveEntryDescriptor.self, from: descriptorData) else {
+                    reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                    return
+                }
+                let clampedSize = min(max(maxPixelSize, ThumbnailCacheKey.minPixelSize), ThumbnailCacheKey.maxPixelSizeAllowed)
+                let data = try ZipArchiveReader.extractEntryData(
+                    fileHandle: fileHandle,
+                    descriptor: descriptor,
+                    passwordData: passwordData
+                )
+                let format = try MagicByteSniffer.detect(leadingBytes: data.prefix(64))
+                let limits = ResourceLimits(
+                    maxPixelCount: ResourceLimits.defaultPixelCount,
+                    maxCompressedFileBytes: max(Int64(data.count), 1),
+                    maxAnimationStreamBytes: maxOutputBytes
+                )
+                let opts: [CFString: Any] = [
+                    kCGImageSourceShouldCache: false,
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: clampedSize,
+                ]
+                guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+                      let props = CGImageSourceCopyPropertiesAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any] else {
+                    reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                    return
+                }
+                let sourceWidth = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+                let sourceHeight = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+                try OverflowMath.validatePixelCount(width: sourceWidth, height: sourceHeight, limit: limits.maxPixelCount)
+
+                guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else {
+                    reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                    return
+                }
+                let colorManaged = ImageIODecoder.ensureColorManaged(thumb)
+                let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+                let effectiveCS: CGColorSpace = (colorManaged.colorSpace?.model == .rgb) ? colorManaged.colorSpace! : srgb
+                let canonicalName = effectiveCS.name.map { $0 as String }
+                let envelope = DecodedFrameMetadata(
+                    generationID: generationID,
+                    format: format,
+                    pixelWidth: colorManaged.width,
+                    pixelHeight: colorManaged.height,
+                    frameCount: max(1, CGImageSourceGetCount(source)),
+                    fileSizeBytes: Int64(data.count),
+                    exifOrientation: .up,
+                    frameDurationSeconds: 0.1,
+                    colorSpace: ColorSpacePayload(canonicalName: canonicalName, iccProfileData: nil),
+                    declaredPixelFormat: .bgra8
+                )
+                guard let surface = makeIOSurface(from: colorManaged, envelope: envelope, maxBytes: limits.maxAnimationStreamBytes) else {
+                    reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                    return
+                }
+                let encoded = try JSONEncoder().encode(envelope)
+                reply(surface as IOSurface, encoded, nil)
+            } catch let err as ArchiveError {
+                reply(nil, nil, NSNumber(value: Self.mapArchiveError(err).rawValue))
+            } catch let err as ViewerError {
+                reply(nil, nil, NSNumber(value: err.rawValue))
+            } catch {
+                reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+            }
+        }
+    }
+
+    private static func mapArchiveError(_ error: ArchiveError) -> ViewerError {
+        switch error {
+        case .zipBombExceeded, .tooManyEntries:
+            return .pixelLimitExceeded
+        default:
+            return .decodeFailed
+        }
+    }
+
     private func readBoundedData(from handle: FileHandle, maxBytes: Int64) throws -> Data {
         let cap = max(1, min(maxBytes, ResourceLimits.defaultMaxCompressedBytes))
         try handle.seek(toOffset: 0)

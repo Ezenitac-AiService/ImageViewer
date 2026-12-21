@@ -13,20 +13,29 @@ public enum BookmarkState: Equatable, Sendable {
 public enum AccessMode: Equatable, Sendable {
     case singleFile(url: URL)
     case folder(rootURL: URL, bookmarkState: BookmarkState)
+    case archive(archiveURL: URL, entryCount: Int)
 }
 
-/// Canonicalized regular file entry inside a browsed directory.
+/// Canonicalized regular file or read-only archive entry.
 public struct ImageEntry: Identifiable, Equatable, Sendable {
     public let id: String
     public let url: URL
     public let detectedFormat: ImageFormat?
     public let fileSizeBytes: Int64
+    public let archiveDescriptor: ArchiveEntryDescriptor?
 
-    public init(id: String, url: URL, detectedFormat: ImageFormat?, fileSizeBytes: Int64) {
+    public init(
+        id: String,
+        url: URL,
+        detectedFormat: ImageFormat?,
+        fileSizeBytes: Int64,
+        archiveDescriptor: ArchiveEntryDescriptor? = nil
+    ) {
         self.id = id
         self.url = url
         self.detectedFormat = detectedFormat
         self.fileSizeBytes = fileSizeBytes
+        self.archiveDescriptor = archiveDescriptor
     }
 }
 
@@ -87,10 +96,12 @@ public struct ViewerSession: Equatable, Sendable {
     }
 
     public var canNavigateSiblings: Bool {
-        if case .folder = accessMode, entries.count > 1 {
-            return true
+        switch accessMode {
+        case .folder, .archive:
+            return entries.count > 1
+        case .singleFile:
+            return false
         }
-        return false
     }
 
     public var isZoomedIn: Bool {

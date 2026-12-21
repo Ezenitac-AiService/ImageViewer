@@ -32,10 +32,38 @@ import IOSurface
         maxOutputBytes: Int64,
         reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
     )
+
+    func indexArchive(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxEntries: Int,
+        sortModeRaw: String,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    )
+
+    func decodeArchiveEntry(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        descriptorData: Data,
+        passwordData: Data?,
+        maxPixelCount: Int64,
+        maxOutputBytes: Int64,
+        reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
+    )
+
+    func decodeArchiveThumbnail(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        descriptorData: Data,
+        passwordData: Data?,
+        maxPixelSize: Int,
+        maxOutputBytes: Int64,
+        reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
+    )
 }
 
 /// Single shared `NSXPCInterface` factory ensuring client and helper register identical
-/// `NSSecureCoding` allowlists (`T026`, `010-thumbnail-strip` `S3`).
+/// `NSSecureCoding` allowlists (`T026`, `010-thumbnail-strip` `S3`, `012-archive-viewer`).
 public enum DecoderXPCInterface {
     public static func make() -> NSXPCInterface {
         let interface = NSXPCInterface(with: ImageViewerDecoderXPCProtocol.self)
@@ -49,6 +77,18 @@ public enum DecoderXPCInterface {
             interface.setClasses(
                 allowedSurfaceClasses,
                 for: #selector(ImageViewerDecoderXPCProtocol.decodeThumbnail(generationID:fileHandle:maxPixelSize:maxCompressedBytes:maxOutputBytes:reply:)),
+                argumentIndex: 0,
+                ofReply: true
+            )
+            interface.setClasses(
+                allowedSurfaceClasses,
+                for: #selector(ImageViewerDecoderXPCProtocol.decodeArchiveEntry(generationID:fileHandle:descriptorData:passwordData:maxPixelCount:maxOutputBytes:reply:)),
+                argumentIndex: 0,
+                ofReply: true
+            )
+            interface.setClasses(
+                allowedSurfaceClasses,
+                for: #selector(ImageViewerDecoderXPCProtocol.decodeArchiveThumbnail(generationID:fileHandle:descriptorData:passwordData:maxPixelSize:maxOutputBytes:reply:)),
                 argumentIndex: 0,
                 ofReply: true
             )

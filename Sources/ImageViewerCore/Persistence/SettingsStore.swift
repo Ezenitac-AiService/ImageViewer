@@ -17,6 +17,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var slideshowTransitionDurationSeconds: Double
     public var thumbnailStripMode: ThumbnailStripMode
     public var confirmBeforeTrash: Bool
+    public var naturalSortMode: NaturalSortMode
     public var lastFolderBookmarkData: Data?
 
     public static let `default` = AppSettings(
@@ -28,6 +29,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         slideshowTransitionDurationSeconds: SlideshowTransitionSettings.defaultDuration,
         thumbnailStripMode: .alwaysShow,
         confirmBeforeTrash: true,
+        naturalSortMode: .windowsCompatible,
         lastFolderBookmarkData: nil
     )
 
@@ -40,6 +42,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         slideshowTransitionDurationSeconds: Double = SlideshowTransitionSettings.defaultDuration,
         thumbnailStripMode: ThumbnailStripMode = .alwaysShow,
         confirmBeforeTrash: Bool = true,
+        naturalSortMode: NaturalSortMode = .windowsCompatible,
         lastFolderBookmarkData: Data? = nil
     ) {
         self.schemaVersion = schemaVersion
@@ -61,6 +64,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         }
         self.thumbnailStripMode = thumbnailStripMode
         self.confirmBeforeTrash = confirmBeforeTrash
+        self.naturalSortMode = naturalSortMode
         self.lastFolderBookmarkData = lastFolderBookmarkData
     }
 
@@ -80,6 +84,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let stripMode = rawStripMode.flatMap { ThumbnailStripMode(rawValue: $0) } ?? .alwaysShow
         // Safe fallback for legacy 007-010 JSON: confirmBeforeTrash always defaults to `true` (`011` `FR-006`).
         let confirmBeforeTrash = try container.decodeIfPresent(Bool.self, forKey: .confirmBeforeTrash) ?? true
+        // Safe fallback for legacy 007-011 JSON or unknown sort modes (`012` `Q8: C`).
+        let rawSortMode = try container.decodeIfPresent(String.self, forKey: .naturalSortMode)
+        let sortMode = rawSortMode.flatMap { NaturalSortMode(rawValue: $0) } ?? .windowsCompatible
         let bookmark = try container.decodeIfPresent(Data.self, forKey: .lastFolderBookmarkData)
         self.init(
             schemaVersion: version,
@@ -90,6 +97,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             slideshowTransitionDurationSeconds: duration,
             thumbnailStripMode: stripMode,
             confirmBeforeTrash: confirmBeforeTrash,
+            naturalSortMode: sortMode,
             lastFolderBookmarkData: bookmark
         )
     }
@@ -160,6 +168,7 @@ public final class SettingsStore: SettingsPersisting {
             slideshowTransitionDurationSeconds: settings.slideshowTransitionDurationSeconds,
             thumbnailStripMode: settings.thumbnailStripMode,
             confirmBeforeTrash: settings.confirmBeforeTrash,
+            naturalSortMode: settings.naturalSortMode,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         let encoded = try JSONEncoder().encode(normalized)
