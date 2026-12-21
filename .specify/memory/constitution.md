@@ -134,14 +134,14 @@ adversarial scrutiny and defense-in-depth safeguards.
   system frameworks behave safely.
 - **No False Confidence from Green Runs**: Passing tests on a single local host or simulator
   MUST NOT be cited as proof that packaged release artifacts launch, passing pure core tests
-  MUST NOT be cited as proof that sandboxed `.app` bundles work, and unverified `iOS` app
-  slices, headless-CI-blocked interactive `AXUIElement`/VoiceOver/`XCUITest` checks (macOS TCC
+  MUST NOT be cited as proof that sandboxed `.app` bundles work, and headless-CI-blocked
+  interactive `AXUIElement`/VoiceOver/`XCUITest` checks (macOS TCC
   `kTCCServiceAccessibility`), physical dual-monitor (landscape + portrait) display checks
   beyond deterministic viewport-geometry unit tests, or unmeasured performance paths MUST be
   disclosed explicitly as pending/unverified.
 - **Compliance Check**: Specifications, plans, and reviews document explicit failure-mode
-  analyses, negative/boundary test coverage, and residual risks (including in-process `ImageIO`
-  parsing until XPC isolation ships).
+  analyses, negative/boundary test coverage, and residual risks (including Trash restoration
+  restrictions under App Sandbox and network/SMB volume limitations).
 
 ### VII. Zero Trust Security & Untrusted Input Stance (NON-NEGOTIABLE)
 
@@ -158,8 +158,10 @@ as potentially malformed, hostile, or compromised.
   explicitly rejecting scriptable/document payloads (`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`).
 - **Process, Sandbox, Resource, Path & Log Boundaries**:
   - **Least-Privilege App Sandbox & Hardened Runtime**: macOS builds MUST enable
-    `com.apple.security.app-sandbox`, `com.apple.security.files.user-selected.read-only`
-    (never `read-write` for read-only viewing), and `com.apple.security.files.bookmarks.app-scope`,
+    `com.apple.security.app-sandbox`, `com.apple.security.files.user-selected.read-write`
+    (solely to support explicit user-initiated reversible system Trash movement; permanent
+    unlinking, silent background modification, and writes outside user-selected regular files
+    remain strictly prohibited), and `com.apple.security.files.bookmarks.app-scope`,
     and MUST omit `com.apple.security.network.client` while no network feature ships.
   - **`ImageIO` Defense in Depth**: Apps MUST invoke `CGImageSourceSetAllowableTypes` (natively
     available on `macOS 14.2+` / `iOS 17.2+`) exactly once at earliest startup (or once per test
@@ -216,23 +218,19 @@ third-party attribution, and courteous upstream boundaries at all times.
 
 ## Technical Stack & Architectural Constraints
 
-- **Target Platforms (Apple-Only, Apple Silicon `arm64`)**:
-  - **Top Priority (Supported — Build & Verification)**: **`macOS` (Apple Silicon `arm64`,
-    `macOS 15 Sequoia` or later)** and **`iOS` (`arm64`)**. Every release artifact for an
-    active shipped platform MUST build AND pass Launch Services / launch verification (starts,
-    displays UI window, renders reference image, exits cleanly) before publication; any failure
-    blocks publication. Where `iOS` app UI and device launch verification are not yet delivered,
-    releases MUST explicitly disclose `iOS` as pending/unverified (Principle VI).
+- **Target Platforms (macOS Native, Apple Silicon `arm64`)**:
+  - **Supported (Build & Verification)**: **`macOS` (Apple Silicon `arm64`, `macOS 15 Sequoia` or later)**. Every release artifact MUST build AND pass Launch Services / launch verification (starts, displays UI window, renders reference image, exits cleanly) before publication; any failure blocks publication.
   - **Rolling N-2 OS Support Policy**: The minimum supported `macOS` deployment target is
     governed by Apple's **N-2 security support window** (as of December 2026: `macOS 27`,
     `macOS 26`, and `macOS 15`). When Apple drops security updates for the oldest supported major
     version, contributors MUST re-evaluate the deployment target promptly so untrusted image
     parsing never depends on EOL OS codecs.
-  - **Retired / Excluded Platforms**: **`Linux Ubuntu Desktop`**, **`Android`**, **Intel
-    `x86_64` `macOS`**, and **`Windows`** are retired/excluded from active code, packaging, CI,
-    and releases. Historical implementations remain preserved strictly under immutable Git
-    archive tags (`legacy-v1.0.6` for C#/.NET `v1.0.6`; `legacy-rust-*` for the retired Rust
-    workspace and Linux assets) and archived specs (`specs/001-*`–`specs/006-*`).
+  - **Excluded / Unsupported Platforms**: **`iOS`** (currently unsupported; no active target or CI),
+    **`Linux Ubuntu Desktop`**, **`Android`**, **Intel `x86_64` `macOS`**, and **`Windows`** are
+    excluded from active code, packaging, CI, and releases. Historical implementations remain
+    preserved strictly under immutable Git archive tags (`legacy-v1.0.6` for C#/.NET `v1.0.6`;
+    `legacy-rust-*` for the retired Rust workspace and Linux assets) and archived specs
+    (`specs/001-*`–`specs/006-*`).
 - **Language & Project Architecture**: Native **Swift 6+** with strict concurrency
   (`-swift-version 6`, `Sendable`, `@MainActor`), cleanly separating a platform-independent
   **shared Apple-platform core module** (domain models, security guards, resource caps,
@@ -258,8 +256,9 @@ third-party attribution, and courteous upstream boundaries at all times.
     fixtures, hostile-input tests, launch verification, and Korean/English docs.
   - **Auto-Updater**: Retired/`Unavailable` in milestone 1; zero bundled network clients ship.
 - **App Sandbox, Signing & Bookmark Persistence**: macOS releases MUST embed least-privilege
-  App Sandbox entitlements (`read-only` user-selected files, `bookmarks.app-scope`, no
-  `network.client`) and **Hardened Runtime**. Single-file Finder/Dock launches MUST start in
+  App Sandbox entitlements (`user-selected.read-write` in the main app solely for reversible
+  user-initiated Trash movement, `bookmarks.app-scope`, no `network.client`, and strictly
+  read-only `DecoderService.xpc` with zero write/trash entitlements) and **Hardened Runtime**. Single-file Finder/Dock launches MUST start in
   single-file mode until explicit user folder consent enables sibling browsing via Security-
   Scoped Bookmarks. Unsigned/ad-hoc CI artifacts MUST disclose that bookmarks do not persist
   across ad-hoc rebuilds (CDHash change); persistent cross-update bookmarks require a stable
@@ -309,10 +308,10 @@ third-party attribution, and courteous upstream boundaries at all times.
   the main app and any embedded helper) plus TCC-free Launch Services (`open -a`) +
   `CGWindowListCopyWindowInfo` launch verification (starts, opens fixture safely under App
   Sandbox, displays window, renders image, exits cleanly) on both active CI runner OS versions
-  (`macos-15`, `macos-26`); any failure blocks publication. Release notes MUST disclose `iOS`
-  pending status, interactive clean-Mac acceptance status (`AXUIElement`/VoiceOver/`XCUITest`
+  (`macos-15`, `macos-26`); any failure blocks publication. Release notes MUST disclose
+  interactive clean-Mac acceptance status (`AXUIElement`/VoiceOver/`XCUITest`
   where not automated in headless CI), signing/notarization status (ad-hoc vs. Developer ID),
-  and retired targets.
+  and excluded/retired targets (including `iOS`).
 - **Zero-Dependency & License Gate**: CI MUST confirm zero external Swift package dependencies
   in milestone 1 (or enforce pinned `GPL-3.0-only` license/advisory checks for any future
   approved dependency) alongside `THIRD_PARTY_NOTICES.md` / `THIRD_PARTY_NOTICES.en.md` parity
@@ -342,4 +341,4 @@ third-party attribution, and courteous upstream boundaries at all times.
   `/speckit-tasks`, `/speckit-analyze`, `/speckit-implement`) and code review MUST verify
   adherence to Principles I–VIII and record verification evidence explicitly.
 
-**Version**: 4.2.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-21
+**Version**: 4.3.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-21

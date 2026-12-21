@@ -21,6 +21,10 @@ public final class MacViewerModel: ObservableObject {
     @Published public var isTopHovering: Bool = false
     @Published public var isBottomHovering: Bool = false
     @Published public var isDropTargeted: Bool = false
+    @Published public var trashConfirmation: TrashConfirmationState?
+    @Published public var lastTrashedRecord: LastTrashedRecord?
+    private var isTrashInFlight: Bool = false
+    public var isTrashConfirmationPresented: Bool { trashConfirmation != nil }
     public let thumbnailCoordinator = ThumbnailCoordinator()
     @Published public var transitionTrigger: Int = 0
     @Published public var activeTransitionEffect: SlideshowTransitionEffect = .none
@@ -32,6 +36,7 @@ public final class MacViewerModel: ObservableObject {
     private let filePanel: FilePanelPresenting?
     private let generationCoordinator = GenerationCoordinator()
     private let isolatedDecoderClient: IsolatedDecoderClient
+    private let trashOperator: TrashFileOperator
     private let animationPlayer = AnimationPlayer()
     private var decodeTask: Task<Void, Never>?
     private var slideshowTask: Task<Void, Never>?
@@ -45,7 +50,8 @@ public final class MacViewerModel: ObservableObject {
         enumerator: DirectoryEnumerating = DirectoryEnumerator(),
         decoder: ImageDecoding = ImageIODecoder(),
         filePanel: FilePanelPresenting? = nil,
-        isolatedDecoderClient: IsolatedDecoderClient = IsolatedDecoderClient()
+        isolatedDecoderClient: IsolatedDecoderClient = IsolatedDecoderClient(),
+        trashOperator: TrashFileOperator = SystemTrashFileOperator()
     ) {
         self.settingsStore = settingsStore
         self.bookmarkStore = bookmarkStore
@@ -53,6 +59,7 @@ public final class MacViewerModel: ObservableObject {
         self.decoder = decoder
         self.filePanel = filePanel
         self.isolatedDecoderClient = isolatedDecoderClient
+        self.trashOperator = trashOperator
         let loadResult = settingsStore.load()
         self.settings = loadResult.settings
         self.session = ViewerSession(
@@ -83,6 +90,8 @@ public final class MacViewerModel: ObservableObject {
             localePreference: settings.locale
         )
         thumbnailCoordinator.resetForNewSession()
+        lastTrashedRecord = nil
+        trashConfirmation = nil
         scheduleDecode(url: url, isSlideshowAdvance: false)
     }
 
@@ -108,6 +117,8 @@ public final class MacViewerModel: ObservableObject {
                 localePreference: settings.locale
             )
             thumbnailCoordinator.resetForNewSession()
+            lastTrashedRecord = nil
+            trashConfirmation = nil
             if let first = session.currentEntry {
                 scheduleDecode(url: first.url, isSlideshowAdvance: false)
             } else {
@@ -151,16 +162,19 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func nextImage(isSlideshowAdvance: Bool = false) {
+        guard !isTrashConfirmationPresented else { return }
         guard session.nextImage(), let entry = session.currentEntry else { return }
         scheduleDecode(url: entry.url, isSlideshowAdvance: isSlideshowAdvance)
     }
 
     public func previousImage() {
+        guard !isTrashConfirmationPresented else { return }
         guard session.previousImage(), let entry = session.currentEntry else { return }
         scheduleDecode(url: entry.url, isSlideshowAdvance: false)
     }
 
     public func selectEntry(at index: Int) {
+        guard !isTrashConfirmationPresented else { return }
         guard session.selectIndex(index), let entry = session.currentEntry else { return }
         scheduleDecode(url: entry.url, isSlideshowAdvance: false)
     }
@@ -187,10 +201,12 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func rotateClockwise() {
+        guard !isTrashConfirmationPresented else { return }
         session.rotateClockwise()
     }
 
     public func rotateCounterClockwise() {
+        guard !isTrashConfirmationPresented else { return }
         session.rotateCounterClockwise()
     }
 
@@ -203,6 +219,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func cycleThumbnailStripMode() {
+        guard !isTrashConfirmationPresented else { return }
         let next = settings.thumbnailStripMode.nextMode()
         updateSettings(
             maxPixelMegapixels: settings.maxPixelMegapixels,
@@ -212,12 +229,156 @@ public final class MacViewerModel: ObservableObject {
         )
     }
 
+    public func requestMoveToTrash() {
+        guard !isTrashInFlight, !isTrashConfirmationPresented else { return }
+        guard let entry = session.currentEntry else { return }
+        // Stop slideshow immediately to prevent background index changes (`E1`).
+        stopSlideshow()
+        let captured = TrashConfirmationState(
+            entryID: entry.id,
+            url: entry.url,
+            focusedButton: .cancel,
+            rememberChoice: false
+        )
+        if settings.confirmBeforeTrash {
+            trashConfirmation = captured
+        } else {
+            executeMoveToTrash(target: captured, persistRememberChoice: false)
+        }
+    }
+
+    public func toggleTrashFocusedButton() {
+        guard var state = trashConfirmation else { return }
+        state.focusedButton = state.focusedButton.toggled()
+        trashConfirmation = state
+    }
+
+    public func setTrashRememberChoice(_ remember: Bool) {
+        guard var state = trashConfirmation else { return }
+        state.rememberChoice = remember
+        trashConfirmation = state
+    }
+
+    public func cancelTrashConfirmation() {
+        // Never persist suppression when the user clicks Cancel (`FR-002`).
+        trashConfirmation = nil
+    }
+
+    public func activateFocusedTrashAction() {
+        guard let state = trashConfirmation else { return }
+        if state.focusedButton == .moveToTrash {
+            confirmMoveToTrash()
+        } else {
+            cancelTrashConfirmation()
+        }
+    }
+
+    public func confirmMoveToTrash() {
+        guard let state = trashConfirmation, !isTrashInFlight else { return }
+        let persistSuppress = state.rememberChoice
+        trashConfirmation = nil
+        executeMoveToTrash(target: state, persistRememberChoice: persistSuppress)
+    }
+
+    public func undoLastTrash() {
+        guard !isTrashConfirmationPresented, let record = lastTrashedRecord else { return }
+        if record.isSingleFileMode {
+            diagnosticMessage = localized("error.trashUndoFinder")
+            return
+        }
+        do {
+            try trashOperator.restoreFromTrash(at: record.trashedURL, to: record.originalURL)
+            lastTrashedRecord = nil
+            session.insertRestoredEntry(record.entry, at: record.originalIndex)
+            diagnosticMessage = nil
+            scheduleDecode(url: record.originalURL, isSlideshowAdvance: false)
+        } catch let err as TrashDeletionError {
+            diagnosticMessage = localizedTrashError(err)
+        } catch {
+            diagnosticMessage = localized("error.trashUndoFinder")
+        }
+    }
+
+    private func executeMoveToTrash(target: TrashConfirmationState, persistRememberChoice: Bool) {
+        guard !isTrashInFlight else { return }
+        isTrashInFlight = true
+        defer { isTrashInFlight = false }
+
+        // Validate regular file strictly inside authorized scope (`FR-008`).
+        let isSingleFile: Bool
+        switch session.accessMode {
+        case .singleFile(let authorizedURL):
+            isSingleFile = true
+            guard target.url.standardizedFileURL == authorizedURL.standardizedFileURL,
+                  (try? PathGuard.rejectSymlink(at: target.url)) != nil else {
+                diagnosticMessage = localized("error.trashOutsideRoot")
+                return
+            }
+        case .folder(let rootURL, _):
+            isSingleFile = false
+            guard (try? PathGuard.validateContainedRegularFile(target.url, inside: rootURL)) != nil else {
+                diagnosticMessage = localized("error.trashOutsideRoot")
+                return
+            }
+        }
+
+        // Cancel in-flight decode and purge thumbnail before touching the file (`FR-004`).
+        decodeTask?.cancel()
+        thumbnailCoordinator.purgeThumbnail(for: target.entryID)
+
+        do {
+            let trashedURL = try trashOperator.moveToTrash(at: target.url)
+            if persistRememberChoice {
+                updateSettings(
+                    maxPixelMegapixels: settings.maxPixelMegapixels,
+                    slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
+                    locale: settings.locale,
+                    confirmBeforeTrash: false
+                )
+            }
+            if let removed = session.removeEntry(id: target.entryID) {
+                lastTrashedRecord = LastTrashedRecord(
+                    entry: removed.entry,
+                    originalIndex: removed.index,
+                    originalURL: target.url,
+                    trashedURL: trashedURL,
+                    isSingleFileMode: isSingleFile
+                )
+            }
+            diagnosticMessage = nil
+            if let next = session.currentEntry {
+                scheduleDecode(url: next.url, isSlideshowAdvance: false)
+            } else {
+                currentImage = nil
+                currentSurface = nil
+                currentInfo = nil
+            }
+        } catch let err as TrashDeletionError {
+            diagnosticMessage = localizedTrashError(err)
+        } catch {
+            diagnosticMessage = localized("error.trashFailed")
+        }
+    }
+
+    private func localizedTrashError(_ error: TrashDeletionError) -> String {
+        switch error {
+        case .outsideAuthorizedRoot: return localized("error.trashOutsideRoot")
+        case .trashUnsupportedOnVolume: return localized("error.trashUnsupported")
+        case .permissionDenied: return localized("error.trashPermissionDenied")
+        case .fileMissing: return localized("error.trashMissing")
+        case .undoCollision: return localized("error.trashUndoCollision")
+        case .undoRequiresFinder: return localized("error.trashUndoFinder")
+        case .failed: return localized("error.trashFailed")
+        }
+    }
+
     public func toggleFullscreen() {
         guard let window = NSApp.keyWindow ?? NSApp.windows.first else { return }
         window.toggleFullScreen(nil)
     }
 
     public func toggleSlideshow() {
+        guard !isTrashConfirmationPresented else { return }
         if session.isSlideshowActive {
             stopSlideshow()
             return
@@ -249,7 +410,8 @@ public final class MacViewerModel: ObservableObject {
         locale: AppLocale,
         slideshowTransitionEffect: SlideshowTransitionEffect? = nil,
         slideshowTransitionDurationSeconds: Double? = nil,
-        thumbnailStripMode: ThumbnailStripMode? = nil
+        thumbnailStripMode: ThumbnailStripMode? = nil,
+        confirmBeforeTrash: Bool? = nil
     ) {
         let updated = AppSettings(
             schemaVersion: AppSettings.currentSchemaVersion,
@@ -259,6 +421,7 @@ public final class MacViewerModel: ObservableObject {
             slideshowTransitionEffect: slideshowTransitionEffect ?? settings.slideshowTransitionEffect,
             slideshowTransitionDurationSeconds: slideshowTransitionDurationSeconds ?? settings.slideshowTransitionDurationSeconds,
             thumbnailStripMode: thumbnailStripMode ?? settings.thumbnailStripMode,
+            confirmBeforeTrash: confirmBeforeTrash ?? settings.confirmBeforeTrash,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         settings = updated
@@ -482,23 +645,32 @@ public struct ImageViewerApp: App {
                     }
                 }
                 .keyboardShortcut("o", modifiers: .command)
+                Divider()
+                Button(model.localized("menu.moveToTrash")) { model.requestMoveToTrash() }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                    .disabled(model.session.currentEntry == nil || model.isTrashConfirmationPresented)
+                Button(model.localized("menu.undoTrash")) { model.undoLastTrash() }
+                    .keyboardShortcut("z", modifiers: .command)
+                    .disabled(model.lastTrashedRecord == nil || model.isTrashConfirmationPresented)
             }
             CommandMenu("Navigation") {
                 Button(model.localized("menu.previous")) { model.previousImage() }
                     .keyboardShortcut(.leftArrow, modifiers: [])
-                    .disabled(!model.session.canNavigateSiblings)
+                    .disabled(!model.session.canNavigateSiblings || model.isTrashConfirmationPresented)
                 Button(model.localized("menu.next")) { model.nextImage() }
                     .keyboardShortcut(.rightArrow, modifiers: [])
-                    .disabled(!model.session.canNavigateSiblings)
+                    .disabled(!model.session.canNavigateSiblings || model.isTrashConfirmationPresented)
                 Divider()
                 Button(model.localized("menu.slideshow")) { model.toggleSlideshow() }
                     .keyboardShortcut(" ", modifiers: [])
-                    .disabled(!model.session.canNavigateSiblings)
+                    .disabled(!model.session.canNavigateSiblings || model.isTrashConfirmationPresented)
                 Divider()
                 Button(model.localized("menu.sidebar")) { model.toggleSidebar() }
                     .keyboardShortcut("l", modifiers: .command)
+                    .disabled(model.isTrashConfirmationPresented)
                 Button(model.localized("menu.infoHUD")) { model.toggleInfoHUD() }
                     .keyboardShortcut("i", modifiers: .command)
+                    .disabled(model.isTrashConfirmationPresented)
             }
             CommandMenu("View") {
                 Button(model.localized("menu.zoomIn")) { model.zoomBy(factor: 1.25) }
@@ -512,13 +684,16 @@ public struct ImageViewerApp: App {
                 Divider()
                 Button(model.localized("menu.rotateCW")) { model.rotateClockwise() }
                     .keyboardShortcut("r", modifiers: .command)
+                    .disabled(model.isTrashConfirmationPresented)
                 Button(model.localized("menu.rotateCCW")) { model.rotateCounterClockwise() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .disabled(model.isTrashConfirmationPresented)
                 Divider()
                 Button(model.localized("menu.fullscreen")) { model.toggleFullscreen() }
                     .keyboardShortcut("f", modifiers: [.control, .command])
                 Button(model.localized("menu.thumbnailStrip")) { model.cycleThumbnailStripMode() }
                     .keyboardShortcut("t", modifiers: [.option, .command])
+                    .disabled(model.isTrashConfirmationPresented)
             }
         }
 
@@ -633,6 +808,18 @@ public struct MainViewerView: View {
                     ThumbnailStripView(model: model, coordinator: model.thumbnailCoordinator)
                 }
             }
+        }
+        .overlay {
+            if let trashState = model.trashConfirmation {
+                TrashConfirmationOverlay(model: model, state: trashState)
+            }
+        }
+        .onKeyPress(.delete, phases: .down) { _ in
+            guard !model.isTrashConfirmationPresented, model.session.currentEntry != nil else {
+                return .ignored
+            }
+            model.requestMoveToTrash()
+            return .handled
         }
         .onDrop(of: [.fileURL], isTargeted: $model.isDropTargeted) { providers in
             // Cap inspected providers to prevent DoS on massive drops (`FR-003`, `T037`).
@@ -808,6 +995,18 @@ public struct SettingsView: View {
                 }
 
                 HStack {
+                    Toggle(
+                        model.localized("settings.confirmBeforeTrash"),
+                        isOn: Binding(
+                            get: { model.settings.confirmBeforeTrash },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, confirmBeforeTrash: $0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                    Spacer()
+                }
+
+                HStack {
                     Text(model.localized("settings.language"))
                     Spacer()
                     Picker(
@@ -831,11 +1030,6 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(model.localized("about.license"))
                     .font(.footnote)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(model.localized("about.iosPending"))
-                    .font(.caption)
-                    .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(model.localized("about.adHocBookmark"))

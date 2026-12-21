@@ -47,6 +47,12 @@ struct ThumbnailStripTests {
         #expect(byteBounded.totalBytes <= 2048)
         #expect(byteBounded.value(for: k1) == nil)
         #expect(byteBounded.value(for: k3) != nil)
+
+        let removed = byteBounded.removeValue(forKey: k3)
+        #expect(removed != nil)
+        #expect(byteBounded.value(for: k3) == nil)
+        #expect(byteBounded.count == 1)
+        #expect(byteBounded.totalBytes == 1024)
     }
 
     @Test("AppSettings loads legacy JSON without thumbnailStripMode and unknown strings as alwaysShow")
