@@ -76,6 +76,7 @@ public final class MacViewerModel: ObservableObject {
         return false
     }
     public let thumbnailCoordinator = ThumbnailCoordinator()
+    public let videoController = VideoPlayerController()
     @Published public var transitionTrigger: Int = 0
     @Published public var activeTransitionEffect: SlideshowTransitionEffect = .none
 
@@ -135,8 +136,62 @@ public final class MacViewerModel: ObservableObject {
         args.filter { !$0.hasPrefix("-psn_") }
     }
 
+    public func openSelectedURL(_ url: URL, acquireSecurityScope: Bool = true) {
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+            openFolder(url: url, persistBookmark: true, acquireSecurityScope: acquireSecurityScope)
+        } else if DirectoryEnumerator.archiveExtensions.contains(url.pathExtension.lowercased()) {
+            openArchive(url: url, acquireSecurityScope: acquireSecurityScope)
+        } else if DirectoryEnumerator.videoExtensions.contains(url.pathExtension.lowercased()) {
+            openSingleVideo(url: url, acquireSecurityScope: acquireSecurityScope)
+        } else {
+            openSingleFile(url: url, acquireSecurityScope: acquireSecurityScope)
+        }
+    }
+
+    public func openSingleVideo(url: URL, acquireSecurityScope: Bool = false) {
+        stopSlideshow()
+        videoController.teardown()
+        releaseActiveSecurityScope()
+        if acquireSecurityScope, url.startAccessingSecurityScopedResource() {
+            activeSecurityScopedURL = url
+        }
+        session = ViewerSession(
+            accessMode: .singleFile(url: url),
+            entries: [ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 0, mediaKind: .video)],
+            currentIndex: 0,
+            slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
+            localePreference: settings.locale
+        )
+        thumbnailCoordinator.resetForNewSession()
+        clearActiveArchivePassword()
+        currentImage = nil
+        currentSurface = nil
+        currentInfo = nil
+        if !videoController.load(
+            url: url,
+            autoplay: settings.videoAutoplayEnabled,
+            muted: settings.videoMutedByDefault,
+            loop: settings.videoLoopEnabled
+        ) {
+            diagnosticMessage = localized("error.videoUnsupported")
+        } else {
+            diagnosticMessage = nil
+        }
+    }
+
+    public func toggleSpaceAction() {
+        guard !isTrashConfirmationPresented, !isRenamePresented else { return }
+        if session.currentEntry?.mediaKind == .video {
+            videoController.togglePlayPause()
+        } else {
+            toggleSlideshow()
+        }
+    }
+
     public func openSingleFile(url: URL, acquireSecurityScope: Bool = false) {
         stopSlideshow()
+        videoController.teardown()
         releaseActiveSecurityScope()
         if acquireSecurityScope, url.startAccessingSecurityScopedResource() {
             activeSecurityScopedURL = url
@@ -162,6 +217,7 @@ public final class MacViewerModel: ObservableObject {
         authorizedParentRoot: URL? = nil
     ) {
         stopSlideshow()
+        videoController.teardown()
         if authorizedParentRoot == nil {
             releaseActiveSecurityScope()
             if acquireSecurityScope, url.startAccessingSecurityScopedResource() {
@@ -223,6 +279,8 @@ public final class MacViewerModel: ObservableObject {
                 openFolder(url: candidate, persistBookmark: true, acquireSecurityScope: true)
             } else if DirectoryEnumerator.archiveExtensions.contains(candidate.pathExtension.lowercased()) {
                 openArchive(url: candidate, acquireSecurityScope: true)
+            } else if DirectoryEnumerator.videoExtensions.contains(candidate.pathExtension.lowercased()) {
+                openSingleVideo(url: candidate, acquireSecurityScope: true)
             } else {
                 openSingleFile(url: candidate, acquireSecurityScope: true)
             }
@@ -361,6 +419,7 @@ public final class MacViewerModel: ObservableObject {
 
     public func openArchive(url: URL, acquireSecurityScope: Bool = false) {
         stopSlideshow()
+        videoController.teardown()
         releaseActiveSecurityScope()
         clearActiveArchivePassword()
         if acquireSecurityScope, url.startAccessingSecurityScopedResource() {
@@ -435,6 +494,7 @@ public final class MacViewerModel: ObservableObject {
         guard let entry = session.currentEntry else { return }
         // Stop slideshow immediately to prevent background index changes (`E1`).
         stopSlideshow()
+        videoController.teardown()
         let captured = TrashConfirmationState(
             entryID: entry.id,
             url: entry.url,
@@ -597,6 +657,7 @@ public final class MacViewerModel: ObservableObject {
         }
         guard let entry = session.currentEntry else { return }
         stopSlideshow()
+        videoController.teardown()
         renameBaseNameInput = entry.url.deletingPathExtension().lastPathComponent
         renameError = nil
         isRenamePresented = true
@@ -889,7 +950,10 @@ public final class MacViewerModel: ObservableObject {
         naturalSortMode: NaturalSortMode? = nil,
         browserLayoutStyle: BrowserLayoutStyle? = nil,
         recursiveSubfoldersEnabled: Bool? = nil,
-        hdrDisplayEnabled: Bool? = nil
+        hdrDisplayEnabled: Bool? = nil,
+        videoAutoplayEnabled: Bool? = nil,
+        videoMutedByDefault: Bool? = nil,
+        videoLoopEnabled: Bool? = nil
     ) {
         let recursiveChanged = (recursiveSubfoldersEnabled != nil && recursiveSubfoldersEnabled != settings.recursiveSubfoldersEnabled)
         let updated = AppSettings(
@@ -905,6 +969,9 @@ public final class MacViewerModel: ObservableObject {
             browserLayoutStyle: browserLayoutStyle ?? settings.browserLayoutStyle,
             recursiveSubfoldersEnabled: recursiveSubfoldersEnabled ?? settings.recursiveSubfoldersEnabled,
             hdrDisplayEnabled: hdrDisplayEnabled ?? settings.hdrDisplayEnabled,
+            videoAutoplayEnabled: videoAutoplayEnabled ?? settings.videoAutoplayEnabled,
+            videoMutedByDefault: videoMutedByDefault ?? settings.videoMutedByDefault,
+            videoLoopEnabled: videoLoopEnabled ?? settings.videoLoopEnabled,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         settings = updated
@@ -951,6 +1018,23 @@ public final class MacViewerModel: ObservableObject {
 
     private func scheduleDecode(url: URL, isSlideshowAdvance: Bool) {
         decodeTask?.cancel()
+        if session.currentEntry?.mediaKind == .video {
+            currentImage = nil
+            currentSurface = nil
+            currentInfo = nil
+            if !videoController.load(
+                url: url,
+                autoplay: settings.videoAutoplayEnabled,
+                muted: settings.videoMutedByDefault,
+                loop: settings.videoLoopEnabled
+            ) {
+                diagnosticMessage = localized("error.videoUnsupported")
+            } else {
+                diagnosticMessage = nil
+            }
+            return
+        }
+        videoController.teardown()
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
         let locale = settings.locale
         let coordinator = self.generationCoordinator
@@ -1120,6 +1204,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
+        model?.videoController.teardown()
         model?.releaseActiveSecurityScope()
         if let monitor = mouseMonitor {
             NSEvent.removeMonitor(monitor)
@@ -1163,12 +1248,7 @@ public struct ImageViewerApp: App {
             CommandGroup(replacing: .newItem) {
                 Button(model.localized("menu.open")) {
                     if let url = MacFilePanel().chooseImageOrFolder() {
-                        var isDir: ObjCBool = false
-                        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-                            model.openFolder(url: url, acquireSecurityScope: true)
-                        } else {
-                            model.openSingleFile(url: url, acquireSecurityScope: true)
-                        }
+                        model.openSelectedURL(url, acquireSecurityScope: true)
                     }
                 }
                 .keyboardShortcut("o", modifiers: .command)
@@ -1214,9 +1294,9 @@ public struct ImageViewerApp: App {
                     .keyboardShortcut(.rightArrow, modifiers: [])
                     .disabled(!model.session.canNavigateSiblings || model.isTrashConfirmationPresented)
                 Divider()
-                Button(model.localized("menu.slideshow")) { model.toggleSlideshow() }
+                Button(model.localized("menu.slideshow")) { model.toggleSpaceAction() }
                     .keyboardShortcut(" ", modifiers: [])
-                    .disabled(!model.session.canNavigateSiblings || model.isTrashConfirmationPresented)
+                    .disabled((!model.session.canNavigateSiblings && model.session.currentEntry?.mediaKind != .video) || model.isTrashConfirmationPresented)
                 Divider()
                 Button(model.localized("menu.sidebar")) { model.toggleSidebar() }
                     .keyboardShortcut("l", modifiers: .command)
@@ -1308,6 +1388,8 @@ public struct MainViewerView: View {
                 ZStack(alignment: .topTrailing) {
                     if model.viewMode == .browser {
                         ThumbnailBrowserView(model: model, coordinator: model.thumbnailCoordinator)
+                    } else if model.session.currentEntry?.mediaKind == .video {
+                        VideoCanvasView(player: model.videoController.player)
                     } else {
                         ImageCanvasView(
                         image: model.currentImage,
@@ -1326,7 +1408,7 @@ public struct MainViewerView: View {
                     )
                     }
 
-                    if model.viewMode == .singleImage && model.currentImage == nil && model.currentSurface == nil {
+                    if model.viewMode == .singleImage && model.session.currentEntry?.mediaKind != .video && model.currentImage == nil && model.currentSurface == nil {
                         Text(model.localized("empty.prompt"))
                             .foregroundColor(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1639,6 +1721,42 @@ public struct SettingsView: View {
                         isOn: Binding(
                             get: { model.settings.hdrDisplayEnabled },
                             set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, hdrDisplayEnabled: $0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                    Spacer()
+                }
+
+                HStack {
+                    Toggle(
+                        model.localized("settings.videoAutoplay"),
+                        isOn: Binding(
+                            get: { model.settings.videoAutoplayEnabled },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, videoAutoplayEnabled: $0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                    Spacer()
+                }
+
+                HStack {
+                    Toggle(
+                        model.localized("settings.videoMuted"),
+                        isOn: Binding(
+                            get: { model.settings.videoMutedByDefault },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, videoMutedByDefault: $0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                    Spacer()
+                }
+
+                HStack {
+                    Toggle(
+                        model.localized("settings.videoLoop"),
+                        isOn: Binding(
+                            get: { model.settings.videoLoopEnabled },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, videoLoopEnabled: $0) }
                         )
                     )
                     .toggleStyle(.checkbox)

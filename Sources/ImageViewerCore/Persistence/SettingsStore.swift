@@ -21,6 +21,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var browserLayoutStyle: BrowserLayoutStyle
     public var recursiveSubfoldersEnabled: Bool
     public var hdrDisplayEnabled: Bool
+    public var videoAutoplayEnabled: Bool
+    public var videoMutedByDefault: Bool
+    public var videoLoopEnabled: Bool
     public var lastFolderBookmarkData: Data?
 
     public static let `default` = AppSettings(
@@ -36,6 +39,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         browserLayoutStyle: .grid,
         recursiveSubfoldersEnabled: false,
         hdrDisplayEnabled: true,
+        videoAutoplayEnabled: true,
+        videoMutedByDefault: true,
+        videoLoopEnabled: true,
         lastFolderBookmarkData: nil
     )
 
@@ -52,6 +58,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         browserLayoutStyle: BrowserLayoutStyle = .grid,
         recursiveSubfoldersEnabled: Bool = false,
         hdrDisplayEnabled: Bool = true,
+        videoAutoplayEnabled: Bool = true,
+        videoMutedByDefault: Bool = true,
+        videoLoopEnabled: Bool = true,
         lastFolderBookmarkData: Data? = nil
     ) {
         self.schemaVersion = schemaVersion
@@ -77,6 +86,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.browserLayoutStyle = browserLayoutStyle
         self.recursiveSubfoldersEnabled = recursiveSubfoldersEnabled
         self.hdrDisplayEnabled = hdrDisplayEnabled
+        self.videoAutoplayEnabled = videoAutoplayEnabled
+        self.videoMutedByDefault = videoMutedByDefault
+        self.videoLoopEnabled = videoLoopEnabled
         self.lastFolderBookmarkData = lastFolderBookmarkData
     }
 
@@ -105,6 +117,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let recursive = try container.decodeIfPresent(Bool.self, forKey: .recursiveSubfoldersEnabled) ?? false
         // Safe fallback for legacy 007-013 JSON: HDR/EDR defaults to `true` (`014` `Q2: A`).
         let hdrEnabled = try container.decodeIfPresent(Bool.self, forKey: .hdrDisplayEnabled) ?? true
+        // Safe fallback for legacy 007-015 JSON: muted autoplay + loop (`016` `Q2: A`).
+        let videoAutoplay = try container.decodeIfPresent(Bool.self, forKey: .videoAutoplayEnabled) ?? true
+        let videoMuted = try container.decodeIfPresent(Bool.self, forKey: .videoMutedByDefault) ?? true
+        let videoLoop = try container.decodeIfPresent(Bool.self, forKey: .videoLoopEnabled) ?? true
         let bookmark = try container.decodeIfPresent(Data.self, forKey: .lastFolderBookmarkData)
         self.init(
             schemaVersion: version,
@@ -119,6 +135,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
             browserLayoutStyle: browserStyle,
             recursiveSubfoldersEnabled: recursive,
             hdrDisplayEnabled: hdrEnabled,
+            videoAutoplayEnabled: videoAutoplay,
+            videoMutedByDefault: videoMuted,
+            videoLoopEnabled: videoLoop,
             lastFolderBookmarkData: bookmark
         )
     }
@@ -193,6 +212,9 @@ public final class SettingsStore: SettingsPersisting {
             browserLayoutStyle: settings.browserLayoutStyle,
             recursiveSubfoldersEnabled: settings.recursiveSubfoldersEnabled,
             hdrDisplayEnabled: settings.hdrDisplayEnabled,
+            videoAutoplayEnabled: settings.videoAutoplayEnabled,
+            videoMutedByDefault: settings.videoMutedByDefault,
+            videoLoopEnabled: settings.videoLoopEnabled,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         let encoded = try JSONEncoder().encode(normalized)
