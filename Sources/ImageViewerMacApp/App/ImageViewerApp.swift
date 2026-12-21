@@ -268,6 +268,15 @@ public final class MacViewerModel: ObservableObject {
         viewMode = (viewMode == .singleImage) ? .browser : .singleImage
     }
 
+    public func toggleHDRDisplay() {
+        updateSettings(
+            maxPixelMegapixels: settings.maxPixelMegapixels,
+            slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
+            locale: settings.locale,
+            hdrDisplayEnabled: !settings.hdrDisplayEnabled
+        )
+    }
+
     public func openEntryFromBrowser(at index: Int) {
         guard !isTrashConfirmationPresented, !isArchivePasswordPresented else { return }
         guard session.selectIndex(index), let entry = session.currentEntry else { return }
@@ -561,7 +570,8 @@ public final class MacViewerModel: ObservableObject {
         confirmBeforeTrash: Bool? = nil,
         naturalSortMode: NaturalSortMode? = nil,
         browserLayoutStyle: BrowserLayoutStyle? = nil,
-        recursiveSubfoldersEnabled: Bool? = nil
+        recursiveSubfoldersEnabled: Bool? = nil,
+        hdrDisplayEnabled: Bool? = nil
     ) {
         let recursiveChanged = (recursiveSubfoldersEnabled != nil && recursiveSubfoldersEnabled != settings.recursiveSubfoldersEnabled)
         let updated = AppSettings(
@@ -576,6 +586,7 @@ public final class MacViewerModel: ObservableObject {
             naturalSortMode: naturalSortMode ?? settings.naturalSortMode,
             browserLayoutStyle: browserLayoutStyle ?? settings.browserLayoutStyle,
             recursiveSubfoldersEnabled: recursiveSubfoldersEnabled ?? settings.recursiveSubfoldersEnabled,
+            hdrDisplayEnabled: hdrDisplayEnabled ?? settings.hdrDisplayEnabled,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         settings = updated
@@ -888,6 +899,8 @@ public struct ImageViewerApp: App {
                 Button(model.localized("menu.thumbnailStrip")) { model.cycleThumbnailStripMode() }
                     .keyboardShortcut("t", modifiers: [.option, .command])
                     .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
+                Button(model.localized("menu.hdrDisplay")) { model.toggleHDRDisplay() }
+                    .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
                 Divider()
                 Button(model.localized("menu.browserMode")) { model.toggleBrowserMode() }
                     .keyboardShortcut("g", modifiers: .command)
@@ -955,6 +968,7 @@ public struct MainViewerView: View {
                         transitionTrigger: model.transitionTrigger,
                         activeTransitionEffect: model.activeTransitionEffect,
                         transitionDuration: model.settings.slideshowTransitionDurationSeconds,
+                        hdrDisplayEnabled: model.settings.hdrDisplayEnabled,
                         onMagnify: { model.zoomBy(factor: $0) },
                         onPanDelta: { model.panBy(delta: $0) },
                         onWheelNavigate: { action in
@@ -1245,6 +1259,18 @@ public struct SettingsView: View {
                         isOn: Binding(
                             get: { model.settings.recursiveSubfoldersEnabled },
                             set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, recursiveSubfoldersEnabled: $0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                    Spacer()
+                }
+
+                HStack {
+                    Toggle(
+                        model.localized("settings.hdrDisplay"),
+                        isOn: Binding(
+                            get: { model.settings.hdrDisplayEnabled },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, hdrDisplayEnabled: $0) }
                         )
                     )
                     .toggleStyle(.checkbox)

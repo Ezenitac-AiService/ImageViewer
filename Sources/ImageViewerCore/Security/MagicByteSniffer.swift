@@ -85,6 +85,33 @@ public enum MagicByteSniffer {
                 break
             }
         }
+        // JPEG XL container: 00 00 00 0C 4A 58 4C 20 0D 0A 87 0A
+        if bytes.count >= 12 && Array(bytes[0..<12]) == [0x00, 0x00, 0x00, 0x0C, 0x4A, 0x58, 0x4C, 0x20, 0x0D, 0x0A, 0x87, 0x0A] {
+            return .jxl
+        }
+        // JPEG XL codestream: FF 0A (`H2`: checked strictly AFTER scriptable/document rejection)
+        if bytes.count >= 2 && bytes[0] == 0xFF && bytes[1] == 0x0A {
+            return .jxl
+        }
+        // OpenEXR: 76 2F 31 01
+        if bytes.count >= 4 && Array(bytes[0..<4]) == [0x76, 0x2F, 0x31, 0x01] {
+            return .exr
+        }
+        // Adobe Photoshop PSD: 8BPS
+        if bytes.count >= 4 && String(bytes: bytes[0..<4], encoding: .ascii) == "8BPS" {
+            return .psd
+        }
+        // DirectDraw Surface DDS: "DDS "
+        if bytes.count >= 4 && String(bytes: bytes[0..<4], encoding: .ascii) == "DDS " {
+            return .dds
+        }
+        // Radiance HDR: case-sensitive "#?RADIANCE" or "#?RGBE" (`H3`)
+        if bytes.count >= 6 {
+            let asciiPrefix = String(bytes: bytes.prefix(10), encoding: .ascii) ?? ""
+            if asciiPrefix.hasPrefix("#?RADIANCE") || asciiPrefix.hasPrefix("#?RGBE") {
+                return .hdr
+            }
+        }
 
         throw ViewerError.unsupportedFormat
     }

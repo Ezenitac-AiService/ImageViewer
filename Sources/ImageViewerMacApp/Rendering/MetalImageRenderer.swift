@@ -28,6 +28,7 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
 
     private var sourceTexture: MTLTexture?
     private var sourceImageRef: CGImage?
+    public var hdrDisplayEnabled: Bool = true
     private var currentSourceColorSpace: CGColorSpace?
     private var currentPixelFormat: MTLPixelFormat = .bgra8Unorm_srgb
     private var currentTransform: ViewTransform = ViewTransform()
@@ -203,11 +204,30 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
         currentPixelFormat = metalFormat
         mtkView.colorPixelFormat = metalFormat
         if let metalLayer = mtkView.layer as? CAMetalLayer {
-            metalLayer.colorspace = resolvedCS
             metalLayer.pixelFormat = metalFormat
+            applyEDRConfiguration(to: metalLayer, in: mtkView, fallbackColorSpace: resolvedCS, pixelFormat: metalFormat)
         }
         mtkView.needsDisplay = true
         return true
+    }
+
+    private func applyEDRConfiguration(
+        to metalLayer: CAMetalLayer,
+        in mtkView: MTKView,
+        fallbackColorSpace: CGColorSpace?,
+        pixelFormat: MTLPixelFormat
+    ) {
+        let maxEDR = Double(mtkView.window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0)
+        let isFloat = (pixelFormat == .rgba16Float)
+        if HDRDisplayPolicy.shouldEnableEDR(userEnabled: hdrDisplayEnabled, screenMaxEDR: maxEDR, isFloatSurface: isFloat) {
+            metalLayer.wantsExtendedDynamicRangeContent = true
+            metalLayer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
+                ?? CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+                ?? fallbackColorSpace
+        } else {
+            metalLayer.wantsExtendedDynamicRangeContent = false
+            metalLayer.colorspace = fallbackColorSpace
+        }
     }
 
     private func resolveColorSpace(from colorSpace: ColorSpacePayload) -> CGColorSpace? {
@@ -263,9 +283,11 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
             currentPixelFormat = texture.pixelFormat
             mtkView.colorPixelFormat = texture.pixelFormat
             if let metalLayer = mtkView.layer as? CAMetalLayer {
-                metalLayer.colorspace = selection.layerColorSpace
                 metalLayer.pixelFormat = texture.pixelFormat
+                applyEDRConfiguration(to: metalLayer, in: mtkView, fallbackColorSpace: selection.layerColorSpace, pixelFormat: texture.pixelFormat)
             }
+        } else if let metalLayer = mtkView.layer as? CAMetalLayer {
+            applyEDRConfiguration(to: metalLayer, in: mtkView, fallbackColorSpace: currentSourceColorSpace, pixelFormat: currentPixelFormat)
         }
 
         mtkView.needsDisplay = true

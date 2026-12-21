@@ -20,6 +20,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var naturalSortMode: NaturalSortMode
     public var browserLayoutStyle: BrowserLayoutStyle
     public var recursiveSubfoldersEnabled: Bool
+    public var hdrDisplayEnabled: Bool
     public var lastFolderBookmarkData: Data?
 
     public static let `default` = AppSettings(
@@ -34,6 +35,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         naturalSortMode: .windowsCompatible,
         browserLayoutStyle: .grid,
         recursiveSubfoldersEnabled: false,
+        hdrDisplayEnabled: true,
         lastFolderBookmarkData: nil
     )
 
@@ -49,6 +51,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         naturalSortMode: NaturalSortMode = .windowsCompatible,
         browserLayoutStyle: BrowserLayoutStyle = .grid,
         recursiveSubfoldersEnabled: Bool = false,
+        hdrDisplayEnabled: Bool = true,
         lastFolderBookmarkData: Data? = nil
     ) {
         self.schemaVersion = schemaVersion
@@ -73,6 +76,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.naturalSortMode = naturalSortMode
         self.browserLayoutStyle = browserLayoutStyle
         self.recursiveSubfoldersEnabled = recursiveSubfoldersEnabled
+        self.hdrDisplayEnabled = hdrDisplayEnabled
         self.lastFolderBookmarkData = lastFolderBookmarkData
     }
 
@@ -99,6 +103,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let rawBrowserStyle = try container.decodeIfPresent(String.self, forKey: .browserLayoutStyle)
         let browserStyle = rawBrowserStyle.flatMap { BrowserLayoutStyle(rawValue: $0) } ?? .grid
         let recursive = try container.decodeIfPresent(Bool.self, forKey: .recursiveSubfoldersEnabled) ?? false
+        // Safe fallback for legacy 007-013 JSON: HDR/EDR defaults to `true` (`014` `Q2: A`).
+        let hdrEnabled = try container.decodeIfPresent(Bool.self, forKey: .hdrDisplayEnabled) ?? true
         let bookmark = try container.decodeIfPresent(Data.self, forKey: .lastFolderBookmarkData)
         self.init(
             schemaVersion: version,
@@ -112,6 +118,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             naturalSortMode: sortMode,
             browserLayoutStyle: browserStyle,
             recursiveSubfoldersEnabled: recursive,
+            hdrDisplayEnabled: hdrEnabled,
             lastFolderBookmarkData: bookmark
         )
     }
@@ -185,6 +192,7 @@ public final class SettingsStore: SettingsPersisting {
             naturalSortMode: settings.naturalSortMode,
             browserLayoutStyle: settings.browserLayoutStyle,
             recursiveSubfoldersEnabled: settings.recursiveSubfoldersEnabled,
+            hdrDisplayEnabled: settings.hdrDisplayEnabled,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         let encoded = try JSONEncoder().encode(normalized)
