@@ -14,6 +14,7 @@ public final class MacViewerModel: ObservableObject {
     @Published public var session: ViewerSession
     @Published public var settings: AppSettings
     @Published public var currentImage: CGImage?
+    @Published public var currentSurface: IsolatedDecodedFrame?
     @Published public var currentInfo: ImageInfoSnapshot?
     @Published public var diagnosticMessage: String?
     @Published public var isFullscreen: Bool = false
@@ -28,6 +29,7 @@ public final class MacViewerModel: ObservableObject {
     private let decoder: ImageDecoding
     private let filePanel: FilePanelPresenting?
     private let generationCoordinator = GenerationCoordinator()
+    private let isolatedDecoderClient: IsolatedDecoderClient
     private let animationPlayer = AnimationPlayer()
     private var decodeTask: Task<Void, Never>?
     private var slideshowTask: Task<Void, Never>?
@@ -40,13 +42,15 @@ public final class MacViewerModel: ObservableObject {
         bookmarkStore: FolderBookmarkStoring = MacBookmarkStore(),
         enumerator: DirectoryEnumerating = DirectoryEnumerator(),
         decoder: ImageDecoding = ImageIODecoder(),
-        filePanel: FilePanelPresenting? = nil
+        filePanel: FilePanelPresenting? = nil,
+        isolatedDecoderClient: IsolatedDecoderClient = IsolatedDecoderClient()
     ) {
         self.settingsStore = settingsStore
         self.bookmarkStore = bookmarkStore
         self.enumerator = enumerator
         self.decoder = decoder
         self.filePanel = filePanel
+        self.isolatedDecoderClient = isolatedDecoderClient
         let loadResult = settingsStore.load()
         self.settings = loadResult.settings
         self.session = ViewerSession(
@@ -284,34 +288,27 @@ public final class MacViewerModel: ObservableObject {
         decodeTask?.cancel()
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
         let locale = settings.locale
-        let decoder = self.decoder
         let coordinator = self.generationCoordinator
         let player = self.animationPlayer
+        let decoderClient = self.isolatedDecoderClient
         let configuredEffect = settings.slideshowTransitionEffect
 
         decodeTask = Task { [weak self] in
             await player.stop()
             let token = await coordinator.advance()
             do {
-                let meta = try await Task.detached(priority: .userInitiated) {
-                    try decoder.inspectMetadata(url: url, limits: limits)
-                }.value
+                // Route decoding through the standalone sandboxed XPC helper (`FR-001`, `FR-007`).
+                // Zero silent fallback to unrestricted in-process parsing in production.
+                let frame = try await decoderClient.decodeFrame(
+                    url: url,
+                    generationID: token,
+                    frameIndex: 0,
+                    limits: limits
+                )
 
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
 
-                // Single shared decoding path applying color management & all 8 EXIF orientations (`UX-A1`, `UX-C1`).
-                let decodedCG: CGImage? = await Task.detached(priority: .userInitiated) {
-                    ImageIODecoder.decodeCGImage(url: url, index: 0, maxPixelSize: nil, orientation: meta.exifOrientation)
-                }.value
-
-                guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
-
-                guard let image = decodedCG else {
-                    self?.currentImage = nil
-                    self?.currentInfo = nil
-                    self?.diagnosticMessage = LocalizedStrings.message(for: .decodeFailed, locale: locale)
-                    return
-                }
+                let meta = frame.metadata.imageMetadata
 
                 if isSlideshowAdvance {
                     let chosen = SlideshowTransitionSelector.nextEffect(
@@ -328,24 +325,43 @@ public final class MacViewerModel: ObservableObject {
                 }
 
                 self?.diagnosticMessage = nil
-                self?.currentImage = image
+                self?.currentImage = nil
+                self?.currentSurface = frame
                 self?.currentInfo = ImageInfoSnapshot(url: url, metadata: meta, zoomScale: self?.session.zoomScale ?? 1.0)
 
+                // Restore multi-frame animated playback strictly over the isolated XPC boundary (`FR-006`, `T023`).
                 if meta.frameCount > 1 {
-                    await player.start(url: url, format: meta.format, limits: limits) { [weak self] frameImage in
-                        self?.currentImage = frameImage
+                    var nextIndex = 1 % meta.frameCount
+                    var delaySeconds = AnimationTiming.normalizedDuration(frame.metadata.frameDurationSeconds, fallback: 0.1)
+                    while !Task.isCancelled {
+                        try await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                        guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
+                        let nextFrame = try await decoderClient.decodeFrame(
+                            url: url,
+                            generationID: token,
+                            frameIndex: nextIndex,
+                            limits: limits
+                        )
+                        guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
+                        self?.currentSurface = nextFrame
+                        delaySeconds = AnimationTiming.normalizedDuration(nextFrame.metadata.frameDurationSeconds, fallback: 0.1)
+                        nextIndex = (nextIndex + 1) % meta.frameCount
                     }
                 }
+            } catch is CancellationError {
+                return
             } catch let err as ViewerError {
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 self?.currentImage = nil
+                self?.currentSurface = nil
                 self?.currentInfo = nil
                 self?.diagnosticMessage = LocalizedStrings.message(for: err, locale: locale)
             } catch {
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 self?.currentImage = nil
+                self?.currentSurface = nil
                 self?.currentInfo = nil
-                self?.diagnosticMessage = LocalizedStrings.message(for: .decodeFailed, locale: locale)
+                self?.diagnosticMessage = LocalizedStrings.message(for: .helperCrashed, locale: locale)
             }
         }
     }
@@ -539,6 +555,7 @@ public struct MainViewerView: View {
                 ZStack(alignment: .topTrailing) {
                     ImageCanvasView(
                         image: model.currentImage,
+                        surfaceFrame: model.currentSurface,
                         transform: model.session.transform,
                         transitionTrigger: model.transitionTrigger,
                         activeTransitionEffect: model.activeTransitionEffect,
@@ -551,7 +568,7 @@ public struct MainViewerView: View {
                         onDoubleClick: { model.toggleFullscreen() }
                     )
 
-                    if model.currentImage == nil {
+                    if model.currentImage == nil && model.currentSurface == nil {
                         Text(model.localized("empty.prompt"))
                             .foregroundColor(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)

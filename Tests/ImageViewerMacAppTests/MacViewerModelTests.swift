@@ -1,5 +1,7 @@
 import AppKit
+import CoreVideo
 import Foundation
+import IOSurface
 import MetalKit
 import SwiftUI
 import Testing
@@ -217,5 +219,34 @@ struct MacViewerModelTests {
             #expect(localized != key)
         }
         #expect(model.localized("settings.localeSystem") != "settings.localeSystem")
+    }
+
+    @Test("MetalImageRenderer handles odd-width unaligned IOSurface stride without aborting")
+    @MainActor
+    func metalRendererHandlesOddWidthIOSurface() {
+        guard let renderer = MetalImageRenderer.makeSystemDefault() else {
+            return
+        }
+        let mtkView = MTKView(frame: NSRect(x: 0, y: 0, width: 320, height: 240), device: renderer.device)
+        MetalImageRenderer.configure(mtkView: mtkView, device: renderer.device)
+        let props: [IOSurfacePropertyKey: Any] = [
+            .width: 123,
+            .height: 77,
+            .pixelFormat: kCVPixelFormatType_32BGRA,
+            .bytesPerElement: 4,
+            .bytesPerRow: 123 * 4,
+        ]
+        guard let surface = IOSurface(properties: props) else {
+            Issue.record("Failed to allocate odd-width IOSurface")
+            return
+        }
+        let ok = renderer.update(
+            surface: surface,
+            colorSpace: ColorSpacePayload(canonicalName: "kCGColorSpaceSRGB", iccProfileData: nil),
+            pixelFormat: .bgra8,
+            transform: ViewTransform(),
+            in: mtkView
+        )
+        #expect(ok)
     }
 }

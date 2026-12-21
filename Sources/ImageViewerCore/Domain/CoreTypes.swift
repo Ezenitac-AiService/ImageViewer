@@ -23,18 +23,21 @@ public enum CapabilityTier: String, Codable, Sendable {
 }
 
 /// Safe domain error set mapping to localized ko/en strings and redacted logs.
-public enum ViewerError: Error, Equatable, Sendable {
-    case unsupportedFormat
-    case spoofedOrScriptablePayload
-    case fileTooLarge
-    case pixelLimitExceeded
-    case arithmeticOverflow
-    case symlinkRejected
-    case pathEscapeRejected
-    case decodeFailed
-    case sandboxAccessDenied
-    case bookmarkInvalidated
-    case settingsCorruptedOrOversized
+public enum ViewerError: Int, Error, Codable, Equatable, Sendable {
+    case unsupportedFormat = 1
+    case spoofedOrScriptablePayload = 2
+    case fileTooLarge = 3
+    case pixelLimitExceeded = 4
+    case arithmeticOverflow = 5
+    case symlinkRejected = 6
+    case pathEscapeRejected = 7
+    case decodeFailed = 8
+    case sandboxAccessDenied = 9
+    case bookmarkInvalidated = 10
+    case settingsCorruptedOrOversized = 11
+    case helperCrashed = 12
+    case helperTimedOut = 13
+    case helperUnavailable = 14
 }
 
 /// Supported UI locale preferences.
