@@ -23,10 +23,11 @@ public struct ThumbnailBrowserView: View {
             let columnWidth = max(60, (availableWidth - totalSpacing) / CGFloat(colCount))
 
             ScrollView(.vertical, showsIndicators: true) {
+                let visibleEntries = model.filteredEntries.map(\.entry)
                 if model.settings.browserLayoutStyle == .waterfall {
                     let ratios = aspectRatios()
                     let columns = MasonryColumnDistributor.distribute(
-                        entries: model.session.entries,
+                        entries: visibleEntries,
                         aspectRatios: ratios,
                         columnCount: colCount,
                         columnWidth: Double(columnWidth),
@@ -47,7 +48,7 @@ public struct ThumbnailBrowserView: View {
                 } else {
                     let gridColumns = Array(repeating: GridItem(.fixed(columnWidth), spacing: spacing), count: colCount)
                     LazyVGrid(columns: gridColumns, spacing: spacing) {
-                        ForEach(model.session.entries) { entry in
+                        ForEach(visibleEntries) { entry in
                             cardView(for: entry, width: columnWidth, height: columnWidth)
                         }
                     }
@@ -100,6 +101,14 @@ public struct ThumbnailBrowserView: View {
                 RoundedRectangle(cornerRadius: 8)
                     .stroke(isSelected ? Color.accentColor : Color.clear, lineWidth: 2.5)
             )
+            .overlay(alignment: .topTrailing) {
+                if let tags = model.entryTags[entry.id], !tags.isEmpty {
+                    Text("●")
+                        .font(.caption2)
+                        .foregroundColor(.accentColor)
+                        .padding(4)
+                }
+            }
         }
         .buttonStyle(.plain)
         .help(safeName)

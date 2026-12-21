@@ -198,6 +198,15 @@ public struct ViewerSession: Equatable, Sendable {
         generation &+= 1
     }
 
+    /// Replaces an existing entry in-place (used for Rename and Rename Undo, `015`).
+    @discardableResult
+    public mutating func replaceEntry(id: String, with updated: ImageEntry) -> Int? {
+        guard let idx = entries.firstIndex(where: { $0.id == id }) else { return nil }
+        entries[idx] = updated
+        generation &+= 1
+        return idx
+    }
+
     private static func clampSlideshow(_ seconds: Double) -> Double {
         guard seconds.isFinite else { return 3.0 }
         return min(max(seconds, minSlideshowInterval), maxSlideshowInterval)
