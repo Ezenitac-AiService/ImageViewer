@@ -139,6 +139,17 @@ public final class ThumbnailCoordinator: ObservableObject {
         drainPendingQueue()
     }
 
+    public func purgeThumbnail(for entryID: String) {
+        // Cancel any in-flight idle prefetch so a trashed item cannot re-populate cache (`F2`).
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        cancelThumbnail(for: entryID)
+        let key = ThumbnailCacheKey(entryID: entryID, maxPixelSize: ThumbnailCacheKey.defaultPixelSize)
+        cache.removeValue(forKey: key)
+        images.removeValue(forKey: entryID)
+        states.removeValue(forKey: entryID)
+    }
+
     /// Triggers bounded idle lookahead (`±6`, local volumes only, max `1` concurrent at `.utility`).
     public func scheduleIdlePrefetch(entries: [ImageEntry], currentIndex: Int?) {
         prefetchTask?.cancel()

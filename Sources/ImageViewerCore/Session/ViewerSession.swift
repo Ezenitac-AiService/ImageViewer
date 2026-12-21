@@ -159,6 +159,34 @@ public struct ViewerSession: Equatable, Sendable {
         return true
     }
 
+    /// Removes the entry with `id` and advances `currentIndex` safely to the next entry,
+    /// previous entry (when deleting the last item), or `nil` (when empty).
+    @discardableResult
+    public mutating func removeEntry(id: String) -> (entry: ImageEntry, index: Int)? {
+        guard let idx = entries.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = entries.remove(at: idx)
+        if entries.isEmpty {
+            currentIndex = nil
+        } else if idx >= entries.count {
+            currentIndex = entries.count - 1
+        } else {
+            currentIndex = idx
+        }
+        transform.reset()
+        generation &+= 1
+        return (removed, idx)
+    }
+
+    /// Restores a previously trashed entry back into the session and selects it.
+    public mutating func insertRestoredEntry(_ entry: ImageEntry, at index: Int) {
+        guard !entries.contains(where: { $0.id == entry.id }) else { return }
+        let clamped = max(0, min(index, entries.count))
+        entries.insert(entry, at: clamped)
+        currentIndex = clamped
+        transform.reset()
+        generation &+= 1
+    }
+
     private static func clampSlideshow(_ seconds: Double) -> Double {
         guard seconds.isFinite else { return 3.0 }
         return min(max(seconds, minSlideshowInterval), maxSlideshowInterval)

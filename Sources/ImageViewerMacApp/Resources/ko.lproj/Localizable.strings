@@ -40,7 +40,6 @@
 "sidebar.title" = "파일 목록";
 "about.license" = "GNU GPLv3 라이선스 — 원작자 edith2580, 독립 포크 Ezenitac-AiService";
 "about.sourceLink" = "소스 코드 (GitHub)";
-"about.iosPending" = "참고: iOS 앱 검증은 현재 진행 전(후순위·미검증) 상태입니다.";
 "about.adHocBookmark" = "참고: ad-hoc 서명 빌드는 업데이트 후 폴더 권한 북마크가 유지되지 않습니다.";
 "empty.prompt" = "이미지 파일 또는 폴더를 열거나 창으로 끌어다 놓으세요.";
 "error.helperCrashed" = "이미지 디코더 프로세스가 비정상 종료되었습니다. 다음 이미지를 선택하면 자동 복구됩니다.";
@@ -53,3 +52,18 @@
 "thumbnail.autoHide" = "자동 숨김";
 "thumbnail.hidden" = "숨김";
 "thumbnail.placeholder" = "썸네일을 불러올 수 없습니다";
+"menu.moveToTrash" = "휴지통으로 이동";
+"menu.undoTrash" = "휴지통 이동 실행 취소";
+"settings.confirmBeforeTrash" = "휴지통으로 이동 전 확인 창 표시";
+"trash.confirm.title" = "휴지통으로 이동하시겠습니까?";
+"trash.confirm.message" = "'%@' 파일을 시스템 휴지통으로 이동합니다. 언제든 복원할 수 있습니다.";
+"trash.confirm.remember" = "선택을 기억 (다음부터 확인 창 없이 휴지통으로 이동)";
+"trash.confirm.cancel" = "취소";
+"trash.confirm.move" = "휴지통으로 이동";
+"error.trashOutsideRoot" = "허용된 폴더 범위를 벗어난 파일이나 심볼릭 링크는 삭제할 수 없습니다.";
+"error.trashUnsupported" = "이 볼륨은 휴지통을 지원하지 않습니다. 보안을 위해 영구 삭제는 허용되지 않습니다.";
+"error.trashPermissionDenied" = "파일을 휴지통으로 이동할 권한이 없거나 읽기 전용 볼륨입니다.";
+"error.trashMissing" = "파일이 이미 이동되었거나 존재하지 않습니다.";
+"error.trashFailed" = "파일을 휴지통으로 이동하지 못했습니다.";
+"error.trashUndoCollision" = "같은 이름의 파일이 이미 존재하여 복원할 수 없습니다.";
+"error.trashUndoFinder" = "보안 정책상 앱에서 복원할 수 없습니다. Finder의 휴지통에서 직접 복원해 주세요.";

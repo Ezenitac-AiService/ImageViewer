@@ -36,7 +36,7 @@ ENTS="$(codesign -d --entitlements :- "${APP_PATH}" 2>/dev/null)"
 
 for required in \
   "com.apple.security.app-sandbox" \
-  "com.apple.security.files.user-selected.read-only" \
+  "com.apple.security.files.user-selected.read-write" \
   "com.apple.security.files.bookmarks.app-scope"; do
   if ! grep -q "${required}" <<< "${ENTS}"; then
     echo "FAIL: missing required entitlement ${required}" >&2
@@ -45,7 +45,7 @@ for required in \
 done
 
 for forbidden in \
-  "com.apple.security.files.user-selected.read-write" \
+  "com.apple.security.files.user-selected.read-only" \
   "com.apple.security.network.client" \
   "com.apple.security.network.server" \
   "com.apple.security.cs.disable-library-validation" \

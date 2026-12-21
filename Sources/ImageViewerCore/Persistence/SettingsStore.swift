@@ -16,6 +16,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var slideshowTransitionEffect: SlideshowTransitionEffect
     public var slideshowTransitionDurationSeconds: Double
     public var thumbnailStripMode: ThumbnailStripMode
+    public var confirmBeforeTrash: Bool
     public var lastFolderBookmarkData: Data?
 
     public static let `default` = AppSettings(
@@ -26,6 +27,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         slideshowTransitionEffect: .crossfade,
         slideshowTransitionDurationSeconds: SlideshowTransitionSettings.defaultDuration,
         thumbnailStripMode: .alwaysShow,
+        confirmBeforeTrash: true,
         lastFolderBookmarkData: nil
     )
 
@@ -37,6 +39,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         slideshowTransitionEffect: SlideshowTransitionEffect = .crossfade,
         slideshowTransitionDurationSeconds: Double = SlideshowTransitionSettings.defaultDuration,
         thumbnailStripMode: ThumbnailStripMode = .alwaysShow,
+        confirmBeforeTrash: Bool = true,
         lastFolderBookmarkData: Data? = nil
     ) {
         self.schemaVersion = schemaVersion
@@ -57,6 +60,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             self.slideshowTransitionDurationSeconds = SlideshowTransitionSettings.defaultDuration
         }
         self.thumbnailStripMode = thumbnailStripMode
+        self.confirmBeforeTrash = confirmBeforeTrash
         self.lastFolderBookmarkData = lastFolderBookmarkData
     }
 
@@ -74,6 +78,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         // Safe fallback for legacy 007-009 JSON or unknown strip modes (`FR-003`).
         let rawStripMode = try container.decodeIfPresent(String.self, forKey: .thumbnailStripMode)
         let stripMode = rawStripMode.flatMap { ThumbnailStripMode(rawValue: $0) } ?? .alwaysShow
+        // Safe fallback for legacy 007-010 JSON: confirmBeforeTrash always defaults to `true` (`011` `FR-006`).
+        let confirmBeforeTrash = try container.decodeIfPresent(Bool.self, forKey: .confirmBeforeTrash) ?? true
         let bookmark = try container.decodeIfPresent(Data.self, forKey: .lastFolderBookmarkData)
         self.init(
             schemaVersion: version,
@@ -83,6 +89,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             slideshowTransitionEffect: effect,
             slideshowTransitionDurationSeconds: duration,
             thumbnailStripMode: stripMode,
+            confirmBeforeTrash: confirmBeforeTrash,
             lastFolderBookmarkData: bookmark
         )
     }
@@ -152,6 +159,7 @@ public final class SettingsStore: SettingsPersisting {
             slideshowTransitionEffect: settings.slideshowTransitionEffect,
             slideshowTransitionDurationSeconds: settings.slideshowTransitionDurationSeconds,
             thumbnailStripMode: settings.thumbnailStripMode,
+            confirmBeforeTrash: settings.confirmBeforeTrash,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         let encoded = try JSONEncoder().encode(normalized)

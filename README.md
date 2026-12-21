@@ -4,18 +4,15 @@
 
 `Ezenitac-AiService/ImageViewer`는 `edith2580/ImageViewer` (`v1.0.6`)에서 독립 포크된 **Apple 전용 네이티브 이미지 뷰어**입니다.
 
-## 지원 플랫폼 (Apple Silicon `arm64`)
+## 지원 플랫폼
 
-- **macOS (`arm64`, macOS 15 Sequoia 이상)**: 최우선 지원. 최소 권한 App Sandbox + Hardened Runtime, Apple `ImageIO` 핵심 포맷, SwiftUI 셸 + AppKit/CoreAnimation 하이브리드 캔버스.
-- **iOS (`arm64`)**: 공유 코어(`ImageViewerCore`) 구조 준비 완료 — **앱 UI 및 실기기 검증은 아직 미완료(Pending / Unverified)**입니다.
-- **은퇴/제외된 플랫폼**: `Linux Ubuntu Desktop`, `Android`, Intel `x86_64` `macOS`, `Windows` 및 이전 Rust 워크스페이스는 `main`에서 제거되었습니다.
-  - 이전 Rust/Linux 상태: 불변 태그 `legacy-rust-v1.1.0-alpha.2`
-  - 이전 C#/.NET `v1.0.6` 상태: 불변 태그 `legacy-v1.0.6`
+- **macOS (Apple Silicon `arm64`, macOS 15 Sequoia 이상)**: Swift 6 네이티브 앱(`ImageViewerMacApp` + `DecoderService.xpc` 격리 디코더 + `ImageViewerCore`). SwiftUI 셸과 Metal/CoreAnimation 캔버스 기반, 외부 의존성 `0개`.
+- **지원 제외**: `iOS`(현재 미지원), `Linux`, `Android`, Intel `x86_64`, `Windows`. 이전 기록은 `legacy-rust-v1.1.0-alpha.2`, `legacy-v1.0.6` 태그에 보존.
 
 ## 아키텍처 및 보안 요약
 
 - **외부 Swift 패키지 의존성**: `0개` (Apple 시스템 프레임워크 전용)
-- **App Sandbox 최소 권한**: `user-selected.read-only`, `bookmarks.app-scope` (네트워크 권한 없음)
+- **App Sandbox 최소 권한**: `user-selected.read-write` (사용자 요청 휴지통 이동 전용, `DecoderService.xpc`는 완전 읽기 전용), `bookmarks.app-scope` (네트워크 권한 없음)
 - **`ImageIO` 심층 방어**: 시작 시 `CGImageSourceSetAllowableTypes` 구체적 리프 UTI 1회 고정, `kCGImageSourceShouldCache: false`, 압축 바이트 상한(`512 MB`), 기본 픽셀 상한(`150 MP`), 스크립트/문서 위장 차단(`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`)
 - **설정 저장소**: 컨테이너 내 `Application Support/ImageViewer/settings.json` (원자적 저장, `64 KB` 상한, 심볼릭 링크 거부)
 - **문서 안내**: [지원 기능 및 등급](docs/CAPABILITIES.md) | [첫 실행 안내](docs/FIRST_LAUNCH.md) | [보안 정책](SECURITY.md) | [기여 가이드](CONTRIBUTING.md)

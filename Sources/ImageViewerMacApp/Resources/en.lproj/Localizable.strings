@@ -40,7 +40,6 @@
 "sidebar.title" = "File List";
 "about.license" = "Licensed under GNU GPLv3 — Original author edith2580, independent fork Ezenitac-AiService";
 "about.sourceLink" = "Source Code (GitHub)";
-"about.iosPending" = "Note: iOS app verification is currently lower-priority / pending (unverified).";
 "about.adHocBookmark" = "Note: Ad-hoc signed builds do not persist folder bookmarks across updates.";
 "empty.prompt" = "Open or drop an image file or folder to begin.";
 "error.helperCrashed" = "The image decoder helper terminated unexpectedly. Select another image to recover automatically.";
@@ -53,3 +52,18 @@
 "thumbnail.autoHide" = "Auto-Hide";
 "thumbnail.hidden" = "Hidden";
 "thumbnail.placeholder" = "Thumbnail unavailable";
+"menu.moveToTrash" = "Move to Trash";
+"menu.undoTrash" = "Undo Move to Trash";
+"settings.confirmBeforeTrash" = "Confirm before moving to Trash";
+"trash.confirm.title" = "Move to Trash?";
+"trash.confirm.message" = "Move '%@' to the system Trash. You can restore it later from Trash.";
+"trash.confirm.remember" = "Remember my choice (skip confirmation when moving to Trash)";
+"trash.confirm.cancel" = "Cancel";
+"trash.confirm.move" = "Move to Trash";
+"error.trashOutsideRoot" = "Cannot delete symlinks or files outside the authorized folder.";
+"error.trashUnsupported" = "This volume does not support Trash. Permanent deletion is disabled for safety.";
+"error.trashPermissionDenied" = "Permission denied or read-only volume when moving to Trash.";
+"error.trashMissing" = "The file is missing or was already moved.";
+"error.trashFailed" = "Failed to move the file to Trash.";
+"error.trashUndoCollision" = "Cannot restore because a file with the same name already exists.";
+"error.trashUndoFinder" = "Cannot restore from inside the sandbox. Please restore this file from Trash in Finder.";
