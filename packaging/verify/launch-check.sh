@@ -22,18 +22,30 @@ if grep -q "Developer ID Application" <<< "${SIGN_INFO}"; then
 fi
 
 open -n -a "${APP_ABS}" "${FIXTURE_ABS}"
-sleep 3
 
-APP_PID="$(pgrep -n ImageViewerMacApp || true)"
+APP_PID=""
+for _ in $(seq 1 15); do
+  APP_PID="$(pgrep -nf "${APP_ABS}/Contents/MacOS/ImageViewerMacApp" || true)"
+  if [[ -n "${APP_PID}" ]]; then
+    break
+  fi
+  sleep 1
+done
+
 if [[ -z "${APP_PID}" ]]; then
   echo "FAIL: ImageViewerMacApp did not start via Launch Services" >&2
+  ps aux | grep -i ImageViewer >&2 || true
   exit 1
 fi
 
 WINDOW_OK="false"
-if swift "${PROBE_SWIFT}" "${APP_PID}" >/dev/null 2>&1; then
-  WINDOW_OK="true"
-fi
+for _ in $(seq 1 10); do
+  if swift "${PROBE_SWIFT}" "${APP_PID}" >/dev/null 2>&1; then
+    WINDOW_OK="true"
+    break
+  fi
+  sleep 1
+done
 
 kill -TERM "${APP_PID}" 2>/dev/null || true
 sleep 1
