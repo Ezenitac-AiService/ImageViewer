@@ -1,0 +1,180 @@
+import CoreVideo
+import Foundation
+import IOSurface
+import Testing
+@testable import ImageViewerCore
+@testable import ImageViewerMacApp
+
+private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sendable {
+    enum Mode {
+        case success(width: Int, height: Int)
+        case crash
+        case hang
+        case wrongGeneration(UInt64)
+    }
+
+    private let lock = NSLock()
+    var mode: Mode
+    private(set) var callCount = 0
+    private(set) var invalidateCount = 0
+
+    init(mode: Mode) {
+        self.mode = mode
+    }
+
+    private func nextMode() -> Mode {
+        lock.lock()
+        defer { lock.unlock() }
+        callCount += 1
+        return mode
+    }
+
+    func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata {
+        throw ViewerError.decodeFailed
+    }
+
+    func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        let current = nextMode()
+        switch current {
+        case .crash:
+            throw ViewerError.helperCrashed
+        case .hang:
+            try await Task.sleep(for: .seconds(5))
+            throw ViewerError.helperTimedOut
+        case .wrongGeneration(let staleID):
+            return try makeFrame(generationID: staleID, width: 16, height: 16)
+        case .success(let w, let h):
+            return try makeFrame(generationID: generationID, width: w, height: h)
+        }
+    }
+
+    private func recordInvalidate() {
+        lock.lock()
+        invalidateCount += 1
+        lock.unlock()
+    }
+
+    func invalidate() async {
+        recordInvalidate()
+    }
+
+    private func makeFrame(generationID: UInt64, width: Int, height: Int) throws -> IsolatedDecodedFrame {
+        let props: [IOSurfacePropertyKey: Any] = [
+            .width: width,
+            .height: height,
+            .pixelFormat: kCVPixelFormatType_32BGRA,
+            .bytesPerElement: 4,
+        ]
+        guard let surface = IOSurface(properties: props) else {
+            throw ViewerError.decodeFailed
+        }
+        let metadata = DecodedFrameMetadata(
+            generationID: generationID,
+            format: .png,
+            pixelWidth: width,
+            pixelHeight: height,
+            frameCount: 1,
+            fileSizeBytes: 128,
+            exifOrientation: .up,
+            frameDurationSeconds: 0.1,
+            colorSpace: ColorSpacePayload(canonicalName: "kCGColorSpaceSRGB", iccProfileData: nil),
+            declaredPixelFormat: .bgra8
+        )
+        return IsolatedDecodedFrame(surface: surface, metadata: metadata)
+    }
+}
+
+private final class SpawnCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    var count = 0
+    var lastTransport: FaultInjectingTransport?
+
+    func next(_ mode: FaultInjectingTransport.Mode) -> FaultInjectingTransport {
+        lock.lock()
+        defer { lock.unlock() }
+        count += 1
+        let t = FaultInjectingTransport(mode: mode)
+        lastTransport = t
+        return t
+    }
+}
+
+@Suite("009 IsolatedDecoderClient Fault-Injection Tests")
+struct IsolatedDecoderClientTests {
+    private func makeTempFile(name: String) throws -> (URL, URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("iv-xpc-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent(name)
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: file)
+        return (dir, file)
+    }
+
+    @Test("Zero automatic retries on crashing file, then respawns fresh helper on next file (FR-004)")
+    func crashZeroRetryAndRespawn() async throws {
+        let (dirA, badFile) = try makeTempFile(name: "bad.png")
+        let (dirB, goodFile) = try makeTempFile(name: "good.png")
+        defer {
+            try? FileManager.default.removeItem(at: dirA)
+            try? FileManager.default.removeItem(at: dirB)
+        }
+
+        let counter = SpawnCounter()
+        let client = IsolatedDecoderClient(timeoutDuration: .milliseconds(250)) {
+            counter.count == 0 ? counter.next(.crash) : counter.next(.success(width: 32, height: 32))
+        }
+
+        await #expect(throws: ViewerError.helperCrashed) {
+            _ = try await client.decodeFrame(url: badFile, generationID: 1)
+        }
+        let firstTransport = counter.lastTransport
+        #expect(firstTransport?.invalidateCount == 1)
+
+        // Same bad file MUST fail closed immediately with ZERO extra IPC calls.
+        await #expect(throws: ViewerError.helperCrashed) {
+            _ = try await client.decodeFrame(url: badFile, generationID: 2)
+        }
+        #expect(firstTransport?.callCount == 1)
+
+        // Selecting a different valid file respawns a fresh helper and succeeds.
+        let frame = try await client.decodeFrame(url: goodFile, generationID: 3)
+        #expect(frame.metadata.pixelWidth == 32)
+        #expect(counter.count == 2)
+        let metrics = await client.metrics
+        #expect(metrics.crashRecoveryCount == 1)
+    }
+
+    @Test("Timed-out request invalidates helper cleanly and increments timeoutCount (A1 / FR-004)")
+    func timeoutInvalidatesHelper() async throws {
+        let (dir, slowFile) = try makeTempFile(name: "slow.png")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let transport = FaultInjectingTransport(mode: .hang)
+        let client = IsolatedDecoderClient(timeoutDuration: .milliseconds(80)) {
+            transport
+        }
+
+        await #expect(throws: ViewerError.helperTimedOut) {
+            _ = try await client.decodeFrame(url: slowFile, generationID: 1)
+        }
+        #expect(transport.invalidateCount == 1)
+        let metrics = await client.metrics
+        #expect(metrics.timeoutCount == 1)
+    }
+
+    @Test("Drops stale out-of-order generationID responses safely")
+    func dropsStaleGeneration() async throws {
+        let (dir, file) = try makeTempFile(name: "stale.png")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let transport = FaultInjectingTransport(mode: .wrongGeneration(99))
+        let client = IsolatedDecoderClient(timeoutDuration: .milliseconds(250)) {
+            transport
+        }
+
+        await #expect(throws: ViewerError.decodeFailed) {
+            _ = try await client.decodeFrame(url: file, generationID: 100)
+        }
+        let metrics = await client.metrics
+        #expect(metrics.staleResponseDroppedCount == 1)
+    }
+}

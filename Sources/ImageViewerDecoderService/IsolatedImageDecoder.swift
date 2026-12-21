@@ -1,0 +1,275 @@
+import CoreGraphics
+import CoreVideo
+import Foundation
+import ImageIO
+import ImageViewerCore
+import IOSurface
+
+/// Sandboxed XPC service implementation decoding untrusted image data strictly from an
+/// open read-only `FileHandle` into a bounded `IOSurface` (`FR-001`, `FR-002`, `FR-005`, `FR-006`).
+public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol, @unchecked Sendable {
+    public override init() {
+        super.init()
+    }
+
+    public func inspectMetadata(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxPixelCount: Int64,
+        maxCompressedBytes: Int64,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    ) {
+        autoreleasepool {
+            do {
+                let data = try readBoundedData(from: fileHandle, maxBytes: maxCompressedBytes)
+                let format = try MagicByteSniffer.detect(leadingBytes: data.prefix(64))
+                let limits = ResourceLimits(maxPixelCount: maxPixelCount, maxCompressedFileBytes: maxCompressedBytes)
+                let envelope = try inspectEnvelope(
+                    data: data,
+                    format: format,
+                    generationID: generationID,
+                    frameIndex: 0,
+                    limits: limits
+                )
+                let encoded = try JSONEncoder().encode(envelope)
+                reply(encoded, nil)
+            } catch let err as ViewerError {
+                reply(nil, NSNumber(value: err.rawValue))
+            } catch {
+                reply(nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+            }
+        }
+    }
+
+    public func decodeFrame(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        frameIndex: Int,
+        maxPixelCount: Int64,
+        maxCompressedBytes: Int64,
+        maxOutputBytes: Int64,
+        reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
+    ) {
+        autoreleasepool {
+            do {
+                let safeFrameIndex = max(0, frameIndex)
+                let data = try readBoundedData(from: fileHandle, maxBytes: maxCompressedBytes)
+                let format = try MagicByteSniffer.detect(leadingBytes: data.prefix(64))
+                let limits = ResourceLimits(
+                    maxPixelCount: maxPixelCount,
+                    maxCompressedFileBytes: maxCompressedBytes,
+                    maxAnimationStreamBytes: maxOutputBytes
+                )
+                let (cgImage, envelope) = try decodeCGImageAndEnvelope(
+                    data: data,
+                    format: format,
+                    generationID: generationID,
+                    frameIndex: safeFrameIndex,
+                    limits: limits
+                )
+                guard let surface = makeIOSurface(from: cgImage, envelope: envelope, maxBytes: limits.maxAnimationStreamBytes) else {
+                    reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                    return
+                }
+                let encoded = try JSONEncoder().encode(envelope)
+                reply(surface as IOSurface, encoded, nil)
+            } catch let err as ViewerError {
+                reply(nil, nil, NSNumber(value: err.rawValue))
+            } catch {
+                reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+            }
+        }
+    }
+
+    private func readBoundedData(from handle: FileHandle, maxBytes: Int64) throws -> Data {
+        let cap = max(1, min(maxBytes, ResourceLimits.defaultMaxCompressedBytes))
+        try handle.seek(toOffset: 0)
+        guard let chunk = try handle.read(upToCount: Int(cap) + 1) else {
+            throw ViewerError.decodeFailed
+        }
+        if Int64(chunk.count) > cap {
+            throw ViewerError.fileTooLarge
+        }
+        return chunk
+    }
+
+    private func inspectEnvelope(
+        data: Data,
+        format: ImageFormat,
+        generationID: UInt64,
+        frameIndex: Int,
+        limits: ResourceLimits
+    ) throws -> DecodedFrameMetadata {
+        let opts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, opts as CFDictionary) else {
+            throw ViewerError.decodeFailed
+        }
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, frameIndex, opts as CFDictionary) as? [CFString: Any] else {
+            throw ViewerError.decodeFailed
+        }
+        let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
+        let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        try OverflowMath.validatePixelCount(width: width, height: height, limit: limits.maxPixelCount)
+
+        let rawOrientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue
+        let orientation = ExifOrientation.from(rawTag: rawOrientation)
+        let frameCount = max(1, CGImageSourceGetCount(source))
+        let bpc = (props[kCGImagePropertyDepth] as? NSNumber)?.intValue ?? 8
+        let colorModel = (props[kCGImagePropertyColorModel] as? String) ?? ""
+        let isWide = (props[kCGImagePropertyProfileName] as? String)?.localizedCaseInsensitiveContains("P3") == true
+            || colorModel.localizedCaseInsensitiveContains("P3")
+        let surfaceFormat = SurfacePixelFormat.recommended(
+            isWideGamut: isWide,
+            bitsPerComponent: bpc,
+            width: width,
+            height: height,
+            maxBytes: limits.maxAnimationStreamBytes
+        )
+        let rawDuration = Self.extractFrameDelay(from: props)
+        let duration = AnimationTiming.normalizedDuration(rawDuration, fallback: limits.defaultMinFrameDelaySeconds)
+        let profileName = props[kCGImagePropertyProfileName] as? String
+
+        return DecodedFrameMetadata(
+            generationID: generationID,
+            format: format,
+            pixelWidth: width,
+            pixelHeight: height,
+            frameCount: frameCount,
+            fileSizeBytes: Int64(data.count),
+            exifOrientation: orientation,
+            frameDurationSeconds: duration,
+            colorSpace: ColorSpacePayload(canonicalName: profileName, iccProfileData: nil),
+            declaredPixelFormat: surfaceFormat
+        )
+    }
+
+    private func decodeCGImageAndEnvelope(
+        data: Data,
+        format: ImageFormat,
+        generationID: UInt64,
+        frameIndex: Int,
+        limits: ResourceLimits
+    ) throws -> (CGImage, DecodedFrameMetadata) {
+        let baseEnvelope = try inspectEnvelope(
+            data: data,
+            format: format,
+            generationID: generationID,
+            frameIndex: frameIndex,
+            limits: limits
+        )
+        let opts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithData(data as CFData, opts as CFDictionary),
+              let rawImage = CGImageSourceCreateImageAtIndex(source, frameIndex, opts as CFDictionary) else {
+            throw ViewerError.decodeFailed
+        }
+        let colorManaged = ImageIODecoder.ensureColorManaged(rawImage)
+        let oriented = ImageIODecoder.applyOrientation(colorManaged, orientation: baseEnvelope.exifOrientation) ?? colorManaged
+
+        // Compute one effective RGB color space for BOTH the IOSurface pixels and the reply envelope (`G1`, `G2`, `T028`).
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+        let effectiveCS: CGColorSpace = (oriented.colorSpace?.model == .rgb) ? oriented.colorSpace! : srgb
+        let canonicalName = effectiveCS.name.map { $0 as String }
+        var iccData: Data? = nil
+        if let rawICC = effectiveCS.copyICCData() as Data?, rawICC.count <= ColorSpacePayload.maxICCBytes {
+            iccData = rawICC
+        }
+        let isWide = effectiveCS.isWideGamutRGB
+        let surfaceFormat = SurfacePixelFormat.recommended(
+            isWideGamut: isWide,
+            bitsPerComponent: oriented.bitsPerComponent,
+            width: oriented.width,
+            height: oriented.height,
+            maxBytes: limits.maxAnimationStreamBytes
+        )
+        let finalEnvelope = DecodedFrameMetadata(
+            generationID: generationID,
+            format: baseEnvelope.format,
+            pixelWidth: oriented.width,
+            pixelHeight: oriented.height,
+            frameCount: baseEnvelope.frameCount,
+            fileSizeBytes: baseEnvelope.fileSizeBytes,
+            exifOrientation: baseEnvelope.exifOrientation,
+            frameDurationSeconds: baseEnvelope.frameDurationSeconds,
+            colorSpace: ColorSpacePayload(canonicalName: canonicalName, iccProfileData: iccData),
+            declaredPixelFormat: surfaceFormat
+        )
+        return (oriented, finalEnvelope)
+    }
+
+    private static func extractFrameDelay(from props: [CFString: Any]) -> Double? {
+        let formatDicts: [(CFString, CFString, CFString)] = [
+            (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
+            (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
+            (kCGImagePropertyWebPDictionary, kCGImagePropertyWebPUnclampedDelayTime, kCGImagePropertyWebPDelayTime),
+            (kCGImagePropertyHEICSDictionary, kCGImagePropertyHEICSUnclampedDelayTime, kCGImagePropertyHEICSDelayTime),
+        ]
+        for (dictKey, unclampedKey, delayKey) in formatDicts {
+            if let dict = props[dictKey] as? [CFString: Any] {
+                if let unclamped = (dict[unclampedKey] as? NSNumber)?.doubleValue, unclamped > 0 {
+                    return unclamped
+                }
+                if let clamped = (dict[delayKey] as? NSNumber)?.doubleValue, clamped > 0 {
+                    return clamped
+                }
+            }
+        }
+        return nil
+    }
+
+    private func makeIOSurface(
+        from image: CGImage,
+        envelope: DecodedFrameMetadata,
+        maxBytes: Int64
+    ) -> IOSurfaceRef? {
+        let width = image.width
+        let height = image.height
+        let bpp = Int(envelope.declaredPixelFormat.bytesPerPixel)
+        let (rawBytesPerRow, rowOverflow) = width.multipliedReportingOverflow(by: bpp)
+        guard !rowOverflow, rawBytesPerRow > 0 else { return nil }
+        // Align row stride to 64 bytes for Apple Silicon Metal IOSurface textures (`_mtlValidateStrideTextureParameters`).
+        let strideAlignment = 64
+        let remainder = rawBytesPerRow % strideAlignment
+        let bytesPerRow = (remainder == 0) ? rawBytesPerRow : (rawBytesPerRow + (strideAlignment - remainder))
+        let (allocBytes, allocOverflow) = Int64(bytesPerRow).multipliedReportingOverflow(by: Int64(height))
+        guard !allocOverflow, allocBytes > 0, allocBytes <= maxBytes else { return nil }
+
+        let props: [CFString: Any] = [
+            kIOSurfaceWidth: width,
+            kIOSurfaceHeight: height,
+            kIOSurfaceBytesPerElement: bpp,
+            kIOSurfaceBytesPerRow: bytesPerRow,
+            kIOSurfacePixelFormat: envelope.declaredPixelFormat.osType,
+        ]
+        guard let surface = IOSurfaceCreate(props as CFDictionary) else { return nil }
+
+        IOSurfaceLock(surface, [], nil)
+        defer { IOSurfaceUnlock(surface, [], nil) }
+
+        let baseAddress = IOSurfaceGetBaseAddress(surface)
+        let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+        let targetCS: CGColorSpace = (image.colorSpace?.model == .rgb) ? image.colorSpace! : srgb
+        let bpc = (envelope.declaredPixelFormat == .rgba16Half) ? 16 : 8
+        let bitmapInfo: UInt32
+        if envelope.declaredPixelFormat == .rgba16Half {
+            bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+                | CGBitmapInfo.floatComponents.rawValue
+                | CGBitmapInfo.byteOrder16Little.rawValue
+        } else {
+            bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue
+                | CGBitmapInfo.byteOrder32Little.rawValue
+        }
+        guard let ctx = CGContext(
+            data: baseAddress,
+            width: width,
+            height: height,
+            bitsPerComponent: bpc,
+            bytesPerRow: IOSurfaceGetBytesPerRow(surface),
+            space: targetCS,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return surface
+    }
+}

@@ -100,4 +100,26 @@ struct SettingsStoreTests {
         #expect(broken.settings == .default)
         #expect(broken.recoveredFromError == .settingsCorruptedOrOversized)
     }
+
+    @Test("Loads legacy 007 settings JSON cleanly with default transition fields and safe enum fallback")
+    func backwardCompatibilityAndUnknownTransitionFallback() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fileURL = dir.appendingPathComponent("settings.json")
+        let store = SettingsStore(fileURL: fileURL)
+
+        let legacy007 = #"{"schemaVersion":1,"locale":"ko","maxPixelMegapixels":200,"slideshowIntervalSeconds":4.0}"#
+        try Data(legacy007.utf8).write(to: fileURL)
+        let loadedLegacy = store.load()
+        #expect(loadedLegacy.recoveredFromError == nil)
+        #expect(loadedLegacy.settings.slideshowTransitionEffect == .crossfade)
+        #expect(loadedLegacy.settings.slideshowTransitionDurationSeconds == 0.6)
+
+        let unknownEffect = #"{"schemaVersion":1,"locale":"en","maxPixelMegapixels":150,"slideshowIntervalSeconds":3.0,"slideshowTransitionEffect":"futureWarp","slideshowTransitionDurationSeconds":9.9}"#
+        try Data(unknownEffect.utf8).write(to: fileURL)
+        let loadedUnknown = store.load()
+        #expect(loadedUnknown.recoveredFromError == nil)
+        #expect(loadedUnknown.settings.slideshowTransitionEffect == .crossfade)
+        #expect(loadedUnknown.settings.slideshowTransitionDurationSeconds == 2.0)
+    }
 }
