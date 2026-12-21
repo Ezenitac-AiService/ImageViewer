@@ -47,3 +47,9 @@
 "error.helperTimedOut" = "Image decoding exceeded the 15-second safety timeout.";
 "error.helperUnavailable" = "The isolated image decoder service is unavailable.";
 "error.surfaceValidationFailed" = "Security validation failed for the decoded image buffer.";
+"menu.thumbnailStrip" = "Cycle Thumbnail Strip Mode";
+"settings.thumbnailStripMode" = "Bottom Thumbnail Strip";
+"thumbnail.alwaysShow" = "Always Show";
+"thumbnail.autoHide" = "Auto-Hide";
+"thumbnail.hidden" = "Hidden";
+"thumbnail.placeholder" = "Thumbnail unavailable";
