@@ -5,7 +5,7 @@ import Foundation
 /// or network (SMB/NAS) folders show the first image promptly. Leaves `detectedFormat`
 /// as `nil` until `MagicByteSniffer` verifies the selected file before decoding.
 public struct DirectoryEnumerator: DirectoryEnumerating {
-    private static let candidateExtensions: Set<String> = [
+    public static let candidateExtensions: Set<String> = [
         "jpg", "jpeg", "jpe", "jfif",
         "png", "apng",
         "gif",
@@ -17,9 +17,15 @@ public struct DirectoryEnumerator: DirectoryEnumerating {
         "avif",
     ]
 
+    public static let archiveExtensions: Set<String> = ["zip", "cbz"]
+
     public init() {}
 
     public func enumerateImages(in rootURL: URL) throws -> [ImageEntry] {
+        try enumerateImages(in: rootURL, sortMode: .windowsCompatible)
+    }
+
+    public func enumerateImages(in rootURL: URL, sortMode: NaturalSortMode) throws -> [ImageEntry] {
         let fm = FileManager.default
         let contents = try fm.contentsOfDirectory(
             at: rootURL,
@@ -48,7 +54,7 @@ public struct DirectoryEnumerator: DirectoryEnumerating {
         }
 
         return entries.sorted {
-            $0.id.localizedStandardCompare($1.id) == .orderedAscending
+            NaturalFilenameComparator.isOrderedBefore($0.id, $1.id, mode: sortMode)
         }
     }
 }

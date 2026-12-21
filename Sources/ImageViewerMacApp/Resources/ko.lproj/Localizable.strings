@@ -67,3 +67,15 @@
 "error.trashFailed" = "파일을 휴지통으로 이동하지 못했습니다.";
 "error.trashUndoCollision" = "같은 이름의 파일이 이미 존재하여 복원할 수 없습니다.";
 "error.trashUndoFinder" = "보안 정책상 앱에서 복원할 수 없습니다. Finder의 휴지통에서 직접 복원해 주세요.";
+"settings.naturalSortMode" = "파일 이름 정렬 방식";
+"sort.windowsCompatible" = "Windows 호환 (기본)";
+"sort.finderStandard" = "macOS Finder 표준";
+"archive.password.title" = "암호화된 압축 파일";
+"archive.password.message" = "'%@' 압축 파일을 열려면 비밀번호를 입력하세요. 비밀번호는 저장되지 않습니다.";
+"archive.password.placeholder" = "비밀번호";
+"archive.password.cancel" = "취소";
+"archive.password.unlock" = "열기";
+"error.archiveEmpty" = "압축 파일에 지원하는 이미지가 없습니다.";
+"error.archiveWrongPassword" = "비밀번호가 올바르지 않습니다.";
+"error.archiveCorrupt" = "손상되었거나 지원하지 않는 압축 파일입니다.";
+"error.archiveReadOnly" = "압축 파일 내부 항목은 삭제할 수 없습니다.";

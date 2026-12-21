@@ -52,6 +52,18 @@ private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sen
         try await decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: 0, limits: limits)
     }
 
+    func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult {
+        throw ViewerError.decodeFailed
+    }
+
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        try await decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: 0, limits: limits)
+    }
+
+    func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        try await decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: 0, limits: limits)
+    }
+
     private func recordInvalidate() {
         lock.lock()
         invalidateCount += 1

@@ -24,6 +24,7 @@ public final class ThumbnailCoordinator: ObservableObject {
     private var pendingQueue: [ImageEntry] = []
     private var prefetchTask: Task<Void, Never>?
     private var nextGenerationID: UInt64 = 1
+    public var activeArchivePasswordData: Data?
 
     public var activeVisibleCount: Int { inFlightTasks.count }
     public var pendingVisibleCount: Int { pendingQueue.count }
@@ -38,6 +39,7 @@ public final class ThumbnailCoordinator: ObservableObject {
         cache.removeAll()
         images.removeAll()
         states.removeAll()
+        activeArchivePasswordData = nil
     }
 
     public func cancelAll() {
@@ -77,6 +79,8 @@ public final class ThumbnailCoordinator: ObservableObject {
         nextGenerationID &+= 1
         let url = entry.url
         let entryID = entry.id
+        let archiveDesc = entry.archiveDescriptor
+        let passwordData = activeArchivePasswordData
         let decoderClient = self.client
 
         inFlightTasks[entryID] = Task { [weak self] in
@@ -85,12 +89,24 @@ public final class ThumbnailCoordinator: ObservableObject {
                 self?.drainPendingQueue()
             }
             do {
-                let frame = try await decoderClient.decodeThumbnail(
-                    url: url,
-                    generationID: genID,
-                    maxPixelSize: ThumbnailCacheKey.defaultPixelSize,
-                    limits: .default
-                )
+                let frame: IsolatedDecodedFrame
+                if let archiveDesc {
+                    frame = try await decoderClient.decodeArchiveThumbnail(
+                        url: url,
+                        generationID: genID,
+                        descriptor: archiveDesc,
+                        passwordData: passwordData,
+                        maxPixelSize: ThumbnailCacheKey.defaultPixelSize,
+                        limits: .default
+                    )
+                } else {
+                    frame = try await decoderClient.decodeThumbnail(
+                        url: url,
+                        generationID: genID,
+                        maxPixelSize: ThumbnailCacheKey.defaultPixelSize,
+                        limits: .default
+                    )
+                }
                 guard !Task.isCancelled else { return }
                 guard let nsImage = Self.copyNSImage(from: frame) else {
                     self?.states[entryID] = .failedPlaceholder
@@ -156,6 +172,10 @@ public final class ThumbnailCoordinator: ObservableObject {
         prefetchTask = nil
         guard let currentIndex,
               entries.indices.contains(currentIndex) else {
+            return
+        }
+        // Disable idle lookahead prefetch on archive sessions (`T012`).
+        guard entries[currentIndex].archiveDescriptor == nil else {
             return
         }
         let activeURL = entries[currentIndex].url

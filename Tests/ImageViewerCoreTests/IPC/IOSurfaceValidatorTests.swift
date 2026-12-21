@@ -157,6 +157,14 @@ struct IOSurfaceValidatorTests {
         let thumbSel = #selector(ImageViewerDecoderXPCProtocol.decodeThumbnail(generationID:fileHandle:maxPixelSize:maxCompressedBytes:maxOutputBytes:reply:))
         let thumbAllowed = interface.classes(for: thumbSel, argumentIndex: 0, ofReply: true)
         #expect(thumbAllowed.contains { ($0.base as? AnyClass) === IOSurface.self })
+
+        let archSel = #selector(ImageViewerDecoderXPCProtocol.decodeArchiveEntry(generationID:fileHandle:descriptorData:passwordData:maxPixelCount:maxOutputBytes:reply:))
+        let archAllowed = interface.classes(for: archSel, argumentIndex: 0, ofReply: true)
+        #expect(archAllowed.contains { ($0.base as? AnyClass) === IOSurface.self })
+
+        let archThumbSel = #selector(ImageViewerDecoderXPCProtocol.decodeArchiveThumbnail(generationID:fileHandle:descriptorData:passwordData:maxPixelSize:maxOutputBytes:reply:))
+        let archThumbAllowed = interface.classes(for: archThumbSel, argumentIndex: 0, ofReply: true)
+        #expect(archThumbAllowed.contains { ($0.base as? AnyClass) === IOSurface.self })
     }
 
     @Test("Grayscale monochrome CGImage converts cleanly into 64-byte aligned RGB IOSurface (T029)")

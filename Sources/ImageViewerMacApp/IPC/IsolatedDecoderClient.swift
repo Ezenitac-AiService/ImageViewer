@@ -25,6 +25,30 @@ public protocol DecoderXPCTransport: Sendable {
         limits: ResourceLimits
     ) async throws -> IsolatedDecodedFrame
 
+    func indexArchive(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxEntries: Int,
+        sortMode: NaturalSortMode
+    ) async throws -> ArchiveIndexResult
+
+    func decodeArchiveEntry(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        descriptor: ArchiveEntryDescriptor,
+        passwordData: Data?,
+        limits: ResourceLimits
+    ) async throws -> IsolatedDecodedFrame
+
+    func decodeArchiveThumbnail(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        descriptor: ArchiveEntryDescriptor,
+        passwordData: Data?,
+        maxPixelSize: Int,
+        limits: ResourceLimits
+    ) async throws -> IsolatedDecodedFrame
+
     func invalidate() async
 }
 
@@ -238,6 +262,164 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
             }
         }
     }
+
+    public func indexArchive(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxEntries: Int,
+        sortMode: NaturalSortMode
+    ) async throws -> ArchiveIndexResult {
+        try await withCheckedThrowingContinuation { continuation in
+            let conn = activeConnection {}
+            let guardBox = ReplyGuard()
+            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
+                guard guardBox.tryFinish() else { return }
+                continuation.resume(throwing: ViewerError.helperCrashed)
+            }) as? ImageViewerDecoderXPCProtocol else {
+                guard guardBox.tryFinish() else { return }
+                continuation.resume(throwing: ViewerError.helperUnavailable)
+                return
+            }
+
+            proxy.indexArchive(
+                generationID: generationID,
+                fileHandle: fileHandle,
+                maxEntries: maxEntries,
+                sortModeRaw: sortMode.rawValue
+            ) { data, errorCode in
+                guard guardBox.tryFinish() else { return }
+                if let code = errorCode?.intValue, let err = ViewerError(rawValue: code) {
+                    continuation.resume(throwing: err)
+                    return
+                }
+                guard let data,
+                      let decoded = try? JSONDecoder().decode(ArchiveIndexResult.self, from: data) else {
+                    continuation.resume(throwing: ViewerError.decodeFailed)
+                    return
+                }
+                continuation.resume(returning: decoded)
+            }
+        }
+    }
+
+    public func decodeArchiveEntry(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        descriptor: ArchiveEntryDescriptor,
+        passwordData: Data?,
+        limits: ResourceLimits
+    ) async throws -> IsolatedDecodedFrame {
+        let descriptorData = try JSONEncoder().encode(descriptor)
+        return try await withCheckedThrowingContinuation { continuation in
+            let conn = activeConnection {}
+            let guardBox = ReplyGuard()
+            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
+                guard guardBox.tryFinish() else { return }
+                continuation.resume(throwing: ViewerError.helperCrashed)
+            }) as? ImageViewerDecoderXPCProtocol else {
+                guard guardBox.tryFinish() else { return }
+                continuation.resume(throwing: ViewerError.helperUnavailable)
+                return
+            }
+
+            proxy.decodeArchiveEntry(
+                generationID: generationID,
+                fileHandle: fileHandle,
+                descriptorData: descriptorData,
+                passwordData: passwordData,
+                maxPixelCount: limits.maxPixelCount,
+                maxOutputBytes: limits.maxAnimationStreamBytes
+            ) { surface, data, errorCode in
+                guard guardBox.tryFinish() else { return }
+                if let code = errorCode?.intValue, let err = ViewerError(rawValue: code) {
+                    continuation.resume(throwing: err)
+                    return
+                }
+                guard let surface,
+                      let data, data.count <= ColorSpacePayload.maxICCBytes + 16_384,
+                      let decoded = try? JSONDecoder().decode(DecodedFrameMetadata.self, from: data),
+                      decoded.generationID == generationID else {
+                    continuation.resume(throwing: ViewerError.decodeFailed)
+                    return
+                }
+                do {
+                    try IOSurfaceValidator.validate(
+                        surface: surface as IOSurfaceRef,
+                        expectedWidth: decoded.pixelWidth,
+                        expectedHeight: decoded.pixelHeight,
+                        declaredFormat: decoded.declaredPixelFormat,
+                        colorSpace: decoded.colorSpace,
+                        limits: limits
+                    )
+                    continuation.resume(returning: IsolatedDecodedFrame(surface: surface as IOSurfaceRef, metadata: decoded))
+                } catch let err as ViewerError {
+                    continuation.resume(throwing: err)
+                } catch {
+                    continuation.resume(throwing: ViewerError.decodeFailed)
+                }
+            }
+        }
+    }
+
+    public func decodeArchiveThumbnail(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        descriptor: ArchiveEntryDescriptor,
+        passwordData: Data?,
+        maxPixelSize: Int,
+        limits: ResourceLimits
+    ) async throws -> IsolatedDecodedFrame {
+        let descriptorData = try JSONEncoder().encode(descriptor)
+        return try await withCheckedThrowingContinuation { continuation in
+            let conn = activeConnection {}
+            let guardBox = ReplyGuard()
+            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
+                guard guardBox.tryFinish() else { return }
+                continuation.resume(throwing: ViewerError.helperCrashed)
+            }) as? ImageViewerDecoderXPCProtocol else {
+                guard guardBox.tryFinish() else { return }
+                continuation.resume(throwing: ViewerError.helperUnavailable)
+                return
+            }
+
+            proxy.decodeArchiveThumbnail(
+                generationID: generationID,
+                fileHandle: fileHandle,
+                descriptorData: descriptorData,
+                passwordData: passwordData,
+                maxPixelSize: maxPixelSize,
+                maxOutputBytes: limits.maxAnimationStreamBytes
+            ) { surface, data, errorCode in
+                guard guardBox.tryFinish() else { return }
+                if let code = errorCode?.intValue, let err = ViewerError(rawValue: code) {
+                    continuation.resume(throwing: err)
+                    return
+                }
+                guard let surface,
+                      let data, data.count <= ColorSpacePayload.maxICCBytes + 16_384,
+                      let decoded = try? JSONDecoder().decode(DecodedFrameMetadata.self, from: data),
+                      decoded.generationID == generationID else {
+                    continuation.resume(throwing: ViewerError.decodeFailed)
+                    return
+                }
+                do {
+                    try IOSurfaceValidator.validate(
+                        surface: surface as IOSurfaceRef,
+                        expectedWidth: decoded.pixelWidth,
+                        expectedHeight: decoded.pixelHeight,
+                        declaredFormat: decoded.declaredPixelFormat,
+                        colorSpace: decoded.colorSpace,
+                        limits: limits
+                    )
+                    continuation.resume(returning: IsolatedDecodedFrame(surface: surface as IOSurfaceRef, metadata: decoded))
+                } catch let err as ViewerError {
+                    continuation.resume(throwing: err)
+                } catch {
+                    continuation.resume(throwing: ViewerError.decodeFailed)
+                }
+            }
+        }
+    }
 }
 
 private final class ReplyGuard: @unchecked Sendable {
@@ -358,6 +540,123 @@ public actor IsolatedDecoderClient {
                 try await transport.decodeThumbnail(
                     generationID: generationID,
                     fileHandle: handle,
+                    maxPixelSize: maxPixelSize,
+                    limits: limits
+                )
+            }
+        } catch let err as ViewerError {
+            if err == .helperCrashed || err == .helperTimedOut {
+                activeTransport = nil
+                await transport.invalidate()
+            }
+            throw err
+        } catch {
+            activeTransport = nil
+            await transport.invalidate()
+            throw ViewerError.helperCrashed
+        }
+    }
+
+    public func indexArchive(
+        url: URL,
+        generationID: UInt64,
+        maxEntries: Int = ZipArchiveReader.maxAllowedEntries,
+        sortMode: NaturalSortMode = .windowsCompatible
+    ) async throws -> ArchiveIndexResult {
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            throw ViewerError.sandboxAccessDenied
+        }
+        defer { try? handle.close() }
+
+        let transport = getOrSpawnTransport()
+        do {
+            return try await withTimeout(timeoutDuration) {
+                try await transport.indexArchive(
+                    generationID: generationID,
+                    fileHandle: handle,
+                    maxEntries: maxEntries,
+                    sortMode: sortMode
+                )
+            }
+        } catch let err as ViewerError {
+            if err == .helperCrashed || err == .helperTimedOut {
+                activeTransport = nil
+                await transport.invalidate()
+            }
+            throw err
+        } catch {
+            activeTransport = nil
+            await transport.invalidate()
+            throw ViewerError.helperCrashed
+        }
+    }
+
+    public func decodeArchiveEntry(
+        url: URL,
+        generationID: UInt64,
+        descriptor: ArchiveEntryDescriptor,
+        passwordData: Data?,
+        limits: ResourceLimits = .default
+    ) async throws -> IsolatedDecodedFrame {
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            throw ViewerError.sandboxAccessDenied
+        }
+        defer { try? handle.close() }
+
+        let transport = getOrSpawnTransport()
+        do {
+            return try await withTimeout(timeoutDuration) {
+                try await transport.decodeArchiveEntry(
+                    generationID: generationID,
+                    fileHandle: handle,
+                    descriptor: descriptor,
+                    passwordData: passwordData,
+                    limits: limits
+                )
+            }
+        } catch let err as ViewerError {
+            if err == .helperCrashed || err == .helperTimedOut {
+                activeTransport = nil
+                await transport.invalidate()
+            }
+            throw err
+        } catch {
+            activeTransport = nil
+            await transport.invalidate()
+            throw ViewerError.helperCrashed
+        }
+    }
+
+    public func decodeArchiveThumbnail(
+        url: URL,
+        generationID: UInt64,
+        descriptor: ArchiveEntryDescriptor,
+        passwordData: Data?,
+        maxPixelSize: Int = ThumbnailCacheKey.defaultPixelSize,
+        limits: ResourceLimits = .default
+    ) async throws -> IsolatedDecodedFrame {
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            throw ViewerError.sandboxAccessDenied
+        }
+        defer { try? handle.close() }
+
+        let transport = getOrSpawnTransport()
+        do {
+            return try await withTimeout(timeoutDuration) {
+                try await transport.decodeArchiveThumbnail(
+                    generationID: generationID,
+                    fileHandle: handle,
+                    descriptor: descriptor,
+                    passwordData: passwordData,
                     maxPixelSize: maxPixelSize,
                     limits: limits
                 )
