@@ -114,3 +114,7 @@
 "error.organizeFailed" = "Could not complete the file operation.";
 "error.tagFailed" = "Could not update Finder tags.";
 "error.copyImageUnavailable" = "No image available to copy.";
+"settings.videoAutoplay" = "Autoplay Videos";
+"settings.videoMuted" = "Mute Videos by Default";
+"settings.videoLoop" = "Loop Videos";
+"error.videoUnsupported" = "Unsupported or corrupted video file.";

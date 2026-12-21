@@ -53,6 +53,9 @@
                 <string>com.adobe.photoshop-image</string>
                 <string>com.microsoft.dds</string>
                 <string>public.radiance</string>
+                <string>public.mpeg-4</string>
+                <string>com.apple.quicktime-movie</string>
+                <string>com.apple.m4v-video</string>
             </array>
         </dict>
         <dict>

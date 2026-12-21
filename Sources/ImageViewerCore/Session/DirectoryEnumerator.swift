@@ -24,6 +24,9 @@ public struct DirectoryEnumerator: DirectoryEnumerating {
 
     public static let archiveExtensions: Set<String> = ["zip", "cbz"]
 
+    /// Strictly separate from `candidateExtensions` so `.zip`/`.cbz` archives remain images-only (`016`, `V4`, `Q3: A`).
+    public static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
+
     public static let defaultMaxRecursiveDepth = 8
     public static let defaultMaxEntries = 10_000
 
@@ -72,7 +75,9 @@ public struct DirectoryEnumerator: DirectoryEnumerating {
                 }
                 guard values?.isRegularFile == true else { continue }
                 let ext = url.pathExtension.lowercased()
-                guard Self.candidateExtensions.contains(ext) else { continue }
+                let isImage = Self.candidateExtensions.contains(ext)
+                let isVideo = Self.videoExtensions.contains(ext)
+                guard isImage || isVideo else { continue }
 
                 let size = Int64(values?.fileSize ?? 0)
                 let entryID: String
@@ -90,7 +95,8 @@ public struct DirectoryEnumerator: DirectoryEnumerating {
                     id: entryID,
                     url: url,
                     detectedFormat: nil,
-                    fileSizeBytes: max(0, size)
+                    fileSizeBytes: max(0, size),
+                    mediaKind: isVideo ? .video : .image
                 ))
             }
         }

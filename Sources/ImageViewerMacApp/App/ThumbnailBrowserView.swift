@@ -109,6 +109,15 @@ public struct ThumbnailBrowserView: View {
                         .padding(4)
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if entry.mediaKind == .video {
+                    Image(systemName: "play.circle.fill")
+                        .font(.callout)
+                        .foregroundColor(.white)
+                        .shadow(radius: 3)
+                        .padding(6)
+                }
+            }
         }
         .buttonStyle(.plain)
         .help(safeName)

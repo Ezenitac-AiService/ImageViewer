@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageViewerCore
@@ -87,6 +88,10 @@ public final class ThumbnailCoordinator: ObservableObject {
             defer {
                 self?.inFlightTasks.removeValue(forKey: entryID)
                 self?.drainPendingQueue()
+            }
+            if entry.mediaKind == .video {
+                await self?.generateVideoThumbnail(url: url, entryID: entryID, key: key)
+                return
             }
             do {
                 let frame: IsolatedDecodedFrame
@@ -269,5 +274,35 @@ public final class ThumbnailCoordinator: ObservableObject {
             return nil
         }
         return NSImage(cgImage: cg, size: NSSize(width: width, height: height))
+    }
+
+    /// Generates a bounded video preview thumbnail using the modern async `image(at:)` API
+    /// (avoiding `macOS 15`-deprecated synchronous `copyCGImage`, `016`, `V1`).
+    private func generateVideoThumbnail(url: URL, entryID: String, key: ThumbnailCacheKey) async {
+        guard url.isFileURL,
+              (try? PathGuard.rejectSymlink(at: url)) != nil,
+              (try? VideoMagicByteSniffer.detect(url: url)) != nil else {
+            states[entryID] = .failedPlaceholder
+            return
+        }
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: ThumbnailCacheKey.defaultPixelSize, height: ThumbnailCacheKey.defaultPixelSize)
+        do {
+            let (cgImage, _) = try await generator.image(at: .zero)
+            guard !Task.isCancelled else { return }
+            let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+            let byteEstimate = Int64(max(1, cgImage.bytesPerRow * cgImage.height))
+            cache.insert(nsImage, for: key, byteCount: byteEstimate)
+            images[entryID] = nsImage
+            states[entryID] = .ready
+        } catch is CancellationError {
+            if states[entryID] == .loading {
+                states[entryID] = .idle
+            }
+        } catch {
+            states[entryID] = .failedPlaceholder
+        }
     }
 }

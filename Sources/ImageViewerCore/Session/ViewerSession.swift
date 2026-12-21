@@ -23,19 +23,22 @@ public struct ImageEntry: Identifiable, Equatable, Sendable {
     public let detectedFormat: ImageFormat?
     public let fileSizeBytes: Int64
     public let archiveDescriptor: ArchiveEntryDescriptor?
+    public let mediaKind: MediaKind
 
     public init(
         id: String,
         url: URL,
         detectedFormat: ImageFormat?,
         fileSizeBytes: Int64,
-        archiveDescriptor: ArchiveEntryDescriptor? = nil
+        archiveDescriptor: ArchiveEntryDescriptor? = nil,
+        mediaKind: MediaKind = .image
     ) {
         self.id = id
         self.url = url
         self.detectedFormat = detectedFormat
         self.fileSizeBytes = fileSizeBytes
         self.archiveDescriptor = archiveDescriptor
+        self.mediaKind = mediaKind
     }
 }
 
