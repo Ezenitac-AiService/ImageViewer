@@ -375,7 +375,7 @@ public final class MacViewerModel: ObservableObject {
 /// Application delegate receiving Finder "Open With", running re-delivery,
 /// Dock drag-and-drop, and IINA-style fullscreen presentation notifications.
 @MainActor
-public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     public weak var model: MacViewerModel?
     private var observers: [NSObjectProtocol] = []
 
@@ -390,6 +390,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate, NSWi
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.model?.isFullscreen = true
+                NSApp.presentationOptions = [.fullScreen, .autoHideMenuBar, .autoHideDock]
             }
         }
         let exitObs = NotificationCenter.default.addObserver(
@@ -400,17 +401,10 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate, NSWi
             MainActor.assumeIsolated {
                 self?.model?.isFullscreen = false
                 self?.model?.isTopHovering = false
+                NSApp.presentationOptions = []
             }
         }
         observers.append(contentsOf: [enterObs, exitObs])
-    }
-
-    /// Standard AppKit hook for IINA-style immersive fullscreen presentation (`FR-002`, `T036`).
-    public func window(
-        _ window: NSWindow,
-        willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []
-    ) -> NSApplication.PresentationOptions {
-        [.fullScreen, .autoHideMenuBar, .autoHideDock]
     }
 
     public func application(_ application: NSApplication, open urls: [URL]) {
@@ -453,8 +447,9 @@ public struct ImageViewerApp: App {
                 .frame(minWidth: 640, minHeight: 420)
                 .onAppear {
                     appDelegate.model = model
+                    NSApp.activate(ignoringOtherApps: true)
                     if let window = NSApp.keyWindow ?? NSApp.windows.first {
-                        window.delegate = appDelegate
+                        window.makeKeyAndOrderFront(nil)
                     }
                 }
         }
