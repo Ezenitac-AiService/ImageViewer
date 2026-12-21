@@ -107,7 +107,7 @@ public final class MacViewerModel: ObservableObject {
         trashOperator: TrashFileOperator = SystemTrashFileOperator(),
         fileOrganizer: FileOrganizing = SystemFileOrganizer(),
         finderTagOperator: FinderTagging = SystemFinderTagOperator(),
-        clipboardPresenter: ClipboardAndFinderPresenting = SystemClipboardAndFinderPresenter()
+        clipboardPresenter: ClipboardAndFinderPresenting? = nil
     ) {
         self.settingsStore = settingsStore
         self.bookmarkStore = bookmarkStore
@@ -118,7 +118,7 @@ public final class MacViewerModel: ObservableObject {
         self.trashOperator = trashOperator
         self.fileOrganizer = fileOrganizer
         self.finderTagOperator = finderTagOperator
-        self.clipboardPresenter = clipboardPresenter
+        self.clipboardPresenter = clipboardPresenter ?? SystemClipboardAndFinderPresenter()
         let loadResult = settingsStore.load()
         self.settings = loadResult.settings
         self.session = ViewerSession(
