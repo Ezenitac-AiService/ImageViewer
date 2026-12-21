@@ -4,14 +4,25 @@
 
 이 프로젝트의 주요 변경 사항은 본 문서에 기록됩니다.
 
-## [2.0.0-alpha.1] - 미출시 (Apple Silicon macOS 네이티브 Swift 6 전환)
+## [2.0.0-alpha.1] - 미출시 (Apple Silicon macOS 네이티브 Swift 6 전환 및 `008`–`016` 기능 반영)
 
-GPLv3 §5(a)에 따른 수정 고지: 2026-12-21 `Ezenitac-AiService`가 Constitution `v4.1.0`에 따라 수정했습니다.
+GPLv3 §5(a)에 따른 수정 고지: 2026-12-21 `Ezenitac-AiService`가 Constitution `v4.1.0`–`v4.4.0`에 따라 수정했습니다.
+
+### 추가됨 (Added)
+- **격리 XPC 디코더 (`009`)**: 독립 최소 샌드박스(`app-sandbox` 단독) `DecoderService.xpc`와 `IOSurface` 제로 CPU 복사 + 커널 속성 교차 검증, `15s` 타임아웃, 동일 파일 `0`회 재시도 도입.
+- **뷰어 핵심 UX 및 썸네일 바 (`008`, `010`)**: `MetalImageRenderer`(선형 광원 밉맵), 확대/축소/팬, 슬라이드쇼 전환, EXIF 회전, 정보 HUD(`⌘I`), 사이드바(`⌘L`), 몰입형 전체화면(`⌃⌘F`), 하단 고정 `84 pt` 썸네일 바(`alwaysShow` 기본, `⌥⌘T`).
+- **휴지통 이동 삭제 (`011`)**: `Delete`/`⌘⌫` 인윈도우 확인 창(`←`/`→`) 및 `⌘Z` 복원.
+- **읽기 전용 압축 파일 뷰어 (`012`)**: `.zip`/`.cbz` 랜덤 액세스 스트리밍(`64 KB` raw DEFLATE, `CWE-409` 방어), `ZipCrypto` + WinZip `AES` `AE-2`, `CP949`/`CP932` 폴백, 5원칙 자연 정렬.
+- **그리드·폭포수 브라우저 및 폴더 탐색 (`013`)**: `⌘G` 브라우저 전환(Grid / 다중 컬럼 `LazyVStack` Waterfall), 형제 폴더 점프(`⌥←`/`⌥→`, 마우스 사이드 버튼), 하위 폴더 재귀 열람(기본 OFF).
+- **HDR/EDR 및 확장 포맷 (`014`)**: `JXL`, `EXR`, `PSD`, `DDS`, `HDR/Radiance` 확장 포맷 지원 및 Metal HDR/EDR 표시 토글(기본 ON).
+- **Finder 정리 및 컬러 태그 (`015`, 헌장 `v4.4.0`)**: Finder에서 보기, 파일·이미지(PNG) 복사, 확장자 보존 이름 변경(APFS 대소문자 2단계 롤백), 동일 볼륨 원자적 이동·복사, 통합 단일 슬롯 `⌘Z` Undo, Finder 7색 컬러 태그(커스텀 보존·OR 필터).
+- **네이티브 동영상 (`016`)**: `.mp4`/`.mov`/`.m4v` 비동기 썸네일(`image(at:)`) 및 인라인 재생(음소거 자동·반복 기본), `Space` 문맥 분기(재생/일시정지 vs 슬라이드쇼), `⌘O` 압축 파일 열기 라우팅 수정.
+- **앱 아이콘 및 저장소 시각 자산**: 투명 배경 `ImageViewer.png`(`1024×1024` RGBA), `packaging/macos/AppIcon.icns`(`Info.plist.in`·`package-macos.sh` 연동), `docs/assets/github-banner.png`, `docs/assets/web-hero.png` 반영.
 
 ### 변경됨 (Changed)
-- **macOS 네이티브 Swift 6 전환**: 기존 Rust 워크스페이스를 `legacy-rust-v1.1.0-alpha.2` 불변 태그에 보존하고 `main`에서 제거한 뒤, 외부 의존성 `0개`의 `SwiftPM`(`ImageViewerCore` + `ImageViewerMacApp`, SwiftUI 셸 + AppKit/CoreAnimation 하이브리드 캔버스)으로 전환했습니다.
-- **타깃 플랫폼 정리**: `Linux Ubuntu Desktop`, `Android`, Intel `x86_64` `macOS` 지원을 `main`에서 완전히 삭제하고 **Apple Silicon `arm64` `macOS 15 (Sequoia)+`** 중심으로 단순화했습니다(`iOS` 앱 검증은 미완료/Pending).
-- **보안 강화**: 최소 권한 App Sandbox(`user-selected.read-only`, `bookmarks.app-scope`, 네트워크 권한 없음) + Hardened Runtime, `CGImageSourceSetAllowableTypes` 구체적 리프 UTI 1회 고정, `kCGImageSourceShouldCache: false`, `Application Support` 원자적 `64 KB` JSON 설정을 적용했습니다.
+- **macOS 네이티브 Swift 6 전환**: 기존 Rust 워크스페이스를 `legacy-rust-v1.1.0-alpha.2` 불변 태그에 보존하고 `main`에서 제거한 뒤, 외부 의존성 `0개`의 `SwiftPM`(`ImageViewerCore` + `ImageViewerMacApp` + `ImageViewerDecoderService`)으로 전환했습니다.
+- **타깃 플랫폼 정리**: `Linux Ubuntu Desktop`, `Android`, Intel `x86_64` `macOS` 지원을 `main`에서 완전히 삭제하고 **Apple Silicon `arm64` `macOS 15 (Sequoia)+`** 중심으로 단순화했습니다(`iOS` 앱 검증은 미완료/미지원).
+- **보안 강화 (`v4.4.0`)**: 최소 권한 App Sandbox(`user-selected.read-write`: 사용자 명시 요청 휴지통 이동·이름 변경·이동·복사·Finder 태그 쓰기 전용, `DecoderService.xpc`는 완전 읽기 전용; `bookmarks.app-scope`; 네트워크 권한 없음) + Hardened Runtime, `CGImageSourceSetAllowableTypes` 구체적 리프 UTI 1회 고정, `kCGImageSourceShouldCache: false`, `Application Support` 원자적 `64 KB` JSON 설정을 적용했습니다.
 
 ## [1.1.0-alpha.2] - 미출시 (실행 안정성 리팩터링 · 플랫폼 우선순위 재정렬)
 

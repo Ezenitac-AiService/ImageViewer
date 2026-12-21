@@ -4,14 +4,25 @@
 
 All notable changes to this project are documented in this file.
 
-## [2.0.0-alpha.1] - Unreleased (Apple Silicon macOS-native Swift 6 cutover)
+## [2.0.0-alpha.1] - Unreleased (Apple Silicon macOS-native Swift 6 cutover & features `008`–`016`)
 
-Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026-12-21 under Constitution `v4.1.0`.
+Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026-12-21 under Constitution `v4.1.0`–`v4.4.0`.
+
+### Added
+- **Isolated XPC decoder (`009`)**: Standalone minimal-sandbox `DecoderService.xpc` (`app-sandbox` only) with zero-CPU-copy `IOSurface` handoff, kernel-property cross-check, `15s` timeout, and `0` same-file retries.
+- **Core viewer UX & thumbnail strip (`008`, `010`)**: `MetalImageRenderer` (linear-light mipmaps), zoom/pan, slideshow transitions, EXIF rotation, Info HUD (`⌘I`), sidebar (`⌘L`), immersive fullscreen (`⌃⌘F`), and persistent `84 pt` bottom thumbnail strip (`alwaysShow` default, `⌥⌘T`).
+- **Reversible Trash deletion (`011`)**: `Delete`/`⌘⌫` in-window confirmation (`←`/`→`) and `⌘Z` restore.
+- **Read-only archive viewer (`012`)**: Random-access `.zip`/`.cbz` streaming (`64 KB` raw DEFLATE, `CWE-409` defense), `ZipCrypto` + WinZip `AES` `AE-2`, `CP949`/`CP932` fallback, and 5-rule natural sort.
+- **Grid/Waterfall browser & folder navigation (`013`)**: `⌘G` browser toggle (Grid / multi-column `LazyVStack` Waterfall), sibling folder jump (`⌥←`/`⌥→` and mouse side buttons), and optional recursive subfolder mode (off by default).
+- **HDR/EDR & extended formats (`014`)**: `JXL`, `EXR`, `PSD`, `DDS`, `HDR/Radiance` support and Metal HDR/EDR toggle (default ON).
+- **Finder integration & color tags (`015`, Constitution `v4.4.0`)**: Reveal in Finder, Copy File/Image (PNG), extension-preserving Rename (2-step APFS case-only rollback), atomic same-volume Move/Copy, unified single-slot `⌘Z` Undo, and 7-color Finder tags (custom preserved, OR filter).
+- **Native video media (`016`)**: Async `.mp4`/`.mov`/`.m4v` thumbnails (`image(at:)`) and inline playback (muted autoplay + loop default), context-sensitive `Space` (play/pause vs slideshow), and `⌘O` archive routing fix.
+- **App icon & repository visual assets**: Transparent `ImageViewer.png` (`1024×1024` RGBA), `packaging/macos/AppIcon.icns` (wired into `Info.plist.in` and `package-macos.sh`), `docs/assets/github-banner.png`, and `docs/assets/web-hero.png`.
 
 ### Changed
-- **Native macOS Swift 6 cutover**: Archived the prior Rust workspace under immutable tag `legacy-rust-v1.1.0-alpha.2`, removed it from `main`, and cut over to a zero-external-dependency `SwiftPM` architecture (`ImageViewerCore` + `ImageViewerMacApp`, SwiftUI shell + AppKit/CoreAnimation hybrid canvas).
-- **Target platform retirement**: Removed `Linux Ubuntu Desktop`, `Android`, and Intel `x86_64` `macOS` from `main` to focus on **Apple Silicon `arm64` `macOS 15 (Sequoia)+`** (`iOS` app verification remains pending/unverified).
-- **Security hardening**: Enforced least-privilege App Sandbox (`user-selected.read-only`, `bookmarks.app-scope`, no network entitlement) + Hardened Runtime, one-shot concrete leaf-UTI `CGImageSourceSetAllowableTypes`, `kCGImageSourceShouldCache: false`, and atomic bounded `64 KB` JSON settings in `Application Support`.
+- **Native macOS Swift 6 cutover**: Archived the prior Rust workspace under immutable tag `legacy-rust-v1.1.0-alpha.2`, removed it from `main`, and cut over to a zero-external-dependency `SwiftPM` architecture (`ImageViewerCore` + `ImageViewerMacApp` + `ImageViewerDecoderService`).
+- **Target platform retirement**: Removed `Linux Ubuntu Desktop`, `Android`, and Intel `x86_64` `macOS` from `main` to focus on **Apple Silicon `arm64` `macOS 15 (Sequoia)+`** (`iOS` remains unsupported).
+- **Security hardening (`v4.4.0`)**: Enforced least-privilege App Sandbox (`user-selected.read-write` restricted to explicit user-initiated Trash movement, Rename/Move/Copy, and Finder color tag writes; `DecoderService.xpc` remains strictly zero-write; `bookmarks.app-scope`; no network entitlement) + Hardened Runtime, one-shot concrete leaf-UTI `CGImageSourceSetAllowableTypes`, `kCGImageSourceShouldCache: false`, and atomic bounded `64 KB` JSON settings in `Application Support`.
 
 ## [1.1.0-alpha.2] - Unreleased (launch reliability refactor & platform tier realignment)
 
