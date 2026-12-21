@@ -13,6 +13,22 @@ public enum ImageFormat: String, CaseIterable, Codable, Sendable {
     case heic = "public.heic"
     case heics = "public.heics"
     case avif = "public.avif"
+    case jxl = "public.jpeg-xl"
+    case exr = "com.ilm.openexr-image"
+    case psd = "com.adobe.photoshop-image"
+    case dds = "com.microsoft.dds"
+    case hdr = "public.radiance"
+}
+
+/// Pure HDR / Extended Dynamic Range (EDR) activation policy (`014`, `H1`).
+public enum HDRDisplayPolicy {
+    public static func shouldEnableEDR(
+        userEnabled: Bool,
+        screenMaxEDR: Double,
+        isFloatSurface: Bool
+    ) -> Bool {
+        userEnabled && screenMaxEDR.isFinite && screenMaxEDR > 1.0 && isFloatSurface
+    }
 }
 
 /// Capability delivery tier per Constitution v4.1.0.

@@ -1,0 +1,32 @@
+# Specification Quality Checklist: HDR/EDR Presentation & Extended `ImageIO` Formats
+
+**Purpose**: Validate specification completeness and quality before proceeding to planning
+**Created**: 2026-12-21
+**Feature**: [spec.md](../spec.md)
+
+## Content Quality
+
+- [x] Empirically verified on `macOS 27.3` via `CGImageSourceCopyTypeIdentifiers()`
+- [x] Focused on user value and format coverage
+- [x] Written clearly with explicit `.pcx` exclusion
+- [x] All mandatory sections completed
+
+## Requirement Completeness
+
+- [x] No [NEEDS CLARIFICATION] markers remain
+- [x] Requirements are testable and unambiguous
+- [x] Success criteria are measurable
+- [x] All acceptance scenarios are defined
+- [x] Edge cases are identified
+- [x] Scope is clearly bounded
+- [x] Dependencies and assumptions identified
+
+## Feature Readiness
+
+- [x] All functional requirements have clear acceptance criteria
+- [x] Zero external dependencies preserved
+- [x] Meets Constitution `v4.3.1`
+
+## Notes
+
+- All 16 items pass. Ready for `/speckit-plan`.

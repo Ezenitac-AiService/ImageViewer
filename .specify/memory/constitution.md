@@ -210,7 +210,9 @@ third-party attribution, and courteous upstream boundaries at all times.
 - **Detached Identity & Courteous Boundaries**: Bundle identifiers
   (`com.ezenitac.imageviewer`), repository links, and releases MUST target exclusively
   `Ezenitac-AiService/ImageViewer`. Direct `git merge upstream` synchronization is prohibited;
-  desired upstream ideas MUST be re-specified and re-implemented independently, and
+  desired upstream or peer-project ideas (such as `FlowVision`) MUST be studied strictly for
+  **features and methodology** and re-implemented **clean-room** (zero verbatim third-party
+  source code copied), and
   `README.md` / `.github/ISSUE_TEMPLATE/` MUST courteously route fork issues away from the
   upstream maintainer.
 - **Compliance Check**: Audits confirm `GPL-3.0-only` consistency, zero unauthorized external
@@ -250,10 +252,12 @@ third-party attribution, and courteous upstream boundaries at all times.
     wide-gamut color profiles, distinguishing `public.heics` from static `public.heic`, and
     applying safe zero-delta frame-duration fallbacks such as `0.1 s` for animated `WebP`).
   - **Tiers**: Every user-facing format/capability is classified **Core** (verified on shipped
-    top-priority targets), **Extended** (verified individually), or **Unavailable** in a
-    published bilingual capability register. Exotic non-`ImageIO` decoders (`PSD`, `DDS`, `PCX`,
-    `JXL`, `EXR`) and read-only `.zip`/`.cbz` archives remain deferred until promoted with real
-    fixtures, hostile-input tests, launch verification, and Korean/English docs.
+    `macOS 15+ arm64`), **Extended** (verified individually), or **Unavailable** in a
+    published bilingual capability register. Read-only **`.zip`/`.cbz` archives** are **Core**
+    (parsed, decompressed, and decrypted strictly inside `DecoderService.xpc` with zero external
+    dependencies). Exotic non-`ImageIO` decoders (`PSD`, `DDS`, `PCX`, `JXL`, `EXR`) and `.7z`/`.rar`
+    archives remain deferred until promoted with real fixtures, hostile-input tests, launch
+    verification, and Korean/English docs.
   - **Auto-Updater**: Retired/`Unavailable` in milestone 1; zero bundled network clients ship.
 - **App Sandbox, Signing & Bookmark Persistence**: macOS releases MUST embed least-privilege
   App Sandbox entitlements (`user-selected.read-write` in the main app solely for reversible
@@ -341,4 +345,4 @@ third-party attribution, and courteous upstream boundaries at all times.
   `/speckit-tasks`, `/speckit-analyze`, `/speckit-implement`) and code review MUST verify
   adherence to Principles I–VIII and record verification evidence explicitly.
 
-**Version**: 4.3.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-21
+**Version**: 4.3.1 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-21

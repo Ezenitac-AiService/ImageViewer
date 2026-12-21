@@ -48,6 +48,11 @@
                 <string>public.heic</string>
                 <string>public.heics</string>
                 <string>public.avif</string>
+                <string>public.jpeg-xl</string>
+                <string>com.ilm.openexr-image</string>
+                <string>com.adobe.photoshop-image</string>
+                <string>com.microsoft.dds</string>
+                <string>public.radiance</string>
             </array>
         </dict>
         <dict>

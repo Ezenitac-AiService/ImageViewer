@@ -8,6 +8,7 @@
 | Single-file launch / folder browsing / Grid & Waterfall browser (`⌘G`) / sibling folder jump (`⌥←`/`⌥→` & mouse side buttons) / recursive subfolder mode / zoom & pan / drag-and-drop / EXIF auto-orientation & view rotation / Info HUD, sidebar & persistent bottom thumbnail strip (`alwaysShow` default) / reversible Trash deletion (`Delete`/`⌘⌫`, `←`/`→` confirmation, `⌘Z` Undo) / slideshow transitions / immersive fullscreen / wide-gamut color management / `ko`·`en` UI | **Core** | Least-privilege App Sandbox (`user-selected.read-write` for Trash only, `bookmarks.app-scope`), Mos-safe wheel debounce, Metal linear-light mipmaps, `⌥⌘T` strip mode cycle, multi-column `LazyVStack` masonry |
 | `iOS` | **Unavailable** | Currently unsupported (`macOS 15+ arm64` only) |
 | Read-only `.zip` / `.cbz` archive viewer | **Core** | Random-access streaming inside `DecoderService.xpc`, `64 KB` raw DEFLATE (`CWE-409`), `ZipCrypto` + WinZip `AES` `AE-2`, `CP949`/`CP932` fallback + 5-rule default natural sort |
-| PSD, DDS, PCX, JXL, EXR, `.7z`, `.rar` | **Unavailable** | Deferred to subsequent milestones (`013`–`016`) |
+| JXL, EXR, PSD, DDS, HDR/Radiance (extended formats) & Metal HDR/EDR display | **Extended** | Dynamic `CGImageSourceCopyTypeIdentifiers()` intersection, scriptable-first magic byte sniffing, EDR toggle default ON (`.rgba16Float` + extended linear colorspace together) |
+| PCX, `.7z`, `.rar` | **Unavailable** | Deferred to subsequent milestones |
 | Auto-updater | **Unavailable** | Zero bundled network clients |
 | XPC decoder helper isolation (`DecoderService.xpc`) | **Core** | Standalone minimal sandbox (`app-sandbox` only, no `inherit`), zero-CPU-copy `IOSurface` + kernel-property cross-check, `15 s` timeout, `0` same-file retries |

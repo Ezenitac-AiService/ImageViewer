@@ -15,6 +15,11 @@ public struct DirectoryEnumerator: DirectoryEnumerating {
         "ico",
         "heic", "heif", "heics", "hif",
         "avif",
+        "jxl",
+        "exr",
+        "psd",
+        "dds",
+        "hdr",
     ]
 
     public static let archiveExtensions: Set<String> = ["zip", "cbz"]
