@@ -23,8 +23,17 @@ public final class MacViewerModel: ObservableObject {
     @Published public var isDropTargeted: Bool = false
     @Published public var trashConfirmation: TrashConfirmationState?
     @Published public var lastTrashedRecord: LastTrashedRecord?
+    @Published public var pendingEncryptedArchiveURL: URL?
+    @Published public var archivePasswordError: String?
+    @Published public var archivePasswordInput: String = ""
+    private var activeArchivePassword: Data?
     private var isTrashInFlight: Bool = false
     public var isTrashConfirmationPresented: Bool { trashConfirmation != nil }
+    public var isArchivePasswordPresented: Bool { pendingEncryptedArchiveURL != nil }
+    public var isArchiveSession: Bool {
+        if case .archive = session.accessMode { return true }
+        return false
+    }
     public let thumbnailCoordinator = ThumbnailCoordinator()
     @Published public var transitionTrigger: Int = 0
     @Published public var activeTransitionEffect: SlideshowTransitionEffect = .none
@@ -90,6 +99,7 @@ public final class MacViewerModel: ObservableObject {
             localePreference: settings.locale
         )
         thumbnailCoordinator.resetForNewSession()
+        clearActiveArchivePassword()
         lastTrashedRecord = nil
         trashConfirmation = nil
         scheduleDecode(url: url, isSlideshowAdvance: false)
@@ -102,7 +112,12 @@ public final class MacViewerModel: ObservableObject {
             activeSecurityScopedURL = url
         }
         do {
-            let entries = try enumerator.enumerateImages(in: url)
+            let entries: [ImageEntry]
+            if let dirEnum = enumerator as? DirectoryEnumerator {
+                entries = try dirEnum.enumerateImages(in: url, sortMode: settings.naturalSortMode)
+            } else {
+                entries = try enumerator.enumerateImages(in: url)
+            }
             var bookmarkState: BookmarkState = .none
             if persistBookmark, let bookmark = try? bookmarkStore.createBookmark(for: url) {
                 settings.lastFolderBookmarkData = bookmark
@@ -117,6 +132,7 @@ public final class MacViewerModel: ObservableObject {
                 localePreference: settings.locale
             )
             thumbnailCoordinator.resetForNewSession()
+            clearActiveArchivePassword()
             lastTrashedRecord = nil
             trashConfirmation = nil
             if let first = session.currentEntry {
@@ -141,6 +157,8 @@ public final class MacViewerModel: ObservableObject {
             }
             if isDir.boolValue {
                 openFolder(url: candidate, persistBookmark: true, acquireSecurityScope: true)
+            } else if DirectoryEnumerator.archiveExtensions.contains(candidate.pathExtension.lowercased()) {
+                openArchive(url: candidate, acquireSecurityScope: true)
             } else {
                 openSingleFile(url: candidate, acquireSecurityScope: true)
             }
@@ -229,8 +247,90 @@ public final class MacViewerModel: ObservableObject {
         )
     }
 
+    public func clearActiveArchivePassword() {
+        if var pw = activeArchivePassword {
+            for i in pw.indices { pw[i] = 0 }
+        }
+        activeArchivePassword = nil
+        archivePasswordInput = ""
+        thumbnailCoordinator.activeArchivePasswordData = nil
+        pendingEncryptedArchiveURL = nil
+        archivePasswordError = nil
+    }
+
+    public func openArchive(url: URL, acquireSecurityScope: Bool = false) {
+        stopSlideshow()
+        releaseActiveSecurityScope()
+        clearActiveArchivePassword()
+        if acquireSecurityScope, url.startAccessingSecurityScopedResource() {
+            activeSecurityScopedURL = url
+        }
+        let sortMode = settings.naturalSortMode
+        let decoderClient = self.isolatedDecoderClient
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let index = try await decoderClient.indexArchive(
+                    url: url,
+                    generationID: 1,
+                    maxEntries: ZipArchiveReader.maxAllowedEntries,
+                    sortMode: sortMode
+                )
+                let entries = index.entries.map { desc in
+                    ImageEntry(
+                        id: desc.id,
+                        url: url,
+                        detectedFormat: nil,
+                        fileSizeBytes: Int64(min(desc.uncompressedSize, UInt64(Int64.max))),
+                        archiveDescriptor: desc
+                    )
+                }
+                self.session = ViewerSession(
+                    accessMode: .archive(archiveURL: url, entryCount: entries.count),
+                    entries: entries,
+                    currentIndex: entries.isEmpty ? nil : 0,
+                    slideshowIntervalSeconds: self.settings.slideshowIntervalSeconds,
+                    localePreference: self.settings.locale
+                )
+                self.thumbnailCoordinator.resetForNewSession()
+                self.lastTrashedRecord = nil
+                self.trashConfirmation = nil
+                self.diagnosticMessage = nil
+
+                if index.hasEncryptedEntries {
+                    self.pendingEncryptedArchiveURL = url
+                    self.archivePasswordError = nil
+                } else if let first = self.session.currentEntry {
+                    self.scheduleDecode(url: first.url, isSlideshowAdvance: false)
+                }
+            } catch {
+                self.diagnosticMessage = self.localized("error.archiveCorrupt")
+            }
+        }
+    }
+
+    public func submitArchivePassword(_ password: String) {
+        let data = Data(password.utf8.prefix(ZipArchiveReader.maxPasswordBytes))
+        activeArchivePassword = data
+        thumbnailCoordinator.activeArchivePasswordData = data
+        pendingEncryptedArchiveURL = nil
+        archivePasswordError = nil
+        if let first = session.currentEntry {
+            scheduleDecode(url: first.url, isSlideshowAdvance: false)
+        }
+    }
+
+    public func cancelArchivePasswordPrompt() {
+        clearActiveArchivePassword()
+    }
+
     public func requestMoveToTrash() {
-        guard !isTrashInFlight, !isTrashConfirmationPresented else { return }
+        guard !isTrashInFlight, !isTrashConfirmationPresented, !isArchivePasswordPresented else { return }
+        // In-archive entries are strictly read-only (`012-archive-viewer`, `FR-007`, `Z3`).
+        if isArchiveSession {
+            diagnosticMessage = localized("error.archiveReadOnly")
+            return
+        }
         guard let entry = session.currentEntry else { return }
         // Stop slideshow immediately to prevent background index changes (`E1`).
         stopSlideshow()
@@ -320,6 +420,9 @@ public final class MacViewerModel: ObservableObject {
                 diagnosticMessage = localized("error.trashOutsideRoot")
                 return
             }
+        case .archive:
+            diagnosticMessage = localized("error.archiveReadOnly")
+            return
         }
 
         // Cancel in-flight decode and purge thumbnail before touching the file (`FR-004`).
@@ -411,7 +514,8 @@ public final class MacViewerModel: ObservableObject {
         slideshowTransitionEffect: SlideshowTransitionEffect? = nil,
         slideshowTransitionDurationSeconds: Double? = nil,
         thumbnailStripMode: ThumbnailStripMode? = nil,
-        confirmBeforeTrash: Bool? = nil
+        confirmBeforeTrash: Bool? = nil,
+        naturalSortMode: NaturalSortMode? = nil
     ) {
         let updated = AppSettings(
             schemaVersion: AppSettings.currentSchemaVersion,
@@ -422,6 +526,7 @@ public final class MacViewerModel: ObservableObject {
             slideshowTransitionDurationSeconds: slideshowTransitionDurationSeconds ?? settings.slideshowTransitionDurationSeconds,
             thumbnailStripMode: thumbnailStripMode ?? settings.thumbnailStripMode,
             confirmBeforeTrash: confirmBeforeTrash ?? settings.confirmBeforeTrash,
+            naturalSortMode: naturalSortMode ?? settings.naturalSortMode,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         settings = updated
@@ -471,6 +576,8 @@ public final class MacViewerModel: ObservableObject {
         let player = self.animationPlayer
         let decoderClient = self.isolatedDecoderClient
         let configuredEffect = settings.slideshowTransitionEffect
+        let activeEntryDescriptor = session.currentEntry?.archiveDescriptor
+        let archivePassword = activeArchivePassword
 
         decodeTask = Task { [weak self] in
             await player.stop()
@@ -478,12 +585,23 @@ public final class MacViewerModel: ObservableObject {
             do {
                 // Route decoding through the standalone sandboxed XPC helper (`FR-001`, `FR-007`).
                 // Zero silent fallback to unrestricted in-process parsing in production.
-                let frame = try await decoderClient.decodeFrame(
-                    url: url,
-                    generationID: token,
-                    frameIndex: 0,
-                    limits: limits
-                )
+                let frame: IsolatedDecodedFrame
+                if let activeEntryDescriptor {
+                    frame = try await decoderClient.decodeArchiveEntry(
+                        url: url,
+                        generationID: token,
+                        descriptor: activeEntryDescriptor,
+                        passwordData: archivePassword,
+                        limits: limits
+                    )
+                } else {
+                    frame = try await decoderClient.decodeFrame(
+                        url: url,
+                        generationID: token,
+                        frameIndex: 0,
+                        limits: limits
+                    )
+                }
 
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
 
@@ -534,7 +652,12 @@ public final class MacViewerModel: ObservableObject {
                 self?.currentImage = nil
                 self?.currentSurface = nil
                 self?.currentInfo = nil
-                self?.diagnosticMessage = LocalizedStrings.message(for: err, locale: locale)
+                if let desc = activeEntryDescriptor, desc.isEncrypted, err == .decodeFailed {
+                    self?.pendingEncryptedArchiveURL = url
+                    self?.archivePasswordError = self?.localized("error.archiveWrongPassword")
+                } else {
+                    self?.diagnosticMessage = LocalizedStrings.message(for: err, locale: locale)
+                }
             } catch {
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 self?.currentImage = nil
@@ -648,7 +771,7 @@ public struct ImageViewerApp: App {
                 Divider()
                 Button(model.localized("menu.moveToTrash")) { model.requestMoveToTrash() }
                     .keyboardShortcut(.delete, modifiers: .command)
-                    .disabled(model.session.currentEntry == nil || model.isTrashConfirmationPresented)
+                    .disabled(model.session.currentEntry == nil || model.isTrashConfirmationPresented || model.isArchiveSession)
                 Button(model.localized("menu.undoTrash")) { model.undoLastTrash() }
                     .keyboardShortcut("z", modifiers: .command)
                     .disabled(model.lastTrashedRecord == nil || model.isTrashConfirmationPresented)
@@ -812,6 +935,12 @@ public struct MainViewerView: View {
         .overlay {
             if let trashState = model.trashConfirmation {
                 TrashConfirmationOverlay(model: model, state: trashState)
+            } else if let archiveURL = model.pendingEncryptedArchiveURL {
+                ArchivePasswordOverlay(
+                    model: model,
+                    archiveDisplayName: archiveURL.lastPathComponent,
+                    errorMessage: model.archivePasswordError
+                )
             }
         }
         .onKeyPress(.delete, phases: .down) { _ in
@@ -1004,6 +1133,24 @@ public struct SettingsView: View {
                     )
                     .toggleStyle(.checkbox)
                     Spacer()
+                }
+
+                HStack {
+                    Text(model.localized("settings.naturalSortMode"))
+                    Spacer()
+                    Picker(
+                        "",
+                        selection: Binding(
+                            get: { model.settings.naturalSortMode },
+                            set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, naturalSortMode: $0) }
+                        )
+                    ) {
+                        ForEach(NaturalSortMode.allCases, id: \.self) { mode in
+                            Text(model.localized("sort.\(mode.rawValue)")).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 180)
                 }
 
                 HStack {
