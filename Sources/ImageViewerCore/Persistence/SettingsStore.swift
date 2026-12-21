@@ -13,6 +13,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var locale: AppLocale
     public var maxPixelMegapixels: Int
     public var slideshowIntervalSeconds: Double
+    public var slideshowTransitionEffect: SlideshowTransitionEffect
+    public var slideshowTransitionDurationSeconds: Double
     public var lastFolderBookmarkData: Data?
 
     public static let `default` = AppSettings(
@@ -20,6 +22,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         locale: .system,
         maxPixelMegapixels: 150,
         slideshowIntervalSeconds: 3.0,
+        slideshowTransitionEffect: .crossfade,
+        slideshowTransitionDurationSeconds: SlideshowTransitionSettings.defaultDuration,
         lastFolderBookmarkData: nil
     )
 
@@ -28,6 +32,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         locale: AppLocale = .system,
         maxPixelMegapixels: Int = 150,
         slideshowIntervalSeconds: Double = 3.0,
+        slideshowTransitionEffect: SlideshowTransitionEffect = .crossfade,
+        slideshowTransitionDurationSeconds: Double = SlideshowTransitionSettings.defaultDuration,
         lastFolderBookmarkData: Data? = nil
     ) {
         self.schemaVersion = schemaVersion
@@ -38,6 +44,15 @@ public struct AppSettings: Codable, Equatable, Sendable {
         } else {
             self.slideshowIntervalSeconds = 3.0
         }
+        self.slideshowTransitionEffect = slideshowTransitionEffect
+        if slideshowTransitionDurationSeconds.isFinite {
+            self.slideshowTransitionDurationSeconds = min(
+                max(slideshowTransitionDurationSeconds, SlideshowTransitionSettings.minDuration),
+                SlideshowTransitionSettings.maxDuration
+            )
+        } else {
+            self.slideshowTransitionDurationSeconds = SlideshowTransitionSettings.defaultDuration
+        }
         self.lastFolderBookmarkData = lastFolderBookmarkData
     }
 
@@ -47,12 +62,19 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let locale = try container.decodeIfPresent(AppLocale.self, forKey: .locale) ?? .system
         let mp = try container.decodeIfPresent(Int.self, forKey: .maxPixelMegapixels) ?? 150
         let interval = try container.decodeIfPresent(Double.self, forKey: .slideshowIntervalSeconds) ?? 3.0
+        // Safe fallback for unknown transition names (UX-B1).
+        let rawEffect = try container.decodeIfPresent(String.self, forKey: .slideshowTransitionEffect)
+        let effect = rawEffect.flatMap { SlideshowTransitionEffect(rawValue: $0) } ?? .crossfade
+        let duration = try container.decodeIfPresent(Double.self, forKey: .slideshowTransitionDurationSeconds)
+            ?? SlideshowTransitionSettings.defaultDuration
         let bookmark = try container.decodeIfPresent(Data.self, forKey: .lastFolderBookmarkData)
         self.init(
             schemaVersion: version,
             locale: locale,
             maxPixelMegapixels: mp,
             slideshowIntervalSeconds: interval,
+            slideshowTransitionEffect: effect,
+            slideshowTransitionDurationSeconds: duration,
             lastFolderBookmarkData: bookmark
         )
     }
@@ -119,6 +141,8 @@ public final class SettingsStore: SettingsPersisting {
             locale: settings.locale,
             maxPixelMegapixels: settings.maxPixelMegapixels,
             slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
+            slideshowTransitionEffect: settings.slideshowTransitionEffect,
+            slideshowTransitionDurationSeconds: settings.slideshowTransitionDurationSeconds,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         let encoded = try JSONEncoder().encode(normalized)

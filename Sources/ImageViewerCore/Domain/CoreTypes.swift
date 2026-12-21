@@ -44,6 +44,32 @@ public enum AppLocale: String, CaseIterable, Codable, Sendable {
     case en
 }
 
+/// EXIF orientation tags (1...8) with safe `.up` fallback for malformed values.
+public enum ExifOrientation: Int, CaseIterable, Codable, Sendable {
+    case up = 1
+    case upMirrored = 2
+    case down = 3
+    case downMirrored = 4
+    case leftMirrored = 5
+    case right = 6
+    case rightMirrored = 7
+    case left = 8
+
+    public static func from(rawTag: Int?) -> ExifOrientation {
+        guard let rawTag, let orientation = ExifOrientation(rawValue: rawTag) else {
+            return .up
+        }
+        return orientation
+    }
+}
+
+/// Viewport fitting modes.
+public enum FitMode: String, Codable, Sendable {
+    case fitToWindow
+    case actualSize
+    case manual
+}
+
 /// Validated metadata returned before full-resolution image decoding.
 public struct ImageMetadata: Equatable, Sendable {
     public let format: ImageFormat
@@ -51,13 +77,22 @@ public struct ImageMetadata: Equatable, Sendable {
     public let pixelHeight: Int
     public let frameCount: Int
     public let fileSizeBytes: Int64
+    public let exifOrientation: ExifOrientation
 
-    public init(format: ImageFormat, pixelWidth: Int, pixelHeight: Int, frameCount: Int, fileSizeBytes: Int64) {
+    public init(
+        format: ImageFormat,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        frameCount: Int,
+        fileSizeBytes: Int64,
+        exifOrientation: ExifOrientation = .up
+    ) {
         self.format = format
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
         self.frameCount = frameCount
         self.fileSizeBytes = fileSizeBytes
+        self.exifOrientation = exifOrientation
     }
 }
 

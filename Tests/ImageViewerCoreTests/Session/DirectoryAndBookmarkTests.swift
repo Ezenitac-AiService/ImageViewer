@@ -23,6 +23,8 @@ struct DirectoryAndBookmarkTests {
         let enumerator = DirectoryEnumerator()
         let entries = try enumerator.enumerateImages(in: root)
         #expect(entries.map(\.id) == ["img1.png", "img2.png", "img10.png"])
+        // Two-phase fast enumeration leaves detectedFormat nil until selected/verified (UX-C2 / FR-015).
+        #expect(entries.allSatisfy { $0.detectedFormat == nil })
     }
 
     @Test("ViewerSession singleFile mode disables sibling navigation")

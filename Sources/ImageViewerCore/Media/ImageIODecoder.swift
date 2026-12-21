@@ -15,7 +15,9 @@ public enum AnimationTiming {
 }
 
 /// Hardened `ImageIO` decoder enforcing magic-byte sniffing, compressed byte cap,
-/// `kCGImageSourceShouldCache: false`, overflow-safe pixel cap, and `autoreleasepool`.
+/// `kCGImageSourceShouldCache: false`, overflow-safe pixel cap, `autoreleasepool`,
+/// wide-gamut color-profile preservation (`sRGB` for untagged images), and full
+/// 8-case EXIF orientation correction (`UX-A1`, `UX-C1`).
 public struct ImageIODecoder: ImageDecoding {
     public init() {}
 
@@ -40,13 +42,16 @@ public struct ImageIODecoder: ImageDecoding {
 
         try OverflowMath.validatePixelCount(width: width, height: height, limit: limits.maxPixelCount)
         let frameCount = max(1, CGImageSourceGetCount(source))
+        let rawOrientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue
+        let orientation = ExifOrientation.from(rawTag: rawOrientation)
 
         return ImageMetadata(
             format: format,
             pixelWidth: width,
             pixelHeight: height,
             frameCount: frameCount,
-            fileSizeBytes: size
+            fileSizeBytes: size,
+            exifOrientation: orientation
         )
     }
 
@@ -58,15 +63,42 @@ public struct ImageIODecoder: ImageDecoding {
     ) throws -> DecodedImageFrame {
         let metadata = try inspectMetadata(url: url, limits: limits)
         return try autoreleasepool {
-            let sourceOptions: [CFString: Any] = [
-                kCGImageSourceShouldCache: false,
-            ]
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+            guard let image = Self.decodeCGImage(url: url, index: index, maxPixelSize: maxPixelSize, orientation: metadata.exifOrientation) else {
                 throw ViewerError.decodeFailed
             }
-            let safeIndex = max(0, min(index, metadata.frameCount - 1))
+            let estimatedBytes = try OverflowMath.rgbaByteCount(width: image.width, height: image.height)
+            let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+            let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary)
+            let rawDuration = source.flatMap { extractFrameDuration(source: $0, index: index, format: metadata.format) }
+            let duration = AnimationTiming.normalizedDuration(rawDuration, fallback: limits.defaultMinFrameDelaySeconds)
 
-            let cgImage: CGImage?
+            return DecodedImageFrame(
+                generation: 0,
+                frameIndex: index,
+                frameCount: metadata.frameCount,
+                durationSeconds: duration,
+                pixelWidth: image.width,
+                pixelHeight: image.height,
+                estimatedBytes: estimatedBytes,
+                orientationApplied: true
+            )
+        }
+    }
+
+    /// Single shared decoding path applying color management, EXIF orientation (1...8),
+    /// and high-quality downsampling when `maxPixelSize` is supplied (`UX-A1`, `UX-C1`).
+    public static func decodeCGImage(
+        url: URL,
+        index: Int = 0,
+        maxPixelSize: Int? = nil,
+        orientation: ExifOrientation = .up
+    ) -> CGImage? {
+        autoreleasepool {
+            let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
+                return nil
+            }
+            let raw: CGImage?
             if let maxPixelSize, maxPixelSize > 0 {
                 let thumbOptions: [CFString: Any] = [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -74,29 +106,88 @@ public struct ImageIODecoder: ImageDecoding {
                     kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
                     kCGImageSourceShouldCache: false,
                 ]
-                cgImage = CGImageSourceCreateThumbnailAtIndex(source, safeIndex, thumbOptions as CFDictionary)
+                raw = CGImageSourceCreateThumbnailAtIndex(source, index, thumbOptions as CFDictionary)
             } else {
-                cgImage = CGImageSourceCreateImageAtIndex(source, safeIndex, sourceOptions as CFDictionary)
+                raw = CGImageSourceCreateImageAtIndex(source, index, sourceOptions as CFDictionary)
             }
-
-            guard let image = cgImage else {
-                throw ViewerError.decodeFailed
+            guard let decoded = raw else { return nil }
+            let colorManaged = ensureColorManaged(decoded)
+            if maxPixelSize != nil {
+                return colorManaged
             }
-            let estimatedBytes = try OverflowMath.rgbaByteCount(width: image.width, height: image.height)
-            let rawDuration = extractFrameDuration(source: source, index: safeIndex, format: metadata.format)
-            let duration = AnimationTiming.normalizedDuration(rawDuration, fallback: limits.defaultMinFrameDelaySeconds)
-
-            return DecodedImageFrame(
-                generation: 0,
-                frameIndex: safeIndex,
-                frameCount: metadata.frameCount,
-                durationSeconds: duration,
-                pixelWidth: image.width,
-                pixelHeight: image.height,
-                estimatedBytes: estimatedBytes,
-                orientationApplied: maxPixelSize != nil
-            )
+            return applyOrientation(colorManaged, orientation: orientation) ?? colorManaged
         }
+    }
+
+    /// Preserves embedded ICC color spaces (e.g., Display P3, AdobeRGB) untouched and assigns
+    /// explicit `CGColorSpace.sRGB` only to untagged / generic DeviceRGB images (`FR-013`).
+    public static func ensureColorManaged(_ image: CGImage) -> CGImage {
+        guard let srgb = CGColorSpace(name: CGColorSpace.sRGB) else {
+            return image
+        }
+        guard let existing = image.colorSpace else {
+            return image.copy(colorSpace: srgb) ?? image
+        }
+        // DeviceRGB reports `nil` or `kCGColorSpaceDeviceRGB` and causes P3 oversaturation if left untagged.
+        let deviceRGBName = CGColorSpaceCreateDeviceRGB().name
+        if (existing.name == nil || existing.name == deviceRGBName) && existing.model == .rgb {
+            return image.copy(colorSpace: srgb) ?? image
+        }
+        return image
+    }
+
+    /// Applies all 8 EXIF orientations including mirrored (2, 4, 5, 7) and dimension swaps (5...8).
+    public static func applyOrientation(_ image: CGImage, orientation: ExifOrientation) -> CGImage? {
+        guard orientation != .up else { return image }
+        let width = CGFloat(image.width)
+        let height = CGFloat(image.height)
+        var targetWidth = width
+        var targetHeight = height
+        var transform = CGAffineTransform.identity
+
+        switch orientation {
+        case .up:
+            return image
+        case .upMirrored:
+            transform = transform.translatedBy(x: width, y: 0).scaledBy(x: -1, y: 1)
+        case .down:
+            transform = transform.translatedBy(x: width, y: height).rotated(by: .pi)
+        case .downMirrored:
+            transform = transform.translatedBy(x: 0, y: height).scaledBy(x: 1, y: -1)
+        case .leftMirrored:
+            targetWidth = height
+            targetHeight = width
+            transform = transform.translatedBy(x: height, y: width).scaledBy(x: -1, y: 1).rotated(by: 3 * .pi / 2)
+        case .right:
+            targetWidth = height
+            targetHeight = width
+            transform = transform.translatedBy(x: height, y: 0).rotated(by: .pi / 2)
+        case .rightMirrored:
+            targetWidth = height
+            targetHeight = width
+            transform = transform.scaledBy(x: -1, y: 1).rotated(by: -.pi / 2)
+        case .left:
+            targetWidth = height
+            targetHeight = width
+            transform = transform.translatedBy(x: 0, y: width).rotated(by: 3 * .pi / 2)
+        }
+
+        let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: max(1, Int(targetWidth)),
+            height: max(1, Int(targetHeight)),
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .high
+        ctx.concatenate(transform)
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()
     }
 
     private func fileSizeBytes(url: URL) throws -> Int64 {

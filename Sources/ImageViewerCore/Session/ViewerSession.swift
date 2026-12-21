@@ -32,9 +32,9 @@ public struct ImageEntry: Identifiable, Equatable, Sendable {
 
 /// Observable value-type state for an active viewer session.
 public struct ViewerSession: Equatable, Sendable {
-    public static let minZoom: Double = 0.1
-    public static let maxZoom: Double = 32.0
-    public static let maxPanCoordinate: Double = 100_000.0
+    public static let minZoom: Double = ViewTransform.minZoom
+    public static let maxZoom: Double = ViewTransform.maxZoom
+    public static let maxPanCoordinate: Double = ViewTransform.maxPanCoordinate
     public static let minSlideshowInterval: Double = 0.5
     public static let maxSlideshowInterval: Double = 60.0
 
@@ -42,11 +42,24 @@ public struct ViewerSession: Equatable, Sendable {
     public var entries: [ImageEntry]
     public var currentIndex: Int?
     public var generation: UInt64
-    public var zoomScale: Double
-    public var panOffset: CGPoint
+    public var transform: ViewTransform
     public var slideshowIntervalSeconds: Double
     public var isSlideshowActive: Bool
     public var localePreference: AppLocale
+    /// Not persisted (always starts hidden on launch per 008 clarification).
+    public var isInfoHUDVisible: Bool
+    /// Not persisted (always starts hidden on launch per 008 clarification).
+    public var isSidebarVisible: Bool
+
+    public var zoomScale: Double {
+        get { transform.zoomScale }
+        set { transform.setZoom(newValue) }
+    }
+
+    public var panOffset: CGPoint {
+        get { transform.panOffset }
+        set { transform.setPan(newValue) }
+    }
 
     public init(
         accessMode: AccessMode,
@@ -57,17 +70,20 @@ public struct ViewerSession: Equatable, Sendable {
         panOffset: CGPoint = .zero,
         slideshowIntervalSeconds: Double = 3.0,
         isSlideshowActive: Bool = false,
-        localePreference: AppLocale = .system
+        localePreference: AppLocale = .system,
+        isInfoHUDVisible: Bool = false,
+        isSidebarVisible: Bool = false
     ) {
         self.accessMode = accessMode
         self.entries = entries
         self.currentIndex = currentIndex
         self.generation = generation
-        self.zoomScale = Self.clampZoom(zoomScale)
-        self.panOffset = Self.clampPan(panOffset)
+        self.transform = ViewTransform(zoomScale: zoomScale, panOffset: panOffset)
         self.slideshowIntervalSeconds = Self.clampSlideshow(slideshowIntervalSeconds)
         self.isSlideshowActive = isSlideshowActive
         self.localePreference = localePreference
+        self.isInfoHUDVisible = isInfoHUDVisible
+        self.isSidebarVisible = isSidebarVisible
     }
 
     public var canNavigateSiblings: Bool {
@@ -75,6 +91,10 @@ public struct ViewerSession: Equatable, Sendable {
             return true
         }
         return false
+    }
+
+    public var isZoomedIn: Bool {
+        transform.fitMode == .manual && transform.zoomScale > 1.0
     }
 
     public var currentEntry: ImageEntry? {
@@ -85,11 +105,27 @@ public struct ViewerSession: Equatable, Sendable {
     }
 
     public mutating func setZoom(_ value: Double) {
-        zoomScale = Self.clampZoom(value)
+        transform.setZoom(value)
     }
 
     public mutating func setPan(_ offset: CGPoint) {
-        panOffset = Self.clampPan(offset)
+        transform.setPan(offset)
+    }
+
+    public mutating func fitToWindow() {
+        transform.fitToWindow()
+    }
+
+    public mutating func actualSize() {
+        transform.actualSize()
+    }
+
+    public mutating func rotateClockwise() {
+        transform.rotateClockwise()
+    }
+
+    public mutating func rotateCounterClockwise() {
+        transform.rotateCounterClockwise()
     }
 
     public mutating func setSlideshowInterval(_ seconds: Double) {
@@ -97,9 +133,19 @@ public struct ViewerSession: Equatable, Sendable {
     }
 
     @discardableResult
+    public mutating func selectIndex(_ index: Int) -> Bool {
+        guard entries.indices.contains(index) else { return false }
+        currentIndex = index
+        transform.reset()
+        generation &+= 1
+        return true
+    }
+
+    @discardableResult
     public mutating func nextImage() -> Bool {
         guard canNavigateSiblings, let idx = currentIndex else { return false }
         currentIndex = (idx + 1) % entries.count
+        transform.reset()
         generation &+= 1
         return true
     }
@@ -108,19 +154,9 @@ public struct ViewerSession: Equatable, Sendable {
     public mutating func previousImage() -> Bool {
         guard canNavigateSiblings, let idx = currentIndex else { return false }
         currentIndex = (idx - 1 + entries.count) % entries.count
+        transform.reset()
         generation &+= 1
         return true
-    }
-
-    private static func clampZoom(_ value: Double) -> Double {
-        guard value.isFinite else { return 1.0 }
-        return min(max(value, minZoom), maxZoom)
-    }
-
-    private static func clampPan(_ point: CGPoint) -> CGPoint {
-        let x = point.x.isFinite ? min(max(Double(point.x), -maxPanCoordinate), maxPanCoordinate) : 0
-        let y = point.y.isFinite ? min(max(Double(point.y), -maxPanCoordinate), maxPanCoordinate) : 0
-        return CGPoint(x: x, y: y)
     }
 
     private static func clampSlideshow(_ seconds: Double) -> Double {

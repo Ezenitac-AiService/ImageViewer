@@ -23,6 +23,15 @@ if [[ "${MIN_OS}" != "15.0" ]]; then
 fi
 
 codesign --verify --deep --strict "${APP_PATH}"
+
+# Verify zero non-system dynamic library links (e.g. Homebrew /opt/homebrew).
+NON_SYSTEM_DYLIBS="$(otool -L "${BIN_PATH}" | tail -n +2 | awk '{print $1}' | grep -vE '^(/System/Library/|/usr/lib/|@rpath/|@executable_path/)' || true)"
+if [[ -n "${NON_SYSTEM_DYLIBS}" ]]; then
+  echo "FAIL: non-system dynamic libraries linked:" >&2
+  echo "${NON_SYSTEM_DYLIBS}" >&2
+  exit 1
+fi
+
 ENTS="$(codesign -d --entitlements :- "${APP_PATH}" 2>/dev/null)"
 
 for required in \
