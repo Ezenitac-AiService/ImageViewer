@@ -1,0 +1,16 @@
+"app.title" = "ImageViewer";
+"menu.open" = "이미지 또는 폴더 열기…";
+"menu.grantFolder" = "상위 폴더 접근 허용…";
+"menu.next" = "다음 이미지";
+"menu.previous" = "이전 이미지";
+"menu.slideshow" = "슬라이드쇼 시작/중지";
+"menu.settings" = "설정…";
+"menu.about" = "ImageViewer 정보";
+"banner.singleFile" = "단일 파일 모드로 열렸습니다. 이전/다음 이미지를 보려면 상위 폴더 접근을 허용해 주세요.";
+"settings.maxPixels" = "최대 픽셀 상한 (MP)";
+"settings.slideshowInterval" = "슬라이드쇼 간격 (초)";
+"settings.language" = "언어";
+"about.license" = "GNU GPLv3 라이선스 — 원작자 edith2580, 독립 포크 Ezenitac-AiService";
+"about.iosPending" = "참고: iOS 앱 검증은 현재 진행 전(미검증) 상태입니다.";
+"about.adHocBookmark" = "참고: ad-hoc 서명 빌드는 업데이트 후 폴더 권한 북마크가 유지되지 않습니다.";
+"empty.prompt" = "이미지 파일 또는 폴더를 열어 주세요.";
