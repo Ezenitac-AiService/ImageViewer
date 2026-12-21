@@ -4,6 +4,15 @@
 
 이 프로젝트의 주요 변경 사항은 본 문서에 기록됩니다.
 
+## [2.0.0-alpha.1] - 미출시 (Apple Silicon macOS 네이티브 Swift 6 전환)
+
+GPLv3 §5(a)에 따른 수정 고지: 2026-12-21 `Ezenitac-AiService`가 Constitution `v4.1.0`에 따라 수정했습니다.
+
+### 변경됨 (Changed)
+- **macOS 네이티브 Swift 6 전환**: 기존 Rust 워크스페이스를 `legacy-rust-v1.1.0-alpha.2` 불변 태그에 보존하고 `main`에서 제거한 뒤, 외부 의존성 `0개`의 `SwiftPM`(`ImageViewerCore` + `ImageViewerMacApp`, SwiftUI 셸 + AppKit/CoreAnimation 하이브리드 캔버스)으로 전환했습니다.
+- **타깃 플랫폼 정리**: `Linux Ubuntu Desktop`, `Android`, Intel `x86_64` `macOS` 지원을 `main`에서 완전히 삭제하고 **Apple Silicon `arm64` `macOS 15 (Sequoia)+`** 중심으로 단순화했습니다(`iOS` 앱 검증은 미완료/Pending).
+- **보안 강화**: 최소 권한 App Sandbox(`user-selected.read-only`, `bookmarks.app-scope`, 네트워크 권한 없음) + Hardened Runtime, `CGImageSourceSetAllowableTypes` 구체적 리프 UTI 1회 고정, `kCGImageSourceShouldCache: false`, `Application Support` 원자적 `64 KB` JSON 설정을 적용했습니다.
+
 ## [1.1.0-alpha.2] - 미출시 (실행 안정성 리팩터링 · 플랫폼 우선순위 재정렬)
 
 `v1.1.0-alpha.1`이 macOS에서 사용할 수 없었던 문제를 고치고, 헌법 `v3.0.0`에 따라 플랫폼 지원 계층을 재정렬한 버전입니다. GPLv3 §5(a)에 따른 수정 고지: 2026-11-16–17 및 2026-11-24 `Ezenitac-AiService`가 수정했습니다.

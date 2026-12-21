@@ -1,42 +1,27 @@
-## ImageViewer @VERSION@
+# ImageViewer @VERSION@ (Draft)
 
-**언어 / Language**: 한국어 아래에 영어가 이어집니다. / English follows Korean.
+**언어 / Language**: Apple Silicon (`arm64`) **macOS 15 (Sequoia)+** 네이티브 Swift 릴리즈 / Native Swift release for Apple Silicon (`arm64`) **macOS 15 (Sequoia)+**.
 
-### 처음 실행하기 / First launch
+## 검증 및 지원 상태 / Verification & Support Status
 
-macOS 빌드는 ad-hoc 서명만 적용되어 Apple 공증이 없으므로 처음 한 번은 Gatekeeper 확인 절차가 필요합니다.
-[최초 실행 안내](https://github.com/Ezenitac-AiService/ImageViewer/blob/main/docs/FIRST_LAUNCH.md)를 따라 주세요.
-This macOS build is ad-hoc signed without Apple notarization, so Gatekeeper asks once before the first launch.
-Follow the [first-launch guide](https://github.com/Ezenitac-AiService/ImageViewer/blob/main/docs/FIRST_LAUNCH.en.md).
+- **macOS 15 (`arm64`)**: `@MACOS_15_STATUS@`
+- **macOS 26 (`arm64`)**: `@MACOS_26_STATUS@`
+- **iOS (`arm64`)**: 공유 코어 레이아웃 준비 완료 — **후순위·미검증(Pending / Unverified)**입니다.
+- **은퇴/제외된 플랫폼 / Retired Targets**: `Linux Ubuntu Desktop`, `Android`, Intel `x86_64` `macOS`, `Windows`, 및 이전 Rust 워크스페이스(`legacy-rust-v1.1.0-alpha.2` 태그에 보존).
 
-### 검증된 플랫폼 / Verified platforms
+## 서명 및 샌드박스 고지 / Signing & Sandbox Notice
 
-| Platform | Arch | Tier | Automated | Clean device | Status |
-|----------|------|------|-----------|--------------|--------|
-| macOS | Apple Silicon (`arm64`) | Top priority | @MAC_ARM_AUTO@ | @MAC_ARM@ | @MAC_ARM_STATUS@ |
-| macOS | Intel (`x86_64`) | Top priority | @MAC_X64_AUTO@ | @MAC_X64@ | @MAC_X64_STATUS@ |
-| iOS | `arm64` | Top priority (planned — feature `007`) | n/a | n/a | planned (not in this release) |
-| Linux | `x86_64` | Lower priority (build-only) | n/a (no runtime verification) | n/a | build-only, unverified |
-| Android | `arm64` | Lower priority (planned — feature `007`) | n/a (no runtime verification) | n/a | planned build-only (not in this release) |
+- 최소 권한 App Sandbox (`read-only` 사용자 선택 파일, `bookmarks.app-scope`, 네트워크 권한 없음) + Hardened Runtime 적용.
+- **Ad-hoc 서명 빌드**는 재빌드 시 CDHash가 변경되어 업데이트 간 폴더 북마크가 유지되지 않습니다. 영속적 북마크에는 안정적인 Developer ID 서명이 필요합니다.
+- 외부 Swift 패키지 의존성: **0개** (Apple 시스템 프레임워크 전용).
+- 인프로세스 `ImageIO` 파싱은 심층 방어(`CGImageSourceSetAllowableTypes`, `ShouldCache: false`, 바이트/픽셀 상한)로 완화되며, 전용 XPC 헬퍼 격리는 후속 보안 강화 마일스톤으로 예정되어 있습니다.
 
-"Automated" comes from the `launch-verification-macos-*.json` records attached to this release.
-"Clean device" is filled in by the maintainer before publishing.
+## 아티팩트 / Artifacts
 
-### 알려진 제한 / Known limitations
+- `ImageViewer-macos-arm64.dmg`
+- `SHA256SUMS.txt`
+- `launch-verification-*.json`
 
-- Apple 공증이 없어 최초 실행 시 macOS Gatekeeper 확인이 필요합니다.
-  Not Apple-notarized: a one-time macOS Gatekeeper confirmation is needed on first launch.
-- Linux 아카이브는 하위 우선순위 **빌드 전용·런타임 미검증** 산출물이며 실행 검증을 수행하지 않습니다.
-  The Linux tarball is a **lower-priority build-only, runtime-unverified** artifact and undergoes no launch or runtime verification.
-- Windows는 Constitution v3.0.0에 따라 지원 대상에서 제외되었습니다(레거시 Windows 기록은 `legacy-v1.0.6` 태그 참고).
-  Windows is excluded under Constitution v3.0.0 (see the `legacy-v1.0.6` tag for legacy history).
-- 이 버전에서 제공하지 않는 기능은 [기능 목록](https://github.com/Ezenitac-AiService/ImageViewer/blob/main/docs/CAPABILITIES.md)을 참고하세요.
-  Capabilities that are not available in this version are listed in the [capability register](https://github.com/Ezenitac-AiService/ImageViewer/blob/main/docs/CAPABILITIES.en.md).
-- v1.0.6 대비 성능 동등성: 측정되지 않음.
-  Performance parity with v1.0.6: unmeasured.
+## 라이선스 / License
 
-### 무결성 / Integrity
-
-```text
-sha256sum -c SHA256SUMS.txt --ignore-missing
-```
+GNU GPLv3 (`GPL-3.0-only`). 원작자 `edith2580` (`v1.0.6`) 저작권 및 `Ezenitac-AiService` 독립 포크 수정 사항이 보존됩니다.

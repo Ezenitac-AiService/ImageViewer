@@ -2,41 +2,52 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key>
-    <string>ImageViewer</string>
-    <key>CFBundleDisplayName</key>
-    <string>ImageViewer</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>ko</string>
+    <key>CFBundleExecutable</key>
+    <string>ImageViewerMacApp</string>
     <key>CFBundleIdentifier</key>
     <string>com.ezenitac.imageviewer</string>
-    <key>CFBundleVersion</key>
-    <string>@BUILD@</string>
-    <key>CFBundleShortVersionString</key>
-    <string>@VERSION@</string>
-    <key>CFBundleExecutable</key>
-    <string>iv-app</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>ko</string>
+        <string>en</string>
+    </array>
+    <key>CFBundleName</key>
+    <string>ImageViewer</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@VERSION@</string>
     <key>LSMinimumSystemVersion</key>
-    <string>11.0</string>
+    <string>15.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
             <key>CFBundleTypeName</key>
-            <string>Supported Images &amp; Archives</string>
+            <string>Supported Raster Image</string>
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
             <key>LSHandlerRank</key>
             <string>Alternate</string>
-            <key>CFBundleTypeExtensions</key>
+            <key>LSItemContentTypes</key>
             <array>
-                <string>jpg</string><string>jpeg</string><string>png</string>
-                <string>gif</string><string>webp</string><string>bmp</string>
-                <string>tif</string><string>tiff</string>
-                <string>zip</string><string>cbz</string>
+                <string>public.jpeg</string>
+                <string>public.png</string>
+                <string>com.compuserve.gif</string>
+                <string>com.microsoft.bmp</string>
+                <string>public.tiff</string>
+                <string>org.webmproject.webp</string>
+                <string>com.microsoft.ico</string>
+                <string>public.heic</string>
+                <string>public.heics</string>
+                <string>public.avif</string>
             </array>
         </dict>
     </array>

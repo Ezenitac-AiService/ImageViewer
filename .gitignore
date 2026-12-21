@@ -487,5 +487,13 @@ target/
 *.rlib
 *.prof*
 
+# Swift / SwiftPM
+.build/
+.build-tsan/
+.build-asan/
+DerivedData/
+*.swiftpm/
+Packages/
+
 # Packaging outputs
 dist/

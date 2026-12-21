@@ -1,13 +1,13 @@
 name: 버그 제보 / Bug Report
-description: Ezenitac-AiService/ImageViewer (크로스 플랫폼 Rust 에디션) 버그 제보 / Report a bug
+description: Ezenitac-AiService/ImageViewer (Apple Silicon macOS 네이티브 Swift 에디션) 버그 제보 / Report a bug
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        **Ezenitac-AiService/ImageViewer** 이슈를 제보해 주셔서 감사합니다. 본 프로젝트는 `edith2580/ImageViewer (v1.0.6)`의 독립 크로스 플랫폼 Rust 포크입니다.
-        Thank you for reporting an issue with **Ezenitac-AiService/ImageViewer** (independent cross-platform Rust fork of `edith2580/ImageViewer v1.0.6`).
+        **Ezenitac-AiService/ImageViewer** 이슈를 제보해 주셔서 감사합니다. 본 프로젝트는 `edith2580/ImageViewer (v1.0.6)`의 독립 Apple Silicon macOS 네이티브 Swift 포크입니다.
+        Thank you for reporting an issue with **Ezenitac-AiService/ImageViewer** (independent Apple Silicon macOS-native Swift fork of `edith2580/ImageViewer v1.0.6`).
   - type: checkboxes
     id: fork-confirmation
     attributes:
@@ -21,17 +21,15 @@ body:
     attributes:
       label: 운영체제 / Operating System
       options:
-        - macOS (Apple Silicon / Intel)
-        - Linux (하위 우선순위·빌드 전용·미검증 / Lower Priority, Build-Only, Unverified)
-        - iOS (지원 예정 — v3.0.0 / Planned — Not Yet Released)
-        - Android (빌드 전용 예정 — v3.0.0 / Planned Build-Only — Not Yet Released)
+        - macOS 15+ (Apple Silicon arm64)
+        - iOS (arm64 — 후순위·미검증 / Lower Priority, Pending Verification)
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: 앱 버전 / App Version
-      placeholder: "예: 1.1.0-alpha.1"
+      placeholder: "예: 2.0.0-alpha.1"
     validations:
       required: true
   - type: textarea

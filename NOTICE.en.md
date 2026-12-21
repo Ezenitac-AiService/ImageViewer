@@ -3,7 +3,7 @@
 **Language / 언어**: [한국어](NOTICE) | **[English](NOTICE.en.md)**
 
 ```text
-ImageViewer (Cross-Platform Rust Edition)
+ImageViewer (Apple Silicon macOS Native Swift Edition)
 Copyright (C) edith2580
 Copyright (C) 2026 Ezenitac-AiService
 ```
@@ -22,7 +22,7 @@ GNU General Public License in [LICENSE](LICENSE) for more details.
 ## Modification & Origin Notice (GNU GPLv3 Section 5(a))
 
 - **Original Upstream Project**: https://github.com/edith2580/ImageViewer (Windows C#/.NET `v1.0.6` baseline)
-- **Independent Fork & Modification Dates**: `2026-11-16` (initial independent fork separation) · `2026-11-17` (launch reliability refactor) · `2026-11-24` (platform tier realignment — Constitution `v3.0.0`) — `Ezenitac-AiService` (https://github.com/Ezenitac-AiService/ImageViewer)
+- **Independent Fork & Modification Dates**: `2026-11-16` · `2026-11-17` · `2026-11-24` · `2026-12-21` (Apple Silicon macOS-native Swift 6 cutover; retired Linux/Android/Intel/Rust — Constitution `v4.1.0`) — `Ezenitac-AiService` (https://github.com/Ezenitac-AiService/ImageViewer)
 - **Summary of Prominent Modifications**:
   - Re-architected from the Windows-only C#/.NET `v1.0.6` codebase into a Rust workspace (`iv-core`, `iv-media`, `iv-platform`, `iv-app`); following the `2026-11-24` platform tier realignment (Constitution `v3.0.0`), active builds target `macOS` (top priority, verified) and `Linux x64` (lower priority, build-only, unverified), with `Windows` excluded (`iOS` and `Android` deferred to feature `007`; pre-cutover Windows C#/.NET preserved at `legacy-v1.0.6`).
   - Replaced Windows-only GDI+/DirectComposition/WPF rendering with `eframe`/`egui`, `winit`, `wgpu` (`glow` OpenGL fallback), `zune-jpeg`, `image`, `image-webp`, `tiff`, `moxcms`, `fast_image_resize`, `kamadak-exif`, and read-only `zip` archive streaming (extended formats including `jxl-oxide` are excluded from the default shipped build).

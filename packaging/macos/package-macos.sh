@@ -1,67 +1,53 @@
 #!/usr/bin/env bash
-# Builds the universal macOS app bundle and DMG, signs the assembled bundle, and verifies it
-# (specs/004-launch-reliability-refactor research R6, contracts/release-verification-contract.md §1).
-#
-# Usage: packaging/macos/package-macos.sh
-# Output: target/release/ImageViewer.app and target/release/ImageViewer-macos-universal.dmg
-#
-# Signing (FR-005): ad-hoc ("-") by default. Set MACOS_SIGNING_IDENTITY to a Developer ID
-# identity to sign with it and the hardened runtime instead.
+# Packages the Apple Silicon (arm64) native Swift macOS .app bundle and .dmg.
+# Enforces Hardened Runtime + least-privilege App Sandbox entitlements (Constitution v4.1.0).
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-cd "$ROOT"
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+VERSION="${IMAGEVIEWER_VERSION:-1.1.0-alpha.2}"
+SIGN_IDENTITY="${MACOS_SIGNING_IDENTITY:--}"
+BUILD_DIR="${REPO_ROOT}/dist"
+APP_DIR="${BUILD_DIR}/ImageViewer.app"
+DMG_PATH="${BUILD_DIR}/ImageViewer-macos-arm64.dmg"
+ENTITLEMENTS="${REPO_ROOT}/packaging/macos/ImageViewer.entitlements"
+PLIST_IN="${REPO_ROOT}/packaging/macos/Info.plist.in"
 
-OUT="target/release"
-APP="$OUT/ImageViewer.app"
-DMG="$OUT/ImageViewer-macos-universal.dmg"
-IDENTITY="${MACOS_SIGNING_IDENTITY:--}"
+cd "${REPO_ROOT}"
 
-VERSION="$(cargo metadata --format-version 1 --no-deps |
-    python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(p["version"] for p in d["packages"] if p["name"]=="iv-app"))')"
-BUILD="${VERSION%%-*}"
+echo "Building ImageViewerMacApp (arm64, release, Swift 6)..."
+swift build -c release --arch arm64 -Xswiftc -swift-version -Xswiftc 6
 
-echo "== building iv-app ${VERSION} (aarch64 + x86_64)"
-for target in aarch64-apple-darwin x86_64-apple-darwin; do
-    cargo build --release --locked --target "$target" -p iv-app
-done
+BIN_PATH="$(swift build -c release --arch arm64 --show-bin-path)/ImageViewerMacApp"
+RES_BUNDLE="$(swift build -c release --arch arm64 --show-bin-path)/ImageViewer_ImageViewerMacApp.bundle"
 
-echo "== assembling bundle"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-lipo -create \
-    target/aarch64-apple-darwin/release/iv-app \
-    target/x86_64-apple-darwin/release/iv-app \
-    -output "$APP/Contents/MacOS/iv-app"
-sed -e "s/@VERSION@/${VERSION}/g" -e "s/@BUILD@/${BUILD}/g" \
-    packaging/macos/Info.plist.in >"$APP/Contents/Info.plist"
+rm -rf "${APP_DIR}" "${DMG_PATH}"
+mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 
-echo "== building AppIcon.icns"
-ICONSET="$(mktemp -d)/AppIcon.iconset"
-mkdir -p "$ICONSET"
-for size in 16 32 128 256 512; do
-    sips -s format png -z "$size" "$size" ImageViewer.png --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
-    double=$((size * 2))
-    sips -s format png -z "$double" "$double" ImageViewer.png --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
-rm -rf "$(dirname "$ICONSET")"
+cp "${BIN_PATH}" "${APP_DIR}/Contents/MacOS/ImageViewerMacApp"
+if [[ -d "${RES_BUNDLE}" ]]; then
+  cp -R "${RES_BUNDLE}" "${APP_DIR}/Contents/Resources/"
+fi
+cp -R "${REPO_ROOT}/Sources/ImageViewerMacApp/Resources/ko.lproj" "${APP_DIR}/Contents/Resources/"
+cp -R "${REPO_ROOT}/Sources/ImageViewerMacApp/Resources/en.lproj" "${APP_DIR}/Contents/Resources/"
 
-echo "== signing bundle (identity: ${IDENTITY})"
-if [ "$IDENTITY" = "-" ]; then
-    codesign --force --deep --sign - "$APP"
-else
-    codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$APP"
+sed "s/@VERSION@/${VERSION}/g" "${PLIST_IN}" > "${APP_DIR}/Contents/Info.plist"
+printf 'APPL????' > "${APP_DIR}/Contents/PkgInfo"
+
+plutil -lint "${APP_DIR}/Contents/Info.plist"
+plutil -lint "${ENTITLEMENTS}"
+
+echo "Signing with Hardened Runtime + least-privilege App Sandbox (identity: ${SIGN_IDENTITY})..."
+codesign --force --deep --options runtime \
+  --sign "${SIGN_IDENTITY}" \
+  --entitlements "${ENTITLEMENTS}" \
+  "${APP_DIR}"
+
+codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
+
+if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+  echo "NOTE: Ad-hoc signed build. Security-Scoped Bookmarks do not persist across rebuilds."
 fi
 
-echo "== verifying bundle"
-packaging/verify/assert-macos-bundle.sh "$APP"
-
-echo "== creating DMG"
-STAGE="$(mktemp -d)"
-cp -R "$APP" "$STAGE/"
-ln -s /Applications "$STAGE/Applications"
-rm -f "$DMG"
-hdiutil create -volname "ImageViewer" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
-rm -rf "$STAGE"
-echo "built $DMG"
+mkdir -p "${BUILD_DIR}"
+hdiutil create -volname "ImageViewer" -srcfolder "${APP_DIR}" -ov -format UDZO "${DMG_PATH}"
+echo "Packaged: ${APP_DIR} and ${DMG_PATH}"

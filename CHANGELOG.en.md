@@ -4,6 +4,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.0.0-alpha.1] - Unreleased (Apple Silicon macOS-native Swift 6 cutover)
+
+Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026-12-21 under Constitution `v4.1.0`.
+
+### Changed
+- **Native macOS Swift 6 cutover**: Archived the prior Rust workspace under immutable tag `legacy-rust-v1.1.0-alpha.2`, removed it from `main`, and cut over to a zero-external-dependency `SwiftPM` architecture (`ImageViewerCore` + `ImageViewerMacApp`, SwiftUI shell + AppKit/CoreAnimation hybrid canvas).
+- **Target platform retirement**: Removed `Linux Ubuntu Desktop`, `Android`, and Intel `x86_64` `macOS` from `main` to focus on **Apple Silicon `arm64` `macOS 15 (Sequoia)+`** (`iOS` app verification remains pending/unverified).
+- **Security hardening**: Enforced least-privilege App Sandbox (`user-selected.read-only`, `bookmarks.app-scope`, no network entitlement) + Hardened Runtime, one-shot concrete leaf-UTI `CGImageSourceSetAllowableTypes`, `kCGImageSourceShouldCache: false`, and atomic bounded `64 KB` JSON settings in `Application Support`.
+
 ## [1.1.0-alpha.2] - Unreleased (launch reliability refactor & platform tier realignment)
 
 Fixes `v1.1.0-alpha.1` being unusable on macOS and realigns platform support tiers under Constitution `v3.0.0`. Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026-11-16–17 and 2026-11-24.
