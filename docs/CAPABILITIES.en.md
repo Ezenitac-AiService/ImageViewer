@@ -5,7 +5,7 @@
 | Capability / Format | Tier | Notes |
 |---------------------|------|-------|
 | JPEG, PNG/APNG, GIF, BMP, TIFF, WebP, ICO, HEIC, HEICS, AVIF | **Core** | Apple `ImageIO` concrete leaf UTIs (`macOS 15+`, `arm64`) |
-| Single-file launch / folder browsing / zoom & pan / slideshow / `ko`·`en` UI | **Core** | Least-privilege App Sandbox (`read-only`, `bookmarks.app-scope`) |
+| Single-file launch / folder browsing / zoom & pan / drag-and-drop / EXIF auto-orientation & view rotation / Info HUD & sidebar / slideshow transitions / immersive fullscreen / wide-gamut color management / `ko`·`en` UI | **Core** | Least-privilege App Sandbox (`read-only`, `bookmarks.app-scope`), Mos-safe wheel debounce, high-quality screentone downsampling |
 | `iOS` app UI & device verification | **Unavailable** | Shared core layout prepared; verification pending |
 | PSD, DDS, PCX, JXL, EXR, `.zip`/`.cbz` | **Unavailable** | Deferred to subsequent milestones |
 | Auto-updater | **Unavailable** | Zero bundled network clients |

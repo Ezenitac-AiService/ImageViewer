@@ -4,15 +4,23 @@ import Foundation
 import ImageIO
 import ImageViewerCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Main actor view model coordinating viewer session, settings, bookmarks,
-/// cancellable background decoding (`GenerationCoordinator`), and animation playback.
+/// cancellable background decoding, EXIF orientation, rotation, drag-and-drop,
+/// Info HUD, sidebar, and live slideshow transitions (`008-core-viewer-ux`).
 @MainActor
 public final class MacViewerModel: ObservableObject {
     @Published public var session: ViewerSession
     @Published public var settings: AppSettings
     @Published public var currentImage: CGImage?
+    @Published public var currentInfo: ImageInfoSnapshot?
     @Published public var diagnosticMessage: String?
+    @Published public var isFullscreen: Bool = false
+    @Published public var isTopHovering: Bool = false
+    @Published public var isDropTargeted: Bool = false
+    @Published public var transitionTrigger: Int = 0
+    @Published public var activeTransitionEffect: SlideshowTransitionEffect = .none
 
     private let settingsStore: SettingsPersisting
     private let bookmarkStore: FolderBookmarkStoring
@@ -23,7 +31,9 @@ public final class MacViewerModel: ObservableObject {
     private let animationPlayer = AnimationPlayer()
     private var decodeTask: Task<Void, Never>?
     private var slideshowTask: Task<Void, Never>?
-    private var activeSecurityScopedFolder: URL?
+    private var activeSecurityScopedURL: URL?
+    private var lastRandomTransition: SlideshowTransitionEffect?
+    private var transitionSeed: UInt64 = 1
 
     public init(
         settingsStore: SettingsPersisting = SettingsStore(fileURL: SettingsStore.defaultContainerURL()),
@@ -49,9 +59,16 @@ public final class MacViewerModel: ObservableObject {
         }
     }
 
-    public func openSingleFile(url: URL) {
+    public static func filterLaunchArguments(_ args: [String]) -> [String] {
+        args.filter { !$0.hasPrefix("-psn_") }
+    }
+
+    public func openSingleFile(url: URL, acquireSecurityScope: Bool = false) {
         stopSlideshow()
-        releaseActiveFolderScope()
+        releaseActiveSecurityScope()
+        if acquireSecurityScope, url.startAccessingSecurityScopedResource() {
+            activeSecurityScopedURL = url
+        }
         session = ViewerSession(
             accessMode: .singleFile(url: url),
             entries: [ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 0)],
@@ -59,12 +76,15 @@ public final class MacViewerModel: ObservableObject {
             slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
             localePreference: settings.locale
         )
-        scheduleDecode(url: url)
+        scheduleDecode(url: url, isSlideshowAdvance: false)
     }
 
-    public func openFolder(url: URL, persistBookmark: Bool = true) {
+    public func openFolder(url: URL, persistBookmark: Bool = true, acquireSecurityScope: Bool = false) {
         stopSlideshow()
-        releaseActiveFolderScope()
+        releaseActiveSecurityScope()
+        if acquireSecurityScope, url.startAccessingSecurityScopedResource() {
+            activeSecurityScopedURL = url
+        }
         do {
             let entries = try enumerator.enumerateImages(in: url)
             var bookmarkState: BookmarkState = .none
@@ -81,13 +101,34 @@ public final class MacViewerModel: ObservableObject {
                 localePreference: settings.locale
             )
             if let first = session.currentEntry {
-                scheduleDecode(url: first.url)
+                scheduleDecode(url: first.url, isSlideshowAdvance: false)
             } else {
                 currentImage = nil
+                currentInfo = nil
             }
         } catch {
             diagnosticMessage = LocalizedStrings.message(for: .sandboxAccessDenied, locale: settings.locale)
         }
+    }
+
+    /// Handles dropped URLs strictly: local `isFileURL` only, capped at 64 items,
+    /// opening the first existing valid item (`FR-003`, `T037`).
+    public func handleDroppedURLs(_ urls: [URL]) -> Bool {
+        for candidate in urls.prefix(64) {
+            guard candidate.isFileURL else { continue }
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir) else {
+                continue
+            }
+            if isDir.boolValue {
+                openFolder(url: candidate, persistBookmark: true, acquireSecurityScope: true)
+            } else {
+                openSingleFile(url: candidate, acquireSecurityScope: true)
+            }
+            return true
+        }
+        diagnosticMessage = LocalizedStrings.message(for: .unsupportedFormat, locale: settings.locale)
+        return false
     }
 
     public func grantParentFolderFromPanel() {
@@ -98,20 +139,64 @@ public final class MacViewerModel: ObservableObject {
             suggested = nil
         }
         guard let folderURL = filePanel?.chooseParentFolder(suggestedURL: suggested) else { return }
-        if folderURL.startAccessingSecurityScopedResource() {
-            activeSecurityScopedFolder = folderURL
-        }
-        openFolder(url: folderURL, persistBookmark: true)
+        openFolder(url: folderURL, persistBookmark: true, acquireSecurityScope: true)
     }
 
-    public func nextImage() {
+    public func nextImage(isSlideshowAdvance: Bool = false) {
         guard session.nextImage(), let entry = session.currentEntry else { return }
-        scheduleDecode(url: entry.url)
+        scheduleDecode(url: entry.url, isSlideshowAdvance: isSlideshowAdvance)
     }
 
     public func previousImage() {
         guard session.previousImage(), let entry = session.currentEntry else { return }
-        scheduleDecode(url: entry.url)
+        scheduleDecode(url: entry.url, isSlideshowAdvance: false)
+    }
+
+    public func selectEntry(at index: Int) {
+        guard session.selectIndex(index), let entry = session.currentEntry else { return }
+        scheduleDecode(url: entry.url, isSlideshowAdvance: false)
+    }
+
+    public func zoomBy(factor: Double) {
+        guard factor.isFinite, factor > 0 else { return }
+        session.setZoom(session.zoomScale * factor)
+        refreshInfoZoom()
+    }
+
+    public func panBy(delta: CGPoint) {
+        guard delta.x.isFinite, delta.y.isFinite else { return }
+        session.setPan(CGPoint(x: session.panOffset.x + delta.x, y: session.panOffset.y + delta.y))
+    }
+
+    public func fitToWindow() {
+        session.fitToWindow()
+        refreshInfoZoom()
+    }
+
+    public func actualSize() {
+        session.actualSize()
+        refreshInfoZoom()
+    }
+
+    public func rotateClockwise() {
+        session.rotateClockwise()
+    }
+
+    public func rotateCounterClockwise() {
+        session.rotateCounterClockwise()
+    }
+
+    public func toggleInfoHUD() {
+        session.isInfoHUDVisible.toggle()
+    }
+
+    public func toggleSidebar() {
+        session.isSidebarVisible.toggle()
+    }
+
+    public func toggleFullscreen() {
+        guard let window = NSApp.keyWindow ?? NSApp.windows.first else { return }
+        window.toggleFullScreen(nil)
     }
 
     public func toggleSlideshow() {
@@ -120,14 +205,14 @@ public final class MacViewerModel: ObservableObject {
             return
         }
         session.isSlideshowActive = true
-        let interval = session.slideshowIntervalSeconds
         slideshowTask = Task { [weak self] in
             while !Task.isCancelled {
+                let interval = await MainActor.run { self?.session.slideshowIntervalSeconds ?? 3.0 }
                 let nanos = UInt64(max(interval, 0.5) * 1_000_000_000)
                 try? await Task.sleep(nanoseconds: nanos)
                 guard !Task.isCancelled else { break }
                 await MainActor.run {
-                    self?.nextImage()
+                    self?.nextImage(isSlideshowAdvance: true)
                 }
             }
         }
@@ -137,14 +222,23 @@ public final class MacViewerModel: ObservableObject {
         slideshowTask?.cancel()
         slideshowTask = nil
         session.isSlideshowActive = false
+        activeTransitionEffect = .none
     }
 
-    public func updateSettings(maxPixelMegapixels: Int, slideshowIntervalSeconds: Double, locale: AppLocale) {
+    public func updateSettings(
+        maxPixelMegapixels: Int,
+        slideshowIntervalSeconds: Double,
+        locale: AppLocale,
+        slideshowTransitionEffect: SlideshowTransitionEffect? = nil,
+        slideshowTransitionDurationSeconds: Double? = nil
+    ) {
         let updated = AppSettings(
             schemaVersion: AppSettings.currentSchemaVersion,
             locale: locale,
             maxPixelMegapixels: maxPixelMegapixels,
             slideshowIntervalSeconds: slideshowIntervalSeconds,
+            slideshowTransitionEffect: slideshowTransitionEffect ?? settings.slideshowTransitionEffect,
+            slideshowTransitionDurationSeconds: slideshowTransitionDurationSeconds ?? settings.slideshowTransitionDurationSeconds,
             lastFolderBookmarkData: settings.lastFolderBookmarkData
         )
         settings = updated
@@ -170,13 +264,30 @@ public final class MacViewerModel: ObservableObject {
         return NSLocalizedString(key, bundle: bundle, comment: "")
     }
 
-    private func scheduleDecode(url: URL) {
+    private func refreshInfoZoom() {
+        guard let info = currentInfo, let entry = session.currentEntry else { return }
+        currentInfo = ImageInfoSnapshot(
+            url: entry.url,
+            metadata: ImageMetadata(
+                format: info.format,
+                pixelWidth: info.pixelWidth,
+                pixelHeight: info.pixelHeight,
+                frameCount: info.frameCount,
+                fileSizeBytes: info.fileSizeBytes,
+                exifOrientation: info.exifOrientation
+            ),
+            zoomScale: session.zoomScale
+        )
+    }
+
+    private func scheduleDecode(url: URL, isSlideshowAdvance: Bool) {
         decodeTask?.cancel()
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
         let locale = settings.locale
         let decoder = self.decoder
         let coordinator = self.generationCoordinator
         let player = self.animationPlayer
+        let configuredEffect = settings.slideshowTransitionEffect
 
         decodeTask = Task { [weak self] in
             await player.stop()
@@ -188,25 +299,37 @@ public final class MacViewerModel: ObservableObject {
 
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
 
+                // Single shared decoding path applying color management & all 8 EXIF orientations (`UX-A1`, `UX-C1`).
                 let decodedCG: CGImage? = await Task.detached(priority: .userInitiated) {
-                    autoreleasepool {
-                        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
-                        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
-                            return nil
-                        }
-                        return CGImageSourceCreateImageAtIndex(source, 0, sourceOptions as CFDictionary)
-                    }
+                    ImageIODecoder.decodeCGImage(url: url, index: 0, maxPixelSize: nil, orientation: meta.exifOrientation)
                 }.value
 
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
 
                 guard let image = decodedCG else {
                     self?.currentImage = nil
+                    self?.currentInfo = nil
                     self?.diagnosticMessage = LocalizedStrings.message(for: .decodeFailed, locale: locale)
                     return
                 }
+
+                if isSlideshowAdvance {
+                    let chosen = SlideshowTransitionSelector.nextEffect(
+                        configured: configuredEffect,
+                        previous: self?.lastRandomTransition,
+                        seed: self?.transitionSeed ?? 1
+                    )
+                    self?.transitionSeed &+= 1
+                    self?.lastRandomTransition = chosen
+                    self?.activeTransitionEffect = chosen
+                    self?.transitionTrigger &+= 1
+                } else {
+                    self?.activeTransitionEffect = .none
+                }
+
                 self?.diagnosticMessage = nil
                 self?.currentImage = image
+                self?.currentInfo = ImageInfoSnapshot(url: url, metadata: meta, zoomScale: self?.session.zoomScale ?? 1.0)
 
                 if meta.frameCount > 1 {
                     await player.start(url: url, format: meta.format, limits: limits) { [weak self] frameImage in
@@ -216,39 +339,80 @@ public final class MacViewerModel: ObservableObject {
             } catch let err as ViewerError {
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 self?.currentImage = nil
+                self?.currentInfo = nil
                 self?.diagnosticMessage = LocalizedStrings.message(for: err, locale: locale)
             } catch {
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 self?.currentImage = nil
+                self?.currentInfo = nil
                 self?.diagnosticMessage = LocalizedStrings.message(for: .decodeFailed, locale: locale)
             }
         }
     }
 
-    private func releaseActiveFolderScope() {
-        activeSecurityScopedFolder?.stopAccessingSecurityScopedResource()
-        activeSecurityScopedFolder = nil
+    public func releaseActiveSecurityScope() {
+        activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
+        activeSecurityScopedURL = nil
     }
 }
 
-/// Application delegate receiving Finder "Open With" and Dock drag-and-drop file URLs.
+/// Application delegate receiving Finder "Open With", running re-delivery,
+/// Dock drag-and-drop, and IINA-style fullscreen presentation notifications.
 @MainActor
-public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
+public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     public weak var model: MacViewerModel?
+    private var observers: [NSObjectProtocol] = []
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+
+        let enterObs = NotificationCenter.default.addObserver(
+            forName: NSWindow.didEnterFullScreenNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.model?.isFullscreen = true
+            }
+        }
+        let exitObs = NotificationCenter.default.addObserver(
+            forName: NSWindow.didExitFullScreenNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.model?.isFullscreen = false
+                self?.model?.isTopHovering = false
+            }
+        }
+        observers.append(contentsOf: [enterObs, exitObs])
+    }
+
+    /// Standard AppKit hook for IINA-style immersive fullscreen presentation (`FR-002`, `T036`).
+    public func window(
+        _ window: NSWindow,
+        willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []
+    ) -> NSApplication.PresentationOptions {
+        [.fullScreen, .autoHideMenuBar, .autoHideDock]
     }
 
     public func application(_ application: NSApplication, open urls: [URL]) {
-        guard let first = urls.first else { return }
+        guard let first = urls.first(where: { $0.isFileURL }) else { return }
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: first.path, isDirectory: &isDir), isDir.boolValue {
-            model?.openFolder(url: first, persistBookmark: true)
+            model?.openFolder(url: first, persistBookmark: true, acquireSecurityScope: true)
         } else {
-            model?.openSingleFile(url: first)
+            model?.openSingleFile(url: first, acquireSecurityScope: true)
         }
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        model?.releaseActiveSecurityScope()
+        for obs in observers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        observers.removeAll()
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -263,8 +427,8 @@ public struct ImageViewerApp: App {
     @StateObject private var model = MacViewerModel(filePanel: MacFilePanel())
 
     public init() {
-        // Lock concrete leaf-UTI allowlist once before any ImageIO call executes.
         _ = MacStartupAllowlist.enforce()
+        _ = MacViewerModel.filterLaunchArguments(CommandLine.arguments)
     }
 
     public var body: some Scene {
@@ -273,6 +437,9 @@ public struct ImageViewerApp: App {
                 .frame(minWidth: 640, minHeight: 420)
                 .onAppear {
                     appDelegate.model = model
+                    if let window = NSApp.keyWindow ?? NSApp.windows.first {
+                        window.delegate = appDelegate
+                    }
                 }
         }
         .commands {
@@ -281,88 +448,227 @@ public struct ImageViewerApp: App {
                     if let url = MacFilePanel().chooseImageOrFolder() {
                         var isDir: ObjCBool = false
                         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-                            model.openFolder(url: url)
+                            model.openFolder(url: url, acquireSecurityScope: true)
                         } else {
-                            model.openSingleFile(url: url)
+                            model.openSingleFile(url: url, acquireSecurityScope: true)
                         }
                     }
                 }
                 .keyboardShortcut("o", modifiers: .command)
             }
             CommandMenu("Navigation") {
-                Button(model.localized("menu.previous")) {
-                    model.previousImage()
-                }
-                .keyboardShortcut(.leftArrow, modifiers: [])
-                .disabled(!model.session.canNavigateSiblings)
-
-                Button(model.localized("menu.next")) {
-                    model.nextImage()
-                }
-                .keyboardShortcut(.rightArrow, modifiers: [])
-                .disabled(!model.session.canNavigateSiblings)
-
+                Button(model.localized("menu.previous")) { model.previousImage() }
+                    .keyboardShortcut(.leftArrow, modifiers: [])
+                    .disabled(!model.session.canNavigateSiblings)
+                Button(model.localized("menu.next")) { model.nextImage() }
+                    .keyboardShortcut(.rightArrow, modifiers: [])
+                    .disabled(!model.session.canNavigateSiblings)
                 Divider()
-
-                Button(model.localized("menu.slideshow")) {
-                    model.toggleSlideshow()
-                }
-                .keyboardShortcut(" ", modifiers: [])
-                .disabled(!model.session.canNavigateSiblings)
+                Button(model.localized("menu.slideshow")) { model.toggleSlideshow() }
+                    .keyboardShortcut(" ", modifiers: [])
+                    .disabled(!model.session.canNavigateSiblings)
+                Divider()
+                Button(model.localized("menu.sidebar")) { model.toggleSidebar() }
+                    .keyboardShortcut("l", modifiers: .command)
+                Button(model.localized("menu.infoHUD")) { model.toggleInfoHUD() }
+                    .keyboardShortcut("i", modifiers: .command)
+            }
+            CommandMenu("View") {
+                Button(model.localized("menu.zoomIn")) { model.zoomBy(factor: 1.25) }
+                    .keyboardShortcut("+", modifiers: .command)
+                Button(model.localized("menu.zoomOut")) { model.zoomBy(factor: 0.8) }
+                    .keyboardShortcut("-", modifiers: .command)
+                Button(model.localized("menu.fitToWindow")) { model.fitToWindow() }
+                    .keyboardShortcut("0", modifiers: .command)
+                Button(model.localized("menu.actualSize")) { model.actualSize() }
+                    .keyboardShortcut("1", modifiers: .command)
+                Divider()
+                Button(model.localized("menu.rotateCW")) { model.rotateClockwise() }
+                    .keyboardShortcut("r", modifiers: .command)
+                Button(model.localized("menu.rotateCCW")) { model.rotateCounterClockwise() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                Divider()
+                Button(model.localized("menu.fullscreen")) { model.toggleFullscreen() }
+                    .keyboardShortcut("f", modifiers: [.control, .command])
             }
         }
 
         Settings {
             SettingsView(model: model)
-                .frame(width: 440, height: 280)
+                .frame(width: 460)
         }
     }
 }
 
-/// Main viewer shell displaying the AppKit/CoreAnimation canvas and sandbox status banner.
+/// Main viewer shell with drag-and-drop, Info HUD (`⌘I`), lazy sidebar (`⌘L`),
+/// and IINA-style auto-hiding top chrome during fullscreen.
 public struct MainViewerView: View {
     @ObservedObject var model: MacViewerModel
 
     public var body: some View {
-        VStack(spacing: 0) {
-            if case .singleFile = model.session.accessMode {
-                HStack {
-                    Text(model.localized("banner.singleFile"))
-                        .font(.callout)
-                    Spacer()
-                    Button(model.localized("menu.grantFolder")) {
-                        model.grantParentFolderFromPanel()
+        HStack(spacing: 0) {
+            if model.session.isSidebarVisible {
+                SidebarView(model: model)
+                    .frame(width: 220)
+                Divider()
+            }
+
+            VStack(spacing: 0) {
+                let showTopChrome = !model.isFullscreen || model.isTopHovering
+                if showTopChrome {
+                    if case .singleFile = model.session.accessMode {
+                        HStack {
+                            Text(model.localized("banner.singleFile"))
+                                .font(.callout)
+                            Spacer()
+                            Button(model.localized("menu.grantFolder")) {
+                                model.grantParentFolderFromPanel()
+                            }
+                        }
+                        .padding(8)
+                        .background(Color.accentColor.opacity(0.12))
+                    }
+                    if let diagnostic = model.diagnosticMessage {
+                        Text(LogRedactor.sanitize(diagnostic))
+                            .foregroundColor(.red)
+                            .padding(6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.red.opacity(0.08))
                     }
                 }
-                .padding(8)
-                .background(Color.accentColor.opacity(0.12))
-            }
 
-            if let diagnostic = model.diagnosticMessage {
-                Text(LogRedactor.sanitize(diagnostic))
-                    .foregroundColor(.red)
-                    .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.red.opacity(0.08))
-            }
+                ZStack(alignment: .topTrailing) {
+                    ImageCanvasView(
+                        image: model.currentImage,
+                        transform: model.session.transform,
+                        transitionTrigger: model.transitionTrigger,
+                        activeTransitionEffect: model.activeTransitionEffect,
+                        transitionDuration: model.settings.slideshowTransitionDurationSeconds,
+                        onMagnify: { model.zoomBy(factor: $0) },
+                        onPanDelta: { model.panBy(delta: $0) },
+                        onWheelNavigate: { action in
+                            if action == .next { model.nextImage() } else { model.previousImage() }
+                        },
+                        onDoubleClick: { model.toggleFullscreen() }
+                    )
 
-            ZStack {
-                ImageCanvasView(
-                    image: model.currentImage,
-                    zoomScale: model.session.zoomScale,
-                    panOffset: model.session.panOffset
-                )
-                if model.currentImage == nil {
-                    Text(model.localized("empty.prompt"))
-                        .foregroundColor(.secondary)
+                    if model.currentImage == nil {
+                        Text(model.localized("empty.prompt"))
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+
+                    if model.session.isInfoHUDVisible, let info = model.currentInfo {
+                        InfoHUDView(model: model, info: info)
+                            .padding(12)
+                    }
+
+                    // 12 pt top-edge hover zone revealing fullscreen chrome cleanly (`FR-002`, `T036`).
+                    if model.isFullscreen {
+                        VStack {
+                            Color.clear
+                                .frame(height: 12)
+                                .contentShape(Rectangle())
+                                .onHover { hovering in
+                                    model.isTopHovering = hovering
+                                }
+                            Spacer(minLength: 0)
+                        }
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(model.isDropTargeted ? Color.accentColor : Color.clear, lineWidth: 3)
+                        .padding(4)
+                )
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onDrop(of: [.fileURL], isTargeted: $model.isDropTargeted) { providers in
+            // Cap inspected providers to prevent DoS on massive drops (`FR-003`, `T037`).
+            let capped = Array(providers.prefix(64))
+            guard !capped.isEmpty else { return false }
+            Task { @MainActor in
+                for provider in capped {
+                    let url: URL? = await withCheckedContinuation { continuation in
+                        _ = provider.loadObject(ofClass: URL.self) { loadedURL, _ in
+                            continuation.resume(returning: loadedURL)
+                        }
+                    }
+                    if let url, model.handleDroppedURLs([url]) {
+                        return
+                    }
+                }
+                _ = model.handleDroppedURLs([])
+            }
+            return true
         }
     }
 }
 
-/// Interactive Settings view persisting validated bounded JSON settings (`<= 64 KB`).
+/// Sanitized Info HUD overlay (`⌘I`) displaying basename only (never full host path).
+public struct InfoHUDView: View {
+    @ObservedObject var model: MacViewerModel
+    let info: ImageInfoSnapshot
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(info.basename).font(.headline).lineLimit(2)
+            Text("\(model.localized("info.dimensions")): \(info.pixelWidth) × \(info.pixelHeight)")
+            Text("\(model.localized("info.format")): \(info.format.rawValue)")
+            Text("\(model.localized("info.size")): \(ByteCountFormatter.string(fromByteCount: info.fileSizeBytes, countStyle: .file))")
+            Text("\(model.localized("info.frames")): \(info.frameCount)")
+            Text("\(model.localized("info.orientation")): \(info.exifOrientation.rawValue)")
+            Text("\(model.localized("info.zoom")): \(info.zoomPercent)%")
+        }
+        .font(.caption.monospacedDigit())
+        .padding(10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// Lazy virtualized folder file list sidebar (`⌘L`).
+public struct SidebarView: View {
+    @ObservedObject var model: MacViewerModel
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(model.localized("sidebar.title"))
+                .font(.headline)
+                .padding(10)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(model.session.entries.enumerated()), id: \.element.id) { idx, entry in
+                        Button {
+                            model.selectEntry(at: idx)
+                        } label: {
+                            Text(LogRedactor.sanitize(entry.id))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(model.session.currentIndex == idx ? Color.accentColor.opacity(0.2) : Color.clear)
+                                .cornerRadius(4)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(6)
+            }
+            if case .singleFile = model.session.accessMode {
+                Divider()
+                Button(model.localized("menu.grantFolder")) {
+                    model.grantParentFolderFromPanel()
+                }
+                .padding(8)
+            }
+        }
+    }
+}
+
+/// Wrapped bilingual Settings & About view (`460 pt`, zero overlapping controls).
 public struct SettingsView: View {
     @ObservedObject var model: MacViewerModel
 
@@ -391,6 +697,29 @@ public struct SettingsView: View {
             }
 
             Picker(
+                model.localized("settings.transitionEffect"),
+                selection: Binding(
+                    get: { model.settings.slideshowTransitionEffect },
+                    set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, slideshowTransitionEffect: $0) }
+                )
+            ) {
+                ForEach(SlideshowTransitionEffect.allCases, id: \.self) { effect in
+                    Text(effect.rawValue).tag(effect)
+                }
+            }
+
+            Stepper(
+                value: Binding(
+                    get: { model.settings.slideshowTransitionDurationSeconds },
+                    set: { model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels, slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: model.settings.locale, slideshowTransitionDurationSeconds: $0) }
+                ),
+                in: SlideshowTransitionSettings.minDuration...SlideshowTransitionSettings.maxDuration,
+                step: 0.2
+            ) {
+                Text("\(model.localized("settings.transitionDuration")): \(String(format: "%.1f", model.settings.slideshowTransitionDurationSeconds))")
+            }
+
+            Picker(
                 model.localized("settings.language"),
                 selection: Binding(
                     get: { model.settings.locale },
@@ -404,15 +733,26 @@ public struct SettingsView: View {
 
             Divider()
 
-            Text(model.localized("about.license"))
-                .font(.footnote)
-            Text(model.localized("about.iosPending"))
-                .font(.caption)
-                .foregroundColor(.secondary)
-            Text(model.localized("about.adHocBookmark"))
-                .font(.caption)
-                .foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(model.localized("about.license"))
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(model.localized("about.iosPending"))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(model.localized("about.adHocBookmark"))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Link(
+                    model.localized("about.sourceLink"),
+                    destination: URL(string: "https://github.com/Ezenitac-AiService/ImageViewer")!
+                )
+                .padding(.top, 2)
+            }
         }
         .padding()
+        .frame(width: 460)
     }
 }

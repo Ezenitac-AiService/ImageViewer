@@ -1,7 +1,22 @@
 import Foundation
 
-/// Enumerates regular non-symlink image files inside a root directory with deterministic sorting.
+/// Two-phase fast directory enumerator (`FR-015` / `U4` / `UX-C2`).
+/// Uses extension pre-filtering with ZERO file-header reads during listing so large
+/// or network (SMB/NAS) folders show the first image promptly. Leaves `detectedFormat`
+/// as `nil` until `MagicByteSniffer` verifies the selected file before decoding.
 public struct DirectoryEnumerator: DirectoryEnumerating {
+    private static let candidateExtensions: Set<String> = [
+        "jpg", "jpeg", "jpe", "jfif",
+        "png", "apng",
+        "gif",
+        "bmp", "dib",
+        "tif", "tiff",
+        "webp",
+        "ico",
+        "heic", "heif", "heics", "hif",
+        "avif",
+    ]
+
     public init() {}
 
     public func enumerateImages(in rootURL: URL) throws -> [ImageEntry] {
@@ -19,14 +34,15 @@ public struct DirectoryEnumerator: DirectoryEnumerating {
             if values?.isSymbolicLink == true || values?.isRegularFile != true {
                 continue
             }
-            guard let format = try? MagicByteSniffer.detect(url: url) else {
+            let ext = url.pathExtension.lowercased()
+            guard Self.candidateExtensions.contains(ext) else {
                 continue
             }
             let size = Int64(values?.fileSize ?? 0)
             entries.append(ImageEntry(
                 id: url.lastPathComponent,
                 url: url,
-                detectedFormat: format,
+                detectedFormat: nil,
                 fileSizeBytes: max(0, size)
             ))
         }
