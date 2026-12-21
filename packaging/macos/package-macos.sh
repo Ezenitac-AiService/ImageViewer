@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Packages the Apple Silicon (arm64) native Swift macOS .app bundle and .dmg.
-# Enforces Hardened Runtime + least-privilege App Sandbox entitlements (Constitution v4.1.0).
+# Enforces Hardened Runtime + least-privilege App Sandbox entitlements (Constitution v4.2.0).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -8,22 +8,28 @@ VERSION="${IMAGEVIEWER_VERSION:-1.1.0-alpha.2}"
 SIGN_IDENTITY="${MACOS_SIGNING_IDENTITY:--}"
 BUILD_DIR="${REPO_ROOT}/dist"
 APP_DIR="${BUILD_DIR}/ImageViewer.app"
+XPC_DIR="${APP_DIR}/Contents/XPCServices/DecoderService.xpc"
 DMG_PATH="${BUILD_DIR}/ImageViewer-macos-arm64.dmg"
 ENTITLEMENTS="${REPO_ROOT}/packaging/macos/ImageViewer.entitlements"
+XPC_ENTITLEMENTS="${REPO_ROOT}/packaging/macos/DecoderService.entitlements"
 PLIST_IN="${REPO_ROOT}/packaging/macos/Info.plist.in"
+XPC_PLIST_IN="${REPO_ROOT}/packaging/macos/DecoderService.Info.plist.in"
 
 cd "${REPO_ROOT}"
 
-echo "Building ImageViewerMacApp (arm64, release, Swift 6)..."
+echo "Building ImageViewerMacApp & ImageViewerDecoderService (arm64, release, Swift 6)..."
 swift build -c release --arch arm64 -Xswiftc -swift-version -Xswiftc 6
 
-BIN_PATH="$(swift build -c release --arch arm64 --show-bin-path)/ImageViewerMacApp"
-RES_BUNDLE="$(swift build -c release --arch arm64 --show-bin-path)/ImageViewer_ImageViewerMacApp.bundle"
+BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
+BIN_PATH="${BIN_DIR}/ImageViewerMacApp"
+XPC_BIN_PATH="${BIN_DIR}/ImageViewerDecoderService"
+RES_BUNDLE="${BIN_DIR}/ImageViewer_ImageViewerMacApp.bundle"
 
 rm -rf "${APP_DIR}" "${DMG_PATH}"
-mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources" "${XPC_DIR}/Contents/MacOS"
 
 cp "${BIN_PATH}" "${APP_DIR}/Contents/MacOS/ImageViewerMacApp"
+cp "${XPC_BIN_PATH}" "${XPC_DIR}/Contents/MacOS/ImageViewerDecoderService"
 if [[ -d "${RES_BUNDLE}" ]]; then
   cp -R "${RES_BUNDLE}" "${APP_DIR}/Contents/Resources/"
 fi
@@ -31,13 +37,21 @@ cp -R "${REPO_ROOT}/Sources/ImageViewerMacApp/Resources/ko.lproj" "${APP_DIR}/Co
 cp -R "${REPO_ROOT}/Sources/ImageViewerMacApp/Resources/en.lproj" "${APP_DIR}/Contents/Resources/"
 
 sed "s/@VERSION@/${VERSION}/g" "${PLIST_IN}" > "${APP_DIR}/Contents/Info.plist"
+cp "${XPC_PLIST_IN}" "${XPC_DIR}/Contents/Info.plist"
 printf 'APPL????' > "${APP_DIR}/Contents/PkgInfo"
 
 plutil -lint "${APP_DIR}/Contents/Info.plist"
+plutil -lint "${XPC_DIR}/Contents/Info.plist"
 plutil -lint "${ENTITLEMENTS}"
+plutil -lint "${XPC_ENTITLEMENTS}"
 
-echo "Signing with Hardened Runtime + least-privilege App Sandbox (identity: ${SIGN_IDENTITY})..."
-codesign --force --deep --options runtime \
+echo "Signing inside-out with Hardened Runtime + standalone XPC sandbox (identity: ${SIGN_IDENTITY})..."
+codesign --force --options runtime \
+  --sign "${SIGN_IDENTITY}" \
+  --entitlements "${XPC_ENTITLEMENTS}" \
+  "${XPC_DIR}"
+
+codesign --force --options runtime \
   --sign "${SIGN_IDENTITY}" \
   --entitlements "${ENTITLEMENTS}" \
   "${APP_DIR}"

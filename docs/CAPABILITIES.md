@@ -5,8 +5,8 @@
 | 기능 / 포맷 | 등급 | 비고 |
 |-------------|------|------|
 | JPEG, PNG/APNG, GIF, BMP, TIFF, WebP, ICO, HEIC, HEICS, AVIF | **Core** | Apple `ImageIO` 구체적 리프 UTI 기반 (`macOS 15+`, `arm64`) |
-| 단일 파일 실행 / 폴더 탐색 / 확대·축소·이동 / 슬라이드쇼 / `ko`·`en` UI | **Core** | 최소 권한 App Sandbox (`read-only`, `bookmarks.app-scope`) |
+| 단일 파일 실행 / 폴더 탐색 / 확대·축소·이동 / 드래그 앤 드롭 / EXIF 자동 회전·보기 회전 / 정보 HUD·사이드바 / 슬라이드쇼 전환 / 몰입형 전체화면 / 광색역 색 관리 / `ko`·`en` UI | **Core** | 최소 권한 App Sandbox (`read-only`, `bookmarks.app-scope`), Mos 호환 휠 디바운스, 만화 톤 고품질 다운샘플링 |
 | `iOS` 앱 UI 및 실기기 검증 | **Unavailable** | 공유 코어 구조만 준비, 검증 미완료(Pending) |
 | PSD, DDS, PCX, JXL, EXR, `.zip`/`.cbz` | **Unavailable** | 후속 마일스톤으로 이관 |
 | 자동 업데이터 | **Unavailable** | 외부 네트워크 클라이언트 `0개` |
-| XPC 디코더 헬퍼 격리 | **Unavailable** | 후속 보안 강화 마일스톤으로 이관 |
+| XPC 디코더 헬퍼 격리 (`DecoderService.xpc`) | **Core** | 독립 최소 샌드박스 (`app-sandbox` 단독, `inherit` 없음), `IOSurface` 제로 CPU 복사 + 커널 속성 교차 검증, `15 s` 타임아웃, 동일 파일 `0`회 재시도 |

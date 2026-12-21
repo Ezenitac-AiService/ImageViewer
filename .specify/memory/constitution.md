@@ -62,6 +62,10 @@ supersedes any downstream Spec Kit template default marking tests as optional.
 - **Sanitizer Isolation**: Thread Sanitizer (`--sanitize=thread`) and Address Sanitizer
   (`--sanitize=address`) runs on Apple Silicon `macOS` MUST use isolated `--scratch-path`
   directories (or a clean build between modes) to prevent `swiftpm-xctest-helper` hangs.
+- **UI Layout-Bounds Verification**: User-facing SwiftUI panes (such as `Settings`, Info HUD,
+  and sidebars) MUST include automated `NSHostingView` checks calling `layoutSubtreeIfNeeded()`
+  before reading `fittingSize` to catch horizontal/vertical clipping and missing localized keys
+  headlessly without requiring `XCUITest` or TCC permissions.
 - **Compliance Check**: Task lists order test tasks prior to implementation tasks, and final
   verification runs the full test suite (including isolated TSan/ASan passes) after the last
   edit with zero skipped/disabled tests or weakened assertions.
@@ -132,8 +136,9 @@ adversarial scrutiny and defense-in-depth safeguards.
   MUST NOT be cited as proof that packaged release artifacts launch, passing pure core tests
   MUST NOT be cited as proof that sandboxed `.app` bundles work, and unverified `iOS` app
   slices, headless-CI-blocked interactive `AXUIElement`/VoiceOver/`XCUITest` checks (macOS TCC
-  `kTCCServiceAccessibility`), or unmeasured performance paths MUST be disclosed explicitly as
-  pending/unverified.
+  `kTCCServiceAccessibility`), physical dual-monitor (landscape + portrait) display checks
+  beyond deterministic viewport-geometry unit tests, or unmeasured performance paths MUST be
+  disclosed explicitly as pending/unverified.
 - **Compliance Check**: Specifications, plans, and reviews document explicit failure-mode
   analyses, negative/boundary test coverage, and residual risks (including in-process `ImageIO`
   parsing until XPC isolation ships).
@@ -163,8 +168,14 @@ as potentially malformed, hostile, or compromised.
     prior to decoding, and use overflow-safe checked dimension/stride arithmetic (CWE-190)
     alongside pre-allocation pixel-count and byte caps (CWE-400 / CWE-409 decompression bombs).
     Bundle metadata and allowed file associations MUST maintain a single source of truth
-    (`packaging/macos/Info.plist.in`). Dedicated XPC helper isolation remains a required
-    direction for follow-up hardening of untrusted parsing.
+    (`packaging/macos/Info.plist.in`). Out-of-process XPC decoder helpers MUST run in their own
+    **standalone** minimal sandbox (`com.apple.security.app-sandbox = true` only, **never**
+    `com.apple.security.inherit`, zero network/write/bookmark entitlements), receive only
+    per-request read-only file handles, cross-validate actual `IOSurface` kernel properties
+    (`IOSurfaceGetWidth`, `IOSurfaceGetHeight`, `IOSurfaceGetAllocSize <= 512 MB`, allowlisted
+    `IOSurfaceGetPixelFormat`) before texture creation, perform zero automatic retries on the
+    same crashing/timed-out file, and MUST NOT silently fall back to unrestricted in-process
+    parsing in production builds.
   - **Path, Persistence & Diagnostic Safety**: Path canonicalization MUST enforce root-boundary
     delimiter checks and safely reject or skip symlinks (CWE-22). Settings MUST be stored
     atomically as a validated JSON file inside the sandbox container's Application Support
@@ -227,7 +238,12 @@ third-party attribution, and courteous upstream boundaries at all times.
   **shared Apple-platform core module** (domain models, security guards, resource caps,
   settings, localization keys) from native presentation layers (**SwiftUI** for app shell,
   chrome, settings, and dialogs; **AppKit/CoreAnimation** `CALayer`/`CAMetalLayer` hybrid
-  canvas for image/animation rendering to avoid per-frame SwiftUI view invalidation).
+  canvas for image/animation rendering to avoid per-frame SwiftUI view invalidation; Apple
+  `Metal` / `MetalKit` / `MetalPerformanceShaders` on-demand rendering (`isPaused = true`,
+  `enableSetNeedsDisplay = true`, `framebufferOnly = false`, linear-light mipmapping,
+  `MPSImageLanczosScale`, adaptive `8-bit` / `bgr10a2Unorm` / `rgba16Float` within `<= 512 MB`,
+  preserving embedded ICC / `Display P3`, with safe `CALayer` fallback when Metal/MPS is
+  unavailable on headless hosts)).
   Localization resources MUST NOT require third-party compiler tools (preferring plain
   `.lproj/*.strings` so milestone 1 preserves zero external dependencies).
 - **Media Decoding Strategy (`ImageIO` Core First, Capability Tiers)**:
@@ -288,7 +304,9 @@ third-party attribution, and courteous upstream boundaries at all times.
   verify pure core package tests locally, and MUST disclose unverified `.app`/bundle steps
   explicitly until verified on CI or an Xcode host.
 - **Launch Verification Gate (Release)**: Before any release is published, the packaged
-  Apple Silicon (`arm64`) `.app`/`.dmg` MUST pass TCC-free Launch Services (`open -a`) +
+  Apple Silicon (`arm64`) `.app`/`.dmg` MUST pass bundle verification (including `otool -L`
+  confirming **zero non-system dynamic libraries** and least-privilege entitlements for both
+  the main app and any embedded helper) plus TCC-free Launch Services (`open -a`) +
   `CGWindowListCopyWindowInfo` launch verification (starts, opens fixture safely under App
   Sandbox, displays window, renders image, exits cleanly) on both active CI runner OS versions
   (`macos-15`, `macos-26`); any failure blocks publication. Release notes MUST disclose `iOS`
@@ -324,4 +342,4 @@ third-party attribution, and courteous upstream boundaries at all times.
   `/speckit-tasks`, `/speckit-analyze`, `/speckit-implement`) and code review MUST verify
   adherence to Principles I–VIII and record verification evidence explicitly.
 
-**Version**: 4.1.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-21
+**Version**: 4.2.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-21

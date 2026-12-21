@@ -23,18 +23,21 @@ public enum CapabilityTier: String, Codable, Sendable {
 }
 
 /// Safe domain error set mapping to localized ko/en strings and redacted logs.
-public enum ViewerError: Error, Equatable, Sendable {
-    case unsupportedFormat
-    case spoofedOrScriptablePayload
-    case fileTooLarge
-    case pixelLimitExceeded
-    case arithmeticOverflow
-    case symlinkRejected
-    case pathEscapeRejected
-    case decodeFailed
-    case sandboxAccessDenied
-    case bookmarkInvalidated
-    case settingsCorruptedOrOversized
+public enum ViewerError: Int, Error, Codable, Equatable, Sendable {
+    case unsupportedFormat = 1
+    case spoofedOrScriptablePayload = 2
+    case fileTooLarge = 3
+    case pixelLimitExceeded = 4
+    case arithmeticOverflow = 5
+    case symlinkRejected = 6
+    case pathEscapeRejected = 7
+    case decodeFailed = 8
+    case sandboxAccessDenied = 9
+    case bookmarkInvalidated = 10
+    case settingsCorruptedOrOversized = 11
+    case helperCrashed = 12
+    case helperTimedOut = 13
+    case helperUnavailable = 14
 }
 
 /// Supported UI locale preferences.
@@ -44,6 +47,32 @@ public enum AppLocale: String, CaseIterable, Codable, Sendable {
     case en
 }
 
+/// EXIF orientation tags (1...8) with safe `.up` fallback for malformed values.
+public enum ExifOrientation: Int, CaseIterable, Codable, Sendable {
+    case up = 1
+    case upMirrored = 2
+    case down = 3
+    case downMirrored = 4
+    case leftMirrored = 5
+    case right = 6
+    case rightMirrored = 7
+    case left = 8
+
+    public static func from(rawTag: Int?) -> ExifOrientation {
+        guard let rawTag, let orientation = ExifOrientation(rawValue: rawTag) else {
+            return .up
+        }
+        return orientation
+    }
+}
+
+/// Viewport fitting modes.
+public enum FitMode: String, Codable, Sendable {
+    case fitToWindow
+    case actualSize
+    case manual
+}
+
 /// Validated metadata returned before full-resolution image decoding.
 public struct ImageMetadata: Equatable, Sendable {
     public let format: ImageFormat
@@ -51,13 +80,22 @@ public struct ImageMetadata: Equatable, Sendable {
     public let pixelHeight: Int
     public let frameCount: Int
     public let fileSizeBytes: Int64
+    public let exifOrientation: ExifOrientation
 
-    public init(format: ImageFormat, pixelWidth: Int, pixelHeight: Int, frameCount: Int, fileSizeBytes: Int64) {
+    public init(
+        format: ImageFormat,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        frameCount: Int,
+        fileSizeBytes: Int64,
+        exifOrientation: ExifOrientation = .up
+    ) {
         self.format = format
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
         self.frameCount = frameCount
         self.fileSizeBytes = fileSizeBytes
+        self.exifOrientation = exifOrientation
     }
 }
 
