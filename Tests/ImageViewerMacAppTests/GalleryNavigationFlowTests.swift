@@ -85,7 +85,12 @@ struct GalleryNavigationFlowTests {
     func cursorAutoHide() async throws {
         let hider = CursorAutoHider(delay: .milliseconds(30)) {}
         hider.update(isFullscreen: true, isEnabled: true, isSuspended: false)
-        try await Task.sleep(for: .milliseconds(120))
+        // Wait for the 30 ms timer with a generous deadline instead of a fixed sleep, so slow
+        // instrumented runs (TSan/ASan on shared CI) cannot miss it. A late fire only delays the
+        // loop; the assertion below still requires exactly one hide.
+        for _ in 0..<200 where hider.hideCount == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(hider.hideCount == 1)
         hider.update(isFullscreen: false, isEnabled: true, isSuspended: false)
         hider.update(isFullscreen: true, isEnabled: false, isSuspended: false)
