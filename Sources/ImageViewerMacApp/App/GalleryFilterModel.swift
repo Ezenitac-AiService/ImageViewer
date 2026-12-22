@@ -68,6 +68,12 @@ extension MacViewerModel {
 
     public func addCurrentFolderToFavorites() {
         guard let folder = currentFolderURL else { return }
+        addFolderToFavorites(folder)
+    }
+
+    /// Toolbar "Add Current Folder" and the `[Folders]` tree's "Add to Favorites" (Q26). Folders only;
+    /// duplicates, archives and the 20-entry limit are refused with a localized notice.
+    public func addFolderToFavorites(_ folder: URL) {
         var updated = settings
         do {
             try favoritesStore.add(folder, to: &updated)
@@ -75,6 +81,15 @@ extension MacViewerModel {
         } catch {
             gallery.post(.needsFolderAccess, localized("favorites.error.\(Self.favoritesErrorKey(error))"))
         }
+    }
+
+    public var isFavoritesLimitReached: Bool {
+        settings.favoriteFolders.count >= AppSettings.maxFavoriteFolders
+    }
+
+    /// Shown next to the disabled Add controls at the limit (FR-007).
+    public var favoritesLimitNotice: String? {
+        isFavoritesLimitReached ? localized("favorites.error.limit") : nil
     }
 
     public func removeFavorite(id: UUID) {

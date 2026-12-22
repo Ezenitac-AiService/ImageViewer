@@ -71,3 +71,41 @@ struct SidebarLayoutBoundsTests {
         #expect(!model.isFilterBarVisible)
     }
 }
+
+@Suite("017 Favorites from the folder tree (T069, T070, FR-007 Q26)", .serialized)
+@MainActor
+struct TreeFavoritesTests {
+    @Test("A tree folder node can be added once; duplicates and archives are refused with a notice")
+    func addFromTree() throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let model = GalleryTestModel.make(settingsDir: tree.root)
+        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+
+        model.addFolderToFavorites(tree.folderA)
+        #expect(model.settings.favoriteFolders.count == 1)
+        model.addFolderToFavorites(tree.folderA)
+        #expect(model.settings.favoriteFolders.count == 1)
+        #expect(model.gallery.notice?.text == model.localized("favorites.error.duplicate"))
+        model.addFolderToFavorites(tree.archiveB)
+        #expect(model.settings.favoriteFolders.count == 1)
+        #expect(model.gallery.notice?.text == model.localized("favorites.error.notAFolder"))
+    }
+
+    @Test("At 20 favorites the limit is reported, never silently ignored")
+    func limitNotice() throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let model = GalleryTestModel.make(settingsDir: tree.root)
+        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        for index in 0..<AppSettings.maxFavoriteFolders {
+            model.addFolderToFavorites(try GalleryFixtureBuilder.makeFolder("fav\(index)", in: tree.root))
+        }
+        #expect(model.settings.favoriteFolders.count == AppSettings.maxFavoriteFolders)
+        #expect(model.isFavoritesLimitReached)
+        #expect(model.favoritesLimitNotice == model.localized("favorites.error.limit"))
+        model.addFolderToFavorites(tree.folderA)
+        #expect(model.settings.favoriteFolders.count == AppSettings.maxFavoriteFolders)
+        #expect(model.gallery.notice?.text == model.localized("favorites.error.limit"))
+    }
+}

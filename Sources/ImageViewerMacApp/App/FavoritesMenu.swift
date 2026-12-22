@@ -8,7 +8,10 @@ struct FavoritesToolbarMenu: View {
     var body: some View {
         Menu {
             Button(model.localized("favorites.addCurrent")) { model.addCurrentFolderToFavorites() }
-                .disabled(model.currentFolderURL == nil || model.settings.favoriteFolders.count >= AppSettings.maxFavoriteFolders)
+                .disabled(model.currentFolderURL == nil || model.isFavoritesLimitReached)
+            if let notice = model.favoritesLimitNotice {
+                Text(notice)
+            }
             if !model.settings.favoriteFolders.isEmpty { Divider() }
             ForEach(model.settings.favoriteFolders) { favorite in
                 if favorite.state == .unresolvable {

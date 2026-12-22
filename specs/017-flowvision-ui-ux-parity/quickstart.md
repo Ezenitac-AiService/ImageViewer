@@ -49,6 +49,13 @@ Contracts: [contracts/gallery-navigation-contracts.md](./contracts/gallery-navig
    folder appears in ≤ 1 s with zero late writes after a navigate (SC-006); the justified layout of
    10,000 items is reported.
 
+   Budget scope: the SC-003 and SC-006 budgets apply to local, uninstrumented runs on Apple
+   Silicon. `Tests/ImageViewerPerfTests/Support/PerfBudget.swift` scales them only where they
+   cannot be measured faithfully: ×10 in `--sanitize=thread`/`--sanitize=address` builds (detected
+   by the `__tsan_init`/`__asan_init` runtime symbols) and ×3 when the `CI` environment variable is
+   set (shared GitHub runners). Every perf test prints its measured duration, so a regression stays
+   visible in all three environments.
+
 3. Sanitizers, packaging, launch, and governance:
    ```bash
    swift test --scratch-path .build-tsan --sanitize=thread

@@ -188,3 +188,30 @@ struct GalleryBrowserCardTests {
         #expect(model.browserSelectedID == items[1].id)
     }
 }
+
+@Suite("017 Recursive mode hides container cards (T068, FR-006 Q21)", .serialized)
+@MainActor
+struct RecursiveContainerCardTests {
+    @Test("Recursive ON lists only flattened media; OFF lists containers first")
+    func recursiveHidesContainers() throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let model = GalleryTestModel.make(settingsDir: tree.root)
+        try GalleryFixtureBuilder.writeImage("top.png", in: tree.parent)
+
+        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        #expect(model.browserItems.contains { $0.kind.isContainer })
+
+        model.updateSettings(
+            maxPixelMegapixels: model.settings.maxPixelMegapixels,
+            slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds,
+            locale: model.settings.locale,
+            recursiveSubfoldersEnabled: true
+        )
+        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        let items = model.browserItems
+        #expect(!items.isEmpty)
+        #expect(items.allSatisfy { !$0.kind.isContainer })
+        #expect(model.mediaSummary.archives == nil)
+    }
+}

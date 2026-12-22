@@ -473,3 +473,12 @@ T054, T055, T056  →  T057, T059 in parallel  →  T058 → T060
 - `ImageViewerApp.swift` only receives wiring. New behavior belongs in `GalleryNavigationModel` and
   dedicated views.
 - Commit after each green checkpoint. Commit messages are in Korean (Principle I).
+
+---
+
+## Phase 8: Convergence
+
+- [X] T068 Hide folder and archive container cards from `browserItems` while recursive mode is effective (and skip the container scan for the browser), so recursive ON shows only the flattened images/videos list; add a flow test in `Tests/ImageViewerMacAppTests/ThumbnailBrowserFlowTests.swift` per FR-006 (contradicts)
+- [X] T069 Add an "Add to Favorites" context-menu action on `[Folders]` tree folder nodes (never archive leaves) in `Sources/ImageViewerMacApp/App/GallerySidebarView.swift`, backed by a model method that reuses `FavoritesStore.add` and its duplicate/limit errors; add a flow test per FR-007 (missing)
+- [X] T070 Show a localized notice when the 20-favorite limit is reached (toolbar Favorites menu and sidebar Add controls), not only a disabled control, per FR-007 (partial)
+- [X] T071 Document the `PerfBudget` scaling (10× under sanitizers, 3× on CI; spec budgets apply to local uninstrumented runs) in `specs/017-flowvision-ui-ux-parity/quickstart.md`, or replace it with a sanitizer-only skip, per SC-003 / SC-006 (unrequested)

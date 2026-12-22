@@ -9,7 +9,8 @@ extension MacViewerModel {
     /// Containers first (folder sessions only), then the active media navigation set (FR-011, Q7).
     public var browserItems: [BrowserItem] {
         var items: [BrowserItem] = []
-        if case .folder = session.accessMode {
+        // Recursive mode shows the flattened images/videos only: no folder or archive cards (Q21).
+        if case .folder = session.accessMode, !isRecursiveEffective {
             let filter = browserFilter
             items = scanCoordinator.containers.filter { filter.matches($0) }.map { container in
                 var item = container

@@ -106,9 +106,12 @@ public struct GallerySidebarView: View {
                     Image(systemName: "plus")
                 }
                 .buttonStyle(.borderless)
-                .disabled(model.currentFolderURL == nil || model.settings.favoriteFolders.count >= AppSettings.maxFavoriteFolders)
+                .disabled(model.currentFolderURL == nil || model.isFavoritesLimitReached)
                 .help(model.localized("favorites.addCurrent"))
                 .accessibilityLabel(model.localized("favorites.addCurrent"))
+            }
+            if let notice = model.favoritesLimitNotice {
+                Text(notice).font(.caption).foregroundStyle(.secondary)
             }
             if model.settings.favoriteFolders.isEmpty {
                 Text(model.localized("favorites.empty")).font(.caption).foregroundStyle(.tertiary)
@@ -218,6 +221,12 @@ public struct GallerySidebarView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
+        }
+        .contextMenu {
+            if !isArchive {
+                Button(model.localized("favorites.addToFavorites")) { model.addFolderToFavorites(url) }
+                    .disabled(model.isFavoritesLimitReached)
+            }
         }
         .padding(.leading, CGFloat(depth) * 12)
         .padding(.vertical, 2)

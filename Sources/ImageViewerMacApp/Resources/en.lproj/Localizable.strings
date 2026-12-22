@@ -208,6 +208,7 @@
 "favorites.title" = "Favorites";
 "favorites.addCurrent" = "Add Current Folder to Favorites";
 "favorites.empty" = "No favorites yet";
+"favorites.addToFavorites" = "Add to Favorites";
 "favorites.remove" = "Remove";
 "favorites.reauthorize" = "Re-authorize…";
 "favorites.unresolvable" = "This favorite folder can't be opened. Re-authorize or remove it.";

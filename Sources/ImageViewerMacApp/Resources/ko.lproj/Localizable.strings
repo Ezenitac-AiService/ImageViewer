@@ -208,6 +208,7 @@
 "favorites.title" = "즐겨찾기";
 "favorites.addCurrent" = "현재 폴더를 즐겨찾기에 추가";
 "favorites.empty" = "즐겨찾기가 없습니다";
+"favorites.addToFavorites" = "즐겨찾기에 추가";
 "favorites.remove" = "제거";
 "favorites.reauthorize" = "다시 허용…";
 "favorites.unresolvable" = "이 즐겨찾기 폴더에 접근할 수 없습니다. 다시 허용하거나 제거해 주세요.";
