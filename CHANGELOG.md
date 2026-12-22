@@ -20,6 +20,10 @@ GPLv3 §5(a)에 따른 수정 고지: 2026-12-21 `Ezenitac-AiService`가 Constit
 - **제스처·보기 잠금·다중 선택 (`018`)**: 좌클릭 길게 `100%`·우클릭 길게 창 맞춤, 회전·줌 잠금(`⌥⌘R`/`⌥⌘Z`), 선택형 우클릭 드래그 제스처와 `W`/`S`, 마우스 휠 모드·감도·가장자리 클릭·툴팁 끄기 설정, 브라우저 다중 선택과 일괄 휴지통·이동·복사·태그(`⌘Z` 한 번에 복원), 선택 항목으로 새 폴더, 정보 보기 팝오버. 일괄 작업은 `1 s` 후 진행률과 취소를 보이고, 취소·실패 시 전부 되돌립니다.
 - **앱 아이콘 및 저장소 시각 자산**: 투명 배경 `ImageViewer.png`(`1024×1024` RGBA), `packaging/macos/AppIcon.icns`(`Info.plist.in`·`package-macos.sh` 연동), `docs/assets/github-banner.png`, `docs/assets/web-hero.png` 반영.
 
+### 수정됨 (Fixed)
+- 격리 디코더로 연 이미지에서 회전(`⌘R`/`⇧⌘R`, 회전 잠금)이 화면에 나타나지 않던 문제. 이제 GPU에서 회전합니다.
+- 한글 입력 상태에서 `A`/`D`/`W`/`S`/`F`와 브라우저의 `⌘A`가 동작하지 않던 문제.
+
 ### 변경됨 (Changed)
 - **macOS 네이티브 Swift 6 전환**: 기존 Rust 워크스페이스를 `legacy-rust-v1.1.0-alpha.2` 불변 태그에 보존하고 `main`에서 제거한 뒤, 외부 의존성 `0개`의 `SwiftPM`(`ImageViewerCore` + `ImageViewerMacApp` + `ImageViewerDecoderService`)으로 전환했습니다.
 - **타깃 플랫폼 정리**: `Linux Ubuntu Desktop`, `Android`, Intel `x86_64` `macOS` 지원을 `main`에서 완전히 삭제하고 **Apple Silicon `arm64` `macOS 26+`** 중심으로 단순화했습니다(`iOS` 앱 검증은 미완료/미지원).

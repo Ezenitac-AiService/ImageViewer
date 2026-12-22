@@ -26,7 +26,7 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
     public let textureLoader: MTKTextureLoader
     public let maxTextureBytes: Int64
 
-    private var sourceTexture: MTLTexture?
+    private(set) var sourceTexture: MTLTexture?
     private var sourceImageRef: CGImage?
     public var hdrDisplayEnabled: Bool = true
     private var currentSourceColorSpace: CGColorSpace?
@@ -34,6 +34,11 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
     private var currentTransform: ViewTransform = ViewTransform()
     private var lanczosFilter: MPSImageLanczosScale?
     private var rotatedScratchTexture: MTLTexture?
+    /// What `rotatedScratchTexture` currently holds, so plain redraws do not rotate again.
+    private var rotatedSource: MTLTexture?
+    private var rotatedTurns = 0
+    private var rotationLibrary: MTLLibrary?
+    private var rotationPipelines: [MTLPixelFormat: MTLRenderPipelineState] = [:]
 
     public static func makeSystemDefault(
         maxTextureBytes: Int64 = ResourceLimits.defaultMaxAnimationStreamBytes
@@ -252,6 +257,7 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
             sourceTexture = nil
             sourceImageRef = nil
             rotatedScratchTexture = nil
+            rotatedSource = nil
             mtkView.needsDisplay = true
             return true
         }
@@ -434,13 +440,21 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
         commandBuffer.commit()
     }
 
-    private func rotatedTexture(
+    /// Rotates `source` clockwise by `quarterTurns` on the GPU, or returns `source` when upright.
+    ///
+    /// Works from the texture alone: isolated-decoder frames arrive as an `IOSurface` and have no
+    /// `CGImage`. A render pass (not a compute kernel) covers the sRGB, 10-bit, and half-float formats.
+    func rotatedTexture(
         from source: MTLTexture,
         quarterTurns: Int,
         commandBuffer: MTLCommandBuffer
     ) -> MTLTexture? {
         let turns = ((quarterTurns % 4) + 4) % 4
         guard turns != 0 else { return source }
+        if let cached = rotatedScratchTexture, rotatedSource === source, rotatedTurns == turns {
+            return cached
+        }
+        guard let pipeline = rotationPipeline(for: source.pixelFormat) else { return nil }
         let isOdd = (turns % 2 == 1)
         let targetW = isOdd ? source.height : source.width
         let targetH = isOdd ? source.width : source.height
@@ -455,57 +469,66 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
                 height: targetH,
                 mipmapped: false
             )
-            desc.usage = [.shaderRead, .shaderWrite]
+            desc.storageMode = .private
+            desc.usage = [.shaderRead, .renderTarget]
             rotatedScratchTexture = device.makeTexture(descriptor: desc)
         }
+        rotatedSource = nil
         guard let dst = rotatedScratchTexture else { return nil }
 
-        // Use MPSImageBilinearScale / copy fallback only when no custom rotation kernel is needed:
-        // Encode rotated draw into CGContext-backed texture via safe identity when odd turns aren't supported.
-        _ = commandBuffer
-        let sourceCS = currentSourceColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let image = sourceImageRef,
-              let oriented = ImageIODecoder.applyOrientation(image, orientation: exifForQuarterTurns(turns)) else {
-            return nil
-        }
-        let bytesPerRow = targetW * 4
-        var raw = Data(count: bytesPerRow * targetH)
-        let ok = raw.withUnsafeMutableBytes { ptr -> Bool in
-            guard let base = ptr.baseAddress,
-                  let ctx = CGContext(
-                      data: base,
-                      width: targetW,
-                      height: targetH,
-                      bitsPerComponent: 8,
-                      bytesPerRow: bytesPerRow,
-                      space: sourceCS,
-                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-                  ) else {
-                return false
-            }
-            ctx.draw(oriented, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
-            return true
-        }
-        guard ok else { return nil }
-        raw.withUnsafeBytes { ptr in
-            if let base = ptr.baseAddress {
-                dst.replace(
-                    region: MTLRegionMake2D(0, 0, targetW, targetH),
-                    mipmapLevel: 0,
-                    withBytes: base,
-                    bytesPerRow: bytesPerRow
-                )
-            }
-        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = dst
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        var shaderTurns = UInt32(turns)
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setFragmentTexture(source, index: 0)
+        encoder.setFragmentBytes(&shaderTurns, length: MemoryLayout<UInt32>.size, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        rotatedSource = source
+        rotatedTurns = turns
         return dst
     }
 
-    private func exifForQuarterTurns(_ turns: Int) -> ExifOrientation {
-        switch turns % 4 {
-        case 1: return .right
-        case 2: return .down
-        case 3: return .left
-        default: return .up
+    private func rotationPipeline(for format: MTLPixelFormat) -> MTLRenderPipelineState? {
+        if let existing = rotationPipelines[format] { return existing }
+        if rotationLibrary == nil {
+            rotationLibrary = try? device.makeLibrary(source: Self.rotationShaderSource, options: nil)
         }
+        guard let library = rotationLibrary else { return nil }
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = library.makeFunction(name: "rotationVertex")
+        desc.fragmentFunction = library.makeFunction(name: "rotationFragment")
+        desc.colorAttachments[0].pixelFormat = format
+        guard let pipeline = try? device.makeRenderPipelineState(descriptor: desc) else { return nil }
+        rotationPipelines[format] = pipeline
+        return pipeline
     }
+
+    /// Exact texel copy (no filtering): each output pixel reads its source pixel.
+    private static let rotationShaderSource = """
+    #include <metal_stdlib>
+    using namespace metal;
+
+    vertex float4 rotationVertex(uint id [[vertex_id]]) {
+        float2 corner = float2((id << 1) & 2, id & 2);
+        return float4(corner * 2.0 - 1.0, 0.0, 1.0);
+    }
+
+    fragment float4 rotationFragment(
+        float4 position [[position]],
+        texture2d<float, access::read> source [[texture(0)]],
+        constant uint &turns [[buffer(0)]]
+    ) {
+        uint2 p = uint2(position.xy);
+        uint w = source.get_width();
+        uint h = source.get_height();
+        uint2 from = turns == 1 ? uint2(p.y, h - 1 - p.x)
+            : turns == 2 ? uint2(w - 1 - p.x, h - 1 - p.y)
+            : uint2(w - 1 - p.y, p.x);
+        return source.read(from);
+    }
+    """
 }

@@ -73,6 +73,31 @@ public enum GalleryKeyMap {
         !hasModifiers && (keyCode == 123 || keyCode == 124)
     }
 
+    /// The Latin letter of a key press whatever the input source: a Korean layout reports `ㅈ` for
+    /// the `W` key, so its `⌘` layer (`w`) is used instead, then the ANSI key position.
+    public static func shortcutLetter(for event: NSEvent) -> String? {
+        shortcutLetter(
+            characters: event.charactersIgnoringModifiers,
+            commandCharacters: event.characters(byApplyingModifiers: .command),
+            keyCode: event.keyCode
+        )
+    }
+
+    static func shortcutLetter(characters: String?, commandCharacters: String?, keyCode: UInt16) -> String? {
+        if let characters, !characters.isEmpty, characters.allSatisfy(\.isASCII) { return characters.lowercased() }
+        if let commandCharacters, !commandCharacters.isEmpty, commandCharacters.allSatisfy(\.isASCII) {
+            return commandCharacters.lowercased()
+        }
+        switch keyCode {
+        case 0: return "a"
+        case 1: return "s"
+        case 2: return "d"
+        case 3: return "f"
+        case 13: return "w"
+        default: return nil
+        }
+    }
+
     public static func containerJumpDirection(for characters: String?) -> FolderNavigationDirection? {
         switch characters?.lowercased() {
         case "a": return .previous

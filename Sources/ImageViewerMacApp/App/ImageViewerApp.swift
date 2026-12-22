@@ -1380,7 +1380,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
             // `018` C6: `⌘A` selects every visible card and `Esc` clears, browser only, through the gate.
             if let model = self?.model, model.viewMode == .browser, !(NSApp.keyWindow?.firstResponder is NSText) {
                 let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
-                if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "a" {
+                if flags == .command, GalleryKeyMap.shortcutLetter(for: event) == "a" {
                     return model.selectAllBrowserItems() ? nil : event
                 }
                 if flags.isEmpty, event.keyCode == 53, !model.shortcutContext.hasBlockingFocus {
@@ -1403,11 +1403,11 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return event
             }
-            if let command = GalleryKeyMap.keyCommand(for: event.charactersIgnoringModifiers) {
+            if let command = GalleryKeyMap.keyCommand(for: GalleryKeyMap.shortcutLetter(for: event)) {
                 Task { @MainActor in await model.runInputCommand(command) }
                 return nil
             }
-            guard let direction = GalleryKeyMap.containerJumpDirection(for: event.charactersIgnoringModifiers) else { return event }
+            guard let direction = GalleryKeyMap.containerJumpDirection(for: GalleryKeyMap.shortcutLetter(for: event)) else { return event }
             Task { @MainActor in await model.jumpContainer(direction) }
             return nil
         }

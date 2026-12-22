@@ -20,6 +20,10 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - **Gestures, view locks & multi-select (`018`)**: Hold-to-zoom (`100%` / fit), rotation and zoom locks (`⌥⌘R`/`⌥⌘Z`), optional right-drag gestures and `W`/`S`, wheel mode, sensitivity, edge-click, and tooltip settings, browser multi-select with batch Trash, Move, Copy, and tags (one `⌘Z` restores all), New Folder from Selection, and a Show Info popover. Batches show progress and Cancel after `1 s` and roll back fully on cancel or failure.
 - **App icon & repository visual assets**: Transparent `ImageViewer.png` (`1024×1024` RGBA), `packaging/macos/AppIcon.icns` (wired into `Info.plist.in` and `package-macos.sh`), `docs/assets/github-banner.png`, and `docs/assets/web-hero.png`.
 
+### Fixed
+- Rotation (`⌘R`/`⇧⌘R` and the rotation lock) did not appear on screen for images from the isolated decoder. It now runs on the GPU.
+- `A`/`D`/`W`/`S`/`F` and the browser `⌘A` did not work while a Korean input source was active.
+
 ### Changed
 - **Native macOS Swift 6 cutover**: Archived the prior Rust workspace under immutable tag `legacy-rust-v1.1.0-alpha.2`, removed it from `main`, and cut over to a zero-external-dependency `SwiftPM` architecture (`ImageViewerCore` + `ImageViewerMacApp` + `ImageViewerDecoderService`).
 - **Target platform retirement**: Removed `Linux Ubuntu Desktop`, `Android`, and Intel `x86_64` `macOS` from `main` to focus on **Apple Silicon `arm64` `macOS 26+`** (`iOS` remains unsupported).

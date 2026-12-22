@@ -439,7 +439,7 @@ public final class CanvasHostNSView: NSView {
     public override func keyDown(with event: NSEvent) {
         let disallowed: NSEvent.ModifierFlags = [.command, .control, .option]
         if event.modifierFlags.intersection(disallowed).isEmpty,
-           event.charactersIgnoringModifiers?.lowercased() == "f" {
+           GalleryKeyMap.shortcutLetter(for: event) == "f" {
             onDoubleClick?()
             return
         }
