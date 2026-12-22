@@ -17,6 +17,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - **HDR/EDR & extended formats (`014`)**: `JXL`, `EXR`, `PSD`, `DDS`, `HDR/Radiance` support and Metal HDR/EDR toggle (default ON).
 - **Finder integration & color tags (`015`, Constitution `v4.4.0`)**: Reveal in Finder, Copy File/Image (PNG), extension-preserving Rename (2-step APFS case-only rollback), atomic same-volume Move/Copy, unified single-slot `⌘Z` Undo, and 7-color Finder tags (custom preserved, OR filter).
 - **Native video media (`016`)**: Async `.mp4`/`.mov`/`.m4v` thumbnails (`image(at:)`) and inline playback (muted autoplay + loop default), context-sensitive `Space` (play/pause vs slideshow), and `⌘O` archive routing fix.
+- **Gestures, view locks & multi-select (`018`)**: Hold-to-zoom (`100%` / fit), rotation and zoom locks (`⌥⌘R`/`⌥⌘Z`), optional right-drag gestures and `W`/`S`, wheel mode, sensitivity, edge-click, and tooltip settings, browser multi-select with batch Trash, Move, Copy, and tags (one `⌘Z` restores all), New Folder from Selection, and a Show Info popover. Batches show progress and Cancel after `1 s` and roll back fully on cancel or failure.
 - **App icon & repository visual assets**: Transparent `ImageViewer.png` (`1024×1024` RGBA), `packaging/macos/AppIcon.icns` (wired into `Info.plist.in` and `package-macos.sh`), `docs/assets/github-banner.png`, and `docs/assets/web-hero.png`.
 
 ### Changed

@@ -24,6 +24,18 @@ public struct ImageCanvasView: NSViewRepresentable {
     public let onPanDelta: @MainActor (CGPoint) -> Void
     public let onWheelNavigate: @MainActor (WheelNavigationAction) -> Void
     public let onDoubleClick: @MainActor () -> Void
+    /// `018` hold-to-zoom: button and the pan that anchors the held view at the press point.
+    public let onHoldBegin: @MainActor (PointerButton, CGPoint) -> Void
+    public let onHoldEnd: @MainActor () -> Void
+    /// Overlay or text focus: pointer presses pass through unclassified (contract C1).
+    public let isPointerInputSuppressed: Bool
+    /// `018` US3 mouse options (FR-009–FR-012).
+    public let mouseOptions: CanvasMouseOptions
+    public let onGestureCommand: @MainActor (GalleryCommand) -> Void
+    public let onGestureHint: @MainActor (DragDirection?) -> Void
+    public let onWheelZoom: @MainActor (Double, CGPoint) -> Void
+    public let onEdgeClick: @MainActor (EdgeClickAction) -> Void
+    public let contextMenuProvider: @MainActor () -> NSMenu?
 
     public init(
         image: CGImage?,
@@ -36,7 +48,16 @@ public struct ImageCanvasView: NSViewRepresentable {
         onMagnify: @escaping @MainActor (Double) -> Void = { _ in },
         onPanDelta: @escaping @MainActor (CGPoint) -> Void = { _ in },
         onWheelNavigate: @escaping @MainActor (WheelNavigationAction) -> Void = { _ in },
-        onDoubleClick: @escaping @MainActor () -> Void = {}
+        onDoubleClick: @escaping @MainActor () -> Void = {},
+        onHoldBegin: @escaping @MainActor (PointerButton, CGPoint) -> Void = { _, _ in },
+        onHoldEnd: @escaping @MainActor () -> Void = {},
+        isPointerInputSuppressed: Bool = false,
+        mouseOptions: CanvasMouseOptions = CanvasMouseOptions(),
+        onGestureCommand: @escaping @MainActor (GalleryCommand) -> Void = { _ in },
+        onGestureHint: @escaping @MainActor (DragDirection?) -> Void = { _ in },
+        onWheelZoom: @escaping @MainActor (Double, CGPoint) -> Void = { _, _ in },
+        onEdgeClick: @escaping @MainActor (EdgeClickAction) -> Void = { _ in },
+        contextMenuProvider: @escaping @MainActor () -> NSMenu? = { nil }
     ) {
         self.image = image
         self.surfaceFrame = surfaceFrame
@@ -49,6 +70,15 @@ public struct ImageCanvasView: NSViewRepresentable {
         self.onPanDelta = onPanDelta
         self.onWheelNavigate = onWheelNavigate
         self.onDoubleClick = onDoubleClick
+        self.onHoldBegin = onHoldBegin
+        self.onHoldEnd = onHoldEnd
+        self.isPointerInputSuppressed = isPointerInputSuppressed
+        self.mouseOptions = mouseOptions
+        self.onGestureCommand = onGestureCommand
+        self.onGestureHint = onGestureHint
+        self.onWheelZoom = onWheelZoom
+        self.onEdgeClick = onEdgeClick
+        self.contextMenuProvider = contextMenuProvider
     }
 
     public func makeNSView(context: Context) -> CanvasHostNSView {
@@ -57,6 +87,15 @@ public struct ImageCanvasView: NSViewRepresentable {
         view.onPanDelta = onPanDelta
         view.onWheelNavigate = onWheelNavigate
         view.onDoubleClick = onDoubleClick
+        view.onHoldBegin = onHoldBegin
+        view.onHoldEnd = onHoldEnd
+        view.isPointerInputSuppressed = isPointerInputSuppressed
+        view.mouseOptions = mouseOptions
+        view.onGestureCommand = onGestureCommand
+        view.onGestureHint = onGestureHint
+        view.onWheelZoom = onWheelZoom
+        view.onEdgeClick = onEdgeClick
+        view.contextMenuProvider = contextMenuProvider
         return view
     }
 
@@ -65,6 +104,15 @@ public struct ImageCanvasView: NSViewRepresentable {
         nsView.onPanDelta = onPanDelta
         nsView.onWheelNavigate = onWheelNavigate
         nsView.onDoubleClick = onDoubleClick
+        nsView.onHoldBegin = onHoldBegin
+        nsView.onHoldEnd = onHoldEnd
+        nsView.isPointerInputSuppressed = isPointerInputSuppressed
+        nsView.mouseOptions = mouseOptions
+        nsView.onGestureCommand = onGestureCommand
+        nsView.onGestureHint = onGestureHint
+        nsView.onWheelZoom = onWheelZoom
+        nsView.onEdgeClick = onEdgeClick
+        nsView.contextMenuProvider = contextMenuProvider
         nsView.display(
             image: image,
             surfaceFrame: surfaceFrame,
@@ -73,6 +121,35 @@ public struct ImageCanvasView: NSViewRepresentable {
             transitionEffect: activeTransitionEffect,
             transitionDuration: transitionDuration,
             hdrDisplayEnabled: hdrDisplayEnabled
+        )
+    }
+}
+
+/// `018` US3 canvas mouse options, mirrored from `AppSettings` (all off/unchanged by default).
+public struct CanvasMouseOptions: Equatable, Sendable {
+    public var rightDragGesturesEnabled: Bool
+    public var wheelMode: WheelMode
+    public var wheelSensitivity: Int
+    public var edgeClickNavigationEnabled: Bool
+
+    public init(
+        rightDragGesturesEnabled: Bool = false,
+        wheelMode: WheelMode = .navigate,
+        wheelSensitivity: Int = AppSettings.defaultWheelSensitivity,
+        edgeClickNavigationEnabled: Bool = false
+    ) {
+        self.rightDragGesturesEnabled = rightDragGesturesEnabled
+        self.wheelMode = wheelMode
+        self.wheelSensitivity = wheelSensitivity
+        self.edgeClickNavigationEnabled = edgeClickNavigationEnabled
+    }
+
+    public init(settings: AppSettings) {
+        self.init(
+            rightDragGesturesEnabled: settings.rightDragGesturesEnabled,
+            wheelMode: settings.wheelMode,
+            wheelSensitivity: settings.wheelSensitivity,
+            edgeClickNavigationEnabled: settings.edgeClickNavigationEnabled
         )
     }
 }
@@ -98,6 +175,38 @@ public final class CanvasHostNSView: NSView {
     public var onPanDelta: (@MainActor (CGPoint) -> Void)?
     public var onWheelNavigate: (@MainActor (WheelNavigationAction) -> Void)?
     public var onDoubleClick: (@MainActor () -> Void)?
+    public var onHoldBegin: (@MainActor (PointerButton, CGPoint) -> Void)?
+    public var onHoldEnd: (@MainActor () -> Void)?
+    public var isPointerInputSuppressed: Bool = false {
+        didSet { if isPointerInputSuppressed { abandonPress() } }
+    }
+
+    // `018` press classification (contract C1, research R6).
+    private var pressClassifier = PointerPressClassifier()
+    private var holdTimer: Task<Void, Never>?
+    private var pressLocation: CGPoint = .zero
+    var pressClock: MonotonicClock = SystemMonotonicClock()
+    public var onGestureCommand: (@MainActor (GalleryCommand) -> Void)?
+    public var onGestureHint: (@MainActor (DragDirection?) -> Void)?
+    public var onWheelZoom: (@MainActor (Double, CGPoint) -> Void)?
+    public var onEdgeClick: (@MainActor (EdgeClickAction) -> Void)?
+    public var contextMenuProvider: (@MainActor () -> NSMenu?)?
+    public var mouseOptions = CanvasMouseOptions() {
+        didSet {
+            if mouseOptions.wheelMode != wheelRouter.mode || mouseOptions.wheelSensitivity != wheelRouter.sensitivity {
+                wheelRouter = WheelInputRouter(mode: mouseOptions.wheelMode, sensitivity: mouseOptions.wheelSensitivity)
+            }
+        }
+    }
+    private var gestureRecognizer = RightDragGestureRecognizer(isEnabled: false, viewMode: .single)
+    private var wheelRouter = WheelInputRouter(mode: .navigate, sensitivity: AppSettings.defaultWheelSensitivity)
+    /// Number of context menus opened (test observation, contract C2 / SC-006).
+    private(set) var contextMenuOpenCount = 0
+    /// Context-menu presentation boundary (tests replace the modal pop-up).
+    var presentContextMenu: @MainActor (NSMenu, NSEvent, NSView) -> Void = { menu, event, view in
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+    }
+    private var lastContentSize: CGSize = .zero
 
     public override init(frame frameRect: NSRect) {
         self.metalRenderer = MetalImageRenderer.makeSystemDefault()
@@ -168,16 +277,163 @@ public final class CanvasHostNSView: NSView {
     }
 
     public override func mouseDragged(with event: NSEvent) {
-        guard isZoomedIn else { return }
+        if pressClassifier.activeButton == .left {
+            handle(pressClassifier.move(location: convert(event.locationInWindow, from: nil), time: pressClock.now()))
+        }
+        // Zoomed-in panning is unchanged; a temporary hold never pans.
+        guard isZoomedIn, !pressClassifier.isHolding else { return }
         onPanDelta?(CGPoint(x: event.deltaX, y: -event.deltaY))
     }
 
     public override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 {
+            abandonPress()
             onDoubleClick?()
-        } else {
-            super.mouseDown(with: event)
+            return
         }
+        guard beginPress(.left, event: event) else {
+            super.mouseDown(with: event)
+            return
+        }
+    }
+
+    public override func mouseUp(with event: NSEvent) {
+        guard pressClassifier.activeButton == .left else {
+            super.mouseUp(with: event)
+            return
+        }
+        let output = pressClassifier.release(time: pressClock.now())
+        holdTimer?.cancel()
+        if output == .click(.left), event.clickCount <= 1,
+           let edge = edgeAction(at: convert(event.locationInWindow, from: nil)) {
+            onEdgeClick?(edge)
+            return
+        }
+        handle(output)
+    }
+
+    /// Edge click in the outer 15% of the image rect, fit zoom only (contract C5).
+    func edgeAction(at point: CGPoint) -> EdgeClickAction? {
+        let fitted = ViewportGeometry.fittedSize(
+            imageSize: lastContentSize, viewportSize: bounds.size, quarterTurns: lastTransform.quarterTurns,
+            fitMode: lastTransform.fitMode, zoomScale: lastTransform.zoomScale,
+            backingScaleFactor: Double(window?.backingScaleFactor ?? 1.0)
+        )
+        let rect = ViewportGeometry.centeredRect(contentSize: fitted, viewportSize: bounds.size, panOffset: lastTransform.panOffset)
+        return EdgeClickZone.action(
+            for: point, in: rect, isAtFit: lastTransform.fitMode == .fitToWindow,
+            isEnabled: mouseOptions.edgeClickNavigationEnabled, viewMode: .single
+        )
+    }
+
+    public override func rightMouseDown(with event: NSEvent) {
+        guard beginPress(.right, event: event) else {
+            super.rightMouseDown(with: event)
+            return
+        }
+        gestureRecognizer = RightDragGestureRecognizer(isEnabled: mouseOptions.rightDragGesturesEnabled, viewMode: .single)
+        gestureRecognizer.begin(at: pressLocation)
+    }
+
+    public override func rightMouseDragged(with event: NSEvent) {
+        guard pressClassifier.activeButton == .right else {
+            super.rightMouseDragged(with: event)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        handle(pressClassifier.move(location: point, time: pressClock.now()))
+        if pressClassifier.isDragging, gestureRecognizer.isEngaged,
+           case .pending(let direction) = gestureRecognizer.update(to: point) {
+            onGestureHint?(direction)
+        }
+    }
+
+    public override func rightMouseUp(with event: NSEvent) {
+        guard pressClassifier.activeButton == .right else {
+            super.rightMouseUp(with: event)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        let output = pressClassifier.release(time: pressClock.now())
+        holdTimer?.cancel()
+        let wasGesture = output == .dragEnd(.right) && gestureRecognizer.isEngaged
+        let gesture = gestureRecognizer.end(at: point)
+        onGestureHint?(nil)
+        if wasGesture {
+            // A committed or cancelled drag never opens the context menu (contract C2).
+            if case .committed(let command) = gesture { onGestureCommand?(command) }
+            return
+        }
+        if output == .click(.right) {
+            // A clean right click still opens the context menu, gestures on or off (C1/C2).
+            if let menu = contextMenuProvider?() ?? menu(for: event) {
+                contextMenuOpenCount += 1
+                presentContextMenu(menu, event, self)
+            }
+            return
+        }
+        handle(output)
+    }
+
+    /// Starts classifying a press. Returns `false` when input is suppressed (the event passes on).
+    private func beginPress(_ button: PointerButton, event: NSEvent) -> Bool {
+        guard !isPointerInputSuppressed else { return false }
+        window?.makeFirstResponder(self)
+        pressLocation = convert(event.locationInWindow, from: nil)
+        _ = pressClassifier.press(button: button, location: pressLocation, time: pressClock.now())
+        holdTimer?.cancel()
+        holdTimer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: PointerPressClassifier.holdDelay)
+            guard !Task.isCancelled, let self else { return }
+            self.handle(self.pressClassifier.tick(time: self.pressClock.now()))
+        }
+        return true
+    }
+
+    private func abandonPress() {
+        holdTimer?.cancel()
+        let wasHolding = pressClassifier.isHolding
+        pressClassifier.cancel()
+        if gestureRecognizer.isEngaged {
+            gestureRecognizer.cancel()
+            onGestureHint?(nil)
+        }
+        if wasHolding { onHoldEnd?() }
+    }
+
+    private func handle(_ output: PointerPressEvent?) {
+        switch output {
+        case .beginHold(let button):
+            onHoldBegin?(button, button == .left ? anchoredActualSizePan(at: pressLocation) : .zero)
+        case .endHold:
+            onHoldEnd?()
+        case .click, .dragStart, .dragEnd, nil:
+            break
+        }
+    }
+
+    /// Pan keeping the pixel under the pointer fixed while the wheel zooms.
+    func wheelZoomPan(factor: Double, anchor: CGPoint) -> CGPoint {
+        var target = lastTransform
+        target.setZoom(lastTransform.zoomScale * factor)
+        return ViewportGeometry.anchoredPan(
+            imageSize: lastContentSize, viewportSize: bounds.size, current: lastTransform, target: target,
+            anchor: anchor, backingScaleFactor: Double(window?.backingScaleFactor ?? 1.0)
+        )
+    }
+
+    /// Pan for 100% that keeps the pixel under the press point in place (contract C1).
+    func anchoredActualSizePan(at point: CGPoint) -> CGPoint {
+        var target = lastTransform
+        target.actualSize()
+        return ViewportGeometry.anchoredPan(
+            imageSize: lastContentSize,
+            viewportSize: bounds.size,
+            current: lastTransform,
+            target: target,
+            anchor: point,
+            backingScaleFactor: Double(window?.backingScaleFactor ?? 1.0)
+        )
     }
 
     public override func keyDown(with event: NSEvent) {
@@ -187,10 +443,43 @@ public final class CanvasHostNSView: NSView {
             onDoubleClick?()
             return
         }
+        // `W` / `S` (FR-010) are routed by the app-wide key monitor with `A`/`D`, in both the
+        // browser and the single view, through `ShortcutGate` (contract C3).
         super.keyDown(with: event)
     }
 
     public override func scrollWheel(with event: NSEvent) {
+        let optionDown = event.modifierFlags.contains(.option)
+        let isPhased = !event.phase.isEmpty
+        let isMomentumEvent = !event.momentumPhase.isEmpty
+        let isTrackpad = event.hasPreciseScrollingDeltas && (isPhased || isMomentumEvent)
+        if !isTrackpad {
+            // `018` mouse wheel: mode, sensitivity, and `⌥` inversion (FR-011, contract C5).
+            if isZoomedIn, wheelRouter.effectiveMode(optionDown: optionDown) == .navigate {
+                onPanDelta?(CGPoint(x: event.scrollingDeltaX, y: -event.scrollingDeltaY))
+                return
+            }
+            let route = wheelRouter.route(
+                deltaY: Double(event.scrollingDeltaY), hasPreciseDeltas: event.hasPreciseScrollingDeltas,
+                isPhased: isPhased, isMomentum: isMomentumEvent, optionDown: optionDown, now: event.timestamp
+            )
+            switch route {
+            case .navigate(let action):
+                if action != .none { onWheelNavigate?(action) }
+                return
+            case .zoom(let factor):
+                guard factor != 1 else { return }
+                onWheelZoom?(factor, wheelZoomPan(factor: factor, anchor: convert(event.locationInWindow, from: nil)))
+                return
+            case .passthrough:
+                break
+            }
+        }
+        legacyScrollWheel(event)
+    }
+
+    /// Pre-`018` trackpad handling, unchanged at every setting (contract C5).
+    private func legacyScrollWheel(_ event: NSEvent) {
         // When zoomed in, scroll always pans instead of switching images (`UX-C3`).
         if isZoomedIn {
             onPanDelta?(CGPoint(x: event.scrollingDeltaX, y: -event.scrollingDeltaY))
@@ -218,6 +507,13 @@ public final class CanvasHostNSView: NSView {
         hdrDisplayEnabled: Bool = true
     ) {
         lastTransform = transform
+        if let frame = surfaceFrame {
+            lastContentSize = CGSize(width: IOSurfaceGetWidth(frame.surface), height: IOSurfaceGetHeight(frame.surface))
+        } else if let image {
+            lastContentSize = CGSize(width: image.width, height: image.height)
+        } else {
+            lastContentSize = .zero
+        }
         isZoomedIn = (transform.fitMode == .manual && transform.zoomScale > 1.0)
         metalRenderer?.hdrDisplayEnabled = hdrDisplayEnabled
 

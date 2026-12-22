@@ -82,4 +82,35 @@ public enum ViewportGeometry {
         let originY = (viewportSize.height - contentSize.height) / 2.0 + clampedPan.y
         return CGRect(origin: CGPoint(x: originX, y: originY), size: contentSize)
     }
+
+    /// Pan offset that keeps the image point under `anchor` fixed when switching from `current`
+    /// to `target` (`018` hold-to-zoom, contract C1). `anchor` is in view coordinates (origin at the
+    /// bottom-left, like `centeredRect`). The result is clamped like any other pan.
+    public static func anchoredPan(
+        imageSize: CGSize,
+        viewportSize: CGSize,
+        current: ViewTransform,
+        target: ViewTransform,
+        anchor: CGPoint,
+        backingScaleFactor: Double = 1.0
+    ) -> CGPoint {
+        let currentSize = fittedSize(
+            imageSize: imageSize, viewportSize: viewportSize, quarterTurns: current.quarterTurns,
+            fitMode: current.fitMode, zoomScale: current.zoomScale, backingScaleFactor: backingScaleFactor
+        )
+        let targetSize = fittedSize(
+            imageSize: imageSize, viewportSize: viewportSize, quarterTurns: target.quarterTurns,
+            fitMode: target.fitMode, zoomScale: target.zoomScale, backingScaleFactor: backingScaleFactor
+        )
+        guard currentSize.width > 0, currentSize.height > 0, anchor.x.isFinite, anchor.y.isFinite else {
+            return .zero
+        }
+        let rect = centeredRect(contentSize: currentSize, viewportSize: viewportSize, panOffset: current.panOffset)
+        // Fraction of the image under the anchor, from the image center, clamped to the image.
+        let fx = min(max((anchor.x - rect.midX) / currentSize.width, -0.5), 0.5)
+        let fy = min(max((anchor.y - rect.midY) / currentSize.height, -0.5), 0.5)
+        let newCenter = CGPoint(x: anchor.x - fx * targetSize.width, y: anchor.y - fy * targetSize.height)
+        let requested = CGPoint(x: newCenter.x - viewportSize.width / 2.0, y: newCenter.y - viewportSize.height / 2.0)
+        return clampedPanOffset(requested, contentSize: targetSize, viewportSize: viewportSize)
+    }
 }

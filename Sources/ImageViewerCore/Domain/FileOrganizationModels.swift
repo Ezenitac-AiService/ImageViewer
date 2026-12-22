@@ -164,9 +164,54 @@ public enum RenameFilenameValidator {
     }
 }
 
-/// Unified single-slot Undo record for Trash, Rename, and Move (`015`, `Q4: A`).
-public enum UndoableActionRecord: Equatable, Sendable {
+/// Unified single-slot Undo record for Trash, Rename, and Move (`015`, `Q4: A`),
+/// extended with batch and group records (`018`, data-model.md §7).
+public indirect enum UndoableActionRecord: Equatable, Sendable {
     case trash(entry: ImageEntry, originalIndex: Int, originalURL: URL, trashedURL: URL, isSingleFileMode: Bool)
     case rename(entryID: String, originalURL: URL, renamedURL: URL)
     case move(entry: ImageEntry, originalIndex: Int, originalURL: URL, movedURL: URL)
+    /// A multi-item Trash or Move; Undo replays it in reverse order.
+    case batch([UndoableActionRecord])
+    /// New Folder from Selection; Undo moves every file back, then trashes the folder if empty.
+    case groupIntoFolder(folderURL: URL, moves: [GroupedMove])
+
+    /// The records an Undo replays, in replay order (reverse of how they were done).
+    public var undoReplayOrder: [UndoableActionRecord] {
+        switch self {
+        case .batch(let records): return records.reversed()
+        default: return [self]
+        }
+    }
+
+    /// The original location an Undo restores (single-item records only).
+    public var originalURL: URL? {
+        switch self {
+        case .trash(_, _, let url, _, _), .rename(_, let url, _), .move(_, _, let url, _): return url
+        case .batch, .groupIntoFolder: return nil
+        }
+    }
+
+    /// Number of items the record covers.
+    public var itemCount: Int {
+        switch self {
+        case .batch(let records): return records.reduce(0) { $0 + $1.itemCount }
+        case .groupIntoFolder(_, let moves): return moves.count
+        default: return 1
+        }
+    }
+}
+
+/// One file moved into a new folder (`018`, data-model.md §7 `GroupedMove`).
+public struct GroupedMove: Equatable, Sendable {
+    public let entry: ImageEntry
+    public let originalIndex: Int
+    public let originalURL: URL
+    public let movedURL: URL
+
+    public init(entry: ImageEntry, originalIndex: Int, originalURL: URL, movedURL: URL) {
+        self.entry = entry
+        self.originalIndex = originalIndex
+        self.originalURL = originalURL
+        self.movedURL = movedURL
+    }
 }

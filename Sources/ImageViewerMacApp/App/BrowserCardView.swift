@@ -11,6 +11,8 @@ public struct BrowserCardContent {
     public var archiveState: ArchiveQualification?
     public var durationSeconds: Double?
     public var isSelected: Bool
+    /// `018` multi-selection membership (contract C6).
+    public var isMultiSelected: Bool
 
     public init(
         item: BrowserItem,
@@ -19,7 +21,8 @@ public struct BrowserCardContent {
         folderPreviews: [NSImage] = [],
         archiveState: ArchiveQualification? = nil,
         durationSeconds: Double? = nil,
-        isSelected: Bool = false
+        isSelected: Bool = false,
+        isMultiSelected: Bool = false
     ) {
         self.item = item
         self.thumbnail = thumbnail
@@ -28,6 +31,7 @@ public struct BrowserCardContent {
         self.archiveState = archiveState
         self.durationSeconds = durationSeconds
         self.isSelected = isSelected
+        self.isMultiSelected = isMultiSelected
     }
 
     public var isEncrypted: Bool { item.isEncryptedArchive || archiveState == .encrypted }
@@ -122,8 +126,22 @@ public struct BrowserCardView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
-                        .stroke(content.isSelected ? Color.accentColor : Color.clear, lineWidth: 2.5)
+                        .stroke(content.isSelected || content.isMultiSelected ? Color.accentColor : Color.clear, lineWidth: 2.5)
                 )
+                .overlay {
+                    if content.isMultiSelected {
+                        RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.18))
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    if content.isMultiSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.accentColor)
+                            .font(.title3)
+                            .padding(5)
+                    }
+                }
                 .overlay(alignment: .topTrailing) { tagDotsView }
                 .overlay(alignment: .bottomTrailing) { badgeView }
             Text(LogRedactor.sanitize(content.item.name))
@@ -143,7 +161,7 @@ public struct BrowserCardView: View {
         .frame(width: width)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(content.accessibilityLabel(localize: localize))
-        .accessibilityAddTraits(content.isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits(content.isSelected || content.isMultiSelected ? [.isButton, .isSelected] : .isButton)
     }
 
     @ViewBuilder

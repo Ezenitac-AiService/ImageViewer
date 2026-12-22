@@ -75,7 +75,7 @@ public struct FilterBarView: View {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
-            .help(model.localized("filter.close"))
+            .tooltip(model.localized("filter.close"))
             .accessibilityLabel(model.localized("filter.close"))
         }
         .padding(.horizontal, 10)

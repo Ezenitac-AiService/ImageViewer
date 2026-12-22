@@ -224,3 +224,75 @@
 "filter.kind.all" = "All";
 "filter.kind.images" = "Images";
 "filter.kind.videos" = "Videos";
+
+/* 018 view locks (T028) */
+"menu.rotationLock" = "Rotation Lock";
+"menu.zoomLock" = "Zoom Lock";
+"lock.indicator.rotation" = "Rotation lock on";
+"lock.indicator.zoom" = "Zoom lock on";
+"lock.indicator.both" = "Rotation and zoom lock on";
+"lock.zoomClamped" = "The locked zoom was outside the supported range and was adjusted to the nearest limit.";
+"lock.notAppliedToVideo" = "View lock not applied to video";
+
+/* 018 mouse options (T039) */
+"gesture.hint.previousContainer" = "← Previous folder";
+"gesture.hint.nextContainer" = "Next folder →";
+"gesture.hint.goUp" = "↑ Go up";
+"gesture.hint.back" = "↓ Back";
+"settings.018.mouse" = "Mouse";
+"settings.018.rightDragGestures" = "Right-drag gestures";
+"settings.018.rightDragGestures.detail" = "Drag with the right button: left/right = previous/next folder, up = go up, down = back. Keys: W = go up, S = back.";
+"settings.018.wheelMode" = "Mouse wheel";
+"settings.018.wheelMode.navigate" = "Previous / next image";
+"settings.018.wheelMode.zoom" = "Zoom";
+"settings.018.wheelSensitivity" = "Wheel sensitivity";
+"settings.018.edgeClick" = "Click image edges to go back/forward";
+"settings.018.hoverTooltips" = "Show tooltips on hover";
+
+/* 018 selection, batch actions, Show Info (T060, T068) */
+"selection.count" = "%d selected";
+"selection.menu.showInfo" = "Show Info";
+"selection.menu.newFolder" = "New Folder from Selection";
+"selection.menu.trash" = "Move to Trash";
+"selection.menu.copyTo" = "Copy to…";
+"selection.menu.moveTo" = "Move to…";
+"selection.menu.tags" = "Tags";
+"selection.menu.reveal" = "Reveal in Finder";
+"selection.menu.revealArchive" = "Reveal Archive in Finder";
+"group.defaultName" = "New Folder";
+"group.disabled.insideArchive" = "Not available inside an archive";
+"group.disabled.containsFolderOrArchive" = "The selection contains a folder or archive";
+"group.disabled.crossVolume" = "Some items are on another volume";
+"group.disabled.readOnlyLocation" = "This folder is read-only";
+"group.disabled.empty" = "Nothing is selected";
+"group.disabled.symlink" = "The selection contains a symbolic link";
+"group.prompt.title" = "New Folder from Selection";
+"group.prompt.detail" = "Move %d selected items into a new folder.";
+"group.prompt.placeholder" = "Folder name";
+"group.prompt.create" = "Create";
+"group.failedAt" = "Stopped at “%@”: %@. Every moved item was put back.";
+"batch.trash.title" = "Move %d items to the Trash?";
+"batch.trash.detail" = "You can undo this with ⌘Z.";
+"batch.trash.confirm" = "Move to Trash";
+"batch.progress" = "%d of %d";
+"batch.progress.title.trash" = "Moving to the Trash…";
+"batch.progress.title.move" = "Moving…";
+"batch.progress.title.copy" = "Copying…";
+"batch.progress.title.group" = "Creating folder…";
+"batch.cancel" = "Cancel";
+"batch.rollingBack" = "Cancelling and restoring…";
+"batch.rolledBack" = "Cancelled. Every processed item was restored.";
+"batch.rollbackFailed" = "Could not restore everything: %@. Nothing was deleted.";
+"batch.undoPartial" = "Undo restored the rest, but %d items could not be restored: %@";
+"info.selection.count" = "Items";
+"info.selection.total" = "Total size";
+"info.selection.compressed" = "Compressed";
+"info.selection.calculating" = "Calculating…";
+"info.selection.folderFailed" = "Some folder sizes could not be read.";
+"info.selection.dimensions" = "Dimensions";
+"info.selection.format" = "Format";
+"info.selection.captured" = "Captured";
+"info.selection.kind.image" = "Images";
+"info.selection.kind.video" = "Videos";
+"info.selection.kind.folder" = "Folders";
+"info.selection.kind.archive" = "Archives";

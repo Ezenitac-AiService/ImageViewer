@@ -28,6 +28,25 @@ public final class MacViewerModel: ObservableObject {
         didSet { if trashConfirmation != nil { noteNonBoundaryInput() } }
     }
     @Published public var lastUndoableAction: UndoableActionRecord?
+    /// `018` hold-to-zoom: the transform to restore exactly on release (contract C1).
+    @Published public internal(set) var holdRestoreTransform: ViewTransform?
+    /// `018` live right-drag hint (contract C2).
+    @Published public var gestureHint: DragDirection?
+    /// `018` US4 browser multi-selection (contract C6).
+    @Published public var browserSelection = BrowserSelection()
+    /// `018` batch runner shared by batch actions and New Folder from Selection (FR-015a).
+    public let batchRunner = BatchOperationRunner()
+    /// `018` New Folder from Selection prompt (contract C8).
+    @Published public var newFolderPrompt: NewFolderPromptState?
+    /// `018` batch Trash confirmation (contract C7).
+    @Published public var batchTrashConfirmation: BatchTrashConfirmation?
+    /// `018` Show Info popover target (contract C9).
+    @Published public var selectionInfo: SelectionInfoSummary?
+    /// The card the Show Info popover points at.
+    @Published public var selectionInfoAnchorID: String?
+    var selectionInfoTask: Task<Void, Never>?
+    /// Debounced persistence of lock values that follow the user's zoom/rotation (Q4: A).
+    var lockPersistTask: Task<Void, Never>?
     public var lastTrashedRecord: LastTrashedRecord? {
         get {
             guard case .trash(let entry, let idx, let orig, let trashed, let single) = lastUndoableAction else {
@@ -61,10 +80,16 @@ public final class MacViewerModel: ObservableObject {
     @Published public var renameBaseNameInput: String = ""
     @Published public var renameError: String?
     @Published public var entryTags: [String: Set<FinderColorTag>] = [:]
-    @Published public var tagFilter: TagFilterState = TagFilterState()
+    @Published public var tagFilter: TagFilterState = TagFilterState() {
+        didSet { if tagFilter != oldValue { browserSelection.clear() } }
+    }
     /// `⌘F` bar state (`017`, FR-008): text and kind join `tagFilter` in one `BrowserFilter`.
-    @Published public var filterText: String = ""
-    @Published public var filterKind: MediaKindFilter = .all
+    @Published public var filterText: String = "" {
+        didSet { if filterText != oldValue { browserSelection.clear() } }
+    }
+    @Published public var filterKind: MediaKindFilter = .all {
+        didSet { if filterKind != oldValue { browserSelection.clear() } }
+    }
     @Published public var isFilterBarVisible: Bool = false
     @Published public var sidebarMode: SidebarMode = .folders
     /// Folded filenames by entry id, so filtering never re-folds every name per keystroke (R6).
@@ -96,7 +121,7 @@ public final class MacViewerModel: ObservableObject {
     @Published public var archivePasswordInput: String = ""
     private var activeArchivePassword: Data?
     private var isTrashInFlight: Bool = false
-    public var isTrashConfirmationPresented: Bool { trashConfirmation != nil }
+    public var isTrashConfirmationPresented: Bool { trashConfirmation != nil || batchTrashConfirmation != nil }
     public var isArchivePasswordPresented: Bool { pendingEncryptedArchiveURL != nil }
     public var isArchiveSession: Bool {
         if case .archive = session.accessMode { return true }
@@ -129,13 +154,13 @@ public final class MacViewerModel: ObservableObject {
     private let decoder: ImageDecoding
     let filePanel: FilePanelPresenting?
     private let generationCoordinator = GenerationCoordinator()
-    private let isolatedDecoderClient: IsolatedDecoderClient
-    private let trashOperator: TrashFileOperator
-    private let fileOrganizer: FileOrganizing
-    private let finderTagOperator: FinderTagging
-    private let clipboardPresenter: ClipboardAndFinderPresenting
+    let isolatedDecoderClient: IsolatedDecoderClient
+    let trashOperator: TrashFileOperator
+    let fileOrganizer: FileOrganizing
+    let finderTagOperator: FinderTagging
+    let clipboardPresenter: ClipboardAndFinderPresenting
     private let animationPlayer = AnimationPlayer()
-    private var decodeTask: Task<Void, Never>?
+    var decodeTask: Task<Void, Never>?
     private var slideshowTask: Task<Void, Never>?
     public private(set) var activeSecurityScopedURL: URL?
     private var lastRandomTransition: SlideshowTransitionEffect?
@@ -219,6 +244,7 @@ public final class MacViewerModel: ObservableObject {
         thumbnailCoordinator.resetForNewSession()
         scanCoordinator.reset()
         browserSelectedID = nil
+        browserSelection.clear()
         clearActiveArchivePassword()
         currentImage = nil
         currentSurface = nil
@@ -261,6 +287,7 @@ public final class MacViewerModel: ObservableObject {
         thumbnailCoordinator.resetForNewSession()
         scanCoordinator.reset()
         browserSelectedID = nil
+        browserSelection.clear()
         clearActiveArchivePassword()
         lastTrashedRecord = nil
         trashConfirmation = nil
@@ -305,6 +332,7 @@ public final class MacViewerModel: ObservableObject {
                 bookmarkState = .active
             }
             browserSelectedID = nil
+            browserSelection.clear()
             scanCoordinator.scan(folder: url, sortMode: settings.naturalSortMode, previewStyle: settings.folderPreviewStyle)
             entries = sortedForBrowser(entries)  // FR-002 Sort, before choosing the landing entry
             session = ViewerSession(
@@ -387,6 +415,7 @@ public final class MacViewerModel: ObservableObject {
         guard factor.isFinite, factor > 0 else { return }
         session.setZoom(session.zoomScale * factor)
         refreshInfoZoom()
+        recordUserTransformForLocks()
     }
 
     public func panBy(delta: CGPoint) {
@@ -397,21 +426,25 @@ public final class MacViewerModel: ObservableObject {
     public func fitToWindow() {
         session.fitToWindow()
         refreshInfoZoom()
+        recordUserTransformForLocks()
     }
 
     public func actualSize() {
         session.actualSize()
         refreshInfoZoom()
+        recordUserTransformForLocks()
     }
 
     public func rotateClockwise() {
         guard !isTrashConfirmationPresented else { return }
         session.rotateClockwise()
+        recordUserTransformForLocks()
     }
 
     public func rotateCounterClockwise() {
         guard !isTrashConfirmationPresented else { return }
         session.rotateCounterClockwise()
+        recordUserTransformForLocks()
     }
 
     public func toggleInfoHUD() {
@@ -535,6 +568,7 @@ public final class MacViewerModel: ObservableObject {
             thumbnailCoordinator.resetForNewSession()
             scanCoordinator.reset()
             browserSelectedID = nil
+            browserSelection.clear()
             lastTrashedRecord = nil
             trashConfirmation = nil
             diagnosticMessage = nil
@@ -634,63 +668,118 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func undoLastAction() {
-        guard !isTrashConfirmationPresented, !isRenamePresented, let action = lastUndoableAction else { return }
+        guard !isTrashConfirmationPresented, !isRenamePresented, !batchRunner.isRunning,
+              let action = lastUndoableAction else { return }
         switch action {
-        case .trash(let entry, let originalIndex, let originalURL, let trashedURL, let isSingleFileMode):
+        case .trash(_, _, _, _, let isSingleFileMode):
             if isSingleFileMode {
                 diagnosticMessage = localized("error.trashUndoFinder")
                 return
             }
             do {
-                try trashOperator.restoreFromTrash(at: trashedURL, to: originalURL)
+                try restoreUndoRecord(action)
                 setUndoableAction(nil)
-                session.insertRestoredEntry(entry, at: originalIndex)
                 diagnosticMessage = nil
-                scheduleDecode(url: originalURL, isSlideshowAdvance: false)
             } catch let err as TrashDeletionError {
                 diagnosticMessage = localizedTrashError(err)
             } catch {
                 diagnosticMessage = localized("error.trashUndoFinder")
             }
 
-        case .rename(let oldEntryID, let originalURL, let renamedURL):
+        case .rename, .move:
             do {
-                decodeTask?.cancel()
-                try fileOrganizer.renameItem(at: renamedURL, to: originalURL)
-                let newEntryID = renamedURL.lastPathComponent
-                let restoredEntry = ImageEntry(
-                    id: oldEntryID,
-                    url: originalURL,
-                    detectedFormat: session.currentEntry?.detectedFormat,
-                    fileSizeBytes: session.currentEntry?.fileSizeBytes ?? 0
-                )
-                thumbnailCoordinator.purgeThumbnail(for: newEntryID)
-                if let tags = entryTags.removeValue(forKey: newEntryID) {
-                    entryTags[oldEntryID] = tags
-                }
-                session.replaceEntry(id: newEntryID, with: restoredEntry)
+                try restoreUndoRecord(action)
                 setUndoableAction(nil)
                 diagnosticMessage = nil
-                scheduleDecode(url: originalURL, isSlideshowAdvance: false)
             } catch let err as FileOrganizationError {
                 diagnosticMessage = localizedOrganizeError(err)
             } catch {
                 diagnosticMessage = localized("error.organizeFailed")
             }
 
-        case .move(let entry, let originalIndex, let originalURL, let movedURL):
-            do {
-                decodeTask?.cancel()
-                try fileOrganizer.moveItem(at: movedURL, to: originalURL)
-                setUndoableAction(nil)
-                session.insertRestoredEntry(entry, at: originalIndex)
-                diagnosticMessage = nil
-                scheduleDecode(url: originalURL, isSlideshowAdvance: false)
-            } catch let err as FileOrganizationError {
-                diagnosticMessage = localizedOrganizeError(err)
-            } catch {
-                diagnosticMessage = localized("error.organizeFailed")
+        case .batch, .groupIntoFolder:
+            undoMultiItemRecord(action)
+        }
+    }
+
+    /// Partial Undo (`018` follow-up Q3: A): restores every restorable item, never overwrites,
+    /// never re-trashes, reports the failed count and the first three names, and clears the slot.
+    private func undoMultiItemRecord(_ action: UndoableActionRecord) {
+        var failures: [String] = []
+        var restoredURL: URL?
+        let records: [UndoableActionRecord]
+        var groupFolder: URL?
+        switch action {
+        case .batch(let items):
+            records = action.undoReplayOrder.isEmpty ? items : action.undoReplayOrder
+        case .groupIntoFolder(let folderURL, let moves):
+            groupFolder = folderURL
+            records = moves.reversed().map {
+                .move(entry: $0.entry, originalIndex: $0.originalIndex, originalURL: $0.originalURL, movedURL: $0.movedURL)
             }
+        default:
+            records = [action]
+        }
+        for record in records {
+            do {
+                try restoreUndoRecord(record, decode: false)
+                restoredURL = record.originalURL ?? restoredURL
+            } catch {
+                failures.append(LogRedactor.sanitize(record.originalURL?.lastPathComponent ?? "?"))
+            }
+        }
+        if let groupFolder {
+            // Only an empty folder goes to the Trash; a non-empty one stays (Constitution VII).
+            _ = try? fileOrganizer.trashFolderIfEmpty(groupFolder, trash: trashOperator)
+            refreshBrowserAfterFileChange()
+        }
+        setUndoableAction(nil)
+        if failures.isEmpty {
+            diagnosticMessage = nil
+        } else {
+            let names = failures.prefix(3).joined(separator: ", ")
+            diagnosticMessage = String(format: localized("batch.undoPartial"), failures.count, names)
+        }
+        if let url = restoredURL ?? session.currentEntry?.url {
+            scheduleDecode(url: url, isSlideshowAdvance: false)
+        }
+    }
+
+    /// Reverses one single-item record and updates the session (`015` semantics).
+    func restoreUndoRecord(_ record: UndoableActionRecord, decode: Bool = true) throws {
+        switch record {
+        case .trash(let entry, let originalIndex, let originalURL, let trashedURL, _):
+            try trashOperator.restoreFromTrash(at: trashedURL, to: originalURL)
+            session.insertRestoredEntry(entry, at: min(originalIndex, session.entries.count))
+            if decode { scheduleDecode(url: originalURL, isSlideshowAdvance: false) }
+
+        case .rename(let oldEntryID, let originalURL, let renamedURL):
+            decodeTask?.cancel()
+            try fileOrganizer.renameItem(at: renamedURL, to: originalURL)
+            let newEntryID = renamedURL.lastPathComponent
+            let restoredEntry = ImageEntry(
+                id: oldEntryID,
+                url: originalURL,
+                detectedFormat: session.currentEntry?.detectedFormat,
+                fileSizeBytes: session.currentEntry?.fileSizeBytes ?? 0
+            )
+            thumbnailCoordinator.purgeThumbnail(for: newEntryID)
+            if let tags = entryTags.removeValue(forKey: newEntryID) {
+                entryTags[oldEntryID] = tags
+            }
+            session.replaceEntry(id: newEntryID, with: restoredEntry)
+            if decode { scheduleDecode(url: originalURL, isSlideshowAdvance: false) }
+
+        case .move(let entry, let originalIndex, let originalURL, let movedURL):
+            decodeTask?.cancel()
+            try fileOrganizer.moveItem(at: movedURL, to: originalURL)
+            if !session.entries.contains(where: { $0.id == entry.id }) {
+                session.insertRestoredEntry(entry, at: min(originalIndex, session.entries.count))
+            }
+            if decode { scheduleDecode(url: originalURL, isSlideshowAdvance: false) }
+
+        case .batch, .groupIntoFolder:
+            undoMultiItemRecord(record)
         }
     }
 
@@ -895,7 +984,7 @@ public final class MacViewerModel: ObservableObject {
         tagFilter = TagFilterState()
     }
 
-    private func setUndoableAction(_ action: UndoableActionRecord?, retainedScopeURL: URL? = nil) {
+    func setUndoableAction(_ action: UndoableActionRecord?, retainedScopeURL: URL? = nil) {
         if let prev = undoMoveDestinationScopeURL {
             prev.stopAccessingSecurityScopedResource()
             undoMoveDestinationScopeURL = nil
@@ -904,7 +993,7 @@ public final class MacViewerModel: ObservableObject {
         undoMoveDestinationScopeURL = retainedScopeURL
     }
 
-    private func localizedOrganizeError(_ error: FileOrganizationError) -> String {
+    func localizedOrganizeError(_ error: FileOrganizationError) -> String {
         switch error {
         case .invalidFileName: return localized("error.organizeInvalidName")
         case .nameCollision: return localized("error.organizeCollision")
@@ -983,7 +1072,7 @@ public final class MacViewerModel: ObservableObject {
         }
     }
 
-    private func localizedTrashError(_ error: TrashDeletionError) -> String {
+    func localizedTrashError(_ error: TrashDeletionError) -> String {
         switch error {
         case .outsideAuthorizedRoot: return localized("error.trashOutsideRoot")
         case .trashUnsupportedOnVolume: return localized("error.trashUnsupported")
@@ -1044,35 +1133,26 @@ public final class MacViewerModel: ObservableObject {
         videoLoopEnabled: Bool? = nil
     ) {
         let recursiveChanged = (recursiveSubfoldersEnabled != nil && recursiveSubfoldersEnabled != settings.recursiveSubfoldersEnabled)
-        let updated = AppSettings(
-            schemaVersion: AppSettings.currentSchemaVersion,
-            locale: locale,
-            maxPixelMegapixels: maxPixelMegapixels,
-            slideshowIntervalSeconds: slideshowIntervalSeconds,
-            slideshowTransitionEffect: slideshowTransitionEffect ?? settings.slideshowTransitionEffect,
-            slideshowTransitionDurationSeconds: slideshowTransitionDurationSeconds ?? settings.slideshowTransitionDurationSeconds,
-            thumbnailStripMode: thumbnailStripMode ?? settings.thumbnailStripMode,
-            confirmBeforeTrash: confirmBeforeTrash ?? settings.confirmBeforeTrash,
-            naturalSortMode: naturalSortMode ?? settings.naturalSortMode,
-            browserLayoutStyle: browserLayoutStyle ?? settings.browserLayoutStyle,
-            recursiveSubfoldersEnabled: recursiveSubfoldersEnabled ?? settings.recursiveSubfoldersEnabled,
-            hdrDisplayEnabled: hdrDisplayEnabled ?? settings.hdrDisplayEnabled,
-            videoAutoplayEnabled: videoAutoplayEnabled ?? settings.videoAutoplayEnabled,
-            videoMutedByDefault: videoMutedByDefault ?? settings.videoMutedByDefault,
-            videoLoopEnabled: videoLoopEnabled ?? settings.videoLoopEnabled,
-            lastFolderBookmarkData: settings.lastFolderBookmarkData,
-            thumbnailCardSize: settings.thumbnailCardSize,
-            showCardMetadataLine: settings.showCardMetadataLine,
-            folderPreviewStyle: settings.folderPreviewStyle,
-            containerBoundaryBehavior: settings.containerBoundaryBehavior,
-            keepFiltersAcrossFolders: settings.keepFiltersAcrossFolders,
-            keepRecursiveAcrossFolders: settings.keepRecursiveAcrossFolders,
-            favoriteFolders: settings.favoriteFolders,
-            browserSortKey: settings.browserSortKey,
-            browserSortAscending: settings.browserSortAscending,
-            autoHideCursorInFullscreen: settings.autoHideCursorInFullscreen,
-            mouseSideButtonAction: settings.mouseSideButtonAction
-        )
+        // Start from the current settings so every field this form does not edit (the `017`
+        // gallery fields and the `018` input/lock fields) is carried over unchanged.
+        var updated = settings
+        updated.schemaVersion = AppSettings.currentSchemaVersion
+        updated.locale = locale
+        updated.maxPixelMegapixels = maxPixelMegapixels
+        updated.slideshowIntervalSeconds = slideshowIntervalSeconds
+        updated.slideshowTransitionEffect = slideshowTransitionEffect ?? settings.slideshowTransitionEffect
+        updated.slideshowTransitionDurationSeconds = slideshowTransitionDurationSeconds ?? settings.slideshowTransitionDurationSeconds
+        updated.thumbnailStripMode = thumbnailStripMode ?? settings.thumbnailStripMode
+        updated.confirmBeforeTrash = confirmBeforeTrash ?? settings.confirmBeforeTrash
+        updated.naturalSortMode = naturalSortMode ?? settings.naturalSortMode
+        if updated.naturalSortMode != settings.naturalSortMode { browserSelection.clear() }
+        updated.browserLayoutStyle = browserLayoutStyle ?? settings.browserLayoutStyle
+        updated.recursiveSubfoldersEnabled = recursiveSubfoldersEnabled ?? settings.recursiveSubfoldersEnabled
+        updated.hdrDisplayEnabled = hdrDisplayEnabled ?? settings.hdrDisplayEnabled
+        updated.videoAutoplayEnabled = videoAutoplayEnabled ?? settings.videoAutoplayEnabled
+        updated.videoMutedByDefault = videoMutedByDefault ?? settings.videoMutedByDefault
+        updated.videoLoopEnabled = videoLoopEnabled ?? settings.videoLoopEnabled
+        updated = updated.normalized()
         settings = updated
         session.setSlideshowInterval(updated.slideshowIntervalSeconds)
         session.localePreference = updated.locale
@@ -1115,8 +1195,9 @@ public final class MacViewerModel: ObservableObject {
         )
     }
 
-    private func scheduleDecode(url: URL, isSlideshowAdvance: Bool) {
+    func scheduleDecode(url: URL, isSlideshowAdvance: Bool) {
         decodeTask?.cancel()
+        applyViewLocksForNewImage()
         if session.currentEntry?.mediaKind == .video {
             currentImage = nil
             currentSurface = nil
@@ -1280,7 +1361,10 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
             self?.refreshCursorHider()
             // FR-005: a key other than the confirming `←`/`→`, or a click, disarms the boundary hint.
             if event.type == .leftMouseDown {
-                self?.model?.noteNonBoundaryInput()
+                // An edge click is boundary input like `←`/`→` and keeps the hint armed (`018` C5).
+                if CanvasHostNSView.edgeAction(for: event) == nil {
+                    self?.model?.noteNonBoundaryInput()
+                }
             } else if event.type == .keyDown {
                 let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                     .subtracting([.capsLock, .numericPad, .function])
@@ -1293,6 +1377,16 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
 
         // `A`/`D` container jump (Q18). Never while a text field edits (`ShortcutGate`, FR-023).
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // `018` C6: `⌘A` selects every visible card and `Esc` clears, browser only, through the gate.
+            if let model = self?.model, model.viewMode == .browser, !(NSApp.keyWindow?.firstResponder is NSText) {
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+                if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "a" {
+                    return model.selectAllBrowserItems() ? nil : event
+                }
+                if flags.isEmpty, event.keyCode == 53, !model.shortcutContext.hasBlockingFocus {
+                    return model.clearBrowserSelection() ? nil : event
+                }
+            }
             guard let model = self?.model,
                   event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]).isEmpty,
                   !(NSApp.keyWindow?.firstResponder is NSText)
@@ -1308,6 +1402,10 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
                     return nil
                 }
                 return event
+            }
+            if let command = GalleryKeyMap.keyCommand(for: event.charactersIgnoringModifiers) {
+                Task { @MainActor in await model.runInputCommand(command) }
+                return nil
             }
             guard let direction = GalleryKeyMap.containerJumpDirection(for: event.charactersIgnoringModifiers) else { return event }
             Task { @MainActor in await model.jumpContainer(direction) }
@@ -1394,6 +1492,7 @@ public struct ImageViewerApp: App {
     public var body: some Scene {
         WindowGroup {
             MainViewerView(model: model)
+                .environment(\.hoverTooltipsEnabled, model.settings.hoverTooltipsEnabled)
                 .frame(minWidth: 640, minHeight: 420)
                 .onAppear {
                     appDelegate.model = model
@@ -1494,6 +1593,19 @@ public struct ImageViewerApp: App {
                     .keyboardShortcut("r", modifiers: [.command, .shift])
                     .disabled(model.isTrashConfirmationPresented)
                 Divider()
+                Toggle(model.localized("menu.rotationLock"), isOn: Binding(
+                    get: { model.settings.rotationLockEnabled },
+                    set: { _ in model.toggleRotationLock() }
+                ))
+                .keyboardShortcut("r", modifiers: [.option, .command])
+                .disabled(model.shortcutContext.hasBlockingFocus)
+                Toggle(model.localized("menu.zoomLock"), isOn: Binding(
+                    get: { model.settings.zoomLockEnabled },
+                    set: { _ in model.toggleZoomLock() }
+                ))
+                .keyboardShortcut("z", modifiers: [.option, .command])
+                .disabled(model.shortcutContext.hasBlockingFocus)
+                Divider()
                 Button(model.localized("menu.fullscreen")) { model.toggleFullscreen() }
                     .keyboardShortcut("f", modifiers: [.control, .command])
                 Button(model.localized("menu.thumbnailStrip")) { model.cycleThumbnailStripMode() }
@@ -1582,8 +1694,36 @@ public struct MainViewerView: View {
                         onWheelNavigate: { action in
                             if action == .next { model.nextImage() } else { model.previousImage() }
                         },
-                        onDoubleClick: { model.toggleFullscreen() }
+                        onDoubleClick: { model.toggleFullscreen() },
+                        onHoldBegin: { button, pan in model.beginHold(button, anchoredPan: pan) },
+                        onHoldEnd: { model.endHold() },
+                        isPointerInputSuppressed: model.shortcutContext.hasBlockingFocus,
+                        mouseOptions: CanvasMouseOptions(settings: model.settings),
+                        onGestureCommand: { command in Task { await model.runInputCommand(command) } },
+                        onGestureHint: { model.gestureHint = $0 },
+                        onWheelZoom: { factor, pan in model.zoomAnchored(factor: factor, pan: pan) },
+                        onEdgeClick: { edge in Task { await model.runEdgeClick(edge) } },
+                        contextMenuProvider: { model.canvasContextMenu() }
                     )
+                    }
+
+                    if model.viewMode == .singleImage, let hint = model.gestureHint {
+                        Text(model.gestureHintText(hint))
+                            .font(.title3.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.regularMaterial, in: Capsule())
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .allowsHitTesting(false)
+                            .accessibilityAddTraits(.updatesFrequently)
+                    }
+
+                    if model.viewMode == .singleImage, let lockText = model.viewLockIndicatorText {
+                        ViewLockIndicator(
+                            text: model.session.currentEntry?.mediaKind == .video
+                                ? model.localized("lock.notAppliedToVideo") : lockText
+                        )
+                        .padding(10)
                     }
 
                     if model.viewMode == .singleImage && model.session.currentEntry?.mediaKind != .video && model.currentImage == nil && model.currentSurface == nil {
@@ -1648,6 +1788,10 @@ public struct MainViewerView: View {
         .overlay {
             if let trashState = model.trashConfirmation {
                 TrashConfirmationOverlay(model: model, state: trashState)
+            } else if let batchState = model.batchTrashConfirmation {
+                BatchTrashConfirmationOverlay(model: model, state: batchState)
+            } else if model.newFolderPrompt != nil {
+                NewFolderPromptOverlay(model: model)
             } else if model.isRenamePresented, let entry = model.session.currentEntry {
                 RenameOverlay(model: model, originalExtension: entry.url.pathExtension)
             } else if let archiveURL = model.pendingEncryptedArchiveURL {
@@ -1657,10 +1801,17 @@ public struct MainViewerView: View {
                     errorMessage: model.archivePasswordError
                 )
             }
+            BatchProgressOverlay(runner: model.batchRunner, localize: model.localized)
         }
         .onKeyPress(.delete, phases: .down) { _ in
             guard !model.isTrashConfirmationPresented, model.session.currentEntry != nil else {
                 return .ignored
+            }
+            // `018`: in the browser, Delete moves the whole selection to the Trash (C7).
+            if model.viewMode == .browser, !model.browserSelection.isEmpty {
+                let items = model.selectedBrowserItems
+                Task { await model.requestBatchTrash(items) }
+                return .handled
             }
             model.requestMoveToTrash()
             return .handled
@@ -1966,6 +2117,8 @@ public struct SettingsView: View {
 
                 Divider()
                 GallerySettingsSection(model: model)
+                Divider()
+                MouseSettingsSection(model: model)
                 Divider()
 
                 HStack {

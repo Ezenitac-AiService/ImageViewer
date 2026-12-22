@@ -33,6 +33,10 @@ public struct ThumbnailBrowserView: View {
                     ScrollView(.vertical, showsIndicators: true) {
                         content(items: items, frames: frames, width: width)
                             .padding(padding)
+                            .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .topLeading)
+                            .contentShape(Rectangle())
+                            // C6: a click on empty space clears the selection.
+                            .onTapGesture { model.clearBrowserSelection() }
                     }
                     .onChange(of: model.browserSelectedID) { _, id in
                         if let id { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(id, anchor: .center) } }
@@ -138,10 +142,15 @@ public struct ThumbnailBrowserView: View {
             folderPreviews: scan.folderPreviews[item.id] ?? [],
             archiveState: scan.archiveStates[item.id],
             durationSeconds: scan.videoDurations[item.id],
-            isSelected: model.browserHighlightedID == item.id
+            isSelected: model.browserHighlightedID == item.id,
+            isMultiSelected: model.browserSelection.contains(item.id)
         )
         return Button {
-            Task { await model.openBrowserItem(item) }
+            // C6: `⌘` toggles, `Shift` extends, a plain click clears and opens (`017` Q4).
+            let flags = NSApp.currentEvent?.modifierFlags ?? []
+            Task {
+                await model.browserClick(item, command: flags.contains(.command), shift: flags.contains(.shift))
+            }
         } label: {
             BrowserCardView(
                 content: content,
@@ -153,7 +162,19 @@ public struct ThumbnailBrowserView: View {
             )
         }
         .buttonStyle(.plain)
-        .help(LogRedactor.sanitize(item.name))
+        .tooltip(LogRedactor.sanitize(item.name))
+        .contextMenu { BrowserCardContextMenu(model: model, item: item) }
+        .popover(
+            isPresented: Binding(
+                get: { model.selectionInfo != nil && model.selectionInfoAnchorID == item.id },
+                set: { if !$0 { model.closeSelectionInfo() } }
+            ),
+            arrowEdge: .bottom
+        ) {
+            if let info = model.selectionInfo {
+                SelectionInfoPopover(summary: info, localize: model.localized)
+            }
+        }
         .id(item.id)
         .onAppear {
             guard let entry = item.entry else { return }

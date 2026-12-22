@@ -13,6 +13,10 @@ public enum GalleryCommand: String, CaseIterable, Equatable, Sendable {
     case historyBack
     case historyForward
     case goUp
+    /// `W` (`018`, FR-010): same action and enable rule as `goUp`.
+    case goUpKey
+    /// `S` (`018`, FR-010): same action and enable rule as `historyBack`.
+    case historyBackKey
     case openFilter
     case toggleBrowser
 }
@@ -33,6 +37,10 @@ public struct ShortcutContext: Equatable, Sendable {
     public var isPasswordOverlay: Bool
     public var isRenameOverlay: Bool
     public var isTextInputFocused: Bool
+    /// `018` New Folder from Selection name prompt (data-model §4).
+    public var isNewFolderPromptOverlay: Bool
+    /// `018` batch progress overlay (FR-015a, data-model §4).
+    public var isBatchProgressOverlay: Bool
     public var accessMode: GateAccessMode
     public var viewMode: GalleryViewMode
     public var isAtAuthorizedRoot: Bool
@@ -43,6 +51,8 @@ public struct ShortcutContext: Equatable, Sendable {
         isPasswordOverlay: Bool = false,
         isRenameOverlay: Bool = false,
         isTextInputFocused: Bool = false,
+        isNewFolderPromptOverlay: Bool = false,
+        isBatchProgressOverlay: Bool = false,
         accessMode: GateAccessMode,
         viewMode: GalleryViewMode,
         isAtAuthorizedRoot: Bool = false,
@@ -52,6 +62,8 @@ public struct ShortcutContext: Equatable, Sendable {
         self.isPasswordOverlay = isPasswordOverlay
         self.isRenameOverlay = isRenameOverlay
         self.isTextInputFocused = isTextInputFocused
+        self.isNewFolderPromptOverlay = isNewFolderPromptOverlay
+        self.isBatchProgressOverlay = isBatchProgressOverlay
         self.accessMode = accessMode
         self.viewMode = viewMode
         self.isAtAuthorizedRoot = isAtAuthorizedRoot
@@ -60,6 +72,7 @@ public struct ShortcutContext: Equatable, Sendable {
 
     public var hasBlockingFocus: Bool {
         isTrashOverlay || isPasswordOverlay || isRenameOverlay || isTextInputFocused
+            || isNewFolderPromptOverlay || isBatchProgressOverlay
     }
 }
 
@@ -82,10 +95,10 @@ public enum ShortcutGate {
             return (context.viewMode == .single && context.isZoomedBeyondFit) ? .allow : .deny
         case .containerJumpPrevious, .containerJumpNext:
             return context.accessMode == .singleFile ? .needsFolderAccess : .allow
-        case .goUp:
+        case .goUp, .goUpKey:
             if context.accessMode == .singleFile { return .needsFolderAccess }
             return context.isAtAuthorizedRoot ? .deny : .allow
-        case .previousItem, .nextItem, .historyBack, .historyForward, .openFilter, .toggleBrowser:
+        case .previousItem, .nextItem, .historyBack, .historyBackKey, .historyForward, .openFilter, .toggleBrowser:
             return .allow
         }
     }

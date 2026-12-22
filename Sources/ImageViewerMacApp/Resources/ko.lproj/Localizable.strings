@@ -224,3 +224,75 @@
 "filter.kind.all" = "전체";
 "filter.kind.images" = "이미지";
 "filter.kind.videos" = "동영상";
+
+/* 018 view locks (T028) */
+"menu.rotationLock" = "회전 잠금";
+"menu.zoomLock" = "확대 잠금";
+"lock.indicator.rotation" = "회전 잠금 켜짐";
+"lock.indicator.zoom" = "확대 잠금 켜짐";
+"lock.indicator.both" = "회전·확대 잠금 켜짐";
+"lock.zoomClamped" = "잠근 확대 비율이 지원 범위를 벗어나 가장 가까운 한계값으로 조정했습니다.";
+"lock.notAppliedToVideo" = "동영상에는 보기 잠금이 적용되지 않습니다";
+
+/* 018 mouse options (T039) */
+"gesture.hint.previousContainer" = "← 이전 폴더";
+"gesture.hint.nextContainer" = "다음 폴더 →";
+"gesture.hint.goUp" = "↑ 상위 폴더";
+"gesture.hint.back" = "↓ 뒤로";
+"settings.018.mouse" = "마우스";
+"settings.018.rightDragGestures" = "오른쪽 버튼 드래그 제스처";
+"settings.018.rightDragGestures.detail" = "오른쪽 버튼으로 드래그: 왼쪽/오른쪽 = 이전/다음 폴더, 위 = 상위 폴더, 아래 = 뒤로. 키: W = 상위 폴더, S = 뒤로.";
+"settings.018.wheelMode" = "마우스 휠";
+"settings.018.wheelMode.navigate" = "이전/다음 이미지";
+"settings.018.wheelMode.zoom" = "확대/축소";
+"settings.018.wheelSensitivity" = "휠 감도";
+"settings.018.edgeClick" = "이미지 가장자리를 클릭해 이전/다음으로 이동";
+"settings.018.hoverTooltips" = "마우스를 올리면 도움말 표시";
+
+/* 018 selection, batch actions, Show Info (T060, T068) */
+"selection.count" = "%d개 선택됨";
+"selection.menu.showInfo" = "정보 보기";
+"selection.menu.newFolder" = "선택 항목으로 새 폴더 만들기";
+"selection.menu.trash" = "휴지통으로 이동";
+"selection.menu.copyTo" = "다른 위치로 복사…";
+"selection.menu.moveTo" = "다른 위치로 이동…";
+"selection.menu.tags" = "태그";
+"selection.menu.reveal" = "Finder에서 보기";
+"selection.menu.revealArchive" = "Finder에서 압축 파일 보기";
+"group.defaultName" = "새로운 폴더";
+"group.disabled.insideArchive" = "압축 파일 안에서는 사용할 수 없습니다";
+"group.disabled.containsFolderOrArchive" = "선택 항목에 폴더나 압축 파일이 있습니다";
+"group.disabled.crossVolume" = "일부 항목이 다른 볼륨에 있습니다";
+"group.disabled.readOnlyLocation" = "이 폴더는 읽기 전용입니다";
+"group.disabled.empty" = "선택된 항목이 없습니다";
+"group.disabled.symlink" = "선택 항목에 심볼릭 링크가 있습니다";
+"group.prompt.title" = "선택 항목으로 새 폴더 만들기";
+"group.prompt.detail" = "선택한 항목 %d개를 새 폴더로 옮깁니다.";
+"group.prompt.placeholder" = "폴더 이름";
+"group.prompt.create" = "만들기";
+"group.failedAt" = "“%@”에서 멈췄습니다: %@. 옮긴 항목은 모두 되돌렸습니다.";
+"batch.trash.title" = "%d개 항목을 휴지통으로 옮길까요?";
+"batch.trash.detail" = "⌘Z로 되돌릴 수 있습니다.";
+"batch.trash.confirm" = "휴지통으로 이동";
+"batch.progress" = "%d / %d";
+"batch.progress.title.trash" = "휴지통으로 옮기는 중…";
+"batch.progress.title.move" = "옮기는 중…";
+"batch.progress.title.copy" = "복사하는 중…";
+"batch.progress.title.group" = "폴더 만드는 중…";
+"batch.cancel" = "취소";
+"batch.rollingBack" = "취소하고 되돌리는 중…";
+"batch.rolledBack" = "취소했습니다. 처리한 항목은 모두 되돌렸습니다.";
+"batch.rollbackFailed" = "모두 되돌리지 못했습니다: %@. 삭제된 항목은 없습니다.";
+"batch.undoPartial" = "나머지는 되돌렸지만 %d개 항목은 되돌리지 못했습니다: %@";
+"info.selection.count" = "항목";
+"info.selection.total" = "전체 크기";
+"info.selection.compressed" = "압축 크기";
+"info.selection.calculating" = "계산 중…";
+"info.selection.folderFailed" = "일부 폴더 크기를 읽지 못했습니다.";
+"info.selection.dimensions" = "크기(픽셀)";
+"info.selection.format" = "형식";
+"info.selection.captured" = "촬영일";
+"info.selection.kind.image" = "이미지";
+"info.selection.kind.video" = "동영상";
+"info.selection.kind.folder" = "폴더";
+"info.selection.kind.archive" = "압축 파일";

@@ -107,7 +107,7 @@ public struct GallerySidebarView: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(model.currentFolderURL == nil || model.isFavoritesLimitReached)
-                .help(model.localized("favorites.addCurrent"))
+                .tooltip(model.localized("favorites.addCurrent"))
                 .accessibilityLabel(model.localized("favorites.addCurrent"))
             }
             if let notice = model.favoritesLimitNotice {

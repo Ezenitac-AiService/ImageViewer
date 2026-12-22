@@ -58,7 +58,7 @@ public struct ThumbnailStripView: View {
                         }
                         .buttonStyle(.plain)
                         .id(idx)
-                        .help(safeName)
+                        .tooltip(safeName)
                         .accessibilityLabel(safeName)
                         .onAppear {
                             coordinator.requestThumbnail(for: entry)

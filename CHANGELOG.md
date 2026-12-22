@@ -17,6 +17,7 @@ GPLv3 §5(a)에 따른 수정 고지: 2026-12-21 `Ezenitac-AiService`가 Constit
 - **HDR/EDR 및 확장 포맷 (`014`)**: `JXL`, `EXR`, `PSD`, `DDS`, `HDR/Radiance` 확장 포맷 지원 및 Metal HDR/EDR 표시 토글(기본 ON).
 - **Finder 정리 및 컬러 태그 (`015`, 헌장 `v4.4.0`)**: Finder에서 보기, 파일·이미지(PNG) 복사, 확장자 보존 이름 변경(APFS 대소문자 2단계 롤백), 동일 볼륨 원자적 이동·복사, 통합 단일 슬롯 `⌘Z` Undo, Finder 7색 컬러 태그(커스텀 보존·OR 필터).
 - **네이티브 동영상 (`016`)**: `.mp4`/`.mov`/`.m4v` 비동기 썸네일(`image(at:)`) 및 인라인 재생(음소거 자동·반복 기본), `Space` 문맥 분기(재생/일시정지 vs 슬라이드쇼), `⌘O` 압축 파일 열기 라우팅 수정.
+- **제스처·보기 잠금·다중 선택 (`018`)**: 좌클릭 길게 `100%`·우클릭 길게 창 맞춤, 회전·줌 잠금(`⌥⌘R`/`⌥⌘Z`), 선택형 우클릭 드래그 제스처와 `W`/`S`, 마우스 휠 모드·감도·가장자리 클릭·툴팁 끄기 설정, 브라우저 다중 선택과 일괄 휴지통·이동·복사·태그(`⌘Z` 한 번에 복원), 선택 항목으로 새 폴더, 정보 보기 팝오버. 일괄 작업은 `1 s` 후 진행률과 취소를 보이고, 취소·실패 시 전부 되돌립니다.
 - **앱 아이콘 및 저장소 시각 자산**: 투명 배경 `ImageViewer.png`(`1024×1024` RGBA), `packaging/macos/AppIcon.icns`(`Info.plist.in`·`package-macos.sh` 연동), `docs/assets/github-banner.png`, `docs/assets/web-hero.png` 반영.
 
 ### 변경됨 (Changed)
