@@ -6,7 +6,7 @@
 
 ## [2.0.0-alpha.1] - 미출시 (Apple Silicon macOS 네이티브 Swift 6 전환 및 `008`–`016` 기능 반영)
 
-GPLv3 §5(a)에 따른 수정 고지: 2026-12-21 `Ezenitac-AiService`가 Constitution `v4.1.0`–`v4.4.0`에 따라 수정했습니다.
+GPLv3 §5(a)에 따른 수정 고지: 2026-12-21 `Ezenitac-AiService`가 Constitution `v4.1.0`–`v5.0.0`에 따라 수정했습니다.
 
 ### 추가됨 (Added)
 - **격리 XPC 디코더 (`009`)**: 독립 최소 샌드박스(`app-sandbox` 단독) `DecoderService.xpc`와 `IOSurface` 제로 CPU 복사 + 커널 속성 교차 검증, `15s` 타임아웃, 동일 파일 `0`회 재시도 도입.
@@ -21,7 +21,8 @@ GPLv3 §5(a)에 따른 수정 고지: 2026-12-21 `Ezenitac-AiService`가 Constit
 
 ### 변경됨 (Changed)
 - **macOS 네이티브 Swift 6 전환**: 기존 Rust 워크스페이스를 `legacy-rust-v1.1.0-alpha.2` 불변 태그에 보존하고 `main`에서 제거한 뒤, 외부 의존성 `0개`의 `SwiftPM`(`ImageViewerCore` + `ImageViewerMacApp` + `ImageViewerDecoderService`)으로 전환했습니다.
-- **타깃 플랫폼 정리**: `Linux Ubuntu Desktop`, `Android`, Intel `x86_64` `macOS` 지원을 `main`에서 완전히 삭제하고 **Apple Silicon `arm64` `macOS 15 (Sequoia)+`** 중심으로 단순화했습니다(`iOS` 앱 검증은 미완료/미지원).
+- **타깃 플랫폼 정리**: `Linux Ubuntu Desktop`, `Android`, Intel `x86_64` `macOS` 지원을 `main`에서 완전히 삭제하고 **Apple Silicon `arm64` `macOS 26+`** 중심으로 단순화했습니다(`iOS` 앱 검증은 미완료/미지원).
+- **최소 OS `macOS 26` (`018`, 헌장 `v5.0.0`)**: `macOS 15 Sequoia` 지원을 끝냈습니다. 최소 지원 버전(`LSMinimumSystemVersion`)과 `Package.swift`를 `26.0`으로 올리고, CI·릴리스 워크플로를 `macos-26` 러너만 쓰도록 바꿨습니다. 릴리스 번들 버전은 이제 태그에서 가져옵니다.
 - **보안 강화 (`v4.4.0`)**: 최소 권한 App Sandbox(`user-selected.read-write`: 사용자 명시 요청 휴지통 이동·이름 변경·이동·복사·Finder 태그 쓰기 전용, `DecoderService.xpc`는 완전 읽기 전용; `bookmarks.app-scope`; 네트워크 권한 없음) + Hardened Runtime, `CGImageSourceSetAllowableTypes` 구체적 리프 UTI 1회 고정, `kCGImageSourceShouldCache: false`, `Application Support` 원자적 `64 KB` JSON 설정을 적용했습니다.
 
 ## [1.1.0-alpha.2] - 미출시 (실행 안정성 리팩터링 · 플랫폼 우선순위 재정렬)

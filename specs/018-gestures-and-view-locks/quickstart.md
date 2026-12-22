@@ -22,9 +22,9 @@ apply to local uninstrumented runs.
 
 ## Phase ① validation (US1)
 
-1. **FR-000**: The GitHub release `v2.0.0-alpha.1` exists. Its notes say it is the last build for
-   macOS 15, and its tag commit still declares `.macOS(.v15)`. Check with
-   `gh release view v2.0.0-alpha.1`.
+1. **FR-000** (revised): No `macOS 15` release is published. A rendered release note
+   (`render-release-notes.py`) has no `macOS 15` status line and says `macOS 15 Sequoia` and
+   earlier are not supported. `release.yml` passes `IMAGEVIEWER_VERSION` from the tag.
 2. **FR-001**: Built bundle: `PlistBuddy -c 'Print :LSMinimumSystemVersion'` prints `26.0` for
    both `ImageViewer.app` and `DecoderService.xpc`.
 3. **FR-002**: `grep -rn "macos-15" .github/workflows` returns nothing. The PR's checks list only
@@ -47,8 +47,12 @@ apply to local uninstrumented runs.
 | Edge click | Enable, click the left 10% at fit, then zoom in and click | Previous image, then a pan click (no navigation) |
 | Multi-select | `⌘`-click ×3, `Shift`-click range, `⌘A`, `Esc` | Count updates, then clears (C6) |
 | Batch Trash + Undo | Select 5, `⌘⌫`, confirm, `⌘Z` | All 5 trashed, then restored (C7) |
-| New Folder from Selection | Select 4 images, menu, accept name | Folder with 4 files. `⌘Z` restores them and removes the folder (C8) |
-| Rollback | Fixture with a locked file in the middle | Error names it, 0 files displaced, folder removed |
+| New Folder from Selection | Select 4 images, menu, accept name | Folder with 4 files. `⌘Z` restores them and moves the empty folder to the Trash (C8) |
+| Rollback | Fixture with a locked file in the middle | Error names it, 0 files displaced, empty folder in the Trash |
+| Long batch + cancel | Move 5,000 files on a slow volume, press Cancel mid-way | Progress appears after 1 s. All moved files return. No Undo entry (FR-015a) |
+| Batch Trash confirm | Turn off "confirm before Trash", trash 1 item, then 3 items | 1 item: no prompt. 3 items: one prompt (follow-up Q1) |
+| Partial Undo | Trash 5, empty 2 from the Trash, `⌘Z` | 3 restored, a notice names the 2 missing (follow-up Q3) |
+| Archive Show Info | Select 3 pages inside a `.cbz`, Show Info | Uncompressed total, compressed total as secondary (follow-up Q4) |
 | Disabled cases | Selection inside `.cbz`; selection with a folder; a file on an external volume | Menu disabled with a reason |
 | Show Info | 1,000 files; then 2 large folders | Immediate total < 1 s; "Calculating…" then a total matching Finder (C9) |
 
@@ -66,5 +70,5 @@ Perf tests (`ImageViewerPerfTests`):
 - **M3**: The Show Info total matches Finder's Get Info for an APFS folder with clones and sparse
   files (R12).
 - **M4**: On `macOS 15`, the `018` build is refused by the OS with the standard minimum-version
-  message. The `v2.0.0-alpha.1` build launches.
+  message.
 - **M5**: The ruleset change is made and verified on GitHub before merging PR ① (R4).

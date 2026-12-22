@@ -71,5 +71,93 @@ class VerifyRepoGovernanceTests(unittest.TestCase):
             self.assertTrue(any("README.md" in e for e in errors))
 
 
+def _write(root: pathlib.Path, rel: str, text: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _write_compliant_baseline(root: pathlib.Path) -> None:
+    """A minimal repo that satisfies the macOS 26 platform baseline (018 US1, contract C10)."""
+    _write(root, "Package.swift", "// swift-tools-version: 6.2\nlet package = Package(name: \"App\", platforms: [.macOS(.v26)], dependencies: [], targets: [])\n")
+    plist = "<dict>\n    <key>LSMinimumSystemVersion</key>\n    <string>26.0</string>\n</dict>\n"
+    _write(root, "packaging/macos/Info.plist.in", plist)
+    _write(root, "packaging/macos/DecoderService.Info.plist.in", plist)
+    _write(root, ".github/workflows/ci.yml", "jobs:\n  build:\n    strategy:\n      matrix:\n        os: [macos-26]\n")
+    _write(root, "README.md", "- **지원**: Apple Silicon(`arm64`), **macOS 26 이상**. `macOS 15 Sequoia` 이하는 지원하지 않습니다.\n")
+    _write(root, "README.en.md", "- **Supported**: Apple Silicon (`arm64`), **macOS 26+**. `macOS 15 Sequoia` and earlier are excluded.\n")
+    _write(root, "Sources/App/Feature.swift", "if #available(macOS 27, *) { newerAPI() }\n")
+
+
+class PlatformBaselineTests(unittest.TestCase):
+    """018 US1 / FR-001–FR-004, data-model.md §8 `PlatformBaseline`."""
+
+    def setUp(self) -> None:
+        self.verifier = load_verifier()
+
+    def test_accepts_compliant_macos26_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_compliant_baseline(root)
+            self.assertEqual(self.verifier.check_platform_baseline(root), [])
+
+    def test_detects_macos15_runner_in_workflows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_compliant_baseline(root)
+            _write(root, ".github/workflows/release.yml", "jobs:\n  build:\n    runs-on: macos-15\n")
+            errors = self.verifier.check_platform_baseline(root)
+            self.assertTrue(any("release.yml" in e and "macos-15" in e for e in errors), errors)
+
+    def test_detects_plist_minimum_not_26(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_compliant_baseline(root)
+            _write(root, "packaging/macos/DecoderService.Info.plist.in", "<key>LSMinimumSystemVersion</key>\n<string>15.0</string>\n")
+            errors = self.verifier.check_platform_baseline(root)
+            self.assertTrue(any("DecoderService.Info.plist.in" in e for e in errors), errors)
+
+    def test_detects_package_without_macos26_platform(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_compliant_baseline(root)
+            _write(root, "Package.swift", "// swift-tools-version: 6.0\nlet package = Package(name: \"App\", platforms: [.macOS(.v15)], targets: [])\n")
+            errors = self.verifier.check_platform_baseline(root)
+            self.assertTrue(any("Package.swift" in e for e in errors), errors)
+
+    def test_detects_macos15_support_claims_in_docs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_compliant_baseline(root)
+            _write(root, "README.md", "`macOS 15+ arm64` · **macOS 15 Sequoia 이상**\n")
+            _write(root, "docs/CAPABILITIES.en.md", "Native Swift release for **macOS 15 (Sequoia)+**\n")
+            errors = self.verifier.check_platform_baseline(root)
+            self.assertTrue(any("README.md" in e for e in errors), errors)
+            self.assertTrue(any("CAPABILITIES.en.md" in e for e in errors), errors)
+
+    def test_detects_release_workflow_without_tag_version(self) -> None:
+        """research R5: the bundle version must come from the tag, not the script default."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_compliant_baseline(root)
+            _write(root, ".github/workflows/release.yml", "jobs:\n  build-macos:\n    runs-on: macos-26\n    steps:\n      - run: packaging/macos/package-macos.sh\n")
+            errors = self.verifier.check_release_version(root)
+            self.assertTrue(any("IMAGEVIEWER_VERSION" in e for e in errors), errors)
+
+    def test_accepts_release_workflow_with_tag_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(root, ".github/workflows/release.yml", '      - run: IMAGEVIEWER_VERSION="${TAG#v}" packaging/macos/package-macos.sh\n')
+            self.assertEqual(self.verifier.check_release_version(root), [])
+
+    def test_detects_availability_guards_at_or_below_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_compliant_baseline(root)
+            _write(root, "Sources/App/Old.swift", "if #available(macOS 15.0, *) { a() }\nguard #available(macOS 26, *) else { return }\n")
+            errors = self.verifier.check_platform_baseline(root)
+            self.assertEqual(sum("Old.swift" in e for e in errors), 2, errors)
+
+
 if __name__ == "__main__":
     unittest.main()

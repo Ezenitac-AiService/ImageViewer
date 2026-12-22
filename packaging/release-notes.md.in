@@ -1,12 +1,12 @@
 # ImageViewer @VERSION@ (Draft)
 
-**언어 / Language**: Apple Silicon (`arm64`) **macOS 15 (Sequoia)+** 네이티브 Swift 릴리즈 / Native Swift release for Apple Silicon (`arm64`) **macOS 15 (Sequoia)+**.
+**언어 / Language**: Apple Silicon (`arm64`) **macOS 26 이상** 네이티브 Swift 릴리즈 / Native Swift release for Apple Silicon (`arm64`) **macOS 26 or later**.
 
 ## 검증 및 지원 상태 / Verification & Support Status
 
-- **macOS 15 (`arm64`)**: `@MACOS_15_STATUS@`
 - **macOS 26 (`arm64`)**: `@MACOS_26_STATUS@`
 - **iOS (`arm64`)**: 공유 코어 레이아웃 준비 완료 — **후순위·미검증(Pending / Unverified)**입니다.
+- **macOS 15 Sequoia 이하 / macOS 15 Sequoia and earlier**: 지원하지 않습니다(헌장 `v5.0.0`). / Not supported (Constitution `v5.0.0`).
 - **은퇴/제외된 플랫폼 / Retired Targets**: `Linux Ubuntu Desktop`, `Android`, Intel `x86_64` `macOS`, `Windows`, 및 이전 Rust 워크스페이스(`legacy-rust-v1.1.0-alpha.2` 태그에 보존).
 
 ## 서명 및 샌드박스 고지 / Signing & Sandbox Notice

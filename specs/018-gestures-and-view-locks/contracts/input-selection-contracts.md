@@ -17,7 +17,8 @@ guarantees that tests MUST assert. Types are defined in [data-model.md](../data-
 
 ## C2. Right-drag gestures (FR-009, Q3: A)
 
-- Enabled only when `rightDragGesturesEnabled == true`.
+- Enabled only when `rightDragGesturesEnabled == true`, and only in single view. In the browser, a
+  right click always opens the card context menu (follow-up Q5: B).
 - A right press is resolved as `dragStart(.right)` (C1). Once the displacement is ≥ 40 pt and on
   a dominant axis (ratio ≥ 2), a localized hint shows the pending action.
 - On release beyond the threshold, the mapped `GalleryCommand` is dispatched through
@@ -56,7 +57,7 @@ guarantees that tests MUST assert. Types are defined in [data-model.md](../data-
   the existing fixtures).
 - `⌥` inverts the mode for that event only.
 - Trackpad scroll and pinch are unchanged at every setting.
-- Edge click applies only at fit zoom, only in the outer 15% of the image rect, and only when the
+- Edge click applies only in single view, only at fit zoom, only in the outer 15% of the image rect, and only when the
   setting is enabled. It counts as boundary input for the `017` two-press confirmation.
 
 ## C6. Browser selection (FR-014)
@@ -76,10 +77,23 @@ guarantees that tests MUST assert. Types are defined in [data-model.md](../data-
 ## C7. Batch actions (FR-015, FR-018)
 
 - Move to Trash, Copy to…, and Move to… run once over the selection with one confirmation. The
-  confirmation shows the count and the first three names.
+  confirmation shows the count and the first three names. Trash of two or more items always
+  confirms, even with `confirmBeforeTrash` off. A single item follows the setting (follow-up
+  Q1: B).
+- A batch still running after `1 s` shows progress (`n` of total) and a Cancel button. Cancel or
+  any failure rolls back every processed item:
+  - Trash → restore;
+  - Move → move back;
+  - Copy → created copies to the Trash;
+  - Group → files back and the empty folder to the Trash.
+
+  A cancelled or rolled-back batch leaves no Undo record (FR-015a).
 - Undo is one slot. After batch Trash or batch Move, one `⌘Z` restores every item of that batch. Batch
   Copy is not undoable, as in `015`.
 - Color tags apply to every selected item. Tags are outside Undo, as in `015`.
+- Partial Undo: when some items can no longer be restored, every other item is restored, a notice
+  gives the failed count and the first three names, and the Undo slot is cleared (follow-up Q3:
+  A).
 - No permanent-delete command exists in any menu or key binding (a test enumerates both).
 - Inside an archive: every mutating action is disabled. Show Info and Reveal parent archive stay
   enabled.
@@ -95,9 +109,9 @@ guarantees that tests MUST assert. Types are defined in [data-model.md](../data-
   - every selected file is inside it with its original name;
   - the browser refreshes and highlights the new folder card;
   - one Undo record of type `groupIntoFolder` is stored.
-- On failure at item k: items 1…k-1 are moved back, the empty folder is removed, and an error
-  names item k. Nothing is overwritten or deleted.
-- `⌘Z` puts the files back and removes the folder only if it is empty.
+- On failure or cancel at item k: items 1…k-1 are moved back, the empty folder is moved to the
+  Trash, and an error names item k. Nothing is overwritten or permanently deleted.
+- `⌘Z` puts the files back and moves the folder to the Trash only if it is empty.
 
 ## C9. Show Info (FR-017, Q2: B)
 
@@ -106,6 +120,8 @@ guarantees that tests MUST assert. Types are defined in [data-model.md](../data-
   Closing the popover or changing the selection cancels it (no further UI updates).
 - For one image, the popover also shows dimensions, capture date, and camera fields from the XPC
   `inspectMetadata`. Missing fields are omitted, not shown as empty strings.
+- Inside a `.zip`/`.cbz`, the total is the uncompressed size, with the compressed size as
+  secondary text, both read from the existing archive index (follow-up Q4: B).
 - Paths shown are redacted basenames only.
 
 ## C10. Platform baseline (FR-000–FR-005)
@@ -117,5 +133,6 @@ guarantees that tests MUST assert. Types are defined in [data-model.md](../data-
   - a plist template's minimum is not `26.0`;
   - `Package.swift` lacks `.macOS(.v26)`;
   - a ko/en support claim of `macOS 15+` remains.
-- The release notes template lists `macOS 15` under excluded targets and links to
-  `v2.0.0-alpha.1` as the last build for it.
+- The release notes template says `macOS 15 Sequoia` and earlier are not supported, with no
+  `macOS 15` status line (FR-000 revised).
+- `release.yml` runs `package-macos.sh` with `IMAGEVIEWER_VERSION="${TAG#v}"` (research R5).
