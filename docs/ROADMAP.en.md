@@ -43,6 +43,7 @@
 ## 3. Planned / Deferred Milestones
 
 1. **`018-gestures-and-view-locks` (P2)** — Phase 3 split from `017` (`017` `US5` / `FR-009` deferral)
+   - **In progress**: minimum OS raised to `macOS 26` (US1, Constitution `v5.0.0`); `macOS 15` support and the `macos-15` CI runner dropped
    - Hold-to-zoom (`100%` / fit), optional right-drag gestures & `W/A/S/D`
    - Rotation/zoom locks, wheel mode (navigate vs zoom) & sensitivity, edge-click navigation, tooltip toggle
    - Browser multi-select (`Shift`/`⌘`), expanded context menu (New Folder from Selection, Show Info popover; zero `Shift+Delete` permanent delete)
@@ -71,7 +72,7 @@
 - **`NSPasteboard` Image Copy**: Always call `clearContents()` first; write `.png` via `NSPasteboardItem` to avoid uncompressed `NSImage` TIFF bloat.
 - **`AVFoundation` (`macOS 15+`)**: Synchronous `AVAssetImageGenerator.copyCGImage(at:actualTime:)` is **deprecated** — use async `image(at:)`. Enforce explicit `teardown()` (`pause` → `disableLooping` → `removeAllItems` → `player = nil`) and `dismantleNSView`.
 - **ISO BMFF `ftyp` Disambiguation**: `HEIC`/`HEICS`/`AVIF` share `ftyp` at offset `4`. `VideoMagicByteSniffer` rejects scriptable payloads first and allowlists video brands only (`isom`, `mp42`, `qt  `, `M4V `, etc.), keeping `videoExtensions` separate from `candidateExtensions`.
-- **Xcode 16.4 (`macos-15` CI) SILGen Crash**: `@MainActor` default arguments on `MacViewerModel.init(...)` crash SILGen inside `@StateObject` (`signal 11/10`). Always use optional `= nil` defaults.
+- **(Historical, before `macos-15` CI was dropped) Xcode 16.4 SILGen Crash**: `@MainActor` default arguments on `MacViewerModel.init(...)` crash SILGen inside `@StateObject` (`signal 11/10`). Always use optional `= nil` defaults.
 - **CLT-Only `SwiftUIMacros` Limit**: `@State` in SwiftUI views fails on CLT-only hosts; use `@Published` on `ObservableObject`.
 - **GitHub Ruleset**: Blocks `--admin` bypass; `pull_request` `macos-26` check must report `SUCCESS` before merge.
 - **5-Rule Natural Sort (`012`)**: CP949/CP932 fallback → NFC + pure-Swift ASCII fullwidth mapping (never `.fullwidthToHalfwidth` on Hangul) → path segment split → base-name before extension → numeric tokens with deferred leading-zero tie-break.

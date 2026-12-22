@@ -1,7 +1,7 @@
 name: CI
 
-# Apple Silicon (arm64) native Swift 6 CI (Constitution v4.1.0; specs/007-macos-native-refactor).
-# Runs exclusively on official GitHub Actions Apple Silicon macOS runners (macos-15, macos-26).
+# Apple Silicon (arm64) native Swift 6 CI (Constitution v5.0.0; specs/018-gestures-and-view-locks US1).
+# Runs exclusively on the official GitHub Actions Apple Silicon macOS 26 runner (macos-26); macOS 15 is excluded.
 
 on:
   push:
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-26]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Verify Swift toolchain

@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file.
 
 ## [2.0.0-alpha.1] - Unreleased (Apple Silicon macOS-native Swift 6 cutover & features `008`–`016`)
 
-Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026-12-21 under Constitution `v4.1.0`–`v4.4.0`.
+Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026-12-21 under Constitution `v4.1.0`–`v5.0.0`.
 
 ### Added
 - **Isolated XPC decoder (`009`)**: Standalone minimal-sandbox `DecoderService.xpc` (`app-sandbox` only) with zero-CPU-copy `IOSurface` handoff, kernel-property cross-check, `15s` timeout, and `0` same-file retries.
@@ -21,7 +21,8 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 
 ### Changed
 - **Native macOS Swift 6 cutover**: Archived the prior Rust workspace under immutable tag `legacy-rust-v1.1.0-alpha.2`, removed it from `main`, and cut over to a zero-external-dependency `SwiftPM` architecture (`ImageViewerCore` + `ImageViewerMacApp` + `ImageViewerDecoderService`).
-- **Target platform retirement**: Removed `Linux Ubuntu Desktop`, `Android`, and Intel `x86_64` `macOS` from `main` to focus on **Apple Silicon `arm64` `macOS 15 (Sequoia)+`** (`iOS` remains unsupported).
+- **Target platform retirement**: Removed `Linux Ubuntu Desktop`, `Android`, and Intel `x86_64` `macOS` from `main` to focus on **Apple Silicon `arm64` `macOS 26+`** (`iOS` remains unsupported).
+- **Minimum OS `macOS 26` (`018`, Constitution `v5.0.0`)**: Dropped `macOS 15 Sequoia`. Raised `LSMinimumSystemVersion` and `Package.swift` to `26.0`, and moved CI and release workflows to the `macos-26` runner only. The release bundle version now comes from the tag.
 - **Security hardening (`v4.4.0`)**: Enforced least-privilege App Sandbox (`user-selected.read-write` restricted to explicit user-initiated Trash movement, Rename/Move/Copy, and Finder color tag writes; `DecoderService.xpc` remains strictly zero-write; `bookmarks.app-scope`; no network entitlement) + Hardened Runtime, one-shot concrete leaf-UTI `CGImageSourceSetAllowableTypes`, `kCGImageSourceShouldCache: false`, and atomic bounded `64 KB` JSON settings in `Application Support`.
 
 ## [1.1.0-alpha.2] - Unreleased (launch reliability refactor & platform tier realignment)

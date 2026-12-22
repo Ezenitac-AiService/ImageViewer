@@ -4,7 +4,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-VERSION="${IMAGEVIEWER_VERSION:-1.1.0-alpha.2}"
+VERSION="${IMAGEVIEWER_VERSION:-2.0.0-alpha.1}"
 SIGN_IDENTITY="${MACOS_SIGNING_IDENTITY:--}"
 BUILD_DIR="${REPO_ROOT}/dist"
 APP_DIR="${BUILD_DIR}/ImageViewer.app"

@@ -10,5 +10,5 @@
 - **`ImageIO` defense in depth**: One-shot `CGImageSourceSetAllowableTypes` with concrete leaf UTIs only (never abstract `public.image`), `kCGImageSourceShouldCache: false`, `512 MB` compressed cap, `150 MP` default pixel cap, and scriptable/document payload rejection (`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`).
 - **Archive, video & path safety**: `.zip`/`.cbz` archives are strictly read-only random-access streams (`64 KB` raw DEFLATE, `CWE-409` defense) with nested videos and writes blocked. `.mp4`/`.mov`/`.m4v` files require scriptable-first ISO BMFF `ftyp` magic-byte sniffing and local regular-file validation. Recursive enumeration, folder jumps, and file organization reject symlinks (`CWE-22`) and stay inside authorized roots.
 - **Settings persistence**: Atomic bounded JSON at `Application Support/ImageViewer/settings.json` (`<= 64 KB`, symlink-rejected).
-- **Rolling N-2 OS policy**: As of December 2026, `macOS 15 (Sequoia)+` (`arm64`) is the minimum supported version and is reviewed annually.
+- **Rolling N-1 OS policy**: As of December 2026, `macOS 26` (`arm64`) is the minimum supported version; an OS without security updates is never a target. Reviewed annually. `macOS 15 Sequoia` and earlier are not supported.
 - Please report vulnerabilities privately rather than opening public issues.
