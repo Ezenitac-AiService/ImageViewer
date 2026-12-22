@@ -15,6 +15,16 @@
 - Clean-room rule from `017` still applies: public UX patterns only, zero copying from GPL-incompatible or third-party viewer source.
 - Dependency: this platform change contradicts Constitution `v4.4.0` (Target Platforms, Rolling N-2 policy example, Build/Lint/Test Gate, Launch Verification Gate all name `macOS 15` / `macos-15`). A constitution amendment (MAJOR bump, `v5.0.0`) MUST be ratified before `/speckit-plan` passes its Constitution Check.
 
+## Clarifications
+
+### Session 2026-12-22
+
+- Q: Before raising the baseline to `macOS 26`, should a final `macOS 15`-compatible release be published from the commit right after `017` merges? → A: **Yes (Option A)** — publish one pre-release (e.g. `v1.2.0-alpha.1`) from the `017` merge commit as the last `macOS 15`-compatible build, then start `018` US1.
+- Q: How should Show Info compute total size when the selection contains folders or archives? → A: **Option B** — file and archive sizes show immediately; folder sizes are summed recursively in the background behind a "Calculating…" state, then the total updates (cancellable).
+- Q: What should a right-drag down gesture (and the `S` key) do? → A: **Option A** — Back in history (same as `⌘[`), pairing with up = Go Up so the user can return to where they were; no new action is introduced.
+- Q: While a rotation or zoom lock is on, should rotating or zooming update the locked value? → A: **Option A** — yes; the locked value follows the user's latest rotation/zoom, and that value carries to the next image. Temporary hold-to-zoom never updates the locked zoom.
+- Q: Should `018` ship as one pull request, or should the `macOS 26` baseline (US1) merge first on its own? → A: **Option A (two phases)** — ① the final `macOS 15` pre-release (FR-000) plus a US1-only pull request merge first; ② US2–US4 follow in a separate pull request verified on `macOS 26` only.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - macOS 26 Platform Baseline (Priority: P1)
@@ -29,9 +39,10 @@ As the maintainer, I want the app to target `macOS 26` or later only, and every 
 
 1. **Given** the packaged app, **When** its declared minimum system version is read, **Then** it states `26.0` (no `15.x`).
 2. **Given** a pull request, **When** CI runs, **Then** no job runs on a `macOS 15` runner, and build, tests, TSan, ASan, packaging, launch verification, and E2E all run and pass on `macOS 26`.
-3. **Given** a release tag, **When** the release workflow runs, **Then** every build/verify/package job uses `macOS 26` (or newer) runners and the release notes list `macOS 15` under excluded targets.
-4. **Given** the user-facing documents (Korean and English), **When** a reader checks system requirements, **Then** both languages state `macOS 26 or later, Apple Silicon` and agree with each other.
-5. **Given** a launch attempt on `macOS 15`, **When** the user opens the app, **Then** the operating system refuses to launch it through its standard minimum-version message (no crash, no partial launch).
+3. **Given** `017` has merged, **When** US1 work starts, **Then** a final `macOS 15`-compatible pre-release built from the `017` merge commit already exists and its notes say it is the last `macOS 15` build (FR-000).
+4. **Given** a release tag after the baseline change, **When** the release workflow runs, **Then** every build/verify/package job uses `macOS 26` (or newer) runners and the release notes list `macOS 15` under excluded targets.
+5. **Given** the user-facing documents (Korean and English), **When** a reader checks system requirements, **Then** both languages state `macOS 26 or later, Apple Silicon` and agree with each other.
+6. **Given** a launch attempt on `macOS 15`, **When** the user opens the app, **Then** the operating system refuses to launch it through its standard minimum-version message (no crash, no partial launch).
 
 ---
 
@@ -46,10 +57,10 @@ As a power user inspecting images, I want to press and hold to temporarily see a
 **Acceptance Scenarios**:
 
 1. **Given** single view at any zoom, **When** the user holds the left mouse button still for at least `300 ms`, **Then** the image shows at 100% centered on the pointer position, and releasing restores the previous zoom and pan exactly.
-2. **Given** single view at any zoom, **When** the user holds the right mouse button still for at least `300 ms` with right-drag gestures disabled, **Then** the image shows fit-to-window until release, then restores the previous view.
+2. **Given** single view at any zoom, **When** the user holds the right mouse button still for at least `300 ms` (whether right-drag gestures are on or off), **Then** the image shows fit-to-window until release, then restores the previous view.
 3. **Given** a press shorter than `300 ms` or a press that moves more than the drag threshold, **When** released, **Then** it behaves exactly as today's click or drag (pan), with no zoom flash.
 4. **Given** rotation lock is on and the current rotation is 90°, **When** the user moves to the next or previous image (including across containers), **Then** the new image opens at 90°.
-5. **Given** zoom lock is on at 200%, **When** the user moves to another image, **Then** the new image opens at 200%, centered.
+5. **Given** zoom lock is on at 200%, **When** the user moves to another image, **Then** the new image opens at 200%, centered. **Given** the user then zooms to 300% with the lock still on, **When** moving on, **Then** the next image opens at 300% (Q4: A).
 6. **Given** a lock is turned off, **When** the user moves to another image, **Then** today's default (fit, 0° view rotation) applies.
 7. **Given** either lock is on, **When** viewing, **Then** a small localized indicator shows which lock is active, and the state survives app relaunch.
 
@@ -65,7 +76,7 @@ As a mouse-heavy user, I want optional right-button drag gestures and matching `
 
 **Acceptance Scenarios**:
 
-1. **Given** right-drag gestures are enabled, **When** the user right-drags at least `40 pt` mostly in one direction and releases, **Then** left = previous container (same as `A`), right = next container (same as `D`), up = go up to the parent container (same as `⌘↑` / `W`), down = back in history (same as `⌘[` / `S`).
+1. **Given** right-drag gestures are enabled, **When** the user right-drags at least `40 pt` mostly in one direction and releases, **Then** left = previous container (same as `A`), right = next container (same as `D`), up = go up to the parent container (same as `⌘↑` / `W`), down = back in history (same as `⌘[` / `S`, Q3: A).
 2. **Given** a right-drag is in progress, **When** it passes the threshold, **Then** a brief localized hint names the pending action, and dragging back below the threshold cancels it.
 3. **Given** right-drag gestures are disabled (default), **When** the user right-clicks, **Then** the context menu opens exactly as today.
 4. **Given** single view with no modifier keys, **When** the user presses `W` or `S`, **Then** go up / back in history runs, subject to the same disabled states as `⌘↑` / `⌘[`.
@@ -93,7 +104,7 @@ As a collector organizing files, I want to select several items in the browser, 
 5. **Given** New Folder from Selection fails partway, **When** the failure happens, **Then** already-moved files roll back to their original names and a localized error names the failing item.
 6. **Given** a completed New Folder from Selection, **When** the user presses `⌘Z`, **Then** the files return to their original locations and the empty new folder is removed (single-slot Undo from `015`).
 7. **Given** a selection inside a `.zip`/`.cbz` container, or one that includes folders, archives, or cross-volume items, **When** the context menu opens, **Then** New Folder from Selection is disabled with a localized reason. Show Info stays available.
-8. **Given** a multi-selection, **When** the user chooses Move to Trash, Copy/Move to…, or a color tag, **Then** the existing `015` actions apply to every selected item with one confirmation. No permanent-delete action (`Shift+Delete`) exists anywhere.
+8. **Given** a multi-selection, **When** the user chooses Move to Trash, Copy/Move to…, or a color tag, **Then** the existing `015` actions apply to every selected item with one confirmation. One `⌘Z` restores the whole batch for Trash and Move. Copy and color tags stay outside Undo, as in `015`. No permanent-delete action (`Shift+Delete`) exists anywhere.
 
 ---
 
@@ -104,12 +115,12 @@ As a collector organizing files, I want to select several items in the browser, 
 - **`017` boundary arming**: A `W`/`S` key, gesture, or edge click counts as non-boundary input and disarms the `017` two-press boundary confirmation, except edge-click previous/next, which keeps it armed like `←`/`→`.
 - **Locks with animated and video media**: Zoom lock applies to animated images. Rotation and zoom locks do not apply to inline video playback, and the lock indicator shows that.
 - **Locks vs. EXIF orientation**: Lock rotation is a view-only offset added on top of the EXIF-corrected orientation. It never rewrites files.
-- **Zoom lock beyond limits**: If a locked zoom exceeds the next image's allowed maximum (memory/tile caps), it clamps to that maximum and shows a brief notice.
+- **Zoom lock beyond limits**: The locked zoom is always kept within the viewer's global zoom range (`10%`–`3200%`, the existing limits). A locked value outside that range (for example from an edited settings file) clamps to the nearest limit and shows a brief notice.
 - **Trackpad**: Trackpad pinch and two-finger scroll behave exactly as today. Wheel mode applies only to discrete wheel or synthetic-wheel input. Force Touch is out of scope.
 - **Multi-select and filtering**: Changing the `⌘F` filter, sort order, or container clears the selection. Hidden items are never acted on.
 - **Name collisions**: The proposed folder name ("New Folder", localized) gets a numeric suffix when taken. User-entered names are validated with the `015` rename rules (no `/`, `:`, leading `.`, empty, or over-length names).
 - **Mixed-volume selection**: Items on a different volume than the current folder make New Folder from Selection fail closed (disabled) instead of a non-atomic copy and delete.
-- **`macOS 15` user upgrade path**: Users on `macOS 15` keep the last `017` build. Settings and favorites saved by `017` load unchanged on `macOS 26`.
+- **`macOS 15` user upgrade path**: Users on `macOS 15` keep the final `macOS 15`-compatible pre-release published from the `017` merge commit (FR-000). Settings and favorites saved by `017` load unchanged on `macOS 26`.
 - **Settings defaults**: All new settings default to today's behavior (gestures off, wheel navigate, sensitivity middle, edge click off, tooltips on, locks off). Corrupt or out-of-range values normalize to these defaults.
 
 ## Requirements *(mandatory)*
@@ -118,6 +129,7 @@ As a collector organizing files, I want to select several items in the browser, 
 
 **Platform baseline (US1)**
 
+- **FR-000** *(Q1: A)*: Before any `018` change raises the deployment target, a pre-release (`v2.0.0-alpha.1`, matching CHANGELOG) MUST be published from the last `main` commit that still targets `macOS 15` (the `017` merge plus any release-version fix, research R5) through the existing release workflow, still verified on `macOS 15` and `macOS 26`, and its release notes MUST state it is the last `macOS 15`-compatible build.
 - **FR-001**: The app, the `DecoderService.xpc` helper, and all package targets MUST declare `macOS 26` as the minimum deployment target. `macOS 15` MUST NOT be built for, tested on, or claimed as supported.
 - **FR-002**: Every continuous-integration, release, and governance-audit job MUST run on `macOS 26` (or newer) Apple Silicon runners only. Required merge checks MUST be satisfied without any `macOS 15` job.
 - **FR-003**: Availability guards whose only purpose was `macOS 15` compatibility MUST be removed or simplified to the new baseline. Guards for APIs newer than `macOS 26` remain required.
@@ -127,7 +139,7 @@ As a collector organizing files, I want to select several items in the browser, 
 **Hold-to-zoom & locks (US2)**
 
 - **FR-006**: In single view, holding the left mouse button still for `>= 300 ms` MUST show the image at 100% around the pointer until release. Holding the right button still for `>= 300 ms` MUST show fit-to-window until release. Release MUST restore the prior zoom, pan, and rotation exactly.
-- **FR-007**: Rotation lock and zoom lock MUST be independent toggles, reachable from the View menu with keyboard shortcuts, persisted across launches, and applied on every image change, including sibling-container jumps and history navigation.
+- **FR-007**: Rotation lock and zoom lock MUST be independent toggles, reachable from the View menu with keyboard shortcuts, persisted across launches, and applied on every image change, including sibling-container jumps and history navigation. While a lock is on, any user rotation or zoom change updates the locked value (Q4: A); temporary hold-to-zoom (FR-006) MUST NOT change it.
 - **FR-008**: While any lock is on, a localized, VoiceOver-labeled indicator MUST be visible in single view.
 
 **Mouse configuration (US3)**
@@ -141,9 +153,9 @@ As a collector organizing files, I want to select several items in the browser, 
 **Multi-select & context menu (US4)**
 
 - **FR-014**: The browser MUST support `⌘`-click toggle, `Shift`-click range, `⌘A` select-all (filter-respecting), and `Esc` / empty-click clear, with a visible selected count. Plain single-click keeps the `017` open-immediately behavior.
-- **FR-015**: Existing `015` actions (Move to Trash, Copy/Move to…, color tags, Reveal) MUST apply to the whole selection with one confirmation and one Undo slot.
+- **FR-015**: Existing `015` actions (Move to Trash, Copy/Move to…, color tags, Reveal) MUST apply to the whole selection with one confirmation. Batch Trash and batch Move MUST be recorded as one Undo step (single slot, `015` Q4: A). Copy and color tags stay outside Undo, matching `015`.
 - **FR-016**: "New Folder from Selection" MUST create a uniquely named folder in the current writable folder and move the selected regular files into it on the same volume, atomically with rollback on failure, recorded as one `⌘Z` Undo step. It MUST be disabled for archive contents, folders/archives in the selection, cross-volume items, or read-only locations.
-- **FR-017**: "Show Info" MUST display item count, cumulative size, and per-kind counts for any selection. For a single image it MUST also display dimensions, capture date, and available EXIF camera fields. File sizes and metadata MUST come from already-authorized locations only.
+- **FR-017**: "Show Info" MUST display item count, cumulative size, and per-kind counts for any selection. File and archive sizes MUST show immediately. Folder sizes MUST be summed recursively in the background (not following symlinks, staying inside authorized locations) behind a localized "Calculating…" state, then update the total. Closing the popover or changing the selection MUST cancel the calculation (Q2: B). For a single image it MUST also display dimensions, capture date, and available EXIF camera fields. File sizes and metadata MUST come from already-authorized locations only.
 - **FR-018**: No permanent-delete action (`Shift+Delete` or equivalent) MUST exist. Trash remains the only deletion path (Constitution).
 
 **Cross-cutting**
@@ -155,11 +167,11 @@ As a collector organizing files, I want to select several items in the browser, 
 ### Key Entities
 
 - **Platform Baseline**: Minimum supported OS (`macOS 26`), architecture (`arm64`), and the set of verification runners. It is referenced by build settings, CI, release, docs, and the capability register.
-- **View Lock State**: Rotation lock (on/off + locked quarter-turn offset) and zoom lock (on/off + locked zoom factor). Persisted and applied on image change.
+- **View Lock State**: Rotation lock (on/off + locked quarter-turn offset) and zoom lock (on/off + locked zoom factor). The locked values follow the user's latest rotation/zoom while on (excluding hold-to-zoom). Persisted and applied on image change.
 - **Mouse Input Preferences**: Right-drag gestures enabled, wheel mode (navigate/zoom), wheel sensitivity (1–5), edge click enabled, hover tooltips enabled.
 - **Gesture**: Direction (left/right/up/down), mapped action, threshold state (pending/committed/cancelled).
 - **Browser Selection**: Ordered set of selected item identities within the current container and filter, plus range anchor. Cleared on container, filter, or sort change.
-- **Selection Info Summary**: Count, cumulative byte size, per-kind counts, and optional single-image metadata.
+- **Selection Info Summary**: Count, cumulative byte size, per-kind counts, optional single-image metadata, and folder-size calculation state (calculating / complete / cancelled).
 - **Group-into-Folder Operation**: Target folder name, source items, per-item move results, rollback record. One Undo entry.
 
 ## Success Criteria *(mandatory)*
@@ -172,7 +184,7 @@ As a collector organizing files, I want to select several items in the browser, 
 - **SC-004**: Hold-to-zoom appears within `100 ms` of the `300 ms` hold threshold and restores the prior view with zero drift in zoom or pan.
 - **SC-005**: With a lock on, 100% of image changes (next/previous, container jump, history) preserve the locked rotation or zoom across a 100-image sequence.
 - **SC-006**: Every right-drag gesture direction and `W`/`S` key performs its action on the first attempt in 95% of trials, with zero accidental context-menu openings when gestures are enabled.
-- **SC-007**: Show Info for a selection of 1,000 items shows count and total size within `1 s`, matching Finder's totals exactly.
+- **SC-007**: Show Info for a selection of 1,000 files shows count and total size within `1 s`. With folders in the selection, the immediate part appears within `1 s` and the final recursive total matches Finder's total exactly.
 - **SC-008**: New Folder from Selection moves 500 files with zero data loss and zero overwrites, and a single `⌘Z` restores 100% of them. Injected mid-operation failures leave 0 files displaced.
 - **SC-009**: With all new settings at their defaults, existing `013`–`017` interaction tests pass unchanged (zero behavior regression).
 
@@ -181,9 +193,10 @@ As a collector organizing files, I want to select several items in the browser, 
 - "macos-15 제외" means dropping `macOS 15` as a supported and verified platform (minimum OS raised to `macOS 26`), not only removing a CI runner. Keeping the `macOS 15` support claim without verifying it would violate the constitution's verification gates.
 - The constitution will be amended to `v5.0.0` (MAJOR: platform support removed) before planning. The amendment updates Target Platforms, the N-2 policy example, the Build/Lint/Test Gate, and the Launch Verification Gate runner lists. The amendment runs through `/speckit-constitution`, not this spec.
 - `macOS 27` runners are added to CI only when GitHub offers them generally. Until then, `macOS 26` is the single required runner.
-- No migration code is needed for settings or bookmarks, since they are OS-version-independent. Users on `macOS 15` stay on the last `017` release, and the release notes say so.
+- No migration code is needed for settings or bookmarks, since they are OS-version-independent. Users on `macOS 15` stay on the final `macOS 15`-compatible pre-release (FR-000), and the `018` release notes point to it.
 - The hold threshold (`300 ms`), gesture threshold (`40 pt`), edge zone (15%), and sensitivity scale (5 steps) are defaults chosen from common viewer conventions and may be tuned during planning without changing behavior contracts.
 - `A`/`D` keep their `017` meaning (sibling container jump). Right-drag left/right reuse that meaning, so gestures add no new navigation semantics.
 - Mouse side buttons keep their `017` behavior and settings.
 - Native window tabs, Always-on-Top, and Vision OCR/QR remain deferred to `019`. Signing/notarization stays in `020`, and the performance harness stays in `021`.
+- Delivery is two-phased (Q5: A): Phase ① = FR-000 release + US1 (FR-001–FR-005) in its own pull request; Phase ② = US2–US4 (FR-006–FR-021) in a later pull request built on the merged `macOS 26` baseline. Each phase is independently mergeable and releasable.
 - `017` (PR #21) merges before `018` implementation starts. `018` builds on its navigation, history, and boundary models.
