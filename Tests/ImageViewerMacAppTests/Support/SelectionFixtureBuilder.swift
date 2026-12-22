@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
 
@@ -188,16 +189,24 @@ final class BlockingOrganizer: FileOrganizing, @unchecked Sendable {
     private let base = SystemFileOrganizer()
     let release = DispatchSemaphore(value: 0)
     let blocksMoves: Bool
+    private let started = OSAllocatedUnfairLock(initialState: false)
+    /// True once a blocked move or copy has begun.
+    var hasStarted: Bool { started.withLock { $0 } }
 
     init(blocksMoves: Bool = false) { self.blocksMoves = blocksMoves }
 
+    private func block() {
+        started.withLock { $0 = true }
+        release.wait()
+    }
+
     func renameItem(at sourceURL: URL, to destinationURL: URL) throws { try base.renameItem(at: sourceURL, to: destinationURL) }
     func moveItem(at sourceURL: URL, to destinationURL: URL) throws {
-        if blocksMoves { release.wait() }
+        if blocksMoves { block() }
         try base.moveItem(at: sourceURL, to: destinationURL)
     }
     func copyItem(at sourceURL: URL, to destinationURL: URL) throws {
-        release.wait()
+        block()
         try base.copyItem(at: sourceURL, to: destinationURL)
     }
 }

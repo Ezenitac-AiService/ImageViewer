@@ -468,7 +468,8 @@ struct BatchOperationRunnerFlowTests {
         var replies: [Bool] = []
         delegate.replyToTerminate = { replies.append($0) }
         let batch = Task { await model.copyItems(select(model, four), to: destination) }
-        #expect(await waitUntil { model.batchRunner.isRunning })
+        // Before the first file starts there is nothing to roll back, and quitting is right.
+        #expect(await waitUntil { organizer.hasStarted })
         #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
         organizer.release.signal()
         #expect(await waitUntil { !replies.isEmpty })
