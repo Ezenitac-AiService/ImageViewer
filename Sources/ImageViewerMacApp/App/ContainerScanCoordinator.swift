@@ -91,7 +91,9 @@ public final class ContainerScanCoordinator: ObservableObject {
                         await group.next()
                         running -= 1
                     }
-                    group.addTask { await self?.fillArchive(archive, generation: gen, client: client) }
+                    // `@Sendable` keeps the child nonisolated: on the macOS 15 toolchain a closure formed in
+                    // this main-actor task would otherwise be main-actor isolated and unsendable.
+                    group.addTask { @Sendable [weak self] in await self?.fillArchive(archive, generation: gen, client: client) }
                     running += 1
                 }
                 for (id, urls) in previewURLs {
@@ -100,7 +102,7 @@ public final class ContainerScanCoordinator: ObservableObject {
                             await group.next()
                             running -= 1
                         }
-                        group.addTask { await self?.fillFolderPreview(id: id, url: url, generation: gen, client: client) }
+                        group.addTask { @Sendable [weak self] in await self?.fillFolderPreview(id: id, url: url, generation: gen, client: client) }
                         running += 1
                     }
                 }
