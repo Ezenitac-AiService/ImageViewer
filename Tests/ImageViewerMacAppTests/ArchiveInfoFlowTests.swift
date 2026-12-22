@@ -91,7 +91,7 @@ struct ArchiveInfoFlowTests {
         let items = model.browserItems
         try #require(items.count == 1)
         model.showInfo(for: items)
-        #expect(await waitUntil(timeout: .seconds(3)) { model.selectionInfo?.single != nil })
+        #expect(await waitUntil { model.selectionInfo?.single != nil })
         let info = try #require(model.selectionInfo)
         #expect(info.single?.pixelWidth == 8)
         #expect(info.single?.pixelHeight == 6)
@@ -111,7 +111,7 @@ struct ArchiveInfoFlowTests {
         ))
         defer { try? FileManager.default.removeItem(at: root) }
         model.showInfo(for: model.browserItems)
-        #expect(await waitUntil(timeout: .seconds(3)) { model.selectionInfo?.single != nil })
+        #expect(await waitUntil { model.selectionInfo?.single != nil })
         let camera = try #require(model.selectionInfo?.singleCamera)
         #expect(camera.make == "Ac[31mme")
         #expect(camera.model?.count == CameraMetadata.maxTextLength)

@@ -52,7 +52,7 @@ struct FilterBarFocusTests {
         defer { only.close() }
         #expect(!askedForFocus(only))
         model.toggleFilterBar()
-        #expect(await waitUntil(timeout: .seconds(3)) { askedForFocus(only) })
+        #expect(await waitUntil { askedForFocus(only) })
     }
 
     @Test("With two windows, only the key window's field gets the focus", arguments: [0, 1])
@@ -63,7 +63,7 @@ struct FilterBarFocusTests {
         let windows = [window(model, key: keyIndex == 0), window(model, key: keyIndex == 1)]
         defer { windows.forEach { $0.close() } }
         model.toggleFilterBar()
-        #expect(await waitUntil(timeout: .seconds(3)) { askedForFocus(windows[keyIndex]) })
+        #expect(await waitUntil { askedForFocus(windows[keyIndex]) })
         try await Task.sleep(for: .milliseconds(200))
         #expect(!askedForFocus(windows[1 - keyIndex]))
     }

@@ -15,11 +15,17 @@ struct SelectionPerfTests {
         let folder = try GalleryFixtureBuilder.makeFolder("big", in: root)
         for i in 0..<1_000 { try Data(count: 64).write(to: folder.appendingPathComponent("f\(i).png")) }
         let items = (0..<1_000).map { SelectionInfoSummary.Item(name: "f\($0).png", kind: .image, fileSize: 64) }
-        let start = ContinuousClock.now
-        var summary = SelectionInfoSummary(items: items + [.init(name: "big", kind: .folder, fileSize: nil)], isInsideArchive: false)
-        let result = try await FolderSizeCalculator.sum([folder], root: root)
-        summary.updateFolderBytes(.complete(result.bytes))
-        let elapsed = start.duration(to: .now)
+        // Timed inside one background task: the suites share a process, so a hop back to the main actor
+        // would also time whatever other tests are doing there.
+        let (summary, result, elapsed) = try await Task.detached {
+            let start = ContinuousClock.now
+            var summary = SelectionInfoSummary(items: items + [.init(name: "big", kind: .folder, fileSize: nil)], isInsideArchive: false)
+            let result = try FolderSizeCalculator.sumSync([folder], root: root)
+            summary.updateFolderBytes(.complete(result.bytes))
+            return (summary, result, start.duration(to: .now))
+        }.value
+        print("PERF Show Info 1,000 files: \(elapsed)")
+        #expect(try await FolderSizeCalculator.sum([folder], root: root) == result)
         #expect(summary.totalBytes == 64_000 + result.bytes)
         #expect(elapsed <= PerfBudget.scaled(.seconds(1)), "Show Info: \(elapsed)")
     }

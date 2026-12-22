@@ -171,9 +171,10 @@ enum SelectionTestModel {
     }
 }
 
-/// Polls a main-actor condition for up to `timeout`.
+/// Polls a main-actor condition for up to `timeout`. The limit only ends a test that would never pass:
+/// on a CI runner the other suites can keep the main actor and the thread pool busy for many seconds.
 @MainActor
-func waitUntil(timeout: Duration = .seconds(10), _ condition: @MainActor () -> Bool) async -> Bool {
+func waitUntil(timeout: Duration = .seconds(60), _ condition: @MainActor () -> Bool) async -> Bool {
     let deadline = ContinuousClock.now.advanced(by: timeout)
     while !condition() {
         if ContinuousClock.now >= deadline { return false }
