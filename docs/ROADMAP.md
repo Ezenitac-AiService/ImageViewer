@@ -43,6 +43,7 @@
 ## 3. 계획된 / 미뤄진 마일스톤
 
 1. **`018-gestures-and-view-locks` (P2)** — `017`에서 분리된 3단계 (`017` `US5` / `FR-009` 보류분)
+   - **진행 중**: 최소 OS를 `macOS 26`으로 올림(US1, 헌장 `v5.0.0`). `macOS 15` 지원과 `macos-15` CI 러너 제외
    - 좌클릭 길게 100% 줌 / 우클릭 길게 창 맞춤
    - 선택 토글형 우클릭 드래그 제스처 및 `W/A/S/D` 보조 단축키
    - 회전 잠금 / 줌 잠금, 마우스 휠 동작 선택(전환 vs 확대/축소) 및 감도, 가장자리 클릭 이동, 호버 툴팁 끄기
@@ -72,7 +73,7 @@
 - **`NSPasteboard` 이미지 복사**: `clearContents()` 선행 호출 필수. `NSImage` 직접 전달 시 비압축 TIFF 블로트가 발생하므로 `NSPasteboardItem` `.png` 우선 기록.
 - **`AVFoundation` (`macOS 15+`)**: 동기 `AVAssetImageGenerator.copyCGImage(at:actualTime:)`는 **deprecated** → 비동기 `image(at:)` 사용. `AVPlayerLooper`/`AVQueuePlayer`/`AVPlayerView`는 명시적 `teardown()`(`pause` → `disableLooping` → `removeAllItems` → `player = nil`) 및 `dismantleNSView` 필수.
 - **ISO BMFF `ftyp` 충돌 방지**: `HEIC`/`HEICS`/`AVIF`도 `offset 4`의 `ftyp`를 사용함. `VideoMagicByteSniffer`는 스크립트 거부 우선 검사 후 비디오 브랜드(`isom`, `mp42`, `qt  `, `M4V ` 등)만 허용해야 하며, `videoExtensions`는 `candidateExtensions`(압축 파일용)와 엄격 분리.
-- **Xcode 16.4 (`macos-15` CI) SILGen 크래시 회피**: `@StateObject` 생성 경로에서 `MacViewerModel.init`에 `@MainActor` 기본 인자를 두면 컴파일러가 크래시(`signal 11/10`)함 → 항상 옵셔널 `= nil` 기본값 사용.
+- **(과거 기록, `macos-15` CI 제외 전) Xcode 16.4 SILGen 크래시 회피**: `@StateObject` 생성 경로에서 `MacViewerModel.init`에 `@MainActor` 기본 인자를 두면 컴파일러가 크래시(`signal 11/10`)함 → 항상 옵셔널 `= nil` 기본값 사용.
 - **CLT 전용 로컬 환경 `SwiftUIMacros` 제약**: SwiftUI 뷰에서 `@State` 사용 시 컴파일 실패 → `ObservableObject`의 `@Published` 사용.
 - **GitHub Ruleset**: 저장소 Ruleset은 `--admin` 우회까지 차단하며 `pull_request` `macos-26` 필수 체크가 `SUCCESS`여야 머지 가능.
 - **파일 정렬 5원칙 (`012`)**: CP949/CP932 폴백 → NFC/전각→반각(한글 자소 분해 방지 위해 순수 Swift ASCII 매핑) → 경로 세그먼트 분리 → 본문/확장자 분리 → 숫자 토큰 + 지연 선행 0 타이브레이커.

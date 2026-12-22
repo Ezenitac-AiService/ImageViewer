@@ -97,7 +97,7 @@ The settings file stays within the existing `<= 64 KB` cap.
 
 - New `GalleryCommand` cases: `goUpKey` (`W`) and `historyBackKey` (`S`). Their enable rules
   match `goUp` and `historyBack`.
-- New `ShortcutContext` flag: `isNewFolderPromptOverlay`.
+- New `ShortcutContext` flags: `isNewFolderPromptOverlay` and `isBatchProgressOverlay`.
 - Gestures, edge clicks, hold-to-zoom, `W`/`S`, and multi-select shortcuts are all denied when
   any overlay flag or `isTextInputFocused` is set.
 - Boundary arming (`017` `BoundaryAdvanceArbiter`):
@@ -130,6 +130,10 @@ The settings file stays within the existing `<= 64 KB` cap.
 - `totalBytes`: `immediateBytes + complete folder bytes`. It is shown with a "Calculating…"
   suffix until the folder state is complete.
 - `single: ImageInfoSnapshot?`: present only when the selection is exactly one image.
+- `archiveCompressedBytes: Int64?`: set only for selections inside a `.zip`/`.cbz`. There,
+  `immediateBytes` is the sum of `ArchiveEntryDescriptor.uncompressedSize`, and this field is the
+  sum of `ArchiveEntryDescriptor.compressedSize` (follow-up Q4: B). Both come from the existing
+  archive index; nothing new is parsed.
 
 ### `FolderSizeCalculator` (app layer, `Platform/`)
 
@@ -164,15 +168,36 @@ The settings file stays within the existing `<= 64 KB` cap.
   them in reverse order.
 - `groupIntoFolder(folderURL: URL, moves: [GroupedMove])`, where
   `GroupedMove = (entry: ImageEntry, originalIndex: Int, originalURL: URL, movedURL: URL)`.
-  Undo moves every file back in reverse order, then removes the folder only if it is empty.
+  Undo moves every file back in reverse order, then moves the folder to the Trash only if it is
+  empty. A non-empty folder is left in place. Nothing is permanently deleted (Constitution VII).
 - There is still one Undo slot (`015` Q4: A). A new action replaces the slot.
+- **Partial Undo** (follow-up Q3: A): undoing a `batch` or `groupIntoFolder` restores every
+  restorable item and collects `failures: [(name, error)]`. The slot is cleared either way. The
+  user sees a notice with the failed count and the first three names. Restored items are never
+  re-trashed, and an occupied destination name is never overwritten.
+
+### `BatchOperationRunner` (app layer, FR-015a, follow-up Q2: B)
+
+- Runs one batch kind (`trash`, `move`, `copy`, `group`) over `n` items, item by item. It is
+  cooperative-cancellable between items.
+- States: `running(done: k, total: n)` → `completed(record)`, or `cancelling` / `failing` →
+  `rolledBack` | `rollbackFailed(errors)`.
+- Progress is published only once `MonotonicClock` reports more than `1 s` since start.
+- Rollback per kind:
+  - Trash → restore from the Trash;
+  - Move → move back;
+  - Copy → move the created copies to the Trash;
+  - Group → move back, then move the empty folder to the Trash.
+- A cancelled or rolled-back batch stores no Undo record.
+- Confirmation rule (follow-up Q1: B): batch Trash with `n >= 2` always confirms; `n == 1`
+  follows `AppSettings.confirmBeforeTrash`.
 
 ### Group executor state (app layer)
 
 `validating → creatingFolder → moving(k/n) → done`. On any failure it goes to
-`rollingBack → failed(item, error)`. Rollback moves the files back in reverse and removes the
-empty folder. If a rollback move fails, it stops and reports both errors, and never deletes
-anything.
+`rollingBack → failed(item, error)`. Rollback moves the files back in reverse and moves the
+empty folder to the Trash. If a rollback move fails, it stops and reports both errors, and never
+deletes anything.
 
 ## 8. Platform baseline (US1)
 

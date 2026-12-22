@@ -7,6 +7,9 @@ Checks:
   (excluding historical CHANGELOG*, NOTICE*, and archived specs/001-*..006-*).
 - SC-006: Synchronized Korean/English root doc pairs with bidirectional links and ko/en string parity.
 - SC-007: Zero external Swift package dependencies in Package.swift / Package.resolved.
+- 018 US1 (Constitution v5.0.0): macOS 26+ platform baseline. No `macos-15` runners in workflows,
+  `LSMinimumSystemVersion` 26.0 in both plist templates, `.macOS(.v26)` in Package.swift, no
+  macOS 15 support claims in current docs, and no `#available` guard at or below the baseline.
 """
 
 from __future__ import annotations
@@ -59,6 +62,24 @@ STALE_ACTIVE_PATTERNS = (
     re.compile(r"v3\.0\.0"),
     re.compile(r"크로스 플랫폼 Rust"),
 )
+
+# 018 US1: platform baseline (data-model.md §8 `PlatformBaseline`).
+BASELINE_MAJOR = 26
+BASELINE_MIN_OS = "26.0"
+BASELINE_PLIST_TEMPLATES = (
+    "packaging/macos/Info.plist.in",
+    "packaging/macos/DecoderService.Info.plist.in",
+)
+MACOS15_RUNNER_RE = re.compile(r"\bmacos-15\b")
+PLIST_MIN_OS_RE = re.compile(r"<key>LSMinimumSystemVersion</key>\s*<string>([^<]*)</string>")
+PACKAGE_MACOS_PLATFORM_RE = re.compile(r"\.macOS\(\s*\.v(\d+)")
+# Claims that macOS 15 is *supported*. Statements that it is excluded ("macOS 15 ... 이하",
+# "and earlier") do not match.
+MACOS15_SUPPORT_CLAIM_RES = (
+    re.compile(r"macOS 15\s*(?:\(Sequoia\)\s*)?\+"),
+    re.compile(r"macOS 15 Sequoia\s*(?:\+|이상|or later)"),
+)
+AVAILABLE_MACOS_RE = re.compile(r"#available\(\s*macOS\s+(\d+)")
 
 STRINGS_KEY_RE = re.compile(r'^\s*"([^"]+)"\s*=\s*"((?:\\.|[^"\\])*)"\s*;')
 
@@ -146,6 +167,69 @@ def check_stale_active_claims(root: pathlib.Path) -> list[str]:
     return errors
 
 
+def check_platform_baseline(root: pathlib.Path) -> list[str]:
+    """018 US1 / FR-001–FR-004: enforce the macOS 26+ baseline (contract C10)."""
+    errors: list[str] = []
+
+    workflows = root / ".github/workflows"
+    if workflows.is_dir():
+        for path in sorted(workflows.glob("*.y*ml")):
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if MACOS15_RUNNER_RE.search(line):
+                    rel = path.relative_to(root)
+                    errors.append(f"{rel}:{lineno} references a macos-15 runner (baseline is macOS {BASELINE_MAJOR})")
+
+    for rel in BASELINE_PLIST_TEMPLATES:
+        path = root / rel
+        if not path.exists():
+            errors.append(f"Missing plist template: {rel}")
+            continue
+        match = PLIST_MIN_OS_RE.search(path.read_text(encoding="utf-8"))
+        found = match.group(1).strip() if match else None
+        if found != BASELINE_MIN_OS:
+            errors.append(f"{rel}: LSMinimumSystemVersion must be {BASELINE_MIN_OS}, found {found!r}")
+
+    package_swift = root / "Package.swift"
+    if package_swift.exists():
+        versions = PACKAGE_MACOS_PLATFORM_RE.findall(package_swift.read_text(encoding="utf-8"))
+        if versions != [str(BASELINE_MAJOR)]:
+            errors.append(f"Package.swift must declare platforms [.macOS(.v{BASELINE_MAJOR})], found {versions or 'none'}")
+
+    for rel in ACTIVE_CLAIM_DOCS:
+        path = root / rel
+        if not path.exists():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for pat in MACOS15_SUPPORT_CLAIM_RES:
+            match = pat.search(text)
+            if match:
+                errors.append(f"Stale macOS 15 support claim in {rel}: '{match.group(0)}'")
+
+    sources = root / "Sources"
+    if sources.is_dir():
+        for path in sorted(sources.rglob("*.swift")):
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                for version in AVAILABLE_MACOS_RE.findall(line):
+                    if int(version) <= BASELINE_MAJOR:
+                        rel = path.relative_to(root)
+                        errors.append(f"{rel}:{lineno} has #available(macOS {version}) at or below the macOS {BASELINE_MAJOR} baseline (FR-003)")
+    return errors
+
+
+RELEASE_TAG_VERSION_RE = re.compile(r'IMAGEVIEWER_VERSION="\$\{TAG#v\}"\s+packaging/macos/package-macos\.sh')
+
+
+def check_release_version(root: pathlib.Path) -> list[str]:
+    """research R5: release.yml passes the tag (minus the leading `v`) as the bundle version."""
+    release = root / ".github/workflows/release.yml"
+    if not release.exists():
+        return []
+    text = release.read_text(encoding="utf-8")
+    if "packaging/macos/package-macos.sh" in text and not RELEASE_TAG_VERSION_RE.search(text):
+        return ["release.yml must run package-macos.sh with IMAGEVIEWER_VERSION=\"${TAG#v}\" (bundle version from the tag)"]
+    return []
+
+
 def run_all(root: pathlib.Path) -> list[str]:
     errors: list[str] = []
     errors.extend(check_retired_paths(root))
@@ -153,6 +237,8 @@ def run_all(root: pathlib.Path) -> list[str]:
     errors.extend(check_localization_parity(root))
     errors.extend(check_bilingual_doc_links(root))
     errors.extend(check_stale_active_claims(root))
+    errors.extend(check_platform_baseline(root))
+    errors.extend(check_release_version(root))
     return errors
 
 
@@ -163,7 +249,7 @@ def main() -> int:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
-    print("OK: Repository governance checks passed (SC-001, SC-002, SC-006, SC-007).")
+    print("OK: Repository governance checks passed (SC-001, SC-002, SC-006, SC-007, 018 macOS 26 baseline).")
     return 0
 
 

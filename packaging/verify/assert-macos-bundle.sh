@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Asserts arm64-only architecture, LSMinimumSystemVersion=15.0, strict codesign,
-# and least-privilege App Sandbox entitlements (Constitution v4.1.0).
+# Asserts arm64-only architecture, LSMinimumSystemVersion=26.0, strict codesign,
+# and least-privilege App Sandbox entitlements (Constitution v5.0.0, macOS 26+ baseline).
 set -euo pipefail
+
+EXPECTED_MIN_OS="26.0"
 
 APP_PATH="${1:?Usage: assert-macos-bundle.sh <path-to-ImageViewer.app>}"
 BIN_PATH="${APP_PATH}/Contents/MacOS/ImageViewerMacApp"
@@ -17,8 +19,8 @@ if [[ "${ARCHS}" != "arm64" ]]; then
 fi
 
 MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "${PLIST_PATH}")"
-if [[ "${MIN_OS}" != "15.0" ]]; then
-  echo "FAIL: expected LSMinimumSystemVersion 15.0, got '${MIN_OS}'" >&2
+if [[ "${MIN_OS}" != "${EXPECTED_MIN_OS}" ]]; then
+  echo "FAIL: expected LSMinimumSystemVersion ${EXPECTED_MIN_OS}, got '${MIN_OS}'" >&2
   exit 1
 fi
 
@@ -71,8 +73,8 @@ if [[ "${XPC_ARCHS}" != "arm64" ]]; then
 fi
 
 XPC_MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "${XPC_PLIST}")"
-if [[ "${XPC_MIN_OS}" != "15.0" ]]; then
-  echo "FAIL: expected XPC LSMinimumSystemVersion 15.0, got '${XPC_MIN_OS}'" >&2
+if [[ "${XPC_MIN_OS}" != "${EXPECTED_MIN_OS}" ]]; then
+  echo "FAIL: expected XPC LSMinimumSystemVersion ${EXPECTED_MIN_OS}, got '${XPC_MIN_OS}'" >&2
   exit 1
 fi
 
@@ -104,4 +106,4 @@ for xpc_forbidden in \
   fi
 done
 
-echo "OK: bundle verified (arm64, macOS 15.0+, least-privilege App Sandbox + standalone XPC helper)."
+echo "OK: bundle verified (arm64, macOS 26.0+, least-privilege App Sandbox + standalone XPC helper)."

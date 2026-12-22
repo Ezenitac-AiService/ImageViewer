@@ -57,23 +57,26 @@ labelled **[DOC]** and must be confirmed on CI.
 - **Alternative**: Keep a dummy `macos-15`-named job. Rejected: it is a test-bypass shim that
   violates Constitution IV.
 
-### R5. Final `macOS 15` release (FR-000, Q1: A)
+### R5. Release version and the dropped `macOS 15` release (FR-000)
 
 - **Finding**: `CHANGELOG.md` and the README badge already carry `2.0.0-alpha.1` (unreleased). The
   newest GitHub releases are `v1.1.0-alpha.1` (pre-release) and `v1.1.0-alpha.2` (draft).
   `release.yml` triggers on tag push or `workflow_dispatch`, marks `-` tags as pre-release, and
   creates a **draft** that someone publishes by hand.
-- **Decision**: Tag `v2.0.0-alpha.1` on the last commit before the baseline change (see the
-  version prerequisite below). The current workflows verify it on `macos-15` and `macos-26`. Release notes add the line "last build supporting
-  macOS 15". Pushing the tag and publishing the draft are outward-facing actions, so each needs
-  the user's explicit approval. US1 changes start only after the draft exists.
+- **Finding (2026-12-22)**: `v1.1.0-alpha.1` is the earlier cross-platform Rust build
+  (`b38ad9a`, assets for Linux, Windows and macOS), not a native Swift build. So no native
+  `macOS 15` build has ever been published.
+- **Decision (revised 2026-12-22)**: No final `macOS 15` release. The `macos-15` runner queue
+  cancelled a required check after 15 minutes and blocked PR #22, and the user chose to drop the
+  release and move the baseline forward at once. Release notes state that `macOS 15` and earlier
+  are not supported. `v2.0.0-alpha.1` becomes the first native release, for `macOS 26`. Pushing its
+  tag and publishing its draft are outward-facing actions, so each still needs the user's approval.
 - **Finding**: `package-macos.sh:7` defaults `VERSION` to `1.1.0-alpha.2`, and `release.yml:28`
   calls it without `IMAGEVIEWER_VERSION`. A tag build today would therefore ship bundle version
   `1.1.0-alpha.2`.
-- **Decision**: Before tagging, a small prerequisite PR makes `release.yml` pass
-  `IMAGEVIEWER_VERSION` derived from the tag (stripping the leading `v`). That PR still runs on
-  `macos-15` and `macos-26`. Then tag its merge commit, not `463f114`. The tag must sit on the
-  final commit that still supports `macOS 15`.
+- **Decision**: `release.yml` passes `IMAGEVIEWER_VERSION` derived from the tag (stripping the
+  leading `v`), and the script default becomes `2.0.0-alpha.1`. This lands in the US1 pull request
+  instead of a separate PR ⓪.
 
 ## Phase ② — Interactions (US2–US4)
 
@@ -137,15 +140,20 @@ labelled **[DOC]** and must be confirmed on CI.
   `FileOrganizationService.moveItem` already rejects symlinks, collisions, and cross-volume moves.
 - **Decision**: Add `case batch([UndoableActionRecord])` for multi-item Trash/Move and
   `case groupIntoFolder(folderURL:, moves: [(original: URL, moved: URL)])`. Undo replays the
-  inner records in reverse. For `groupIntoFolder`, undo then removes the folder only if it is
-  empty, using `FileManager.removeItem` on an empty directory. It never removes a non-empty one.
+  inner records in reverse. For `groupIntoFolder`, undo then moves the folder to the Trash only if
+  it is empty (`FileManager.trashItem`). A non-empty folder stays. Constitution VII forbids
+  permanent unlinking, so neither `removeItem` nor rmdir is used anywhere in `018`.
 - **Group operation**:
   1. Validate every item (regular file, same volume as the target, writable parent, not inside
      an archive).
   2. Create a unique folder name (015 rename rules plus a numeric suffix).
   3. Move each file with `moveItem`.
-  4. On the first failure, move the already-moved files back in reverse, delete the empty
-     folder, and report the failing item.
+  4. On the first failure or a cancel, move the already-moved files back in reverse, move the
+     empty folder to the Trash, and report the failing item.
+- **Batch runner** (follow-up Q2: B): every batch (Trash, Move, Copy, Group) runs through one
+  `BatchOperationRunner`. It shows progress after `1 s` and supports cancel with full rollback.
+  Copy rollback moves the created copies to the Trash. Partial Undo (Q3: A) restores what it can
+  and reports the rest.
 - **Color tags and Copy**: apply per item. Batch tag changes and batch copies are not added to Undo (same as `015`, where
   tags and copies are outside Undo).
 

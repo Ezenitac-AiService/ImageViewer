@@ -10,5 +10,5 @@
 - **`ImageIO` 심층 방어**: 시작 시 `CGImageSourceSetAllowableTypes` 구체적 리프 UTI 화이트리스트 1회 고정(추상 `public.image` 금지), `kCGImageSourceShouldCache: false`, 압축 바이트 상한(`512 MB`), 기본 픽셀 상한(`150 MP`), 스크립트/문서 위장 차단(`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`)을 적용합니다.
 - **압축 파일·동영상·경로 안전**: `.zip`/`.cbz`는 읽기 전용 랜덤 액세스 스트리밍(`64 KB` raw DEFLATE, `CWE-409` 방어)만 허용하며 내부 동영상·쓰기 작업을 차단합니다. `.mp4`/`.mov`/`.m4v`는 스크립트 거부 우선 ISO BMFF `ftyp` 매직 바이트 스니핑과 로컬 정규 파일 검증을 거칩니다. 재귀 열거·폴더 점프·파일 정리는 심볼릭 링크를 거부(`CWE-22`)하고 승인된 루트 범위 내부에서만 수행합니다.
 - **설정 저장소**: 컨테이너 내 `Application Support/ImageViewer/settings.json` (원자적 저장, `64 KB` 상한, 심볼릭 링크 거부).
-- **N-2 롤링 OS 보안 정책**: 2026년 12월 기준 `macOS 15 (Sequoia)+` (`arm64`)를 최소 지원 버전으로 유지하며 매년 재평가합니다.
+- **N-1 롤링 OS 보안 정책**: 2026년 12월 기준 `macOS 26` (`arm64`)를 최소 지원 버전으로 하며, 보안 업데이트가 끝난 OS는 지원하지 않습니다. 매년 재평가합니다. `macOS 15 Sequoia` 이하는 지원하지 않습니다.
 - 보안 취약점은 공개 이슈 대신 저장소 비공개 보안 채널을 통해 제보해 주세요.

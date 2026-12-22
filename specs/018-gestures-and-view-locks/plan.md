@@ -6,10 +6,11 @@
 
 `018` ships in two phases (Q5: A).
 
-**Phase ① — Platform baseline (US1, FR-000–FR-005).** This phase has three steps:
+**Phase ① — Platform baseline (US1, FR-000–FR-005).** The final `macOS 15` pre-release was
+dropped on 2026-12-22 (FR-000 revised) because the `macos-15` runner queue was blocking merges.
+This phase has these steps:
 
-1. Publish a final `macOS 15`-compatible pre-release `v2.0.0-alpha.1`. A one-line `release.yml`
-   prerequisite comes first, so that the tag version reaches the bundle (R5).
+1. Make `release.yml` pass the tag version to the bundle (R5), in the same pull request.
 2. Raise the minimum OS to `macOS 26` across the manifest (tools-version `6.2`, R1), both
    `Info.plist` templates, bundle assertions, all three workflows, release-note rendering, and the
    bilingual docs (R2).
@@ -99,8 +100,8 @@ XPC decoder helper.
 | VI. Skeptical verification | PASS | Residual risks are listed: Xcode on the runner, Finder size parity, gesture feel, VoiceOver for hint/indicator, ruleset timing. Manual checks are in quickstart M1–M5. |
 | VII. Zero Trust | PASS | Folder sizing skips symlinks and stays under the authorized root. The group operation validates every item first, then moves atomically per item with rollback. No main-process metadata parsing. Corrupt settings normalize to defaults. |
 | VIII. License / clean-room | PASS | Interaction patterns follow common conventions. No third-party code. Zero dependencies. |
-| Target Platforms (v5.0.0) | PASS | Phase ① implements the constitution's `macOS 26+` minimum. The only `macOS 15` work is the FR-000 release, which happens before the baseline change. |
-| Build/Lint/Test & Launch gates | PASS | After Phase ①, every gate runs on `macos-26`. Until then, the existing two-OS gates verify the FR-000 release. |
+| Target Platforms (v5.0.0) | PASS | Phase ① implements the constitution's `macOS 26+` minimum. No `macOS 15` build is published (FR-000 revised). |
+| Build/Lint/Test & Launch gates | PASS | After Phase ①, every gate runs on `macos-26` only. |
 
 **Gate result**: PASS. Complexity Tracking is empty.
 
@@ -164,7 +165,9 @@ Sources/ImageViewerMacApp/
 ├── App/SelectionInfoPopover.swift              # ② new
 ├── App/NewFolderPromptOverlay.swift            # ② new (name prompt, text-focus gate)
 ├── App/GallerySettingsSection.swift            # ② mouse & lock settings UI
-├── Platform/FileOrganizationService.swift      # ② createFolder, removeEmptyFolder, group executor
+├── Platform/FileOrganizationService.swift      # ② createFolder, trashFolderIfEmpty (never removeItem), group executor
+├── Platform/BatchOperationRunner.swift         # ② progress after 1 s, cancel with full rollback, partial Undo
+├── App/BatchProgressOverlay.swift              # ② progress/cancel overlay
 ├── Platform/FolderSizeCalculator.swift         # ② cancellable recursive sum
 └── Resources/{ko,en}.lproj/Localizable.strings # ② strings
 
@@ -181,14 +184,12 @@ code.
 
 ## Delivery & Operational Sequence
 
-1. **PR ⓪ (prerequisite)**: `release.yml` passes `IMAGEVIEWER_VERSION` from the tag (R5). It is
-   verified on `macos-15` and `macos-26` and merged.
-2. **Release**: after the user approves, push tag `v2.0.0-alpha.1` on the PR ⓪ merge commit. The
-   workflow creates a draft. After a second approval, the draft is published, and its notes say
-   "last build for macOS 15" (FR-000).
-3. **PR ① (US1)**: baseline change. While its CI runs on `macos-26`, the user approves the
-   ruleset update (R4). Then merge.
-4. **PR ② (US2–US4)**: interactions, verified on `macos-26` only.
+1. **PR ① (US1)**: baseline change plus the `release.yml` tag-version fix (R5). PR ⓪ and the
+   final `macOS 15` release were dropped (FR-000 revised, 2026-12-22). The user approved the
+   ruleset update (R4) on 2026-12-22; it is applied while PR ①'s CI runs, then PR ① merges.
+2. **PR ② (US2–US4)**: interactions, verified on `macos-26` only.
+3. **Release** `v2.0.0-alpha.1` (`macOS 26`): only after a separate user approval for the tag and
+   for publishing the draft.
 
 ## Complexity Tracking
 

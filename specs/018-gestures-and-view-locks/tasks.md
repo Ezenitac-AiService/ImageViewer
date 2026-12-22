@@ -16,12 +16,12 @@ MUST fail before its paired implementation task starts. No mocks (Principle IV):
 - file operations use real temp directories;
 - governance checks use the real scripts.
 
-**Delivery (Q5: A)** is in three pull requests:
+**Delivery (Q5: A)** is in two pull requests. PR ⓪ and the final `macOS 15` release were dropped
+on 2026-12-22 (FR-000 revised); the release-version fix moved into PR ①.
 
 | PR | Contents | Verified on |
 |----|----------|-------------|
-| PR ⓪ | the release-version prerequisite (T004–T005) | `macos-15` + `macos-26` |
-| PR ① | US1 (Phase 2) | `macos-26` |
+| PR ① | US1 (Phase 2), including the release-version fix | `macos-26` |
 | PR ② | US2–US4 (Phases 3–6) | `macos-26` only |
 
 Phase 3 (Foundational) blocks US2–US4 only. It does **not** block US1.
@@ -51,64 +51,55 @@ tag, publishing the release, and changing the ruleset. These are marked ⚠ APPR
 
 ## Phase 2: User Story 1 — macOS 26 Platform Baseline (Priority: P1) 🎯 MVP
 
-**Goal**: Publish the last `macOS 15` build, then raise the minimum OS to `macOS 26` everywhere
-(FR-000–FR-005).
+**Goal**: Raise the minimum OS to `macOS 26` everywhere, with no final `macOS 15` build
+(FR-000 revised, FR-001–FR-005).
 
 **Independent Test**: quickstart.md → Phase ① validation steps 1–4. CI shows only `macos-26` jobs.
 Both bundles report `LSMinimumSystemVersion 26.0`.
 
-### PR ⓪ — release-version prerequisite (still on `macos-15` + `macos-26`)
+### Release-version fix (moved from the dropped PR ⓪ into PR ①)
 
-- [ ] T004 [US1] Add a failing test in `packaging/verify/test_verify_repo_governance.py`. It asserts that `.github/workflows/release.yml` passes `IMAGEVIEWER_VERSION` derived from the tag, with the leading `v` stripped, to `packaging/macos/package-macos.sh` (research R5)
-- [ ] T005 [US1] Make T004 pass:
+- [X] T004 [US1] Add a failing test in `packaging/verify/test_verify_repo_governance.py`. It asserts that `.github/workflows/release.yml` passes `IMAGEVIEWER_VERSION` derived from the tag, with the leading `v` stripped, to `packaging/macos/package-macos.sh` (research R5)
+- [X] T005 [US1] Make T004 pass:
   - in `.github/workflows/release.yml`, export `IMAGEVIEWER_VERSION="${TAG#v}"` for the packaging step;
   - add the matching rule to `packaging/verify/verify-repo-governance.py`;
   - change the default `VERSION` in `packaging/macos/package-macos.sh:7` to `2.0.0-alpha.1`.
-
-  Open PR ⓪, wait for green, merge (squash, never `--admin`).
-- [ ] T006 [US1] ⚠ APPROVAL (FR-000, Q1: A):
-  1. Add a "last build for macOS 15" line to `packaging/release-notes.md.in` in PR ⓪, or in a follow-up docs commit before tagging.
-  2. Push tag `v2.0.0-alpha.1` on the PR ⓪ merge commit.
-  3. Confirm `release.yml` creates the draft with `macos-15` and `macos-26` verification passing.
-  4. Publish the pre-release.
-  5. Verify with `gh release view v2.0.0-alpha.1`.
-
-  No PR ① commit may merge before this task is done.
+- [X] T006 [US1] ~~Publish the final `macOS 15` release~~. Dropped by the user on 2026-12-22 (FR-000 revised). `packaging/release-notes.md.in` instead states that `macOS 15` and earlier are not supported.
 
 ### Tests for PR ① (write first, must fail)
 
-- [ ] T007 [P] [US1] Add failing tests to `packaging/verify/test_verify_repo_governance.py` for the `PlatformBaseline` audit rules (data-model.md §8 `PlatformBaseline.minimumOS`, `PlatformBaseline.runners`, contract C10). Each case must fail on a fixture repo:
+- [X] T007 [P] [US1] Add failing tests to `packaging/verify/test_verify_repo_governance.py` for the `PlatformBaseline` audit rules (data-model.md §8 `PlatformBaseline.minimumOS`, `PlatformBaseline.runners`, contract C10). Each case must fail on a fixture repo:
   - a workflow containing `macos-15`;
   - a plist template whose minimum is not `26.0`;
   - a `Package.swift` without `.macOS(.v26)`;
   - a ko/en README or CAPABILITIES or FIRST_LAUNCH that still claims `macOS 15+`.
 
   Also add a case that fails when any source file contains `#available(macOS 15` or `#available(macOS 26` with no newer version (FR-003, research R3).
-- [ ] T008 [P] [US1] Add failing expectations to `packaging/verify/assert-macos-bundle.sh`: both the app and the XPC must report `LSMinimumSystemVersion` `26.0`, at lines 20 and 74 (FR-001). Confirm it fails against a bundle built from the current templates
+- [X] T008 [P] [US1] Add failing expectations to `packaging/verify/assert-macos-bundle.sh`: both the app and the XPC must report `LSMinimumSystemVersion` `26.0`, at lines 20 and 74 (FR-001). Confirm it fails against a bundle built from the current templates
 
 ### Implementation for PR ①
 
-- [ ] T009 [US1] In `Package.swift`, set `// swift-tools-version: 6.2` and `platforms: [.macOS(.v26)]` (research R1, FR-001). Confirm local `swift build --build-tests` and `swift test --skip-build` pass
-- [ ] T010 [P] [US1] Set `LSMinimumSystemVersion` to `26.0` in `packaging/macos/Info.plist.in` and `packaging/macos/DecoderService.Info.plist.in`. T008 passes
-- [ ] T011 [US1] Restrict CI to `macos-26`:
+- [X] T009 [US1] In `Package.swift`, set `// swift-tools-version: 6.2` and `platforms: [.macOS(.v26)]` (research R1, FR-001). Confirm local `swift build --build-tests` and `swift test --skip-build` pass
+- [X] T010 [P] [US1] Set `LSMinimumSystemVersion` to `26.0` in `packaging/macos/Info.plist.in` and `packaging/macos/DecoderService.Info.plist.in`. T008 passes
+- [X] T011 [US1] Restrict CI to `macos-26`:
   - `.github/workflows/ci.yml`: matrix `[macos-26]` and the header comment;
   - `.github/workflows/dependency-audit.yml`: job name `Governance Audit (macos-26)` and `runs-on: macos-26`;
   - `.github/workflows/release.yml`: every `runs-on` and matrix becomes `macos-26`, header comment included (FR-002).
-- [ ] T012 [US1] Update `packaging/release-notes.md.in` and `packaging/verify/render-release-notes.py`:
+- [X] T012 [US1] Update `packaging/release-notes.md.in` and `packaging/verify/render-release-notes.py`:
   - remove `@MACOS_15_STATUS@` and the `macos-15-arm64` record;
   - state `macOS 26+`;
-  - list `macOS 15` under excluded targets with a pointer to `v2.0.0-alpha.1`.
+  - list `macOS 15` and earlier as not supported (FR-000 revised; no build pointer, since none exists).
 
   Run the existing render test, or add one in `packaging/verify/test_verify_repo_governance.py`.
-- [ ] T013 [US1] Implement the T007 rules in `packaging/verify/verify-repo-governance.py`. The audit passes on the repo after T009–T012 and T014
-- [ ] T014 [P] [US1] Update the bilingual docs (FR-004, FR-005), keeping ko/en parity:
+- [X] T013 [US1] Implement the T007 rules in `packaging/verify/verify-repo-governance.py`. The audit passes on the repo after T009–T012 and T014
+- [X] T014 [P] [US1] Update the bilingual docs (FR-004, FR-005), keeping ko/en parity:
   - `README.md` / `README.en.md`: badge and support line become `macOS 26+`;
   - `docs/CAPABILITIES.md` / `.en.md`: Core tier becomes `macOS 26+ arm64`, and `macOS 15` is added as excluded;
   - `docs/FIRST_LAUNCH.md` / `.en.md`: system requirements;
   - `docs/ROADMAP.md` / `.en.md`: 018 status, and the Xcode 16.4 / `macos-15` pitfall marked historical;
   - `CHANGELOG.md` / `.en.md`: a "Changed: minimum macOS 26" entry.
 - [ ] T015 [US1] Open PR ①. While its CI runs on `macos-26`:
-  1. ⚠ APPROVAL: change the "Protect main" ruleset's required contexts to `Build, Test & Sanitizers (macos-26)` and `Governance Audit (macos-26)`, and remove both `macos-15` contexts (research R4, quickstart M5).
+  1. ⚠ APPROVAL (given 2026-12-22): change the "Protect main" ruleset's required contexts to `Build, Test & Sanitizers (macos-26)` and `Governance Audit (macos-26)`, and remove both `macos-15` contexts (research R4, quickstart M5).
   2. Verify with `gh api repos/{owner}/{repo}/rulesets/{id}`.
   3. Merge when green (squash, never `--admin`).
 
@@ -218,7 +209,8 @@ across images (FR-006–FR-008, Q4: A).
   - each direction maps to its command (left → `containerJumpPrevious`, right → `containerJumpNext`, up → `goUp`, down → `historyBack`);
   - a live `.pending` direction while dragging;
   - dragging back below the threshold cancels;
-  - nothing happens while disabled.
+  - nothing happens while disabled;
+  - in browser mode, the recognizer is never engaged and a right click on a card opens its context menu (follow-up Q5: B).
 - [ ] T030 [P] [US3] Add failing tests to `Tests/ImageViewerCoreTests/Input/WheelInputRouterTests.swift` for data-model.md §3 `WheelInputRouter` with `AppSettings.wheelSensitivity` (`1…5`) and `AppSettings.wheelMode` (contract C5). Cover:
   - sensitivity 3 in navigate mode matches the existing `WheelNavigationDebouncer` on the existing fixture sequences;
   - the threshold and zoom-rate multiplier tables;
@@ -227,6 +219,7 @@ across images (FR-006–FR-008, Q4: A).
   - zoomed-in navigate mode still pans.
 - [ ] T031 [P] [US3] Add failing tests to `Tests/ImageViewerCoreTests/Input/EdgeClickZoneTests.swift` for the 15% edges (data-model.md §3 `EdgeClickZone`). Cover:
   - fit only;
+  - single view only, so browser mode returns `nil` (follow-up Q5: B);
   - disabled returns `nil`;
   - points exactly on the boundary.
 - [ ] T032 [P] [US3] Add failing tests to `Tests/ImageViewerMacAppTests/GestureFlowTests.swift`:
@@ -294,11 +287,13 @@ and see totals (FR-014–FR-018, Q2: B).
   - `SelectionInfoSummary.kindCounts` and `SelectionInfoSummary.immediateBytes`;
   - each `SelectionInfoSummary.folderBytes` state transition;
   - `totalBytes` before and after completion;
-  - `single` is present only for exactly one image.
+  - `single` is present only for exactly one image;
+  - inside an archive, `immediateBytes` sums `ArchiveEntryDescriptor.uncompressedSize`, and `archiveCompressedBytes` sums `ArchiveEntryDescriptor.compressedSize` (follow-up Q4: B).
 - [ ] T044 [P] [US4] Add failing tests to `Tests/ImageViewerMacAppTests/GroupIntoFolderFlowTests.swift`, using real temp directories from T003 (contract C8). Cover:
-  - success moves N files, and `⌘Z` restores them and removes the empty folder;
-  - an injected failure at item k (a read-only or locked file) rolls back to 0 displaced files and removes the folder;
-  - a non-empty folder is never removed by Undo;
+  - success moves N files, and `⌘Z` restores them and moves the empty folder to the Trash;
+  - an injected failure at item k (a read-only or locked file) rolls back to 0 displaced files and moves the folder to the Trash;
+  - a non-empty folder is never trashed or removed by Undo;
+  - no code path calls `removeItem` (permanent delete) on user content (Constitution VII);
   - nothing is overwritten.
 - [ ] T045 [P] [US4] Add failing tests to `Tests/ImageViewerMacAppTests/BatchActionFlowTests.swift` (contract C7). Cover:
   - batch Trash with one confirmation, and one `⌘Z` restores all;
@@ -324,7 +319,7 @@ and see totals (FR-014–FR-018, Q2: B).
 - [ ] T051 [P] [US4] Implement `Sources/ImageViewerCore/Domain/SelectionInfoSummary.swift`. T043 passes
 - [ ] T052 [US4] In `Sources/ImageViewerMacApp/Platform/FileOrganizationService.swift`:
   - add `createFolder(named:in:)`, which refuses to overwrite;
-  - add `removeFolderIfEmpty(_:)`;
+  - add `trashFolderIfEmpty(_:)`, which uses `FileManager.trashItem` and never `removeItem`;
   - add a group executor that validates, creates the folder, moves each file, and rolls back on failure (data-model.md §7 group executor state, research R11).
 
   T044 passes.
@@ -362,6 +357,15 @@ and see totals (FR-014–FR-018, Q2: B).
 - [ ] T059 [P] [US4] Add an `NSHostingView` bounds test for the popover and the prompt overlay at 640/1280 pt in `Tests/ImageViewerMacAppTests/SelectionInfoLayoutBoundsTests.swift`. Implement until it passes
 - [ ] T060 [P] [US4] Add ko/en strings for selection counts, menu items, disabled reasons, the folder prompt, Show Info labels, and "Calculating…". Parity test passes
 - [ ] T061 [US4] Make the T047 perf tests pass, profiling if needed. Do not loosen the budgets
+- [ ] T066 [P] [US4] Add failing tests to `Tests/ImageViewerMacAppTests/BatchOperationRunnerFlowTests.swift` for data-model.md §7 `BatchOperationRunner` (FR-015a, contract C7), using real temp directories and a test `MonotonicClock`. Cover:
+  - progress is published only after `1 s`;
+  - cancel at item k rolls back each kind (Trash → restored, Move → moved back, Copy → created copies moved to the Trash, Group → files back and the empty folder in the Trash);
+  - a cancelled batch stores no Undo record;
+  - a rollback step that fails stops and reports both errors;
+  - batch Trash with `n >= 2` confirms even when `AppSettings.confirmBeforeTrash` is false, and `n == 1` follows the setting (follow-up Q1: B);
+  - partial Undo after emptying part of the Trash restores the rest, reports the failed count and the first three names, and clears the slot (follow-up Q3: A).
+- [ ] T067 [US4] Implement `Sources/ImageViewerMacApp/Platform/BatchOperationRunner.swift` (data-model.md §7). Route the T052 group executor and the T054 batch actions through it, and extend the Undo handler for partial results. T066 passes
+- [ ] T068 [P] [US4] Add `Sources/ImageViewerMacApp/App/BatchProgressOverlay.swift`: `n` of total, a Cancel button, VoiceOver progress updates, and the overlay flag set in the `ShortcutGate` context. Add ko/en strings for progress, cancel, rollback, and partial-Undo notices. Parity and bounds tests pass
 
 **Checkpoint**: US4 is done. A plain click still opens the item (`017` Q4).
 
@@ -382,7 +386,7 @@ and see totals (FR-014–FR-018, Q2: B).
 ## Dependencies & Execution Order
 
 - **Phase 1** → everything.
-- **Phase 2 (US1)**: T004 → T005 → T006 (⚠ APPROVAL) → T007/T008 → T009–T014 → T015 (⚠ APPROVAL). This phase is independent of Phases 3–6.
+- **Phase 2 (US1)**: T004 → T005 → T006 (dropped) → T007/T008 → T009–T014 → T015 (⚠ APPROVAL). This phase is independent of Phases 3–6.
 - **Phase 3** must finish after Phase 2 merges, because PR ② builds on the `macOS 26` baseline. It blocks US2–US4.
 - **US2** (Phase 4) → **US3** (Phase 5). Both edit `ImageCanvasView.swift`, and US3's right-button handling builds on the US2 classifier.
 - **US4** (Phase 6) depends only on Phase 3. It can run in parallel with US2 and US3 because it touches different files. Exception: T054 edits the `ImageViewerApp.swift` Undo handler, so it runs after T026 and T037.
@@ -393,7 +397,7 @@ and see totals (FR-014–FR-018, Q2: B).
 - **Phase 2**: T007 and T008 together. After that, T010 and T014 in parallel with T009.
 - **US2**: T020, T021, T022 (tests) together. Then T023 and T024 together.
 - **US3**: T029, T030, T031, T032 together. Then T033, T034, T035 together.
-- **US4**: T040–T047 (tests) together. Then T048–T051 and T053 together. Then T057 and T058 together.
+- **US4**: T040–T047 and T066 (tests) together. Then T048–T051 and T053 together. Then T057, T058, and T068 together. T067 runs after T052 and T054.
 
 ## Implementation Strategy
 

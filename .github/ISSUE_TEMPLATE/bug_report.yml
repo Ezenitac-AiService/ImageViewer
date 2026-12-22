@@ -21,7 +21,7 @@ body:
     attributes:
       label: 운영체제 / Operating System
       options:
-        - macOS 15+ (Apple Silicon arm64)
+        - macOS 26+ (Apple Silicon arm64)
         - iOS (arm64 — 후순위·미검증 / Lower Priority, Pending Verification)
     validations:
       required: true

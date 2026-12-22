@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the Apple Silicon (arm64) native macOS DMG, verifies Launch Services launch
-# on macos-15 and macos-26, and creates a DRAFT release (Constitution v4.1.0).
+# on macos-26, and creates a DRAFT release (Constitution v5.0.0; macOS 15 is excluded).
 
 on:
   push:
@@ -19,13 +19,15 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Package Apple Silicon DMG
         env:
           MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-        run: packaging/macos/package-macos.sh
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        # The bundle version comes from the tag (v2.0.0-alpha.1 -> 2.0.0-alpha.1), research R5.
+        run: IMAGEVIEWER_VERSION="${TAG#v}" packaging/macos/package-macos.sh
       - name: Assert bundle & entitlements
         run: packaging/verify/assert-macos-bundle.sh dist/ImageViewer.app
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -39,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -59,7 +61,7 @@ jobs:
           path: launch-verification-${{ matrix.os }}-arm64.json
 
   governance:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: python3 packaging/verify/verify-repo-governance.py
@@ -67,7 +69,7 @@ jobs:
   publish-draft:
     needs: [verify-macos, governance]
     if: always() && needs.verify-macos.result == 'success' && needs.governance.result == 'success'
-    runs-on: macos-15
+    runs-on: macos-26
     permissions:
       contents: write
     steps:
