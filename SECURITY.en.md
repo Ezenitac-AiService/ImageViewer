@@ -2,8 +2,13 @@
 
 # Security Policy
 
-- All external images, paths, drag-and-drop payloads, bookmarks, and settings files are treated as untrusted (Zero Trust).
-- **Least-privilege App Sandbox + Hardened Runtime**: Only `user-selected.read-only` and `bookmarks.app-scope` are enabled; network access is omitted.
-- **`ImageIO` defense in depth & residual risk**: Concrete leaf-UTI allowlist (`CGImageSourceSetAllowableTypes`, never abstract `public.image`), `kCGImageSourceShouldCache: false`, `512 MB` compressed cap, `150 MP` default pixel cap, and scriptable payload rejection are enforced. Dedicated **XPC helper decoder isolation** is scheduled for a subsequent hardening milestone; in-process `ImageIO` parsing remains a disclosed residual risk until then.
-- **Rolling N-2 OS policy**: As of December 2026, `macOS 15 (Sequoia)+` is the minimum supported version and is reviewed annually.
+- All external images, videos, archives, paths, drag-and-drop payloads, bookmarks, and settings files are treated as untrusted (Zero Trust).
+- **Least-privilege App Sandbox + Hardened Runtime (`v4.4.0`)**:
+  - Main app (`ImageViewerMacApp`): `user-selected.read-write` is restricted to **explicit user-initiated actions only (reversible Trash movement, Rename/same-volume Move/Copy, and Finder color tag writes)**; permanent unlinking and silent background modifications are prohibited. Aside from `bookmarks.app-scope`, no network entitlement is granted.
+  - Isolated decoder (`DecoderService.xpc`): runs in a standalone minimal sandbox (`app-sandbox` only, no `inherit`) with **strictly zero write access**.
+- **Isolated XPC Decoder (`DecoderService.xpc`)**: All image and archive decoding runs out-of-process with zero-CPU-copy `IOSurface` handoff, kernel-attribute cross-validation, a `15s` timeout, and `0` same-file retries.
+- **`ImageIO` defense in depth**: One-shot `CGImageSourceSetAllowableTypes` with concrete leaf UTIs only (never abstract `public.image`), `kCGImageSourceShouldCache: false`, `512 MB` compressed cap, `150 MP` default pixel cap, and scriptable/document payload rejection (`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`).
+- **Archive, video & path safety**: `.zip`/`.cbz` archives are strictly read-only random-access streams (`64 KB` raw DEFLATE, `CWE-409` defense) with nested videos and writes blocked. `.mp4`/`.mov`/`.m4v` files require scriptable-first ISO BMFF `ftyp` magic-byte sniffing and local regular-file validation. Recursive enumeration, folder jumps, and file organization reject symlinks (`CWE-22`) and stay inside authorized roots.
+- **Settings persistence**: Atomic bounded JSON at `Application Support/ImageViewer/settings.json` (`<= 64 KB`, symlink-rejected).
+- **Rolling N-2 OS policy**: As of December 2026, `macOS 15 (Sequoia)+` (`arm64`) is the minimum supported version and is reviewed annually.
 - Please report vulnerabilities privately rather than opening public issues.

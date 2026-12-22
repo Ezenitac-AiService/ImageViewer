@@ -26,22 +26,23 @@
 
 ## 2. Active Draft Milestone
 
-### `017-flowvision-ui-ux-parity` (Spec complete, awaiting `/speckit-plan`)
-- Path: `specs/017-flowvision-ui-ux-parity/spec.md` (`16/16` checklist pass)
+### `017-flowvision-ui-ux-parity` (Implemented on branch `017-gallery-implementation`, PR pending)
+- Path: `specs/017-flowvision-ui-ux-parity/` (spec, plan, research, data model, contracts, tasks; PRs #19 and #20 merged)
 - **Clean-room rule**: Zero `FlowVision` GPL code copied; UX patterns only.
-- **Confirmed decisions (`Q1`–`Q5`)**:
-  - `Q1: B`: Phases 1 + 2 combined (Unified Toolbar + breadcrumbs + media counts + `.justified` row waterfall + rich cards + subfolder/archive container cards + thumbnail size slider + `[Folders | Files]` sidebar tree + `⌘F` live search/filter + continuous mixed container traversal)
-  - `Q2: A`: Subfolder card default preview **Collage/Tile** (up to 3–4 images)
-  - `Q3: A`: Container boundary default **Stop at boundary** (`autoAdvanceAcrossContainers = false`, optional Settings toggle)
-  - `Q4: A`: **Single-click opens immediately** for all browser cards (images, videos, subfolders, `.zip`/`.cbz`)
-  - `Q5: A`: Favorites stored inside `settings.json`, capped at **`20` entries** (safe under `64 KB` ceiling)
-- **Differentiator**: Treats `.zip`/`.cbz` as first-class virtual containers alongside subfolders (cards, tree leaf nodes, breadcrumbs, continuous mixed traversal, read-only inside `DecoderService.xpc`).
+- **Implemented scope (`US1`–`US4`, tasks `T001`–`T067`)**:
+  - `US4`: Folders and `.zip`/`.cbz` as equal virtual containers with continuous traversal, Back/Forward history (50), stop at boundary + `2 s` confirm auto-advance
+  - `US2`: `Justified` row layout, rich cards, collage/cover cards, size slider, ↑/↓ row movement
+  - `US1`: Unified toolbar (breadcrumbs, media summary, width-based collapse), five sort keys (EXIF capture date parsed in XPC), fullscreen cursor auto-hide
+  - `US3`: `[Folders | Files]` sidebar tree, favorites (up to 20), `⌘F` filter with keep/reset-across-folders settings
+- **Performance**: The natural-sort comparator now tokenizes each name once; 10,000-entry first screen `2.0 s → 0.7 s`
+- **Deferred**: `US5` / `FR-009` (hold-to-zoom, right-drag gestures, rotation/zoom locks, multi-select, Show Info) moved to `018`
+- **Awaiting manual checks (`T066`)**: sandboxed `.app` bookmark size, VoiceOver boundary announcement, fullscreen cursor hide, SMB latency
 
 ---
 
 ## 3. Planned / Deferred Milestones
 
-1. **`018-gestures-and-view-locks` (P2)** — Phase 3 split from `017`
+1. **`018-gestures-and-view-locks` (P2)** — Phase 3 split from `017` (`017` `US5` / `FR-009` deferral)
    - Hold-to-zoom (`100%` / fit), optional right-drag gestures & `W/A/S/D`
    - Rotation/zoom locks, wheel mode (navigate vs zoom) & sensitivity, edge-click navigation, tooltip toggle
    - Browser multi-select (`Shift`/`⌘`), expanded context menu (New Folder from Selection, Show Info popover; zero `Shift+Delete` permanent delete)

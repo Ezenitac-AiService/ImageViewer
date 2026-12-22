@@ -35,6 +35,9 @@ if [[ -d "${RES_BUNDLE}" ]]; then
 fi
 cp -R "${REPO_ROOT}/Sources/ImageViewerMacApp/Resources/ko.lproj" "${APP_DIR}/Contents/Resources/"
 cp -R "${REPO_ROOT}/Sources/ImageViewerMacApp/Resources/en.lproj" "${APP_DIR}/Contents/Resources/"
+if [[ -f "${REPO_ROOT}/packaging/macos/AppIcon.icns" ]]; then
+  cp "${REPO_ROOT}/packaging/macos/AppIcon.icns" "${APP_DIR}/Contents/Resources/AppIcon.icns"
+fi
 
 sed "s/@VERSION@/${VERSION}/g" "${PLIST_IN}" > "${APP_DIR}/Contents/Info.plist"
 cp "${XPC_PLIST_IN}" "${XPC_DIR}/Contents/Info.plist"

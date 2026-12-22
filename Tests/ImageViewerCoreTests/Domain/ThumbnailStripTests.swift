@@ -11,13 +11,13 @@ struct ThumbnailStripTests {
         #expect(ThumbnailStripMode.hidden.nextMode() == .alwaysShow)
     }
 
-    @Test("ThumbnailCacheKey sanitizes basename and clamps maxPixelSize into 32...256")
+    @Test("ThumbnailCacheKey sanitizes basename and clamps maxPixelSize into 32...768")
     func cacheKeySanitization() {
         let key = ThumbnailCacheKey(entryID: "/Users/alice/secret\r\n.png", maxPixelSize: 9999)
         #expect(!key.entryID.contains("/Users/alice"))
         #expect(!key.entryID.contains("\r"))
         #expect(!key.entryID.contains("\n"))
-        #expect(key.maxPixelSize == 256)
+        #expect(key.maxPixelSize == 768)
 
         let small = ThumbnailCacheKey(entryID: "a.png", maxPixelSize: 4)
         #expect(small.maxPixelSize == 32)
@@ -75,5 +75,40 @@ struct ThumbnailStripTests {
         #expect(ThumbnailPrefetchPolicy.shouldPrefetch(isLocalVolume: true))
         #expect(!ThumbnailPrefetchPolicy.shouldPrefetch(isLocalVolume: false))
         #expect(!ThumbnailPrefetchPolicy.shouldPrefetch(isLocalVolume: nil))
+    }
+}
+
+@Suite("017 Thumbnail size buckets and browser cache (T032, R4)")
+struct ThumbnailBucketTests {
+    @Test("Smallest bucket >= card size × scale, capped at 768", arguments: [
+        (100.0, 1.0, 160), (100.0, 2.0, 320), (160.0, 2.0, 320), (180.0, 2.0, 512),
+        (256.0, 2.0, 512), (300.0, 2.0, 768), (360.0, 2.0, 768), (360.0, 3.0, 768),
+    ])
+    func buckets(cardSize: Double, scale: Double, expected: Int) {
+        #expect(ThumbnailSizeBucket.pixelSize(forCardSize: cardSize, scale: scale) == expected)
+        #expect(ThumbnailSizeBucket.all.contains(expected))
+    }
+
+    @Test("Bucketed keys accept 768 px; the strip key default stays 160")
+    func keyAcceptsBrowserBuckets() {
+        #expect(ThumbnailCacheKey(entryID: "a.png", maxPixelSize: 768).maxPixelSize == 768)
+        #expect(ThumbnailCacheKey(entryID: "a.png").maxPixelSize == 160)
+    }
+
+    @Test("Browser cache is capped at 512 entries / 96 MB; the strip cache keeps 64 / 16 MB")
+    func cacheProfiles() {
+        let browser = ThumbnailLRUCache<Int>(profile: .browser)
+        #expect(browser.maxEntries == 512)
+        #expect(browser.maxTotalBytes == 96 * 1_048_576)
+        let strip = ThumbnailLRUCache<Int>(profile: .strip)
+        #expect(strip.maxEntries == 64)
+        #expect(strip.maxTotalBytes == 16_777_216)
+        #expect(ThumbnailLRUCache<Int>().maxEntries == 64)
+
+        var bounded = ThumbnailLRUCache<Int>(profile: .browser)
+        for i in 0..<600 {
+            bounded.insert(i, for: ThumbnailCacheKey(entryID: "\(i).png", maxPixelSize: 320), byteCount: 1)
+        }
+        #expect(bounded.count == 512)
     }
 }

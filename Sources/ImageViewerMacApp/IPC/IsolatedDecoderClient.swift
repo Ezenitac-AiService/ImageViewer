@@ -520,6 +520,34 @@ public actor IsolatedDecoderClient {
         }
     }
 
+    /// Metadata only (no pixels): used for the EXIF capture date sort (`017`, R7, contract C6).
+    public func inspectMetadata(url: URL, generationID: UInt64, limits: ResourceLimits = .default) async throws -> DecodedFrameMetadata {
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            throw ViewerError.sandboxAccessDenied
+        }
+        defer { try? handle.close() }
+
+        let transport = getOrSpawnTransport()
+        do {
+            return try await withTimeout(timeoutDuration) {
+                try await transport.inspectMetadata(generationID: generationID, fileHandle: handle, limits: limits)
+            }
+        } catch let err as ViewerError {
+            if err == .helperCrashed || err == .helperTimedOut {
+                activeTransport = nil
+                await transport.invalidate()
+            }
+            throw err
+        } catch {
+            activeTransport = nil
+            await transport.invalidate()
+            throw ViewerError.helperCrashed
+        }
+    }
+
     public func decodeThumbnail(
         url: URL,
         generationID: UInt64,

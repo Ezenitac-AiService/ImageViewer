@@ -2,31 +2,107 @@
 
 # ImageViewer
 
-`Ezenitac-AiService/ImageViewer` is an independent, detached **Apple-only native image viewer** forked from `edith2580/ImageViewer` (`v1.0.6`).
+![ImageViewer app icon and horizontal banner on a dark slate-indigo background](docs/assets/github-banner.png)
 
-## Supported Platforms
+`macOS 15+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.1`
 
-- **macOS (Apple Silicon `arm64`, macOS 15 Sequoia+)**: Native Swift 6 app (`ImageViewerMacApp` + isolated `DecoderService.xpc` + `ImageViewerCore`). SwiftUI shell with Metal/CoreAnimation canvas, zero external dependencies.
-- **Excluded / Unsupported**: `iOS` (currently unsupported), `Linux`, `Android`, Intel `x86_64`, and `Windows`. Historical snapshots remain under immutable tags `legacy-rust-v1.1.0-alpha.2` and `legacy-v1.0.6`.
+A fast, secure native Apple Silicon macOS viewer for images, comic archives, and videos.
 
-## Architecture & Security Summary
+## Key Features
 
-- **External Swift package dependencies**: `0` (Apple system frameworks only)
-- **Least-privilege App Sandbox**: `user-selected.read-write` (reversible Trash movement only; `DecoderService.xpc` remains strictly zero-write), `bookmarks.app-scope` (no network entitlement)
-- **`ImageIO` defense in depth**: One-shot `CGImageSourceSetAllowableTypes` with concrete leaf UTIs only, `kCGImageSourceShouldCache: false`, `512 MB` compressed cap, `150 MP` default pixel cap, disguised scriptable/document rejection (`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`)
-- **Settings persistence**: Atomic bounded JSON at `Application Support/ImageViewer/settings.json` (`<= 64 KB`, symlink-rejected)
-- **Docs**: [Capabilities](docs/CAPABILITIES.en.md) | [First Launch](docs/FIRST_LAUNCH.en.md) | [Security](SECURITY.en.md) | [Contributing](CONTRIBUTING.en.md)
+- **Adaptive Browser & Navigation**: Single-file/folder open, drag and drop, Grid & Waterfall (Masonry) browser (`⌘G`), previous/next sibling folder jump (`⌥←`/`⌥→` and mouse side buttons), optional recursive subfolder browsing (off by default), and persistent bottom thumbnail strip (`⌥⌘T`).
+- **Read-Only Archive Viewer**: Stream images directly from `.zip` / `.cbz` archives with no temp extraction (encrypted archive support, Korean/Japanese filename encoding fallback, and natural filename sorting).
+- **Extended Formats, HDR/EDR & Video**: Supports `JXL`, `EXR`, `PSD`, `DDS`, and `HDR/Radiance` with HDR/EDR high-dynamic-range display, plus native `.mp4`/`.mov`/`.m4v` thumbnails and inline playback.
+- **Finder Integration & Color Tags**: Reveal in Finder, copy file/image (PNG), extension-preserving rename, atomic same-volume move/copy, 7-color Finder tags with OR filtering, Move to Trash (`Delete`/`⌘⌫`), and unified undo (`⌘Z`).
+- **Viewing Controls & Localization**: EXIF auto-orientation and view rotation, zoom/pan, slideshow transitions, Info HUD (`⌘I`), immersive fullscreen (`⌃⌘F`), and bilingual `ko`/`en` UI.
 
-## Development & Verification
+![Concept preview of ImageViewer showing translucent glass cards and a waterfall gallery window](docs/assets/web-hero.png)
+<sub>The image above is a design concept preview for this project.</sub>
+
+## Shortcuts
+
+See [Capabilities](docs/CAPABILITIES.en.md) for the complete supported-format matrix, feature tiers, and exclusions.
+
+| Category | Shortcut | Action |
+| :--- | :--- | :--- |
+| **Navigation** | `⌘G` | Toggle single image / Grid & Waterfall browser |
+| **Navigation** | `←` / `→` | Previous / next media item |
+| **Navigation** | `⌥←` / `⌥→` | Previous / next sibling folder (mouse side buttons supported) |
+| **View** | `Space` | Play/pause video or toggle image slideshow |
+| **View** | `⌘L` / `⌘I` | Toggle sidebar / Info HUD |
+| **View** | `⌥⌘T` | Cycle bottom thumbnail strip mode |
+| **View** | `⌘R` / `⇧⌘R` | Rotate view clockwise / counter-clockwise |
+| **View** | `⌃⌘F` | Toggle immersive fullscreen |
+| **Organize** | `Delete` / `⌘⌫` | Move to Trash (confirmation supported) |
+| **Organize** | `⌘Z` | Undo last action (Trash, Rename, or Move) |
+
+## Getting Started
+
+### Requirements & Platforms
+
+- **Supported**: Apple Silicon (`arm64`), **macOS 15 Sequoia+**, Swift 6 toolchain (Xcode or Command Line Tools)
+- **Excluded / Unsupported**: `iOS` (currently unsupported), `Linux`, `Android`, Intel `x86_64`, and `Windows`
+
+### Build & Run
 
 ```bash
+# Clone the repository, then enter the project folder
+cd ImageViewer
+
+# Package release .app bundle and .dmg (Apple Silicon arm64)
+./packaging/macos/package-macos.sh
+
+# Launch the built app
+open dist/ImageViewer.app
+```
+
+> [!NOTE]
+> Packaging defaults to ad-hoc signing (`-`) and creates `dist/ImageViewer.app` and `dist/ImageViewer-macos-arm64.dmg`. Rebuilds can reset stored folder bookmarks; see [First Launch Guide](docs/FIRST_LAUNCH.en.md) for initial setup and folder authorization steps.
+
+## Security & Architecture
+
+- **Zero external dependencies**: Built exclusively with Apple system frameworks (`SwiftUI`, `AppKit`, `Metal`, `ImageIO`, `AVFoundation`).
+- **No network entitlement**: Processes local files only, with zero telemetry and no bundled auto-updater.
+- **Isolated decoding**: Untrusted images and archives decode inside a separate read-only XPC helper (`DecoderService.xpc`).
+
+<details>
+<summary>Technical Architecture & Security Details</summary>
+
+- **Least-privilege App Sandbox (`v4.4.0`)**: `user-selected.read-write` is restricted to explicit user-initiated actions (Move to Trash, Rename, same-volume Move/Copy, and Finder color tag writes); permanent unlinking and silent background edits are prohibited. No network entitlement is granted beyond `bookmarks.app-scope`.
+- **`DecoderService.xpc` isolation**: Runs in a standalone minimal sandbox (`app-sandbox` only, no `inherit`) with zero-CPU-copy `IOSurface` handoff, kernel-attribute cross-validation, a `15s` timeout, and `0` same-file retries.
+- **`ImageIO` defense in depth**: One-shot `CGImageSourceSetAllowableTypes` with concrete leaf UTIs only, `kCGImageSourceShouldCache: false`, `512 MB` compressed cap, `150 MP` default pixel cap, and disguised scriptable/document rejection (`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`).
+- **Settings persistence**: Atomic bounded JSON at `Application Support/ImageViewer/settings.json` (`<= 64 KB`, symlink-rejected).
+
+</details>
+
+## Development, Verification & Documentation
+
+```bash
+# 1. Build with Swift 6
 swift build -Xswiftc -swift-version -Xswiftc 6
+
+# 2. Run unit & integration tests
 swift test -Xswiftc -swift-version -Xswiftc 6
+
+# 3. Check concurrency safety (Thread Sanitizer)
 swift test --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
+
+# 4. Check memory safety (Address Sanitizer)
 swift test --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
+
+# 5. Verify docs, localization & repository governance
 python3 packaging/verify/verify-repo-governance.py
 ```
 
+- **Documentation**:
+  - [Capabilities](docs/CAPABILITIES.en.md) — supported formats, feature tiers, and exclusions
+  - [First Launch Guide](docs/FIRST_LAUNCH.en.md) — opening files, archives, videos, and folder permissions
+  - [Security Policy](SECURITY.en.md) — App Sandbox (`v4.4.0`), `DecoderService.xpc` isolation, and reporting
+  - [Changelog](CHANGELOG.en.md) — release history and `008`–`016` feature updates
+  - [Contributing](CONTRIBUTING.en.md) — development and pull request guidelines
+
 ## License & Upstream Courtesy
 
-Licensed under **GNU GPLv3 (`GPL-3.0-only`)**. Original `edith2580` copyright notices are preserved ([NOTICE](NOTICE.en.md), [THIRD_PARTY_NOTICES.en.md](THIRD_PARTY_NOTICES.en.md)). Please file fork-specific issues in `Ezenitac-AiService/ImageViewer` rather than the upstream repository.
+Licensed under **GNU GPLv3 (`GPL-3.0-only`)** and maintained as an independent fork of `edith2580/ImageViewer` (`v1.0.6`). Historical snapshots remain preserved under immutable tags `legacy-rust-v1.1.0-alpha.2` and `legacy-v1.0.6`.
+
+Original `edith2580` copyright notices are preserved ([NOTICE](NOTICE.en.md), [THIRD_PARTY_NOTICES.en.md](THIRD_PARTY_NOTICES.en.md)). Please report bugs and questions in the `Ezenitac-AiService/ImageViewer` repository issues rather than the upstream repository.

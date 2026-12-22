@@ -9,52 +9,24 @@ public enum FolderNavigationDirection: Equatable, Sendable {
 /// Clean-room, sandbox-safe sibling folder navigator (`R1`, `Q2`).
 /// Strictly operates inside `authorizedRoot` and skips empty or symlinked directories (`CWE-22`).
 public enum SiblingFolderNavigator {
+    /// Folder-only sibling jump kept for `013` callers. Shares candidate listing and the Q8
+    /// folder rule with `SiblingContainerNavigator` (`017`, `T022`); archives are not considered here.
     public static func adjacentImageFolder(
         from currentFolder: URL,
         insideAuthorizedRoot root: URL,
         direction: FolderNavigationDirection,
         sortMode: NaturalSortMode = .windowsCompatible
     ) -> URL? {
-        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
-        let canonicalCurrent = currentFolder.resolvingSymlinksInPath().standardizedFileURL
-        // Never ascend to or above the user-granted security-scope root (`R1`, `Q2`).
-        guard canonicalCurrent.path != canonicalRoot.path else { return nil }
-
-        let parent = canonicalCurrent.deletingLastPathComponent().standardizedFileURL
-        let rootPrefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
-        guard parent.path == canonicalRoot.path || parent.path.hasPrefix(rootPrefix) else {
-            return nil
-        }
-
-        let fm = FileManager.default
-        guard let children = try? fm.contentsOfDirectory(
-            at: parent,
-            includingPropertiesForKeys: [.isSymbolicLinkKey, .isDirectoryKey],
-            options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
-        ) else {
-            return nil
-        }
-
-        let folders = children.compactMap { url -> URL? in
-            let vals = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
-            guard vals?.isSymbolicLink != true, vals?.isDirectory == true else { return nil }
-            return url.standardizedFileURL
-        }.sorted {
-            NaturalFilenameComparator.isOrderedBefore($0.lastPathComponent, $1.lastPathComponent, mode: sortMode)
-        }
-
-        guard let currentIdx = folders.firstIndex(where: { $0.path == canonicalCurrent.path }) else {
-            return nil
-        }
+        guard let current = ContainerLocation.folder(currentFolder, authorizedRoot: root) else { return nil }
+        let folders = SiblingContainerNavigator.siblingCandidates(of: current, root: root, sortMode: sortMode)
+            .filter { !$0.isArchive }
+        guard let currentIdx = folders.firstIndex(where: { $0.url.path == current.url.path }) else { return nil }
 
         let step = (direction == .next) ? 1 : -1
         var idx = currentIdx + step
-        let enumerator = DirectoryEnumerator()
-
         while idx >= 0 && idx < folders.count {
-            let candidate = folders[idx]
-            if let entries = try? enumerator.enumerateImages(in: candidate, sortMode: sortMode, recursive: false),
-               !entries.isEmpty {
+            let candidate = folders[idx].url
+            if SiblingContainerNavigator.folderQualifies(candidate) {
                 return candidate
             }
             idx += step

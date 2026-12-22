@@ -19,7 +19,8 @@ public enum ThumbnailStripMode: String, CaseIterable, Codable, Sendable {
 /// Sanitized cache key for a decoded thumbnail (`data-model.md` §2).
 public struct ThumbnailCacheKey: Hashable, Sendable {
     public static let minPixelSize = 32
-    public static let maxPixelSizeAllowed = 256
+    /// Raised from `256` for browser cards up to `360 pt × 2×` (`017`, research R4).
+    public static let maxPixelSizeAllowed = 768
     public static let defaultPixelSize = 160
 
     public let entryID: String
@@ -30,6 +31,28 @@ public struct ThumbnailCacheKey: Hashable, Sendable {
         self.entryID = LogRedactor.sanitize(base)
         self.maxPixelSize = min(max(maxPixelSize, Self.minPixelSize), Self.maxPixelSizeAllowed)
     }
+}
+
+/// Finite browser thumbnail sizes so cache keys stay bounded while the slider moves (`017`, R4).
+public enum ThumbnailSizeBucket {
+    public static let all = [160, 320, 512, 768]
+
+    /// Smallest bucket `>= cardSize × scale`, capped at `768`.
+    public static func pixelSize(forCardSize cardSize: Double, scale: Double) -> Int {
+        let needed = cardSize * max(scale, 1)
+        return all.first { Double($0) >= needed } ?? all[all.count - 1]
+    }
+}
+
+/// Which bounded thumbnail cache a coordinator uses (`017`, R4).
+public enum ThumbnailCacheProfile: Sendable {
+    /// Bottom strip: `<= 64` entries / `<= 16 MB` (unchanged from `010`).
+    case strip
+    /// Gallery browser: `<= 512` entries / `<= 96 MB`.
+    case browser
+
+    public var maxEntries: Int { self == .strip ? 64 : 512 }
+    public var maxTotalBytes: Int64 { self == .strip ? 16_777_216 : 96 * 1_048_576 }
 }
 
 /// Per-entry observable state inside the bottom thumbnail strip (`data-model.md` §3).
@@ -70,8 +93,12 @@ public enum ThumbnailPrefetchPolicy {
 /// Strictly bounded LRU cache for small thumbnails (`<= 64` entries, `<= 16 MB`).
 /// Kept completely separate from the full-resolution `LRUDecodedCache` (`<= 8`).
 public struct ThumbnailLRUCache<Value> {
-    public static var hardMaxEntries: Int { 64 }
-    public static var hardMaxTotalBytes: Int64 { 16_777_216 } // 16 MB
+    /// Strip defaults (`010`).
+    public static var hardMaxEntries: Int { ThumbnailCacheProfile.strip.maxEntries }
+    public static var hardMaxTotalBytes: Int64 { ThumbnailCacheProfile.strip.maxTotalBytes } // 16 MB
+    /// Absolute ceiling across profiles (`017` browser cache).
+    public static var absoluteMaxEntries: Int { ThumbnailCacheProfile.browser.maxEntries }
+    public static var absoluteMaxTotalBytes: Int64 { ThumbnailCacheProfile.browser.maxTotalBytes }
 
     private struct Entry {
         var value: Value
@@ -87,8 +114,12 @@ public struct ThumbnailLRUCache<Value> {
     public var count: Int { storage.count }
 
     public init(maxEntries: Int = hardMaxEntries, maxTotalBytes: Int64 = hardMaxTotalBytes) {
-        self.maxEntries = max(1, min(maxEntries, Self.hardMaxEntries))
-        self.maxTotalBytes = max(1, min(maxTotalBytes, Self.hardMaxTotalBytes))
+        self.maxEntries = max(1, min(maxEntries, Self.absoluteMaxEntries))
+        self.maxTotalBytes = max(1, min(maxTotalBytes, Self.absoluteMaxTotalBytes))
+    }
+
+    public init(profile: ThumbnailCacheProfile) {
+        self.init(maxEntries: profile.maxEntries, maxTotalBytes: profile.maxTotalBytes)
     }
 
     public mutating func value(for key: ThumbnailCacheKey) -> Value? {

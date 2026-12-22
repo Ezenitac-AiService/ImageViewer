@@ -192,7 +192,7 @@ struct FileOrganizationFlowTests {
             count = model.filteredEntries.count
         }
         #expect(count > 0)
-        #expect(elapsed < .milliseconds(100))
+        #expect(elapsed < PerfBudget.scaled(.milliseconds(100)), "OR filter: \(elapsed)")
     }
 
     @MainActor
