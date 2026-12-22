@@ -49,10 +49,14 @@ public enum GroupIntoFolderPlan {
         return .ok
     }
 
+    /// File-system name limit. Measured on APFS: 255 UTF-16 units, not bytes, so a 255-character
+    /// Korean name is valid (T077).
+    public static let maxNameLength = 255
+
     /// Validates a folder name with the `015` rename rules (no extension is added).
     public static func isValidFolderName(_ name: String) -> Bool {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && !trimmed.hasPrefix(".") && !trimmed.contains("/")
+        return !trimmed.isEmpty && trimmed.utf16.count <= maxNameLength && !trimmed.hasPrefix(".") && !trimmed.contains("/")
             && !trimmed.contains(":") && !trimmed.contains("\0") && !trimmed.contains("..")
     }
 

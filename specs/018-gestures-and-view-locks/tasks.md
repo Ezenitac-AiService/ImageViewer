@@ -7,7 +7,7 @@ description: "Actionable TDD-ordered task list for 018-gestures-and-view-locks"
 
 **Input**: Design documents from `specs/018-gestures-and-view-locks/`
 
-**Prerequisites**: `plan.md`, `spec.md`, `research.md`, `data-model.md`, `contracts/input-selection-contracts.md`, `quickstart.md`, Constitution `v5.0.0`
+**Prerequisites**: `plan.md`, `spec.md`, `research.md`, `data-model.md`, `contracts/input-selection-contracts.md`, `quickstart.md`, Constitution `v5.1.0`
 
 **Tests**: **MANDATORY** under Constitution Principle III (Red-Green-Refactor TDD). Each test task
 MUST fail before its paired implementation task starts. No mocks (Principle IV):
@@ -22,7 +22,7 @@ on 2026-12-22 (FR-000 revised); the release-version fix moved into PR ①.
 | PR | Contents | Verified on |
 |----|----------|-------------|
 | PR ① | US1 (Phase 2), including the release-version fix | `macos-26` |
-| PR ② | US2–US4 (Phases 3–6) | `macos-26` only |
+| PR ② | US2–US4 (Phases 3–9) | `macos-26` only |
 
 Phase 3 (Foundational) blocks US2–US4 only. It does **not** block US1.
 
@@ -80,7 +80,7 @@ Both bundles report `LSMinimumSystemVersion 26.0`.
 ### Implementation for PR ①
 
 - [X] T009 [US1] In `Package.swift`, set `// swift-tools-version: 6.2` and `platforms: [.macOS(.v26)]` (research R1, FR-001). Confirm local `swift build --build-tests` and `swift test --skip-build` pass
-- [X] T010 [P] [US1] Set `LSMinimumSystemVersion` to `26.0` in `packaging/macos/Info.plist.in` and `packaging/macos/DecoderService.Info.plist.in`. T008 passes
+- [X] T010 [P] [US1] Set `LSMinimumSystemVersion` to `26.0` in `packaging/macos/Info.plist.in` and `packaging/macos/DecoderService.Info.plist.in`. T008 passes (data-model.md §8 `PlatformBaseline.minimumOS`)
 - [X] T011 [US1] Restrict CI to `macos-26`:
   - `.github/workflows/ci.yml`: matrix `[macos-26]` and the header comment;
   - `.github/workflows/dependency-audit.yml`: job name `Governance Audit (macos-26)` and `runs-on: macos-26`;
@@ -91,7 +91,7 @@ Both bundles report `LSMinimumSystemVersion 26.0`.
   - list `macOS 15` and earlier as not supported (FR-000 revised; no build pointer, since none exists).
 
   Run the existing render test, or add one in `packaging/verify/test_verify_repo_governance.py`.
-- [X] T013 [US1] Implement the T007 rules in `packaging/verify/verify-repo-governance.py`. The audit passes on the repo after T009–T012 and T014
+- [X] T013 [US1] Implement the T007 rules in `packaging/verify/verify-repo-governance.py`. The audit passes on the repo after T009–T012 and T014 (data-model.md §8 `PlatformBaseline.minimumOS`, `PlatformBaseline.runners`)
 - [X] T014 [P] [US1] Update the bilingual docs (FR-004, FR-005), keeping ko/en parity:
   - `README.md` / `README.en.md`: badge and support line become `macOS 26+`;
   - `docs/CAPABILITIES.md` / `.en.md`: Core tier becomes `macOS 26+ arm64`, and `macOS 15` is added as excluded;
@@ -113,7 +113,7 @@ Both bundles report `LSMinimumSystemVersion 26.0`.
 
 - [X] T016 [P] Extend `Tests/ImageViewerCoreTests/Persistence/SettingsStoreTests.swift` with failing tests. Cover:
   - decoding a pre-018 `settings.json` gives the defaults for all nine fields;
-  - out-of-range or corrupt values normalize to the defaults;
+  - missing, unreadable, or unknown values normalize to the defaults, and out-of-range numbers clamp to the nearest limit;
   - a round trip preserves the values;
   - the file stays `<= 64 KB`.
 
@@ -175,7 +175,7 @@ across images (FR-006–FR-008, Q4: A).
 
 ### Implementation
 
-- [X] T023 [P] [US2] Implement `Sources/ImageViewerCore/Input/PointerPressClassifier.swift` (data-model.md §3). T020 passes
+- [X] T023 [P] [US2] Implement `Sources/ImageViewerCore/Input/PointerPressClassifier.swift` (data-model.md §3 `PointerPressClassifier.holdDelay`, `PointerPressClassifier.dragThreshold`). T020 passes
 - [X] T024 [P] [US2] Implement `Sources/ImageViewerCore/Domain/ViewLockPolicy.swift` with `ViewLockState` (data-model.md §2 `ViewLockState.quarterTurns`, `ViewLockState.zoomScale`). T021 passes
 - [X] T025 [US2] In `Sources/ImageViewerMacApp/Rendering/ImageCanvasView.swift`:
   - feed left and right mouse down/drag/up into `PointerPressClassifier` with a cancellable 300 ms timer behind `MonotonicClock` (research R6);
@@ -231,9 +231,9 @@ across images (FR-006–FR-008, Q4: A).
 
 ### Implementation
 
-- [X] T033 [P] [US3] Implement `Sources/ImageViewerCore/Input/RightDragGestureRecognizer.swift`. T029 passes
-- [X] T034 [P] [US3] Implement `Sources/ImageViewerCore/Input/WheelInputRouter.swift`, wrapping `WheelNavigationDebouncer` with a scaled threshold (research R8). T030 passes
-- [X] T035 [P] [US3] Implement `Sources/ImageViewerCore/Input/EdgeClickZone.swift`. T031 passes
+- [X] T033 [P] [US3] Implement `Sources/ImageViewerCore/Input/RightDragGestureRecognizer.swift`. T029 passes (data-model.md §3 `RightDragGestureRecognizer.commitThreshold`, `RightDragGestureRecognizer.dominantAxisRatio`)
+- [X] T034 [P] [US3] Implement `Sources/ImageViewerCore/Input/WheelInputRouter.swift`, wrapping `WheelNavigationDebouncer` with a scaled threshold (research R8). T030 passes (data-model.md §3 `WheelInputRouter.thresholdMultipliers`, `WheelInputRouter.zoomRateMultipliers`)
+- [X] T035 [P] [US3] Implement `Sources/ImageViewerCore/Input/EdgeClickZone.swift`. T031 passes (data-model.md §3 `EdgeClickZone.edgeFraction`)
 - [X] T036 [US3] In `Sources/ImageViewerMacApp/Rendering/ImageCanvasView.swift`:
   - add `rightMouseDown`/`rightMouseDragged`/`rightMouseUp` handling when gestures are on, with a live hint overlay, and keep the context menu on a clean right click;
   - route `scrollWheel` through `WheelInputRouter`, with zoom anchored at the pointer;
@@ -315,10 +315,10 @@ and see totals (FR-014–FR-018, Q2: B).
 
 ### Implementation
 
-- [X] T048 [P] [US4] Implement `Sources/ImageViewerCore/Domain/BrowserSelection.swift`. T040 passes
-- [X] T049 [P] [US4] Implement `Sources/ImageViewerCore/Domain/GroupIntoFolderPlan.swift`. T041 passes
-- [X] T050 [P] [US4] Extend `UndoableActionRecord` with `batch` and `groupIntoFolder`, and add `GroupedMove`, in `Sources/ImageViewerCore/Domain/FileOrganizationModels.swift`. T042 passes
-- [X] T051 [P] [US4] Implement `Sources/ImageViewerCore/Domain/SelectionInfoSummary.swift`. T043 passes
+- [X] T048 [P] [US4] Implement `Sources/ImageViewerCore/Domain/BrowserSelection.swift`. T040 passes (data-model.md §5 `BrowserSelection.ids`, `BrowserSelection.anchor`)
+- [X] T049 [P] [US4] Implement `Sources/ImageViewerCore/Domain/GroupIntoFolderPlan.swift`. T041 passes (data-model.md §7 `GroupIntoFolderPlan` disabled reasons)
+- [X] T050 [P] [US4] Extend `UndoableActionRecord` with `batch` and `groupIntoFolder`, and add `GroupedMove`, in `Sources/ImageViewerCore/Domain/FileOrganizationModels.swift`. T042 passes (data-model.md §7 `GroupedMove.originalURL`, `GroupedMove.movedURL`)
+- [X] T051 [P] [US4] Implement `Sources/ImageViewerCore/Domain/SelectionInfoSummary.swift`. T043 passes (data-model.md §6 `SelectionInfoSummary.folderBytes`, `SelectionInfoSummary.single`, `SelectionInfoSummary.archiveCompressedBytes`)
 - [X] T052 [US4] In `Sources/ImageViewerMacApp/Platform/FileOrganizationService.swift`:
   - add `createFolder(named:in:)`, which refuses to overwrite;
   - add `trashFolderIfEmpty(_:)`, which uses `FileManager.trashItem` and never `removeItem`;
@@ -393,6 +393,7 @@ and see totals (FR-014–FR-018, Q2: B).
 - **US2** (Phase 4) → **US3** (Phase 5). Both edit `ImageCanvasView.swift`, and US3's right-button handling builds on the US2 classifier.
 - **US4** (Phase 6) depends only on Phase 3. It can run in parallel with US2 and US3 because it touches different files. Exception: T054 edits the `ImageViewerApp.swift` Undo handler, so it runs after T026 and T037.
 - **Phase 7** runs after all stories.
+- **Phase 8** runs after Phase 7. **Phase 9** runs after Phase 8, in task order: T085 before T089 (both change the zoom scale), then T095 and T096 (T095 after T081, T096 after T084), and T090–T092 last. T093, T094, T097, and T098 are already done and block nothing.
 
 ## Parallel Examples
 
@@ -403,5 +404,41 @@ and see totals (FR-014–FR-018, Q2: B).
 
 ## Implementation Strategy
 
-1. **MVP = Phase 2 (US1)**. It removes the `macOS 15` CI tax right away (SC-001–SC-003) and can ship as `v2.0.0-alpha.2`-or-later on its own.
+1. **MVP = Phase 2 (US1)**. It removes the `macOS 15` CI tax right away (SC-001–SC-003) and can ship as `v2.0.0-alpha.1` or later on its own.
 2. **Phase ② increments**: US2 (locks and hold) → US3 (mouse options) → US4 (multi-select). Each increment is independently testable with default settings unchanged. They ship together in PR ② (Q5: A).
+
+## Phase 8: Convergence
+
+- [X] T069 [US4] Apply batch Move to Trash, Move to…, Copy to…, and color tags to every selected item, folders and archives included (or disable the action with a localized reason), instead of silently skipping them in `mediaEntries(_:)`. The confirmation count and names cover the whole selection, and one `⌘Z` restores it. Write failing mixed-selection tests first in `Tests/ImageViewerMacAppTests/BatchActionFlowTests.swift`. Files: `Sources/ImageViewerMacApp/App/SelectionController.swift`, `Sources/ImageViewerMacApp/App/BrowserCardContextMenu.swift` per FR-015, US4/AC8, contract C7 (partial)
+- [X] T070 [US4] Run each batch item's file operation off the main actor in `Sources/ImageViewerMacApp/Platform/BatchOperationRunner.swift`, and publish progress from the clock rather than only after an item finishes, so a batch whose current item takes longer than `1 s` (for example one large cross-volume copy) shows progress and a responsive Cancel button. Write a failing slow-item test first in `Tests/ImageViewerMacAppTests/BatchOperationRunnerFlowTests.swift` per FR-015a, plan: controls respond within `100 ms` (partial)
+- [X] T071 [US4] Block re-entrant input while a batch runs: gate `browserClick` on every `hasBlockingFocus` flag except text focus (a click still opens a card while the `⌘F` field has focus, `017`), and refuse New Folder from Selection (`requestNewFolderFromSelection`, `confirmNewFolder`) while `batchRunner.isRunning`, so the session container and the shared runner cannot change mid-batch. Write failing tests first. File: `Sources/ImageViewerMacApp/App/SelectionController.swift` per FR-019, FR-015a (partial)
+- [X] T072 [US4] Show the available EXIF camera fields (at least make, model, lens, exposure, aperture, and ISO) for a single image in Show Info. Add optional, bounded, sanitized fields to the existing `inspectMetadata` payload parsed inside `DecoderService.xpc`, with no new XPC selector and old payloads still decoding. Missing fields are omitted, and labels ship in ko/en. Files: `Sources/ImageViewerCore/IPC/DecoderIPCModels.swift`, `Sources/ImageViewerDecoderService/IsolatedImageDecoder.swift`, `Sources/ImageViewerMacApp/App/SelectionInfoPopover.swift` per FR-017, US4/AC3, contract C9 (missing) (data-model.md §6 `SelectionInfoSummary.singleCamera`)
+- [X] T073 [US4] Surface `FolderSizeCalculator.Result.isPartial` in Show Info: when a subfolder could not be read, keep the sum but show the localized "some folder sizes could not be read" note instead of presenting it as complete. Files: `Sources/ImageViewerMacApp/App/SelectionController.swift`, `Sources/ImageViewerCore/Domain/SelectionInfoSummary.swift` per FR-017, data-model.md §6 `FolderSizeCalculator` (partial)
+- [X] T074 [US4] Cancel the folder-size task and close Show Info on every selection change (`⌘`-click, `Shift`-click, `⌘A`, and the filter, sort, and container clears), not only through `clearBrowserSelection()` and popover dismissal. Files: `Sources/ImageViewerMacApp/App/ImageViewerApp.swift`, `Sources/ImageViewerMacApp/App/SelectionController.swift` per FR-017, contract C9 (partial)
+- [X] T075 [US4] Reveal the whole selection with one Finder call that selects every item, instead of one `activateFileViewerSelecting` call per item capped at 20. Files: `Sources/ImageViewerMacApp/App/SelectionController.swift`, `Sources/ImageViewerMacApp/Platform/FileOrganizationService.swift` per FR-015 (partial)
+- [X] T076 [US2] Post the clamp notice when the saved locked zoom is out of range. `AppSettings` normalization clamps the value on load, so `ViewLockPolicy` never reports `clamped` for an edited settings file. Write a failing test first that loads such a file. Files: `Sources/ImageViewerCore/Persistence/SettingsStore.swift`, `Sources/ImageViewerMacApp/App/ViewLockController.swift` per contract C4, Edge Case "Zoom lock beyond limits" (partial)
+- [X] T077 [US4] Reject over-length folder names (more than 255 UTF-16 units, the limit measured on APFS; a byte limit would reject valid Korean names) in `GroupIntoFolderPlan.isValidFolderName`, so the prompt shows the inline error and stays open. File: `Sources/ImageViewerCore/Domain/GroupIntoFolderPlan.swift` per Edge Case "Name collisions" (partial) (data-model.md §7 `GroupIntoFolderPlan.maxNameLength`)
+- [X] T078 [US3] Wrap the right-drag gesture description in the Mouse settings, which is cut off after one line in the packaged app, and extend the `NSHostingView` bounds test to assert its full height in both languages. File: `Sources/ImageViewerMacApp/App/GallerySettingsSection.swift` per FR-020, Constitution III (partial)
+- [X] T079 [US3] Refresh the Info HUD zoom percentage after wheel zoom: `zoomAnchored` skips the `refreshInfoZoom()` call that `zoomBy` makes. File: `Sources/ImageViewerMacApp/App/CanvasInputSupport.swift` per FR-011 (partial)
+- [X] T080 [US4] Replace the quadratic lookups in `mediaEntries(_:)` and `BrowserSelection.extend(to:in:)` with set or dictionary lookups. Each measured about `0.2 s` at the planned `10,000`-item scale, over the `100 ms` response floor. Add a budgeted perf test. Files: `Sources/ImageViewerMacApp/App/SelectionController.swift`, `Sources/ImageViewerCore/Domain/BrowserSelection.swift` per plan: Scale/Scope, Performance Goals (partial)
+
+## Phase 9: Convergence
+
+- [X] T081 [US4] CRITICAL: Keep the UI responsive (`<= 100 ms`) at the planned `10,000`-item scale. Measured on the main actor with 10,000 files: `⌘Z` after a batch Trash `18.4 s`, color tags `3.4 s`, `groupValidation(for:)` while building the card menu `0.14 s`. Run Undo file operations and tag reads/writes off the main actor, apply each result to the session once (no per-item `insertRestoredEntry`), and keep partial-Undo and single-slot semantics. Show progress after `1 s` without a Cancel button, and block other file actions while they run. Write failing tests first: budgets in `Tests/ImageViewerMacAppTests/SelectionPerfTests.swift`, and progress after `1 s`, no Cancel, and blocked file actions in `Tests/ImageViewerMacAppTests/BatchOperationRunnerFlowTests.swift`. Add ko/en progress titles for Undo and tagging. Files: `Sources/ImageViewerMacApp/App/ImageViewerApp.swift`, `Sources/ImageViewerMacApp/App/SelectionController.swift`, `Sources/ImageViewerMacApp/App/BrowserCardContextMenu.swift`, `Sources/ImageViewerMacApp/Platform/BatchOperationRunner.swift`, `Sources/ImageViewerMacApp/App/BatchProgressOverlay.swift`, `Sources/ImageViewerMacApp/Resources/{ko,en}.lproj/Localizable.strings` per FR-015b, Constitution: Responsiveness floor, plan: Scale/Scope (contradicts)
+- [X] T082 [US4] Make the menu-bar commands act on the browser selection when there is one: Move to Trash (`⌘⌫`), Reveal, Move to…, Copy to…, Tags, and Rename. Today they act on `session.currentEntry`, so `⌘⌫` with three other cards selected targets an unselected file. Rename acts on the one selected image or video, and is disabled with a localized ko/en reason for two or more items, or for a folder or archive. Two or more items always confirm. Also verify in the packaged app that the plain Delete key reaches the browser: it showed no confirmation in one check. Write failing tests first in `Tests/ImageViewerMacAppTests/BatchActionFlowTests.swift`, one case per command. Files: `Sources/ImageViewerMacApp/App/ImageViewerApp.swift`, `Sources/ImageViewerMacApp/Resources/{ko,en}.lproj/Localizable.strings` per FR-015, US4/AC8, contract C7, Constitution VII, quickstart "Batch Trash + Undo" (contradicts)
+- [X] T083 [US4] Disable the file commands (`⌘⌫`, `⌘Z`, Rename, Move to…, Copy to…, Tags, New Folder from Selection) while any modal overlay is open (single and batch Trash confirmation, archive password, Rename, New Folder name prompt, batch progress), in the menu bar, the card menu, and the model methods they call, and leave `⌘⌫` and `⌘Z` to the text field while any text field has focus. `requestMoveToTrash()` currently starts with the prompt open, because neither it nor the menu item checks `newFolderPrompt`; Tags checks no overlay at all. Write failing tests first in `Tests/ImageViewerMacAppTests/BatchActionFlowTests.swift`, one case per overlay and command. Files: `Sources/ImageViewerMacApp/App/ImageViewerApp.swift`, `Sources/ImageViewerMacApp/App/SelectionController.swift`, `Sources/ImageViewerMacApp/App/BrowserCardContextMenu.swift` per FR-019, Edge Case "Modal and text-input guards", Constitution VII (partial)
+- [X] T084 [US4] Clean up the item that was being copied when a batch Copy fails: copying a folder with one unreadable file leaves a partial folder at the destination, which rollback misses and which blocks a retry with a name collision. Move only what this copy created to the Trash (never `removeItem`), and report both errors if that fails. Write a failing test first with a real unreadable file in `Tests/ImageViewerMacAppTests/BatchOperationRunnerFlowTests.swift`. Files: `Sources/ImageViewerMacApp/Platform/FileOrganizationService.swift`, `Sources/ImageViewerMacApp/App/SelectionController.swift` per FR-015a, Constitution VII (partial)
+- [X] T085 [US2] Carry the fit mode with the zoom lock. Locking at Actual Size (`⌘1`) records `1.0` as a manual scale, so the next image opens at fit size instead of 100%. Locking at fit also yields `.manual`, so edge click stops working although the image is at fit zoom. Persist the mode as data-model.md §1 `AppSettings.lockedFitMode` and apply it through data-model.md §2 `ViewLockState.fitMode`. Write failing tests first in `Tests/ImageViewerCoreTests/Persistence/SettingsStoreTests.swift` (a missing or unknown `lockedFitMode` gives the default, and a round trip keeps it), `Tests/ImageViewerCoreTests/Domain/ViewLockPolicyTests.swift`, and `Tests/ImageViewerMacAppTests/ViewLockFlowTests.swift`, including a 100-image sequence that keeps the locked rotation and zoom (SC-005). Files: `Sources/ImageViewerCore/Domain/ViewLockPolicy.swift`, `Sources/ImageViewerCore/Persistence/SettingsStore.swift`, `Sources/ImageViewerMacApp/App/ViewLockController.swift` per FR-007, FR-012, US2/AC5, US3/AC7 (partial)
+- [X] T086 [US2] Keep the lock indicator visible while the Info HUD (`⌘I`) is open: both are placed at the top trailing corner of the same `ZStack`, and the HUD is drawn over the indicator. First write a failing `NSHostingView` layout test in `Tests/ImageViewerMacAppTests/ViewLockIndicatorLayoutTests.swift` asserting that the two frames do not intersect at 640 and 1280 pt, in both languages. File: `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` per FR-008, Constitution III (partial)
+- [X] T087 [US4] Support Move to Trash from a browser card in single-file mode with the `015` single-file rules. `runBatchTrash` accepts only `.folder` sessions and shows the unrelated "archive is read-only" error. Write a failing test first. File: `Sources/ImageViewerMacApp/App/SelectionController.swift` per FR-015 (partial)
+- [X] T088 [US4] Show dimensions, and capture date and camera fields when available, for a single image inside a `.zip`/`.cbz`. `showInfo` skips metadata for archive sessions. Write failing tests first in `Tests/ImageViewerMacAppTests/SelectionConvergenceTests.swift`: a single archive image shows its dimensions and camera fields, and missing fields are omitted. Add a negative security test with hostile EXIF in an archive entry: over-long text, control characters, and out-of-range numbers are bounded or omitted (Constitution VII). Use the existing archive-entry decode path in `DecoderService.xpc` with no new selector and no parsing in the main process. Files: `Sources/ImageViewerMacApp/App/SelectionController.swift`, `Sources/ImageViewerDecoderService/IsolatedImageDecoder.swift` per FR-017, US4/AC3, contract C9 (partial)
+- [X] T089 [US3] Start wheel zoom from the scale on screen. In Actual Size mode `zoomScale` is `1.0`, so the first wheel step switches to a manual scale relative to fit and the image jumps instead of zooming around the pointer. Convert the displayed scale to the equivalent manual scale first, clamped to `10%`–`3200%` of fit (Edge Case "Zoom lock beyond limits"). Write failing tests first, including a tiny image below the limit. Files: `Sources/ImageViewerMacApp/App/CanvasInputSupport.swift`, `Sources/ImageViewerMacApp/Rendering/ImageCanvasView.swift` per FR-011, US3/AC5 (partial)
+- [X] T095 [US4] CRITICAL: Prove the `<= 100 ms` response floor at `10,000` selected items for the operations T081 does not cover: batch Trash, Move, Copy, New Folder from Selection, Show Info, and Reveal. Add one budgeted test per operation to `Tests/ImageViewerMacAppTests/SelectionPerfTests.swift` that measures how long the main actor is blocked, using real temp files and a recording presenter for the Finder call. Where a budget fails, move the per-item work off the main actor; do not loosen the budget. Files: `Sources/ImageViewerMacApp/App/SelectionController.swift`, `Sources/ImageViewerMacApp/Platform/BatchOperationRunner.swift` per Constitution: Responsiveness at scale, FR-015a, FR-016, FR-017 (missing)
+- [X] T096 [US4] CRITICAL: Add tests that make batch Trash and batch Move fail midway on a real file error, in `Tests/ImageViewerMacAppTests/BatchOperationRunnerFlowTests.swift`. Each proves that no file is lost, displaced, or left partially written, that no Undo record is stored, and that the error names the item. Today only cancelling is tested for these two; T084 covers Copy, and `GroupIntoFolderFlowTests` covers New Folder from Selection. Fix any failure in `Sources/ImageViewerMacApp/App/SelectionController.swift` per FR-015a, Constitution VII (missing)
+- [X] T090 Update the user-facing docs for Phase 9 in Korean and English: `CHANGELOG.md` / `CHANGELOG.en.md` and, where behavior is described, `docs/CAPABILITIES.md` / `docs/CAPABILITIES.en.md`, per Constitution I
+- [X] T091 Check every row of the quickstart.md Phase ② table, and T069–T089 and T093–T098, in the packaged app on disposable fixtures. Rotation lock, `⌘A`, `W` with Korean input, T072, and T078 were checked before; repeat them if later edits touch them. Include batch Trash and `⌘Z` on a mixed selection and a browser that empties at once. Record the results and what stays unverified in the PR ② description, per Constitution VI. Result (2026-12-22): passed except the rows that could not be driven there, which PR ② lists as not checked in the app: right-button hold and drag gestures, a locked file mid-batch, partial Undo after emptying the Trash, and an external volume (all but the last covered by automated tests), plus M1, M2, and M4
+- [X] T092 After the last edit, rerun the full quickstart.md automated block: build, tests, TSan, ASan, governance unittest and audit, packaging, and bundle assert. No test is skipped or weakened, per Constitution III
+- [X] T093 [US4] Fix the browser crash ("Index out of range") when many cards disappear at once: rows and columns in `Sources/ImageViewerMacApp/App/ThumbnailBrowserView.swift` carry their cards by value. Covered by `Tests/ImageViewerMacAppTests/BrowserShrinkTests.swift`, which crashed before the fix. Recorded afterwards; the packaged-app check is part of T091, per FR-015, US4/AC8
+- [X] T094 [US4] Show the capture time in Show Info as the camera's own clock time instead of converting it to the local time zone. File: `Sources/ImageViewerMacApp/App/SelectionInfoPopover.swift`, covered by `Tests/ImageViewerMacAppTests/SelectionConvergenceTests.swift`. Recorded afterwards, per FR-017
+- [X] T097 [US4] Fix problems found while implementing this phase: (1) `PathGuard` and `SystemFinderTagOperator` trusted values cached in a listed `URL`, so a file replaced by a symlink passed the check, and tagging could write back stale tags; (2) decoding the current image right after a rollback or partial Undo cleared the message about it; (3) renaming a video, or undoing that, turned its entry into an image, and a recursive entry lost its folder in the ID; (4) `lockedZoomScale` of another mode could post a clamp notice. Files: `Sources/ImageViewerCore/Security/PathGuard.swift`, `Sources/ImageViewerCore/Session/ViewerSession.swift`, `Sources/ImageViewerMacApp/Platform/FileOrganizationService.swift`, `Sources/ImageViewerMacApp/App/ImageViewerApp.swift`, covered by `GroupIntoFolderFlowTests`, `BatchOperationRunnerFlowTests`, `FileCommandFlowTests`, and `ViewLockPolicyTests`, per FR-015, FR-015a, Constitution VII
+- [X] T098 [US4] Fix problems found in the packaged app: `⌘F` did not move the focus to the filter field, so typing and `⌘⌫` went to the browser; `⌘Z` did nothing in a text field, because the File menu owns the shortcut; the Tags submenu of a card did not look disabled inside an archive. Files: `Sources/ImageViewerMacApp/App/FilterBarView.swift`, `Sources/ImageViewerMacApp/App/FileCommandController.swift`, `Sources/ImageViewerMacApp/App/ImageViewerApp.swift`, `Sources/ImageViewerMacApp/App/BrowserCardContextMenu.swift`, covered by `FileCommandFlowTests` (`⌘Z`) and the packaged-app check, per FR-015, FR-019

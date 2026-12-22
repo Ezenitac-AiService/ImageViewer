@@ -93,6 +93,8 @@
 "menu.copyFile" = "파일 복사";
 "menu.copyImage" = "이미지 복사";
 "menu.rename" = "이름 변경…";
+"menu.rename.disabled.multiple" = "이름을 바꾸려면 하나만 선택하세요";
+"menu.rename.disabled.container" = "폴더와 압축 파일의 이름은 여기서 바꿀 수 없습니다";
 "menu.moveToFolder" = "폴더로 이동…";
 "menu.copyToFolder" = "폴더로 복사…";
 "menu.clearTagFilter" = "태그 필터 해제";
@@ -279,6 +281,8 @@
 "batch.progress.title.move" = "옮기는 중…";
 "batch.progress.title.copy" = "복사하는 중…";
 "batch.progress.title.group" = "폴더 만드는 중…";
+"batch.progress.title.undo" = "되돌리는 중…";
+"batch.progress.title.tag" = "태그를 바꾸는 중…";
 "batch.cancel" = "취소";
 "batch.rollingBack" = "취소하고 되돌리는 중…";
 "batch.rolledBack" = "취소했습니다. 처리한 항목은 모두 되돌렸습니다.";
@@ -296,3 +300,10 @@
 "info.selection.kind.video" = "동영상";
 "info.selection.kind.folder" = "폴더";
 "info.selection.kind.archive" = "압축 파일";
+"error.organizeIntoItself" = "폴더를 자기 자신 안으로 옮기거나 복사할 수 없습니다.";
+"batch.busy" = "파일 작업이 끝난 뒤 다시 시도하세요.";
+"info.selection.camera" = "카메라";
+"info.selection.lens" = "렌즈";
+"info.selection.exposure" = "노출 시간";
+"info.selection.aperture" = "조리개";
+"info.selection.iso" = "ISO";

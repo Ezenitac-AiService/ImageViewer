@@ -83,6 +83,11 @@ public struct FilterBarView: View {
         .background(.bar)
         .onAppear {
             box.bind(to: model)
+        }
+        .task {
+            // Focus set in `onAppear` was lost in the packaged app, so typing and `⌘⌫` went to the
+            // browser instead of the field (`018` T098). Wait until the field is in the window.
+            try? await Task.sleep(for: .milliseconds(50))
             isFocused = true
         }
         .onChange(of: isFocused) { _, focused in model.isTextInputFocused = focused }

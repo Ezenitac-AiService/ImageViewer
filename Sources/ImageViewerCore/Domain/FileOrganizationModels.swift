@@ -130,6 +130,8 @@ public enum FileOrganizationError: Error, Equatable, Sendable {
     case fileMissing
     case permissionDenied
     case undoCollision
+    /// A folder was about to be moved or copied into itself (`018` T069).
+    case destinationInsideSource
     case failed
 }
 
@@ -170,6 +172,10 @@ public indirect enum UndoableActionRecord: Equatable, Sendable {
     case trash(entry: ImageEntry, originalIndex: Int, originalURL: URL, trashedURL: URL, isSingleFileMode: Bool)
     case rename(entryID: String, originalURL: URL, renamedURL: URL)
     case move(entry: ImageEntry, originalIndex: Int, originalURL: URL, movedURL: URL)
+    /// A folder or archive card moved to the Trash (`018` T069); it has no `ImageEntry`.
+    case containerTrash(originalURL: URL, trashedURL: URL)
+    /// A folder or archive card moved to another folder (`018` T069).
+    case containerMove(originalURL: URL, movedURL: URL)
     /// A multi-item Trash or Move; Undo replays it in reverse order.
     case batch([UndoableActionRecord])
     /// New Folder from Selection; Undo moves every file back, then trashes the folder if empty.
@@ -186,8 +192,18 @@ public indirect enum UndoableActionRecord: Equatable, Sendable {
     /// The original location an Undo restores (single-item records only).
     public var originalURL: URL? {
         switch self {
-        case .trash(_, _, let url, _, _), .rename(_, let url, _), .move(_, _, let url, _): return url
+        case .trash(_, _, let url, _, _), .rename(_, let url, _), .move(_, _, let url, _),
+             .containerTrash(let url, _), .containerMove(let url, _): return url
         case .batch, .groupIntoFolder: return nil
+        }
+    }
+
+    /// Whether undoing the record changes the folder and archive cards.
+    public var affectsContainers: Bool {
+        switch self {
+        case .containerTrash, .containerMove, .groupIntoFolder: return true
+        case .batch(let records): return records.contains(where: \.affectsContainers)
+        case .trash, .rename, .move: return false
         }
     }
 

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
@@ -25,6 +26,18 @@ enum SelectionFixtureBuilder {
             try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: lockedFile.path)
             try? FileManager.default.removeItem(at: root)
         }
+    }
+
+    /// `count` small regular files in `root/work`, for scale tests that never decode them.
+    static func buildFlat(count: Int) throws -> Tree {
+        let root = try GalleryFixtureBuilder.makeTempRoot("iv-018-scale")
+        let folder = try GalleryFixtureBuilder.makeFolder("work", in: root)
+        let images = (0..<count).map { folder.appendingPathComponent(String(format: "img%05d.png", $0)) }
+        for url in images { try Data(count: 16).write(to: url) }
+        let trash = try GalleryFixtureBuilder.makeFolder("FakeTrash", in: root)
+        return Tree(root: root, folder: folder, images: images, nested: folder, nestedBytes: 0,
+                    symlink: root.appendingPathComponent("none"), readOnly: root.appendingPathComponent("none"),
+                    cbz: root.appendingPathComponent("none"), trash: trash)
     }
 
     static func build(imageCount: Int = 6) throws -> Tree {
@@ -126,6 +139,11 @@ final class ManualClock: MonotonicClock, @unchecked Sendable {
     /// Added on every `now()` call (simulates elapsed time per item).
     var stepPerRead: Duration = .zero
 
+    func advance(by duration: Duration) {
+        lock.lock(); defer { lock.unlock() }
+        current = current.advanced(by: duration)
+    }
+
     func now() -> ContinuousClock.Instant {
         lock.lock(); defer { lock.unlock() }
         current = current.advanced(by: stepPerRead)
@@ -136,8 +154,9 @@ final class ManualClock: MonotonicClock, @unchecked Sendable {
 enum SelectionTestModel {
     @MainActor
     static func make(tree: SelectionFixtureBuilder.Tree, organizer: FileOrganizing = SystemFileOrganizer(),
-                     trash: TrashFileOperator, clipboard: ClipboardAndFinderPresenting? = nil) async -> MacViewerModel {
-        let client = IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() })
+                     trash: TrashFileOperator, clipboard: ClipboardAndFinderPresenting? = nil,
+                     metadata: DecodedFrameMetadata? = nil) async -> MacViewerModel {
+        let client = IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport(metadata: metadata) })
         let model = MacViewerModel(
             settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
             isolatedDecoderClient: client,
@@ -150,4 +169,42 @@ enum SelectionTestModel {
         model.viewMode = .browser
         return model
     }
+}
+
+/// Polls a main-actor condition for up to `timeout`.
+@MainActor
+func waitUntil(timeout: Duration = .seconds(10), _ condition: @MainActor () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now.advanced(by: timeout)
+    while !condition() {
+        if ContinuousClock.now >= deadline { return false }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return true
+}
+
+/// An organizer whose copies wait until `release` is signalled (a slow file operation).
+final class BlockingOrganizer: FileOrganizing, @unchecked Sendable {
+    private let base = SystemFileOrganizer()
+    let release = DispatchSemaphore(value: 0)
+
+    func renameItem(at sourceURL: URL, to destinationURL: URL) throws { try base.renameItem(at: sourceURL, to: destinationURL) }
+    func moveItem(at sourceURL: URL, to destinationURL: URL) throws { try base.moveItem(at: sourceURL, to: destinationURL) }
+    func copyItem(at sourceURL: URL, to destinationURL: URL) throws {
+        release.wait()
+        try base.copyItem(at: sourceURL, to: destinationURL)
+    }
+}
+
+/// Records Finder reveals; never opens Finder.
+@MainActor
+final class RevealRecorder: ClipboardAndFinderPresenting {
+    private(set) var reveals: [[URL]] = []
+    func revealInFinder(url: URL) { reveals.append([url]) }
+    func revealInFinder(urls: [URL]) { reveals.append(urls) }
+    private(set) var copiedFiles: [URL] = []
+    var destination: URL?
+    func copyFileReference(url: URL) -> Bool { copyFileReferences(urls: [url]) }
+    func copyFileReferences(urls: [URL]) -> Bool { copiedFiles.append(contentsOf: urls); return true }
+    func copyImage(_ image: CGImage) -> Bool { true }
+    func chooseDestinationFolder(suggestedURL: URL?) -> URL? { destination }
 }

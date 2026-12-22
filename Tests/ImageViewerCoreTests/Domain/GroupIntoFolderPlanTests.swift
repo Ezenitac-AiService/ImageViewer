@@ -37,4 +37,13 @@ struct GroupIntoFolderPlanTests {
             #expect(!GroupIntoFolderPlan.isValidFolderName(bad))
         }
     }
+
+    @Test("Names over the file-system limit (255 UTF-16 units) are rejected (T077)")
+    func overLengthNames() {
+        #expect(GroupIntoFolderPlan.isValidFolderName(String(repeating: "a", count: 255)))
+        #expect(!GroupIntoFolderPlan.isValidFolderName(String(repeating: "a", count: 256)))
+        // 765 UTF-8 bytes, but APFS accepts it.
+        #expect(GroupIntoFolderPlan.isValidFolderName(String(repeating: "가", count: 255)))
+        #expect(!GroupIntoFolderPlan.isValidFolderName(String(repeating: "😀", count: 128)))
+    }
 }

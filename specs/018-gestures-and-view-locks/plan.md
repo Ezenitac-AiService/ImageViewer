@@ -52,7 +52,8 @@ memory only.
 
 **Testing**: Swift Testing. Core classifiers are driven by synthetic event timelines through
 `MonotonicClock`. Group/Undo tests use real temp directories. Perf tests use
-`ImageViewerPerfTests` with `PerfBudget`. Shell/Python tests cover the governance audit and
+`PerfBudget`: Core-only ones in `ImageViewerPerfTests`, app-layer ones in
+`ImageViewerMacAppTests/SelectionPerfTests.swift`. Shell/Python tests cover the governance audit and
 release-note rendering. TSan/ASan run with an isolated `--scratch-path`.
 
 **Target Platform**: `macOS 26+` on Apple Silicon. CI runs on the `macos-26` runner only. After
@@ -67,7 +68,8 @@ XPC decoder helper.
 - Show Info for 1,000 files completes within `1 s`, and the immediate part appears within `1 s`
   even when folders are selected (SC-007).
 - New Folder from Selection moves 500 files without loss, and one `⌘Z` restores them (SC-008).
-- Controls respond within `100 ms` (constitution floor).
+- Controls respond within `100 ms` (constitution floor), also while an operation covers `10,000`
+  selected items; work still running after `1 s` shows progress (FR-015a, FR-015b).
 
 **Constraints**:
 
@@ -84,29 +86,37 @@ XPC decoder helper.
 
 - Selections of up to `10,000` items (folder cap).
 - Groups of up to `10,000` files, with the per-item rollback record held in memory.
-- About 8 new Core types, about 6 modified app files, 9 new settings, and 2 new Undo cases.
+- About 8 new Core types, about 6 modified app files, 10 new settings, and 4 new Undo cases
+  (`batch`, `groupIntoFolder`, `containerTrash`, `containerMove`).
 
-## Constitution Check (`v5.0.0`)
+## Constitution Check (`v5.1.0`)
 
-*GATE: passed before Phase 0, re-checked after Phase 1.*
+*GATE: passed before Phase 0 and after Phase 1 against `v5.0.0`. Re-checked on 2026-12-22 against
+`v5.1.0`. PASS means the design complies. OPEN means the design complies but the code does not yet;
+the named tasks close the gap and MUST finish before PR ② merges.*
 
 | Principle / Gate | Status | Evidence / Notes |
 |------------------|--------|------------------|
 | I. Korean communication | PASS | Replies and commits are in Korean. New UI strings ship in both `ko`/`en` `Localizable.strings`. Release notes are bilingual. |
-| II. English specs/code | PASS | All artifacts and identifiers are in English. |
-| III. TDD | PASS | Every new Core type gets failing tests first. Workflow/bundle changes are covered by governance-audit tests (`test_verify_repo_governance.py` asserts no `macos-15` and a minimum of `26.0`). |
+| II. English specs/code, VoiceOver text | PASS | All artifacts and identifiers are in English. New controls, indicators, and notices have localized VoiceOver text (FR-021); hearing it read aloud is still a manual check (M2). |
+| III. TDD | PASS | Every new Core type gets failing tests first. Workflow/bundle changes are covered by governance-audit tests (`test_verify_repo_governance.py` asserts no `macos-15` and a minimum of `26.0`). The browser is rendered while its list shrinks and empties (T093). |
 | IV. No mocks/bypass | PASS | The timer is behind the existing `MonotonicClock`, with a real implementation in production. File operations run on real temp directories. A placeholder `macos-15` CI job is explicitly rejected (R4). |
 | V. Evidence-based | PASS | R1 (measured manifest probe), R2/R4/R5 (file lines and the GitHub API ruleset), R6/R7/R10/R11 (code lines). Claims based only on documentation are marked **[DOC]**. |
-| VI. Skeptical verification | PASS | Residual risks are listed: Xcode on the runner, Finder size parity, gesture feel, VoiceOver for hint/indicator, ruleset timing. Manual checks are in quickstart M1–M5. |
-| VII. Zero Trust | PASS | Folder sizing skips symlinks and stays under the authorized root. The group operation validates every item first, then moves atomically per item with rollback. No main-process metadata parsing. Corrupt settings normalize to defaults. |
+| VI. Skeptical verification, packaged-app check | OPEN: T091 | Residual risks are listed: Xcode on the runner, Finder size parity, gesture feel, VoiceOver for hint/indicator, ruleset timing. Manual checks are in quickstart M1–M5. The packaged-app check is not complete. |
+| VII. Zero Trust, reversible file operations | OPEN: T082, T083, T084, T096 | Folder sizing skips symlinks and stays under the authorized root. The group operation validates every item first, then moves atomically per item with rollback. No main-process metadata parsing. Settings follow the default-or-clamp rule (FR-020). Folder items and folder creation are inside the `v5.1.0` write scope. Open: menu commands, including Rename, ignore the selection (T082), some file commands run while an overlay is open (T083), and a failed folder copy leaves a partial folder (T084). Batch Trash and Move have no test that fails midway (T096). |
 | VIII. License / clean-room | PASS | Interaction patterns follow common conventions. No third-party code. Zero dependencies. |
-| Target Platforms (v5.0.0) | PASS | Phase ① implements the constitution's `macOS 26+` minimum. No `macOS 15` build is published (FR-000 revised). |
+| Target Platforms | PASS | Phase ① implements the constitution's `macOS 26+` minimum. No `macOS 15` build is published (FR-000 revised). |
 | Build/Lint/Test & Launch gates | PASS | After Phase ①, every gate runs on `macos-26` only. |
+| Responsiveness at scale | OPEN: T081, T095 | Batches already run off the main actor with progress after `1 s`. Undo (`18.4 s`), tags (`3.4 s`), and menu validation (`0.14 s`) at 10,000 items still block it (FR-015b). The other selection operations have no budgeted test at that scale (T095). |
+| Default behavior stability | PASS | Every new setting defaults to the existing behavior (FR-020, SC-009). |
+| Traceability & convergence | OPEN: T092 | Late fixes are recorded as T093 and T094. Full verification repeats as the last open task. |
 
-**Gate result**: PASS. Complexity Tracking is empty.
+**Gate result**: the design passes `v5.1.0`. Implementation is OPEN until T081–T084, T091,
+T092, T095, and T096 are done. Complexity Tracking is empty.
 
 *Post-Design Re-Check (after Phase 1)*: **PASS**. The data model adds settings fields and Undo
-cases only. Contracts add no IPC, entitlement, or `NSSecureCoding` class. The ruleset change
+cases only. Contracts add no XPC selector, entitlement, or
+`NSSecureCoding` class; existing JSON replies may gain optional fields (T072, T088). The ruleset change
 (R4) is an operational step that needs the user's approval and is not a code bypass.
 
 ## Project Structure
@@ -153,14 +163,18 @@ Sources/ImageViewerCore/
 │   ├── BrowserSelection.swift                  # ② toggle/range/all/clear, anchor
 │   ├── SelectionInfoSummary.swift              # ② count/size/kinds, folder calc state
 │   ├── GroupIntoFolderPlan.swift               # ② validation + unique name
-│   └── FileOrganizationModels.swift            # ② UndoableActionRecord.batch / .groupIntoFolder
+│   └── FileOrganizationModels.swift            # ② UndoableActionRecord: 4 new cases
 ├── Navigation/ShortcutGate.swift               # ② goUpKey, historyBackKey, gesture/edge gating, new-folder prompt
-└── Persistence/SettingsStore.swift             # ② 9 new fields + normalization
+└── Persistence/SettingsStore.swift             # ② 10 new fields + normalization
 
 Sources/ImageViewerMacApp/
 ├── Rendering/ImageCanvasView.swift             # ② right-mouse overrides, hold timer, routing
 ├── App/ImageViewerApp.swift                    # ② lock menu items, W/S, lock indicator, routing via ViewLockPolicy
-├── App/GalleryBrowserModel.swift               # ② selection state, batch actions
+├── App/SelectionController.swift               # ② new: selection, batch actions, Show Info
+├── App/ViewLockController.swift                # ② new: locks, hold-to-zoom, lock indicator
+├── App/CanvasInputSupport.swift                # ② new: gesture hints, wheel zoom, canvas menu
+├── App/BrowserCardContextMenu.swift            # ② new
+├── App/GalleryBrowserModel.swift               # ② clears the selection on sort changes
 ├── App/ThumbnailBrowserView.swift / BrowserCardView.swift  # ② ⌘/Shift click, selected styling, context menu
 ├── App/SelectionInfoPopover.swift              # ② new
 ├── App/NewFolderPromptOverlay.swift            # ② new (name prompt, text-focus gate)
@@ -173,8 +187,8 @@ Sources/ImageViewerMacApp/
 
 Tests/
 ├── ImageViewerCoreTests/                       # ② classifier, recognizer, router, edge, lock, selection, plan, gate, settings
-├── ImageViewerMacAppTests/                     # ② group/undo on temp dirs, folder size, popover/overlay bounds
-└── ImageViewerPerfTests/                       # ② ShowInfo 1k, group 500
+└── ImageViewerMacAppTests/                     # ② group/undo on temp dirs, folder size, popover/overlay bounds,
+                                                #   SelectionPerfTests (ShowInfo 1k, group 500, 10k scale)
 ```
 
 **Structure Decision**: Keep the existing three-target layout (`ImageViewerCore`,

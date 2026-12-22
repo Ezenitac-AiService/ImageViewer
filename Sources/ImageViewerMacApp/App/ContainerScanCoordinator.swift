@@ -12,7 +12,7 @@ import IOSurface
 /// dropped when the container has changed since ("zero late writes").
 @MainActor
 public final class ContainerScanCoordinator: ObservableObject {
-    public static let collageImageCount = 4
+    public nonisolated static let collageImageCount = 4
     public static let maxConcurrentDecodes = 2
 
     /// Folders and archives of the current folder, natural order (FR-011).
@@ -64,20 +64,51 @@ public final class ContainerScanCoordinator: ObservableObject {
 
     /// Lists `folder`'s direct containers synchronously, then fills previews in the background.
     public func scan(folder: URL, sortMode: NaturalSortMode, previewStyle: FolderPreviewStyle) {
-        reset()
-        let gen = generation
-        let items = (try? scanner.scanFolder(folder, recursive: false, sortMode: sortMode)) ?? []
-        containers = items.filter { $0.kind.isContainer }
-        mediaInfo = Dictionary(items.filter { !$0.kind.isContainer }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        guard !containers.isEmpty else { return }
+        apply(Self.list(folder, scanner: scanner, sortMode: sortMode, previewStyle: previewStyle))
+    }
 
+    /// Lists again off the main actor after a file action (`018` T081). The result is dropped when
+    /// another scan started meanwhile.
+    func rescan(folder: URL, sortMode: NaturalSortMode, previewStyle: FolderPreviewStyle) async {
+        let startedFor = generation
+        let scanner = self.scanner
+        let listing = await Task.detached(priority: .userInitiated) {
+            Self.list(folder, scanner: scanner, sortMode: sortMode, previewStyle: previewStyle)
+        }.value
+        guard startedFor == generation else { return }
+        apply(listing)
+    }
+
+    /// One folder listing: containers, media info by id, and the preview images of each folder.
+    private struct Listing: Sendable {
+        var containers: [BrowserItem] = []
+        var mediaInfo: [String: BrowserItem] = [:]
         var previewURLs: [String: [URL]] = [:]
+    }
+
+    private nonisolated static func list(
+        _ folder: URL, scanner: ContainerScanner, sortMode: NaturalSortMode, previewStyle: FolderPreviewStyle
+    ) -> Listing {
+        let items = (try? scanner.scanFolder(folder, recursive: false, sortMode: sortMode)) ?? []
+        var listing = Listing()
+        listing.containers = items.filter { $0.kind.isContainer }
+        listing.mediaInfo = Dictionary(items.filter { !$0.kind.isContainer }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         if previewStyle != .icon {
-            let limit = previewStyle == .collage ? Self.collageImageCount : 1
-            for item in containers where item.kind == .folder {
-                previewURLs[item.id] = Self.directImageURLs(in: item.url, limit: limit, sortMode: sortMode)
+            let limit = previewStyle == .collage ? collageImageCount : 1
+            for item in listing.containers where item.kind == .folder {
+                listing.previewURLs[item.id] = directImageURLs(in: item.url, limit: limit, sortMode: sortMode)
             }
         }
+        return listing
+    }
+
+    private func apply(_ listing: Listing) {
+        reset()
+        let gen = generation
+        containers = listing.containers
+        mediaInfo = listing.mediaInfo
+        guard !containers.isEmpty else { return }
+        let previewURLs = listing.previewURLs
         folderPreviewURLs = previewURLs
 
         isScanning = true
@@ -108,6 +139,17 @@ public final class ContainerScanCoordinator: ObservableObject {
                 }
             }
             self?.finish(generation: gen)
+        }
+    }
+
+    /// Reflects a color-tag change on a folder or archive card (`018` T069).
+    func updateContainerTags(_ tagsByID: [String: Set<FinderColorTag>]) {
+        guard !tagsByID.isEmpty else { return }
+        containers = containers.map { item in
+            guard let tags = tagsByID[item.id] else { return item }
+            var updated = item
+            updated.tags = tags
+            return updated
         }
     }
 

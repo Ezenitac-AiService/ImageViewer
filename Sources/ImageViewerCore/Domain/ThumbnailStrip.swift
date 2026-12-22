@@ -155,6 +155,11 @@ public struct ThumbnailLRUCache<Value> {
         return removed.value
     }
 
+    /// Drops every size cached for `entryIDs`, scanning only what the bounded cache holds (`018` T081).
+    public mutating func removeValues(forEntryIDs entryIDs: Set<String>) {
+        for key in order where entryIDs.contains(key.entryID) { removeValue(forKey: key) }
+    }
+
     private mutating func moveToFront(_ key: ThumbnailCacheKey) {
         order.removeAll { $0 == key }
         order.insert(key, at: 0)

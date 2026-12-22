@@ -34,7 +34,8 @@ public struct BrowserSelection: Equatable, Sendable {
             return
         }
         let range = from <= to ? from...to : to...from
-        var result = ids.filter { !visibleOrder[range].contains($0) }
+        let members = Set(visibleOrder[range])
+        var result = ids.filter { !members.contains($0) }
         result.append(contentsOf: visibleOrder[range])
         ids = Self.unique(result)
         self.anchor = anchor

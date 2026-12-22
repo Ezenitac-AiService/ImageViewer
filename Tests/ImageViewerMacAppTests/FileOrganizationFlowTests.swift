@@ -21,6 +21,11 @@ private final class RecordingClipboardPresenter: ClipboardAndFinderPresenting {
         return true
     }
 
+    func copyFileReferences(urls: [URL]) -> Bool {
+        copiedFiles.append(contentsOf: urls)
+        return true
+    }
+
     func copyImage(_ image: CGImage) -> Bool {
         copiedImageCount += 1
         return true

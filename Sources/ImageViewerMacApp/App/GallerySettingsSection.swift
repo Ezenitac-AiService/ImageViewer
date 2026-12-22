@@ -62,6 +62,8 @@ struct MouseSettingsSection: View {
             Text(model.localized("settings.018.rightDragGestures.detail"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                // The settings window compresses text to one line without this (T078).
+                .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text(model.localized("settings.018.wheelMode"))
                 Spacer()

@@ -96,30 +96,47 @@ public struct ThumbnailBrowserView: View {
         case .waterfall:
             let columnCount = BrowserLayoutFrames.columnCount(containerWidth: width, cardSize: CGFloat(model.settings.thumbnailCardSize), spacing: spacing)
             let columns = BrowserLayoutFrames.waterfallColumns(frames: frames, columnCount: columnCount, spacing: spacing)
+                .enumerated()
+                .map { CardGroup(id: $0.offset, cards: Self.placed($0.element, items: items, frames: frames)) }
+                .filter { !$0.cards.isEmpty }
             HStack(alignment: .top, spacing: spacing) {
-                ForEach(columns.indices, id: \.self) { column in
+                ForEach(columns) { column in
                     LazyVStack(spacing: spacing) {
-                        ForEach(columns[column], id: \.self) { index in
-                            card(items[index], frame: frames[index])
-                        }
+                        ForEach(column.cards) { card($0.item, frame: $0.frame) }
                     }
-                    .frame(width: frames[columns[column].first ?? 0].width)
+                    .frame(width: column.cards[0].frame.width)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .grid, .justified:
             let rows = Self.rowRanges(frames: frames)
+                .map { CardGroup(id: $0.lowerBound, cards: Self.placed(Array($0), items: items, frames: frames)) }
             LazyVStack(alignment: .leading, spacing: spacing) {
-                ForEach(rows, id: \.lowerBound) { row in
+                ForEach(rows) { row in
                     HStack(alignment: .top, spacing: spacing) {
-                        ForEach(Array(row), id: \.self) { index in
-                            card(items[index], frame: frames[index])
-                        }
+                        ForEach(row.cards) { card($0.item, frame: $0.frame) }
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// Rows and columns carry their cards by value. SwiftUI may re-evaluate an old row after the
+    /// list has shrunk, so looking cards up by index there would read out of range.
+    private struct PlacedCard: Identifiable {
+        let item: BrowserItem
+        let frame: CGRect
+        var id: String { item.id }
+    }
+
+    private struct CardGroup: Identifiable {
+        let id: Int
+        let cards: [PlacedCard]
+    }
+
+    private static func placed(_ indexes: [Int], items: [BrowserItem], frames: [CGRect]) -> [PlacedCard] {
+        indexes.map { PlacedCard(item: items[$0], frame: frames[$0]) }
     }
 
     /// Consecutive frames sharing a top edge form one rendered row.

@@ -38,7 +38,8 @@ inline implementation comments MUST be written in English.
 - **Localization & Documentation Boundary**: Root GitHub-facing documents follow Principle I's
   Korean-default (`*.md`) + English-counterpart (`*.en.md`) policy; user-facing UI strings,
   localized error messages, and string catalogs MUST preserve complete Korean (`ko`) and
-  English (`en`) localization.
+  English (`en`) localization. Every new control, indicator, and transient notice MUST also
+  expose its localized text to VoiceOver.
 - **Compliance Check**: Diffs across source packages, app targets, packaging scripts, and
   Spec-Kit directories (`.agents/`, `.specify/`, `specs/`) contain English identifiers, specs,
   tests, doc comments, and inline comments across all added or modified lines.
@@ -65,7 +66,9 @@ supersedes any downstream Spec Kit template default marking tests as optional.
 - **UI Layout-Bounds Verification**: User-facing SwiftUI panes (such as `Settings`, Info HUD,
   and sidebars) MUST include automated `NSHostingView` checks calling `layoutSubtreeIfNeeded()`
   before reading `fittingSize` to catch horizontal/vertical clipping and missing localized keys
-  headlessly without requiring `XCUITest` or TCC permissions.
+  headlessly without requiring `XCUITest` or TCC permissions. Views that render a changing
+  collection MUST also be rendered across its transitions (grow, shrink, and empty at once),
+  because a view can crash on a transition while every static state passes.
 - **Compliance Check**: Task lists order test tasks prior to implementation tasks, and final
   verification runs the full test suite (including isolated TSan/ASan passes) after the last
   edit with zero skipped/disabled tests or weakened assertions.
@@ -139,6 +142,10 @@ adversarial scrutiny and defense-in-depth safeguards.
   `kTCCServiceAccessibility`), physical dual-monitor (landscape + portrait) display checks
   beyond deterministic viewport-geometry unit tests, or unmeasured performance paths MUST be
   disclosed explicitly as pending/unverified.
+- **Packaged-App Check Before Merge**: A change to user-visible input, file operations, or the
+  XPC boundary MUST be exercised in the packaged, sandboxed `.app` on disposable fixtures before
+  it merges. Any step that could not be exercised MUST be listed as unverified in the pull
+  request.
 - **Compliance Check**: Specifications, plans, and reviews document explicit failure-mode
   analyses, negative/boundary test coverage, and residual risks (including Trash restoration
   restrictions under App Sandbox and network/SMB volume limitations).
@@ -159,11 +166,11 @@ as potentially malformed, hostile, or compromised.
 - **Process, Sandbox, Resource, Path & Log Boundaries**:
   - **Least-Privilege App Sandbox & Hardened Runtime**: macOS builds MUST enable
     `com.apple.security.app-sandbox`, `com.apple.security.files.user-selected.read-write`
-    (solely to support explicit user-initiated reversible system Trash movement, in-scope
-    file Rename/Move/Copy with collision checks, and Finder color tag writes inside
-    user-selected folders; permanent unlinking, silent background modification, and writes
-    outside user-selected regular files remain strictly prohibited), and `com.apple.security.files.bookmarks.app-scope`,
-    and MUST omit `com.apple.security.network.client` while no network feature ships.
+    (solely to support the explicit user-initiated actions listed under **Reversible File
+    Operations** below; permanent unlinking, silent background modification, and writes outside
+    user-selected locations remain strictly prohibited), and
+    `com.apple.security.files.bookmarks.app-scope`, and MUST omit
+    `com.apple.security.network.client` while no network feature ships.
   - **`ImageIO` Defense in Depth**: Apps MUST invoke `CGImageSourceSetAllowableTypes` (natively
     available on `macOS 14.2+` / `iOS 17.2+`) exactly once at earliest startup (or once per test
     process bootstrap) using **concrete leaf UTIs only** (never abstract types such as
@@ -178,19 +185,35 @@ as potentially malformed, hostile, or compromised.
     (`IOSurfaceGetWidth`, `IOSurfaceGetHeight`, `IOSurfaceGetAllocSize <= 512 MB`, allowlisted
     `IOSurfaceGetPixelFormat`) before texture creation, perform zero automatic retries on the
     same crashing/timed-out file, and MUST NOT silently fall back to unrestricted in-process
-    parsing in production builds.
+    parsing in production builds. Metadata taken from file contents (such as EXIF) MUST be parsed
+    in the helper and returned as optional, length- and range-bounded, sanitized fields.
   - **Path, Persistence & Diagnostic Safety**: Path canonicalization MUST enforce root-boundary
     delimiter checks and safely reject or skip symlinks (CWE-22). Settings MUST be stored
     atomically as a validated JSON file inside the sandbox container's Application Support
     directory (not `UserDefaults`) enforcing the `64 KB` cap and symlink rejection. Logs and UI
     error prompts MUST redact full host directory paths and strip CR/LF control characters
     (CWE-532 / CWE-117).
+- **Reversible File Operations**: The app MAY change user files only through system Trash
+  movement, Rename, Move, Copy, creating a folder, and Finder color tag writes, on regular files
+  and real folders inside user-selected locations.
+  - **No loss**: An operation MUST NOT permanently delete or overwrite user content, follow a
+    symlink, or move across volumes. Cleanup of the app's own partial results MUST use the Trash.
+  - **All or nothing**: A multi-item Trash, Move, Copy, or grouping MUST either complete or roll
+    back every item, including the one in progress. If rollback itself fails, it MUST stop and
+    report both errors. Undo MUST restore every item it can and report the rest.
+  - **Clear intent**: A file command MUST act only on the items the UI shows as selected, or on
+    the current item when nothing is selected. Moving two or more items to the Trash MUST always
+    be confirmed. File commands MUST be blocked while a modal overlay is open, and MUST NOT take
+    editing keys from a focused text field.
 - **Fail Closed & Safe Recovery**: Malformed inputs, spoofed headers, stale or ad-hoc-
   invalidated bookmarks, corrupted/oversized settings (`> 64 KB`), and ambiguous trust checks
   MUST fail closed with safe localized diagnostics or secure finite defaults without crashing.
+  In settings, a missing, unreadable, or unknown value MUST become the default, and a readable
+  number outside its range MUST clamp to the nearest limit.
 - **Compliance Check**: Every specification, plan, and change touching inputs, files, decoders,
   bookmarks, or persistence documents trust boundaries and includes automated negative security
-  tests.
+  tests. Every multi-item file operation has a test that injects a failure midway and proves that
+  no file is lost, displaced, or left partially written.
 
 ### VIII. License Compliance, Attribution & Independent Stewardship (NON-NEGOTIABLE)
 
@@ -222,7 +245,10 @@ third-party attribution, and courteous upstream boundaries at all times.
 ## Technical Stack & Architectural Constraints
 
 - **Target Platforms (macOS Native, Apple Silicon `arm64`)**:
-  - **Supported (Build & Verification)**: **`macOS` (Apple Silicon `arm64`, `macOS 26` or later)**. Every release artifact MUST build AND pass Launch Services / launch verification (starts, displays UI window, renders reference image, exits cleanly) before publication; any failure blocks publication.
+  - **Supported (Build & Verification)**: **`macOS` (Apple Silicon `arm64`, `macOS 26` or
+    later)**. Every release artifact MUST build AND pass Launch Services / launch verification
+    (starts, displays UI window, renders reference image, exits cleanly) before publication; any
+    failure blocks publication.
   - **Rolling N-1 OS Support Policy**: The minimum supported `macOS` deployment target is the
     **previous major release** relative to the newest generally available major release
     (as of December 2026: `macOS 27` and `macOS 26`; minimum `macOS 26`). Older majors still
@@ -234,8 +260,9 @@ third-party attribution, and courteous upstream boundaries at all times.
     depends on EOL OS codecs. Users on excluded OS versions keep the last release that
     supported them, and release notes MUST say so.
   - **Excluded / Unsupported Platforms**: **`iOS`** (currently unsupported; no active target or CI),
-    **`Linux Ubuntu Desktop`**, **`Android`**, **Intel `x86_64` `macOS`**, **`macOS 15 Sequoia` and earlier**, and **`Windows`** are
-    excluded from active code, packaging, CI, and releases. Historical implementations remain
+    **`Linux Ubuntu Desktop`**, **`Android`**, **Intel `x86_64` `macOS`**,
+    **`macOS 15 Sequoia` and earlier**, and **`Windows`** are excluded from active
+    code, packaging, CI, and releases. Historical implementations remain
     preserved strictly under immutable Git archive tags (`legacy-v1.0.6` for C#/.NET `v1.0.6`;
     `legacy-rust-*` for the retired Rust workspace and Linux assets) and archived specs
     (`specs/001-*`–`specs/006-*`).
@@ -266,11 +293,11 @@ third-party attribution, and courteous upstream boundaries at all times.
     verification, and Korean/English docs.
   - **Auto-Updater**: Retired/`Unavailable` in milestone 1; zero bundled network clients ship.
 - **App Sandbox, Signing & Bookmark Persistence**: macOS releases MUST embed least-privilege
-  App Sandbox entitlements (`user-selected.read-write` in the main app solely for explicit
-  user-initiated reversible Trash movement, in-scope Rename/Move/Copy, and Finder color tag
-  writes; `bookmarks.app-scope`, no `network.client`, and strictly
-  read-only `DecoderService.xpc` with zero write/trash entitlements) and **Hardened Runtime**. Single-file Finder/Dock launches MUST start in
-  single-file mode until explicit user folder consent enables sibling browsing via Security-
+  App Sandbox entitlements (`user-selected.read-write` in the main app solely for the
+  **Reversible File Operations** of Principle VII; `bookmarks.app-scope`, no `network.client`,
+  and strictly read-only `DecoderService.xpc` with zero write/trash entitlements) and
+  **Hardened Runtime**. Single-file Finder/Dock launches MUST start in single-file mode
+  until explicit user folder consent enables sibling browsing via Security-
   Scoped Bookmarks. Unsigned/ad-hoc CI artifacts MUST disclose that bookmarks do not persist
   across ad-hoc rebuilds (CDHash change); persistent cross-update bookmarks require a stable
   Developer ID signing identity.
@@ -285,6 +312,13 @@ third-party attribution, and courteous upstream boundaries at all times.
     `2560x1440`, `<= 22 ms` rapid navigation, `<= 16 ms` slideshow, `<= 470 MB` RAM) remain
     aspirational targets and MUST NOT be claimed as met until measured by an automated native
     end-to-end harness on Apple Silicon hardware.
+  - **Responsiveness at scale**: The `<= 100 ms` floor applies to folders and selections of up to
+    `10,000` items. File operations and per-item metadata reads over a selection MUST run off the
+    main actor. Work still running after `1 s` MUST show localized progress, with Cancel unless
+    stopping midway would leave files in a mixed state. A budgeted test MUST cover each such
+    operation.
+- **Default Behavior Stability**: A new input or viewing option MUST default to the existing
+  behavior, so users who change no setting see no change.
 - **Legacy Reference Boundary**: Historical C#/.NET (`legacy-v1.0.6`) and Rust/Linux
   (`legacy-rust-*`) implementations remain immutable in Git history and tags only and MUST NOT
   remain active on `main` after cutover.
@@ -297,6 +331,10 @@ third-party attribution, and courteous upstream boundaries at all times.
 - **TDD & Task Ordering Gate (`/speckit-tasks`, `/speckit-implement`)**: Test tasks MUST
   precede production implementation tasks per story, enforcing Red-Green-Refactor without
   disabled tests or weakened assertions (Principle III).
+- **Traceability & Convergence Gate (`/speckit-converge`, `/speckit-implement`)**: Every behavior
+  change, including a fix found during verification, MUST map to a task that names its requirement
+  and test. When tasks are added after a verification task was completed, the open tasks MUST end with
+  a new full verification task.
 - **Anti-Bypass & Concurrency Safety Gate (`/speckit-analyze`, Review)**: All diffs MUST
   confirm zero hardcoding, zero mocking of owned logic, zero `#if DEBUG`/env security bypasses,
   strict Swift 6 concurrency compliance, and authentic assertions (Principle IV).
@@ -310,8 +348,9 @@ third-party attribution, and courteous upstream boundaries at all times.
 - **Apple Silicon Build, Lint & Test Gate**: Build, Swift 6 strict concurrency checks
   (`-swift-version 6`), linting, full automated test suites, and isolated `--scratch-path`
   TSan/ASan sanitizer passes MUST pass cleanly on official GitHub Actions Apple Silicon
-  runners (`macos-26`, plus `macos-27` once generally available). Hosts lacking full Xcode (Command Line Tools only) MAY
-  verify pure core package tests locally, and MUST disclose unverified `.app`/bundle steps
+  runners (`macos-26`, plus `macos-27` once generally available). Hosts lacking full Xcode
+  (Command Line Tools only) MAY verify pure core package tests locally, and MUST
+  disclose unverified `.app`/bundle steps
   explicitly until verified on CI or an Xcode host.
 - **Launch Verification Gate (Release)**: Before any release is published, the packaged
   Apple Silicon (`arm64`) `.app`/`.dmg` MUST pass bundle verification (including `otool -L`
@@ -319,8 +358,8 @@ third-party attribution, and courteous upstream boundaries at all times.
   the main app and any embedded helper) plus TCC-free Launch Services (`open -a`) +
   `CGWindowListCopyWindowInfo` launch verification (starts, opens fixture safely under App
   Sandbox, displays window, renders image, exits cleanly) on every active CI runner OS version
-  (`macos-26`, plus `macos-27` once generally available); any failure blocks publication. Release notes MUST disclose
-  interactive clean-Mac acceptance status (`AXUIElement`/VoiceOver/`XCUITest`
+  (`macos-26`, plus `macos-27` once generally available); any failure blocks publication.
+  Release notes MUST disclose interactive clean-Mac acceptance status (`AXUIElement`/VoiceOver/`XCUITest`
   where not automated in headless CI), signing/notarization status (ad-hoc vs. Developer ID),
   and excluded/retired targets (including `iOS`).
 - **Zero-Dependency & License Gate**: CI MUST confirm zero external Swift package dependencies
@@ -352,4 +391,4 @@ third-party attribution, and courteous upstream boundaries at all times.
   `/speckit-tasks`, `/speckit-analyze`, `/speckit-implement`) and code review MUST verify
   adherence to Principles I–VIII and record verification evidence explicitly.
 
-**Version**: 5.0.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-22
+**Version**: 5.1.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-22

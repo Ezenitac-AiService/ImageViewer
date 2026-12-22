@@ -412,14 +412,19 @@ public final class CanvasHostNSView: NSView {
         }
     }
 
-    /// Pan keeping the pixel under the pointer fixed while the wheel zooms.
-    func wheelZoomPan(factor: Double, anchor: CGPoint) -> CGPoint {
+    /// Manual scale after one wheel step, starting from the scale on screen (T089), and the pan that
+    /// keeps the pixel under the pointer fixed.
+    func wheelZoomTarget(factor: Double, anchor: CGPoint) -> (scale: Double, pan: CGPoint) {
+        let backing = Double(window?.backingScaleFactor ?? 1.0)
         var target = lastTransform
-        target.setZoom(lastTransform.zoomScale * factor)
-        return ViewportGeometry.anchoredPan(
+        target.setZoom(factor * ViewportGeometry.equivalentManualScale(
+            imageSize: lastContentSize, viewportSize: bounds.size, transform: lastTransform, backingScaleFactor: backing
+        ))
+        let pan = ViewportGeometry.anchoredPan(
             imageSize: lastContentSize, viewportSize: bounds.size, current: lastTransform, target: target,
-            anchor: anchor, backingScaleFactor: Double(window?.backingScaleFactor ?? 1.0)
+            anchor: anchor, backingScaleFactor: backing
         )
+        return (target.zoomScale, pan)
     }
 
     /// Pan for 100% that keeps the pixel under the press point in place (contract C1).
@@ -469,7 +474,8 @@ public final class CanvasHostNSView: NSView {
                 return
             case .zoom(let factor):
                 guard factor != 1 else { return }
-                onWheelZoom?(factor, wheelZoomPan(factor: factor, anchor: convert(event.locationInWindow, from: nil)))
+                let target = wheelZoomTarget(factor: factor, anchor: convert(event.locationInWindow, from: nil))
+                onWheelZoom?(target.scale, target.pan)
                 return
             case .passthrough:
                 break

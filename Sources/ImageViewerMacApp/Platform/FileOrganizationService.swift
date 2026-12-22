@@ -20,9 +20,19 @@ public protocol FinderTagging: Sendable {
 @MainActor
 public protocol ClipboardAndFinderPresenting {
     func revealInFinder(url: URL)
+    /// Selects every URL with one Finder call (`018` T075).
+    func revealInFinder(urls: [URL])
     func copyFileReference(url: URL) -> Bool
+    /// Puts every file on the clipboard with one write (`018` T082).
+    func copyFileReferences(urls: [URL]) -> Bool
     func copyImage(_ image: CGImage) -> Bool
     func chooseDestinationFolder(suggestedURL: URL?) -> URL?
+}
+
+extension ClipboardAndFinderPresenting {
+    public func revealInFinder(urls: [URL]) {
+        for url in urls { revealInFinder(url: url) }
+    }
 }
 
 /// Production file organizer enforcing symlink rejection, collision fail-closed,
@@ -83,6 +93,7 @@ public struct SystemFileOrganizer: FileOrganizing {
         guard !fm.fileExists(atPath: destinationURL.path) else {
             throw FileOrganizationError.nameCollision
         }
+        try Self.rejectDestinationInsideSource(sourceURL, destinationURL)
 
         // Reject cross-volume moves where `FileManager.moveItem` degrades to non-atomic copy+remove (`F2`).
         let srcVol = try? sourceURL.deletingLastPathComponent().resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
@@ -109,10 +120,20 @@ public struct SystemFileOrganizer: FileOrganizing {
         guard !fm.fileExists(atPath: destinationURL.path) else {
             throw FileOrganizationError.nameCollision
         }
+        try Self.rejectDestinationInsideSource(sourceURL, destinationURL)
         do {
             try fm.copyItem(at: sourceURL, to: destinationURL)
         } catch let err as NSError {
             throw Self.mapError(err)
+        }
+    }
+
+    /// A folder can never be moved or copied into itself (`018` T069).
+    private static func rejectDestinationInsideSource(_ sourceURL: URL, _ destinationURL: URL) throws {
+        let source = sourceURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let parent = destinationURL.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+        if parent == source || parent.hasPrefix(source + "/") {
+            throw FileOrganizationError.destinationInsideSource
         }
     }
 
@@ -138,7 +159,10 @@ public struct SystemFinderTagOperator: FinderTagging {
     public func readTagNames(at url: URL) throws -> [String] {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let values = try url.resourceValues(forKeys: [.tagNamesKey])
+        // Tags cached by the folder listing may be stale; writing them back would drop newer tags (T097).
+        var current = url
+        current.removeAllCachedResourceValues()
+        let values = try current.resourceValues(forKeys: [.tagNamesKey])
         return values.tagNames ?? []
     }
 
@@ -162,10 +186,17 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    public func copyFileReference(url: URL) -> Bool {
+    public func revealInFinder(urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+
+    public func copyFileReference(url: URL) -> Bool { copyFileReferences(urls: [url]) }
+
+    public func copyFileReferences(urls: [URL]) -> Bool {
         let pb = NSPasteboard.general
         pb.clearContents()
-        return pb.writeObjects([url as NSURL])
+        return pb.writeObjects(urls.map { $0 as NSURL })
     }
 
     public func copyImage(_ image: CGImage) -> Bool {
@@ -193,7 +224,36 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
 
 // MARK: - 018 New Folder from Selection (FR-016, contract C8, research R11)
 
+/// A copy failed, and the partial copy it left could not be moved to the Trash (`018` T084).
+struct PartialCopyError: Error {
+    let copy: Error
+    let cleanup: Error
+
+    var descriptions: [String] {
+        [copy, cleanup].map { BatchOperationRunner.describe($0) }
+    }
+}
+
 extension FileOrganizing {
+    /// Copies one item; a failed copy leaves nothing behind. Only an item this copy created goes to
+    /// the Trash: a destination that already existed is never touched (Constitution VII).
+    func copyItem(at sourceURL: URL, to destinationURL: URL, cleaningUpWith trash: TrashFileOperator) throws {
+        guard !FileManager.default.fileExists(atPath: destinationURL.path) else { throw FileOrganizationError.nameCollision }
+        do {
+            try copyItem(at: sourceURL, to: destinationURL)
+        } catch let error {
+            // `.nameCollision` means another program created the destination first.
+            if (error as? FileOrganizationError) == .nameCollision { throw error }
+            guard FileManager.default.fileExists(atPath: destinationURL.path) else { throw error }
+            do {
+                _ = try trash.moveToTrash(at: destinationURL)
+            } catch let cleanup {
+                throw PartialCopyError(copy: error, cleanup: cleanup)
+            }
+            throw error
+        }
+    }
+
     /// Creates `name` inside `parent`. Never overwrites: an existing item fails with `.nameCollision`.
     public func createFolder(named name: String, in parent: URL) throws -> URL {
         guard GroupIntoFolderPlan.isValidFolderName(name) else { throw FileOrganizationError.invalidFileName }
@@ -289,7 +349,7 @@ public struct GroupIntoFolderExecutor {
                 return GroupedMove(entry: item.entry, originalIndex: item.index, originalURL: item.entry.url, movedURL: destination)
             },
             rollback: { move in try organizer.moveItem(at: move.movedURL, to: move.originalURL) },
-            finalRollback: { try organizer.trashFolderIfEmpty(folderURL, trash: trash) }
+            finalRollback: { _ = try organizer.trashFolderIfEmpty(folderURL, trash: trash) }
         )
         switch outcome {
         case .completed(let moves):

@@ -7,7 +7,13 @@ import IOSurface
 /// in-process on real fixture bytes. Pixel decoding is reported unavailable, which the model
 /// already handles as a helper failure. Production always uses `LiveNSXPCTransport`.
 final class InProcessArchiveTransport: DecoderXPCTransport, @unchecked Sendable {
+    /// Reply for `inspectMetadata`; `nil` reports the helper as unavailable.
+    let metadata: DecodedFrameMetadata?
+
+    init(metadata: DecodedFrameMetadata? = nil) { self.metadata = metadata }
+
     func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata {
+        if let metadata { return metadata }
         throw ViewerError.helperUnavailable
     }
 

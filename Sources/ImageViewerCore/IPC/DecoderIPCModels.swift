@@ -80,6 +80,8 @@ public struct DecodedFrameMetadata: Codable, Equatable, Sendable {
     public let declaredPixelFormat: SurfacePixelFormat
     /// EXIF `DateTimeOriginal` (`017`, R7). Optional: old payloads decode as `nil` (contract C6).
     public let captureDate: Date?
+    /// EXIF camera fields (`018` T072). Optional: old payloads decode as `nil`.
+    public let camera: CameraMetadata?
 
     public init(
         generationID: UInt64,
@@ -92,7 +94,8 @@ public struct DecodedFrameMetadata: Codable, Equatable, Sendable {
         frameDurationSeconds: Double,
         colorSpace: ColorSpacePayload,
         declaredPixelFormat: SurfacePixelFormat,
-        captureDate: Date? = nil
+        captureDate: Date? = nil,
+        camera: CameraMetadata? = nil
     ) {
         self.generationID = generationID
         self.format = format
@@ -105,6 +108,7 @@ public struct DecodedFrameMetadata: Codable, Equatable, Sendable {
         self.colorSpace = colorSpace
         self.declaredPixelFormat = declaredPixelFormat
         self.captureDate = captureDate
+        self.camera = camera
     }
 
     public var imageMetadata: ImageMetadata {

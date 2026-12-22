@@ -54,6 +54,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var zoomLockEnabled: Bool
     public var lockedQuarterTurns: Int
     public var lockedZoomScale: Double
+    /// Zoom mode kept by the zoom lock; `lockedZoomScale` applies only to `.manual`
+    /// (data-model §1 `AppSettings.lockedFitMode`).
+    public var lockedFitMode: FitMode
     public var rightDragGesturesEnabled: Bool
     public var wheelMode: WheelMode
     public var wheelSensitivity: Int
@@ -74,9 +77,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         return min(max(value, ViewTransform.minZoom), ViewTransform.maxZoom)
     }
 
-    /// `1…5`, out-of-range → default `3` (data-model §1 `AppSettings.wheelSensitivity`).
+    /// Clamped to the nearest limit of `1…5` (data-model §1 `AppSettings.wheelSensitivity`).
     public static func normalizeWheelSensitivity(_ value: Int) -> Int {
-        (minWheelSensitivity...maxWheelSensitivity).contains(value) ? value : defaultWheelSensitivity
+        min(max(value, minWheelSensitivity), maxWheelSensitivity)
     }
 
     public static func clampCardSize(_ value: Double) -> Double {
@@ -135,6 +138,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         zoomLockEnabled: Bool = false,
         lockedQuarterTurns: Int = 0,
         lockedZoomScale: Double = 1.0,
+        lockedFitMode: FitMode = .manual,
         rightDragGesturesEnabled: Bool = false,
         wheelMode: WheelMode = .navigate,
         wheelSensitivity: Int = AppSettings.defaultWheelSensitivity,
@@ -183,6 +187,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.zoomLockEnabled = zoomLockEnabled
         self.lockedQuarterTurns = Self.normalizeQuarterTurns(lockedQuarterTurns)
         self.lockedZoomScale = Self.normalizeLockedZoom(lockedZoomScale)
+        self.lockedFitMode = lockedFitMode
         self.rightDragGesturesEnabled = rightDragGesturesEnabled
         self.wheelMode = wheelMode
         self.wheelSensitivity = Self.normalizeWheelSensitivity(wheelSensitivity)
@@ -224,6 +229,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             zoomLockEnabled: zoomLockEnabled,
             lockedQuarterTurns: lockedQuarterTurns,
             lockedZoomScale: lockedZoomScale,
+            lockedFitMode: lockedFitMode,
             rightDragGesturesEnabled: rightDragGesturesEnabled,
             wheelMode: wheelMode,
             wheelSensitivity: wheelSensitivity,
@@ -283,6 +289,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let zoomLock = (try? container.decodeIfPresent(Bool.self, forKey: .zoomLockEnabled)) ?? nil
         let lockedTurns = (try? container.decodeIfPresent(Int.self, forKey: .lockedQuarterTurns)) ?? nil
         let lockedZoom = (try? container.decodeIfPresent(Double.self, forKey: .lockedZoomScale)) ?? nil
+        let lockedMode = ((try? container.decodeIfPresent(String.self, forKey: .lockedFitMode)) ?? nil)
+            .flatMap { FitMode(rawValue: $0) } ?? .manual
         let gestures = (try? container.decodeIfPresent(Bool.self, forKey: .rightDragGesturesEnabled)) ?? nil
         let wheelMode = ((try? container.decodeIfPresent(String.self, forKey: .wheelMode)) ?? nil)
             .flatMap { WheelMode(rawValue: $0) } ?? .navigate
@@ -321,6 +329,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             zoomLockEnabled: zoomLock ?? false,
             lockedQuarterTurns: lockedTurns ?? 0,
             lockedZoomScale: lockedZoom ?? 1.0,
+            lockedFitMode: lockedMode,
             rightDragGesturesEnabled: gestures ?? false,
             wheelMode: wheelMode,
             wheelSensitivity: sensitivity ?? AppSettings.defaultWheelSensitivity,
@@ -375,6 +384,10 @@ public final class SettingsStore: SettingsPersisting {
             .appendingPathComponent("settings.json", isDirectory: false)
     }
 
+    private struct RawLockedZoom: Decodable {
+        let lockedZoomScale: Double?
+    }
+
     public func load() -> SettingsLoadResult {
         let fm = FileManager.default
         guard fm.fileExists(atPath: fileURL.path) else {
@@ -401,7 +414,13 @@ public final class SettingsStore: SettingsPersisting {
             guard decoded.schemaVersion == AppSettings.currentSchemaVersion else {
                 return SettingsLoadResult(settings: .default, recoveredFromError: .settingsCorruptedOrOversized)
             }
-            return SettingsLoadResult(settings: decoded, recoveredFromError: nil)
+            // `AppSettings` clamps while decoding, so compare with the raw value to report it.
+            let rawZoom = (try? JSONDecoder().decode(RawLockedZoom.self, from: data))?.lockedZoomScale
+            return SettingsLoadResult(
+                settings: decoded,
+                recoveredFromError: nil,
+                didClampLockedZoom: rawZoom.map { $0 != decoded.lockedZoomScale } ?? false
+            )
         } catch {
             return SettingsLoadResult(settings: .default, recoveredFromError: .settingsCorruptedOrOversized)
         }

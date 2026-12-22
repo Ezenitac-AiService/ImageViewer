@@ -83,6 +83,26 @@ public enum ViewportGeometry {
         return CGRect(origin: CGPoint(x: originX, y: originY), size: contentSize)
     }
 
+    /// The manual scale (relative to fit) that shows the image as large as `transform` does now,
+    /// clamped to `ViewTransform.minZoom…maxZoom` (`018` T089). Zooming from Actual Size starts here,
+    /// so the first step does not jump to a scale relative to fit.
+    public static func equivalentManualScale(
+        imageSize: CGSize, viewportSize: CGSize, transform: ViewTransform, backingScaleFactor: Double = 1.0
+    ) -> Double {
+        switch transform.fitMode {
+        case .manual: return transform.zoomScale
+        case .fitToWindow: return 1.0
+        case .actualSize:
+            func width(_ mode: FitMode) -> CGFloat {
+                fittedSize(imageSize: imageSize, viewportSize: viewportSize, quarterTurns: transform.quarterTurns,
+                           fitMode: mode, zoomScale: 1.0, backingScaleFactor: backingScaleFactor).width
+            }
+            let fit = width(.fitToWindow)
+            guard fit > 0 else { return 1.0 }
+            return min(max(Double(width(.actualSize) / fit), ViewTransform.minZoom), ViewTransform.maxZoom)
+        }
+    }
+
     /// Pan offset that keeps the image point under `anchor` fixed when switching from `current`
     /// to `target` (`018` hold-to-zoom, contract C1). `anchor` is in view coordinates (origin at the
     /// bottom-left, like `centeredRect`). The result is clamped like any other pan.

@@ -9,12 +9,15 @@ public struct ViewLockState: Equatable, Sendable {
     public var quarterTurns: Int
     /// Manual zoom relative to fit (data-model §2 `ViewLockState.zoomScale`).
     public var zoomScale: Double
+    /// Zoom mode; `zoomScale` applies only to `.manual` (data-model §2 `ViewLockState.fitMode`).
+    public var fitMode: FitMode
 
-    public init(rotation: Bool, zoom: Bool, quarterTurns: Int, zoomScale: Double) {
+    public init(rotation: Bool, zoom: Bool, quarterTurns: Int, zoomScale: Double, fitMode: FitMode = .manual) {
         self.rotation = rotation
         self.zoom = zoom
         self.quarterTurns = AppSettings.normalizeQuarterTurns(quarterTurns)
         self.zoomScale = zoomScale
+        self.fitMode = fitMode
     }
 
     public init(settings: AppSettings) {
@@ -22,17 +25,25 @@ public struct ViewLockState: Equatable, Sendable {
             rotation: settings.rotationLockEnabled,
             zoom: settings.zoomLockEnabled,
             quarterTurns: settings.lockedQuarterTurns,
-            zoomScale: settings.lockedZoomScale
+            zoomScale: settings.lockedZoomScale,
+            fitMode: settings.lockedFitMode
         )
     }
 
     public var isAnyLockOn: Bool { rotation || zoom }
+
+    /// Takes the zoom mode and scale the user sees now.
+    public mutating func captureZoom(of transform: ViewTransform) {
+        fitMode = transform.fitMode
+        zoomScale = transform.fitMode == .manual ? transform.zoomScale : 1.0
+    }
 
     public func write(to settings: inout AppSettings) {
         settings.rotationLockEnabled = rotation
         settings.zoomLockEnabled = zoom
         settings.lockedQuarterTurns = quarterTurns
         settings.lockedZoomScale = AppSettings.normalizeLockedZoom(zoomScale)
+        settings.lockedFitMode = fitMode
     }
 }
 
@@ -51,11 +62,16 @@ public enum ViewLockPolicy {
             transform.quarterTurns = AppSettings.normalizeQuarterTurns(locks.quarterTurns)
         }
         if locks.zoom {
-            let raw = locks.zoomScale.isFinite ? locks.zoomScale : 1.0
-            let limited = min(max(raw, ViewTransform.minZoom), ViewTransform.maxZoom)
-            clamped = limited != raw
-            transform.setZoom(limited)
-            transform.setPan(.zero)
+            switch locks.fitMode {
+            case .fitToWindow: transform.fitToWindow()
+            case .actualSize: transform.actualSize()
+            case .manual:
+                let raw = locks.zoomScale.isFinite ? locks.zoomScale : 1.0
+                let limited = min(max(raw, ViewTransform.minZoom), ViewTransform.maxZoom)
+                clamped = limited != raw
+                transform.setZoom(limited)
+                transform.setPan(.zero)
+            }
         }
         return (transform, clamped)
     }
@@ -68,7 +84,7 @@ public enum ViewLockPolicy {
             updated.quarterTurns = userTransform.quarterTurns
         }
         if locks.zoom {
-            updated.zoomScale = userTransform.fitMode == .manual ? userTransform.zoomScale : 1.0
+            updated.captureZoom(of: userTransform)
         }
         return updated
     }

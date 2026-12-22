@@ -17,8 +17,8 @@ struct BrowserCardContextMenu: View {
 
     var body: some View {
         let targets = self.targets
-        let mutable = model.isSelectionMutable
-        let hasMedia = targets.contains { $0.entry != nil }
+        let blocked = model.isBrowserInputBlocked
+        let mutable = model.isSelectionMutable && !blocked
         let validation = model.groupValidation(for: targets)
 
         Button(model.localized("selection.menu.showInfo")) {
@@ -29,7 +29,7 @@ struct BrowserCardContextMenu: View {
         Button(model.localized("selection.menu.newFolder")) {
             model.requestNewFolderFromSelection(select())
         }
-        .disabled(validation != .ok)
+        .disabled(blocked || validation != .ok)
         if case .disabled(let reason) = validation, reason != .empty {
             Text(model.groupDisabledReasonText(reason))
         }
@@ -38,25 +38,27 @@ struct BrowserCardContextMenu: View {
             let items = select()
             Task { await model.requestBatchTrash(items) }
         }
-        .disabled(!mutable || !hasMedia)
+        .disabled(!mutable)
         Button(model.localized("selection.menu.copyTo")) {
             let items = select()
             Task { await model.copyItems(items) }
         }
-        .disabled(!mutable || !hasMedia)
+        .disabled(!mutable)
         Button(model.localized("selection.menu.moveTo")) {
             let items = select()
             Task { await model.moveItems(items) }
         }
-        .disabled(!mutable || !hasMedia)
+        .disabled(!mutable)
         Menu(model.localized("selection.menu.tags")) {
             ForEach(FinderColorTag.allCases, id: \.self) { color in
                 Button(model.localized("tag.\(color.rawValue)")) {
                     model.toggleColorTag(color, forItems: select())
                 }
+                // A context menu ignores `disabled` on the submenu itself.
+                .disabled(!mutable)
             }
         }
-        .disabled(!mutable || !hasMedia)
+        .disabled(!mutable)
         Divider()
         Button(model.localized(model.isArchiveSession ? "selection.menu.revealArchive" : "selection.menu.reveal")) {
             model.revealItems(select())

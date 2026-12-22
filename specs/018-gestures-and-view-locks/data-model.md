@@ -6,7 +6,8 @@ reference spec FRs, research items (R#), or clarifications (Q#).
 ## 1. Settings additions (`AppSettings`, FR-020)
 
 `schemaVersion` stays `1`. Every field decodes with `decodeIfPresent` and falls back to the
-default. `normalized()` clamps out-of-range values to the default.
+default. `normalized()` clamps out-of-range numbers to the nearest limit and replaces unknown or
+non-finite values with the default.
 
 | Field | Type | Default | Validation / normalization |
 |-------|------|---------|-----------------------------|
@@ -14,6 +15,7 @@ default. `normalized()` clamps out-of-range values to the default.
 | `zoomLockEnabled` | `Bool` | `false` | — |
 | `lockedQuarterTurns` | `Int` | `0` | normalized to `0…3` (same rule as `ViewTransform.quarterTurns`) |
 | `lockedZoomScale` | `Double` | `1.0` | finite, clamped to `ViewTransform.minZoom…ViewTransform.maxZoom` (`0.1…32.0`); non-finite → `1.0` |
+| `lockedFitMode` | `FitMode` (`fitToWindow`, `actualSize`, `manual`) | `.manual` | missing or unknown raw value → `.manual`; `lockedZoomScale` applies only to `.manual` (FR-007) |
 | `rightDragGesturesEnabled` | `Bool` | `false` | — (FR-009) |
 | `wheelMode` | `WheelMode` (`navigate`, `zoom`) | `.navigate` | unknown raw value → `.navigate` (FR-011) |
 | `wheelSensitivity` | `Int` | `3` | clamped to `1…5`; `3` = today's behavior (R8) |
@@ -26,7 +28,8 @@ The settings file stays within the existing `<= 64 KB` cap.
 
 ### `ViewLockState`
 
-- `rotation: Bool`, `zoom: Bool`, `quarterTurns: Int (0…3)`, `zoomScale: Double`
+- `rotation: Bool`, `zoom: Bool`, `quarterTurns: Int (0…3)`, `zoomScale: Double`,
+  `fitMode: FitMode`
 - It is built from and saved back to the settings fields in §1.
 
 ### `ViewLockPolicy` (FR-007, Q4: A, R7)
@@ -34,12 +37,13 @@ The settings file stays within the existing `<= 64 KB` cap.
 - `initialTransform(defaultTransform:locks:) -> (ViewTransform, clamped: Bool)`
   - Rotation lock on: `quarterTurns = locks.quarterTurns` (added to the EXIF-corrected
     orientation, view-only).
-  - Zoom lock on: `fitMode = .manual`, `zoomScale = clamp(locks.zoomScale, ViewTransform.minZoom, ViewTransform.maxZoom)`, pan centered.
+  - Zoom lock on: `fitMode = locks.fitMode`, pan centered. For `.fitToWindow` and `.actualSize`,
+    `zoomScale = 1.0`. For `.manual` (relative to fit), `zoomScale = clamp(locks.zoomScale, ViewTransform.minZoom, ViewTransform.maxZoom)`.
     `clamped = true` when the value was outside that range, which triggers a notice. There is no
     per-image maximum in the current code.
   - Locks off: the default (fit, 0°) is returned unchanged.
-- `updating(locks:after userTransform:) -> ViewLockState` records the user's latest rotation and
-  zoom while a lock is on. Hold-to-zoom transforms are never passed here.
+- `updating(locks:after userTransform:) -> ViewLockState` records the user's latest rotation,
+  zoom, and fit mode while a lock is on. Hold-to-zoom transforms are never passed here.
 - Video entries: the policy is skipped, and the indicator shows "not applied" (Edge Cases).
 
 ## 3. Pointer input (US2, US3)
@@ -62,7 +66,7 @@ The settings file stays within the existing `<= 64 KB` cap.
 
 - Active only when `rightDragGesturesEnabled`, and only after the classifier emits
   `.dragStart(.right)`.
-- Commit threshold `40 pt`. Dominant axis: `|primary| >= 2 × |secondary|`. Otherwise the gesture
+- `commitThreshold = 40 pt`. `dominantAxisRatio = 2`: `|primary| >= 2 × |secondary|`. Otherwise the gesture
   stays `.pending(nil)`.
 - Mapping:
 
@@ -81,16 +85,18 @@ The settings file stays within the existing `<= 64 KB` cap.
 - Input: `deltaY`, `hasPreciseDeltas`, `phase` / `momentumPhase` present, `optionDown`, `time`.
 - Trackpad events (precise and phased) → `.passthrough`, which is today's behavior.
 - Effective mode = `wheelMode`, inverted when `optionDown`.
-- `.navigate`: the debouncer `threshold = 10 × {2.0, 1.4, 1.0, 0.7, 0.5}[sensitivity-1]`, giving
+- `.navigate`: the debouncer `threshold = 10 × thresholdMultipliers[sensitivity-1]`,
+  `thresholdMultipliers = {2.0, 1.4, 1.0, 0.7, 0.5}`, giving
   `.next`, `.previous`, or `.none`.
-- `.zoom`: `factor = 1 + clamp(deltaY × 0.01 × {0.5, 0.7, 1.0, 1.4, 2.0}[sensitivity-1], -0.5, 0.5)`,
+- `.zoom`: `factor = 1 + clamp(deltaY × 0.01 × zoomRateMultipliers[sensitivity-1], -0.5, 0.5)`,
+  `zoomRateMultipliers = {0.5, 0.7, 1.0, 1.4, 2.0}`,
   anchored at the pointer.
 - Existing rule kept: when zoomed in, the wheel pans in navigate mode.
 
 ### `EdgeClickZone` (FR-012)
 
 - `action(for point:, in imageRect:, isAtFit:) -> .previous | .next | nil`.
-- The edge is the outer `15%` of the image rect width. It returns `nil` when not at fit or when
+- `edgeFraction = 0.15`: the outer `15%` of the image rect width. It returns `nil` when not at fit or when
   disabled.
 
 ## 4. Commands & gating (`ShortcutGate`, FR-010, FR-019)
@@ -129,7 +135,13 @@ The settings file stays within the existing `<= 64 KB` cap.
   `.complete(Int64)`, `.cancelled`, or `.failed`.
 - `totalBytes`: `immediateBytes + complete folder bytes`. It is shown with a "Calculating…"
   suffix until the folder state is complete.
+- `isFolderSizePartial: Bool`: some folder contents could not be read. The sum stays visible with
+  a note.
 - `single: ImageInfoSnapshot?`: present only when the selection is exactly one image.
+- `singleCamera: CameraMetadata?`: optional `make`, `model`, `lens`, `exposureSeconds`, `aperture`,
+  and `iso`, parsed in `DecoderService.xpc` and carried by the existing `inspectMetadata` reply.
+  Text is limited to 64 characters without control or format characters. Out-of-range numbers are
+  `nil`.
 - `archiveCompressedBytes: Int64?`: set only for selections inside a `.zip`/`.cbz`. There,
   `immediateBytes` is the sum of `ArchiveEntryDescriptor.uncompressedSize`, and this field is the
   sum of `ArchiveEntryDescriptor.compressedSize` (follow-up Q4: B). Both come from the existing
@@ -159,11 +171,14 @@ The settings file stays within the existing `<= 64 KB` cap.
   | `symlink` | an item is a symlink |
 
 - `uniqueFolderName(base:existing:) -> String`: the localized "New Folder" or the user's name,
-  validated with the `015` rename rules. On collision it appends ` 2`, ` 3`, and so on.
+  validated with the `015` rename rules and `maxNameLength = 255` UTF-16 units. On collision
+  it appends ` 2`, ` 3`, and so on.
 
 ### `UndoableActionRecord` (extended)
 
 - Existing cases are unchanged: `trash`, `rename`, `move`.
+- `containerTrash(originalURL:, trashedURL:)` and `containerMove(originalURL:, movedURL:)`: a folder
+  or archive card in a batch Trash or Move. These have no `ImageEntry`.
 - `batch([UndoableActionRecord])`: holds the results of a multi-item Trash or Move. Undo replays
   them in reverse order.
 - `groupIntoFolder(folderURL: URL, moves: [GroupedMove])`, where
@@ -182,13 +197,17 @@ The settings file stays within the existing `<= 64 KB` cap.
   cooperative-cancellable between items.
 - States: `running(done: k, total: n)` → `completed(record)`, or `cancelling` / `failing` →
   `rolledBack` | `rollbackFailed(errors)`.
-- Progress is published only once `MonotonicClock` reports more than `1 s` since start.
+- File operations and rollbacks run off the main actor. The session changes once, after the batch.
+- Progress is published only once `MonotonicClock` reports more than `1 s` since start, even
+  while the first item is still running.
 - Rollback per kind:
   - Trash → restore from the Trash;
   - Move → move back;
   - Copy → move the created copies to the Trash;
   - Group → move back, then move the empty folder to the Trash.
 - A cancelled or rolled-back batch stores no Undo record.
+- Undo and multi-item tagging (FR-015b) run off the main actor, show progress after `1 s`, have no
+  Cancel, block other file actions, and change the session once at the end.
 - Confirmation rule (follow-up Q1: B): batch Trash with `n >= 2` always confirms; `n == 1`
   follows `AppSettings.confirmBeforeTrash`.
 

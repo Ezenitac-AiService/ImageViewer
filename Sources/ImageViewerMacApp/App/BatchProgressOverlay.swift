@@ -2,6 +2,7 @@ import ImageViewerCore
 import SwiftUI
 
 /// Progress for a batch still running after `1 s`: `n` of total and Cancel (`018` FR-015a, T068).
+/// Undo and tagging have no Cancel (FR-015b).
 /// While a batch runs, `ShortcutContext.isBatchProgressOverlay` blocks navigation keys.
 public struct BatchProgressOverlay: View {
     @ObservedObject var runner: BatchOperationRunner
@@ -24,8 +25,10 @@ public struct BatchProgressOverlay: View {
                 HStack {
                     Text(text).monospacedDigit().font(.callout).foregroundStyle(.secondary)
                     Spacer()
-                    Button(localize("batch.cancel")) { runner.cancel() }
-                        .keyboardShortcut(.cancelAction)
+                    if runner.canCancel {
+                        Button(localize("batch.cancel")) { runner.cancel() }
+                            .keyboardShortcut(.cancelAction)
+                    }
                 }
             }
             .padding(18)

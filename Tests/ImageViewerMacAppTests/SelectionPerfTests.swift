@@ -38,9 +38,123 @@ struct SelectionPerfTests {
         let folder = try #require(await model.confirmNewFolder())
         let elapsed = start.duration(to: .now)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 500)
-        model.undoLastAction()
+        await model.undoAndWait()
         for url in tree.images { #expect(FileManager.default.fileExists(atPath: url.path)) }
         #expect(!FileManager.default.fileExists(atPath: folder.path))
         #expect(elapsed <= PerfBudget.scaled(.seconds(5)), "group 500: \(elapsed)")
+    }
+
+    @Test("Range selection and batch lookup over 10,000 items stay within 100 ms each (T080)")
+    func tenThousandItems() throws {
+        let root = try GalleryFixtureBuilder.makeTempRoot("iv-018-perf-10k")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = MacViewerModel(settingsStore: SettingsStore(fileURL: root.appendingPathComponent("s.json")))
+        let entries = (0..<10_000).map { i in
+            ImageEntry(id: "Vacation/IMG_\(i).jpeg", url: root.appendingPathComponent("IMG_\(i).jpeg"), detectedFormat: nil, fileSizeBytes: 1)
+        }
+        model.session = ViewerSession(accessMode: .folder(rootURL: root, bookmarkState: .none), entries: entries, currentIndex: 0)
+        let items = entries.map { BrowserItem(id: $0.id, kind: .image, name: $0.id, url: $0.url, entry: $0) }
+        let order = entries.map(\.id)
+
+        var selection = BrowserSelection()
+        selection.toggle(order[0])
+        var start = ContinuousClock.now
+        selection.extend(to: order[9_999], in: order)
+        selection.extend(to: order[9_998], in: order)
+        let extend = start.duration(to: .now) / 2
+        #expect(selection.count == 10_000)
+        #expect(extend <= PerfBudget.scaled(.milliseconds(100)), "extend: \(extend)")
+
+        start = ContinuousClock.now
+        let found = model.mediaEntries(items)
+        let lookup = start.duration(to: .now)
+        #expect(found.count == 10_000)
+        #expect(found.last?.index == 9_999)
+        #expect(lookup <= PerfBudget.scaled(.milliseconds(100)), "lookup: \(lookup)")
+    }
+
+    // MARK: T081, T095 — 10,000 selected items never block the main actor for more than 100 ms
+
+    private static let scale = 10_000
+
+    private func scaleModel(_ tree: SelectionFixtureBuilder.Tree, clipboard: ClipboardAndFinderPresenting? = nil) async throws -> (MacViewerModel, [BrowserItem]) {
+        let model = await SelectionTestModel.make(tree: tree, trash: FolderTrashOperator(trash: tree.trash), clipboard: clipboard)
+        #expect(model.selectAllBrowserItems())
+        let items = model.selectedBrowserItems
+        try #require(items.count == Self.scale)
+        return (model, items)
+    }
+
+    private func expectResponsive(_ name: String, _ body: @MainActor () async throws -> Void) async rethrows {
+        let blocked = try await MainActorProbe.longestBlock(during: body)
+        print("PERF 10k \(name): main actor blocked \(blocked)")
+        #expect(blocked <= PerfBudget.scaled(.milliseconds(100)), "\(name): \(blocked)")
+    }
+
+    @Test("10,000 items: batch Trash, Undo, and color tags keep the main actor free (T081, T095)")
+    func scaleTrashUndoTags() async throws {
+        let tree = try SelectionFixtureBuilder.buildFlat(count: Self.scale)
+        defer { tree.cleanUp() }
+        let (model, items) = try await scaleModel(tree)
+        await expectResponsive("tags") { await model.tagAndWait(.green, items) }
+        #expect(model.entryTags.count == Self.scale)
+        await expectResponsive("group validation") { #expect(model.groupValidation(for: items) == .ok) }
+        await model.requestBatchTrash(items)
+        await expectResponsive("trash") { await model.confirmBatchTrash() }
+        #expect(model.session.entries.isEmpty)
+        await expectResponsive("undo") { await model.undoAndWait() }
+        #expect(model.session.entries.map(\.url.lastPathComponent) == tree.images.map(\.lastPathComponent))
+        #expect(model.fileActionMessage == nil)
+    }
+
+    @Test("10,000 items: batch Move keeps the main actor free (T095)")
+    func scaleMove() async throws {
+        let tree = try SelectionFixtureBuilder.buildFlat(count: Self.scale)
+        defer { tree.cleanUp() }
+        let destination = try GalleryFixtureBuilder.makeFolder("dest", in: tree.root)
+        let (model, items) = try await scaleModel(tree)
+        await expectResponsive("move") { await model.moveItems(items, to: destination) }
+        #expect(model.session.entries.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).count == Self.scale)
+    }
+
+    @Test("10,000 items: batch Copy keeps the main actor free (T095)")
+    func scaleCopy() async throws {
+        let tree = try SelectionFixtureBuilder.buildFlat(count: Self.scale)
+        defer { tree.cleanUp() }
+        let destination = try GalleryFixtureBuilder.makeFolder("dest", in: tree.root)
+        let (model, items) = try await scaleModel(tree)
+        await expectResponsive("copy") { await model.copyItems(items, to: destination) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).count == Self.scale)
+    }
+
+    @Test("10,000 items: New Folder from Selection and its Undo keep the main actor free (T095)")
+    func scaleNewFolder() async throws {
+        let tree = try SelectionFixtureBuilder.buildFlat(count: Self.scale)
+        defer { tree.cleanUp() }
+        let (model, items) = try await scaleModel(tree)
+        await expectResponsive("new folder prompt") { model.requestNewFolderFromSelection(items) }
+        try #require(model.newFolderPrompt != nil)
+        var folder: URL?
+        await expectResponsive("new folder") { folder = await model.confirmNewFolder() }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: #require(folder).path).count == Self.scale)
+        await expectResponsive("new folder undo") { await model.undoAndWait() }
+        #expect(model.session.entries.count == Self.scale)
+        #expect(!FileManager.default.fileExists(atPath: try #require(folder).path))
+    }
+
+    @Test("10,000 items: Show Info, Reveal, and menu enablement keep the main actor free (T095)")
+    func scaleInfoRevealMenus() async throws {
+        let tree = try SelectionFixtureBuilder.buildFlat(count: Self.scale)
+        defer { tree.cleanUp() }
+        let finder = RevealRecorder()
+        let (model, items) = try await scaleModel(tree, clipboard: finder)
+        await expectResponsive("show info") { model.showInfo(for: items) }
+        #expect(model.selectionInfo?.count == Self.scale)
+        await expectResponsive("reveal") { model.revealItems(items) }
+        #expect(finder.reveals.map(\.count) == [Self.scale])
+        await expectResponsive("menus") { for command in FileCommand.allCases { _ = model.canPerform(command) } }
+        await expectResponsive("menu trash") { await model.perform(.trash) }
+        #expect(model.batchTrashConfirmation?.count == Self.scale)
     }
 }

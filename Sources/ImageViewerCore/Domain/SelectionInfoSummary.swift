@@ -43,6 +43,10 @@ public struct SelectionInfoSummary: Equatable, Sendable {
     public private(set) var single: ImageInfoSnapshot?
     /// Capture date of the single image, when its metadata has one (missing fields are omitted).
     public private(set) var singleCaptureDate: Date?
+    /// EXIF camera fields of the single image, when it has any (T072).
+    public private(set) var singleCamera: CameraMetadata?
+    /// Some folder contents could not be read, so the folder sum is a lower bound (T073).
+    public private(set) var isFolderSizePartial = false
     /// Redacted basenames of the first items (contract C9).
     public let sampleNames: [String]
 
@@ -93,15 +97,17 @@ public struct SelectionInfoSummary: Equatable, Sendable {
     }
 
     /// Advances the folder state; a final state never changes again.
-    public mutating func updateFolderBytes(_ state: FolderSizeState) {
+    public mutating func updateFolderBytes(_ state: FolderSizeState, isPartial: Bool = false) {
         guard !folderBytes.isFinal else { return }
+        isFolderSizePartial = isPartial
         folderBytes = state
     }
 
     /// Attaches single-image details only when the selection is exactly one image.
-    public mutating func attachSingle(_ snapshot: ImageInfoSnapshot?, captureDate: Date? = nil) {
+    public mutating func attachSingle(_ snapshot: ImageInfoSnapshot?, captureDate: Date? = nil, camera: CameraMetadata? = nil) {
         guard count == 1, kindCounts[.image] == 1 else { return }
         single = snapshot
         singleCaptureDate = captureDate
+        singleCamera = camera
     }
 }

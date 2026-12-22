@@ -222,6 +222,7 @@ struct InputLockSettingsFieldsTests {
         #expect(s.zoomLockEnabled == false)
         #expect(s.lockedQuarterTurns == 0)
         #expect(s.lockedZoomScale == 1.0)
+        #expect(s.lockedFitMode == .manual)
         #expect(s.rightDragGesturesEnabled == false)
         #expect(s.wheelMode == .navigate)
         #expect(s.wheelSensitivity == 3)
@@ -231,17 +232,18 @@ struct InputLockSettingsFieldsTests {
         #expect(s.thumbnailCardSize == 240)
     }
 
-    @Test("Out-of-range or corrupt 018 values normalize to the defaults")
+    @Test("018 values: out-of-range numbers clamp to the nearest limit, unknown values become the default")
     func normalizesCorruptValues() throws {
         let (store, dir) = try tempStore()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let bad = #"{"schemaVersion":1,"lockedQuarterTurns":7,"lockedZoomScale":500.0,"wheelMode":"spin","wheelSensitivity":9}"#
+        let bad = #"{"schemaVersion":1,"lockedQuarterTurns":7,"lockedZoomScale":500.0,"lockedFitMode":"giant","wheelMode":"spin","wheelSensitivity":9}"#
         try Data(bad.utf8).write(to: store.fileURL)
         let s = store.load().settings
         #expect(s.lockedQuarterTurns == 3)  // 7 mod 4, same rule as ViewTransform.quarterTurns
         #expect(s.lockedZoomScale == ViewTransform.maxZoom)
+        #expect(s.lockedFitMode == .manual)
         #expect(s.wheelMode == .navigate)
-        #expect(s.wheelSensitivity == 3)
+        #expect(s.wheelSensitivity == 5)
 
         var direct = AppSettings.default
         direct.lockedQuarterTurns = -1
@@ -250,7 +252,7 @@ struct InputLockSettingsFieldsTests {
         let n = direct.normalized()
         #expect(n.lockedQuarterTurns == 3)
         #expect(n.lockedZoomScale == 1.0)
-        #expect(n.wheelSensitivity == 3)
+        #expect(n.wheelSensitivity == 1)
         var tiny = AppSettings.default
         tiny.lockedZoomScale = 0.001
         #expect(tiny.normalized().lockedZoomScale == ViewTransform.minZoom)
@@ -265,6 +267,7 @@ struct InputLockSettingsFieldsTests {
         s.zoomLockEnabled = true
         s.lockedQuarterTurns = 1
         s.lockedZoomScale = 2.0
+        s.lockedFitMode = .actualSize
         s.rightDragGesturesEnabled = true
         s.wheelMode = .zoom
         s.wheelSensitivity = 5
@@ -272,6 +275,7 @@ struct InputLockSettingsFieldsTests {
         s.hoverTooltipsEnabled = false
         try store.save(s)
         let loaded = store.load()
+        #expect(loaded.settings.lockedFitMode == .actualSize)
         #expect(loaded.recoveredFromError == nil)
         #expect(loaded.settings == s)
         let size = try FileManager.default.attributesOfItem(atPath: store.fileURL.path)[.size] as? Int ?? .max

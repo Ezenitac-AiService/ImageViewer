@@ -21,6 +21,8 @@ public struct GalleryNotice: Equatable, Sendable {
         case noMoreItems
         case jumped
         case needsFolderAccess
+        /// The saved locked zoom was out of range (`018` contract C4).
+        case zoomClamped
     }
 
     public let kind: Kind
@@ -171,7 +173,8 @@ extension MacViewerModel {
         selectedItemID: String? = nil,
         restoreTo explicitRestore: HistoryEntry? = nil
     ) async {
-        guard let root = authorizedParentRootURL, location.isInside(root: root) else { return }
+        guard let root = authorizedParentRootURL, location.isInside(root: root),
+              !refuseWhileBatchRuns() else { return }
         gallery.arbiter.disarm()
         if origin != .restore, location != currentContainer { applyCarryOverPolicy() }
 

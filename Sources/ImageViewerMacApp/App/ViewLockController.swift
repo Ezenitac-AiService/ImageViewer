@@ -30,8 +30,7 @@ extension MacViewerModel {
         var locks = viewLocks
         locks.zoom.toggle()
         if locks.zoom {
-            let current = holdRestoreTransform ?? session.transform
-            locks.zoomScale = current.fitMode == .manual ? current.zoomScale : 1.0
+            locks.captureZoom(of: holdRestoreTransform ?? session.transform)
         }
         persistLocks(locks, immediately: true)
     }
@@ -46,10 +45,12 @@ extension MacViewerModel {
             locks: viewLocks,
             isVideo: isVideo
         )
-        guard result.transform != session.transform || result.clamped else { return }
-        session.transform = result.transform
-        if result.clamped {
-            diagnosticMessage = localized("lock.zoomClamped")
+        if result.transform != session.transform { session.transform = result.transform }
+        // Settings are clamped while loading, so the policy alone cannot see an edited file (T076).
+        // A transient notice, because a successful decode clears `diagnosticMessage`.
+        if result.clamped || (hasPendingZoomClampNotice && viewLocks.zoom && viewLocks.fitMode == .manual && !isVideo) {
+            hasPendingZoomClampNotice = false
+            gallery.post(.zoomClamped, localized("lock.zoomClamped"))
         }
     }
 

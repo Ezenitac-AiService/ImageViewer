@@ -35,4 +35,17 @@ struct SelectionInfoLayoutBoundsTests {
             #expect(fits(BatchProgressOverlay(runner: model.batchRunner, localize: model.localized).frame(minWidth: 1, minHeight: 1), width: width))
         }
     }
+
+    @Test("Mouse settings keep their full height in a short window, in both languages (T078)", arguments: [AppLocale.ko, .en])
+    func mouseSettingsWrap(locale: AppLocale) throws {
+        let dir = try GalleryFixtureBuilder.makeTempRoot("iv-018-mouse")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = MacViewerModel(settingsStore: SettingsStore(fileURL: dir.appendingPathComponent("s.json")))
+        model.settings.locale = locale
+        let controller = NSHostingController(rootView: MouseSettingsSection(model: model))
+        let full = controller.sizeThatFits(in: CGSize(width: 380, height: 10_000)).height
+        let squeezed = controller.sizeThatFits(in: CGSize(width: 380, height: 10)).height
+        #expect(full > 0)
+        #expect(squeezed == full, "\(squeezed) of \(full)")
+    }
 }

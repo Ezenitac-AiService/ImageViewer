@@ -36,7 +36,7 @@ struct BatchActionFlowTests {
             return
         }
         #expect(records.count == 4)
-        model.undoLastAction()
+        await model.undoAndWait()
         for url in tree.images { #expect(exists(url)) }
         #expect(model.session.entries.count == 6)
         #expect(model.session.entries.map(\.id) == tree.images.map(\.lastPathComponent))
@@ -62,6 +62,24 @@ struct BatchActionFlowTests {
         if case .trash? = model.lastUndoableAction {} else { Issue.record("single item keeps the 015 record") }
     }
 
+    @Test("Single-file mode: Move to Trash from the card follows the 015 single-file rules (T087)")
+    func singleFileTrash() async throws {
+        let tree = try SelectionFixtureBuilder.build()
+        defer { tree.cleanUp() }
+        let trash = FolderTrashOperator(trash: tree.trash)
+        let model = await SelectionTestModel.make(tree: tree, trash: trash)
+        model.openSingleFile(url: tree.images[0], acquireSecurityScope: false)
+        model.viewMode = .browser
+        let card = try #require(model.browserItems.first)
+        await model.requestBatchTrash([card])
+        #expect(model.trashConfirmation?.url.lastPathComponent == "img001.png")
+        #expect(model.diagnosticMessage != model.localized("error.archiveReadOnly"))
+        model.confirmMoveToTrash()
+        #expect(trash.trashedNames == ["img001.png"])
+        #expect(!exists(tree.images[0]))
+        #expect(model.lastTrashedRecord?.isSingleFileMode == true)
+    }
+
     @Test("Batch Move is one Undo step; batch Copy is not undoable")
     func moveAndCopy() async throws {
         let tree = try SelectionFixtureBuilder.build()
@@ -71,7 +89,7 @@ struct BatchActionFlowTests {
         await model.moveItems(select(model, ["img001.png", "img002.png"]), to: destination)
         #expect(exists(destination.appendingPathComponent("img001.png")))
         #expect(!exists(tree.images[0]))
-        model.undoLastAction()
+        await model.undoAndWait()
         #expect(exists(tree.images[0]))
         #expect(exists(tree.images[1]))
         #expect(!exists(destination.appendingPathComponent("img001.png")))
@@ -88,7 +106,7 @@ struct BatchActionFlowTests {
         defer { tree.cleanUp() }
         let model = await SelectionTestModel.make(tree: tree, trash: FolderTrashOperator(trash: tree.trash))
         let items = select(model, ["img001.png", "img002.png"])
-        model.toggleColorTag(.green, forItems: items)
+        await model.tagAndWait(.green, items)
         for item in items { #expect(model.entryTags[item.id]?.contains(.green) == true) }
         #expect(model.lastUndoableAction == nil)
     }

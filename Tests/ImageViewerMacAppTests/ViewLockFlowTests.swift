@@ -58,6 +58,46 @@ struct ViewLockFlowTests {
         #expect(model.session.transform == ViewTransform())
     }
 
+    @Test("A lock keeps the zoom mode: Actual Size stays 100%, fit stays fit (T085)", arguments: [FitMode.actualSize, .fitToWindow])
+    func zoomLockKeepsMode(mode: FitMode) async throws {
+        let (root, _, model) = try await setUp()
+        defer { try? FileManager.default.removeItem(at: root) }
+        if mode == .actualSize { model.actualSize() }
+        model.toggleZoomLock()
+        model.nextImage()
+        #expect(model.session.transform.fitMode == mode)
+        // The mode follows the user while the lock is on, and survives a relaunch.
+        model.zoomBy(factor: 2)
+        model.nextImage()
+        #expect(model.session.transform.fitMode == .manual)
+        if mode == .actualSize { model.actualSize() } else { model.fitToWindow() }
+        try model.settingsStore.save(model.settings)
+        let reopened = GalleryTestModel.make(settingsDir: root)
+        reopened.openFolder(url: root.appendingPathComponent("parent/L"), persistBookmark: false, acquireSecurityScope: false)
+        #expect(reopened.session.transform.fitMode == mode)
+    }
+
+    @Test("Both locks hold across 100 image changes: next, previous, container jumps, history (SC-005)")
+    func hundredImages() async throws {
+        let (root, _, model) = try await setUp()
+        defer { try? FileManager.default.removeItem(at: root) }
+        model.toggleRotationLock()
+        model.rotateClockwise()
+        model.zoomBy(factor: 2)
+        model.toggleZoomLock()
+        for step in 0..<100 {
+            switch step % 10 {
+            case 7: await model.jumpContainer(.next)
+            case 8: await model.navigateBack()
+            case 3: model.previousImage()
+            default: model.nextImage()
+            }
+            #expect(model.session.transform.quarterTurns == 1, "step \(step)")
+            #expect(model.session.transform.zoomScale == 2, "step \(step)")
+            #expect(model.session.transform.fitMode == .manual, "step \(step)")
+        }
+    }
+
     @Test("Locks survive a settings save and reload")
     func locksPersist() async throws {
         let (root, _, model) = try await setUp()

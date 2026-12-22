@@ -44,6 +44,22 @@ struct ViewLockPolicyTests {
         }
     }
 
+    @Test("The locked zoom mode is applied and followed (T085)", arguments: [FitMode.fitToWindow, .actualSize, .manual])
+    func fitMode(mode: FitMode) {
+        let locks = ViewLockState(rotation: false, zoom: true, quarterTurns: 0, zoomScale: 2, fitMode: mode)
+        let shown = ViewLockPolicy.initialTransform(
+            defaultTransform: ViewTransform(panOffset: CGPoint(x: 9, y: 9)), locks: locks
+        ).transform
+        #expect(shown.fitMode == mode)
+        #expect(shown.zoomScale == (mode == .manual ? 2 : 1))
+        #expect(shown.panOffset == .zero)
+        let start = ViewLockState(rotation: false, zoom: true, quarterTurns: 0, zoomScale: 5)
+        #expect(ViewLockPolicy.updating(start, after: shown).fitMode == mode)
+        // A scale left over from another mode is never reported as clamped.
+        let stale = ViewLockState(rotation: false, zoom: true, quarterTurns: 0, zoomScale: 100, fitMode: mode)
+        #expect(ViewLockPolicy.initialTransform(defaultTransform: ViewTransform(), locks: stale).clamped == (mode == .manual))
+    }
+
     @Test("updating(after:) follows the user's latest rotation and zoom while locked (Q4: A)")
     func followsUser() {
         let locks = ViewLockState(rotation: true, zoom: true, quarterTurns: 1, zoomScale: 2)

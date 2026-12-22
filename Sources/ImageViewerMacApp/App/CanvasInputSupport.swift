@@ -12,12 +12,14 @@ extension MacViewerModel {
         }
     }
 
-    /// Wheel zoom anchored at the pointer (`018` FR-011): the canvas computes the pan.
-    public func zoomAnchored(factor: Double, pan: CGPoint) {
-        guard factor.isFinite, factor > 0 else { return }
+    /// Wheel zoom anchored at the pointer (`018` FR-011): the canvas computes the
+    /// new scale from the one on screen, and the pan.
+    public func zoomAnchored(scale: Double, pan: CGPoint) {
+        guard scale.isFinite, scale > 0 else { return }
         noteNonBoundaryInput()
-        session.setZoom(session.zoomScale * factor)
+        session.setZoom(scale)
         session.setPan(pan)
+        refreshInfoZoom()
         recordUserTransformForLocks()
     }
 

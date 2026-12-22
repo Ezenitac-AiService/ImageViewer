@@ -31,7 +31,9 @@ struct WheelInputRouterTests {
     @Test("Threshold and zoom-rate tables follow sensitivity 1…5")
     func tables() {
         #expect([1, 2, 3, 4, 5].map(WheelInputRouter.threshold(for:)) == [20, 14, 10, 7, 5])
-        #expect(WheelInputRouter.threshold(for: 9) == 10)
+        // Out-of-range values use the nearest limit (data-model §1 `wheelSensitivity`).
+        #expect(WheelInputRouter.threshold(for: 9) == 5)
+        #expect(WheelInputRouter.threshold(for: 0) == 20)
         #expect(abs(WheelInputRouter.zoomFactor(deltaY: 10, sensitivity: 3) - 1.1) < 1e-12)
         #expect(abs(WheelInputRouter.zoomFactor(deltaY: 10, sensitivity: 5) - 1.2) < 1e-12)
         #expect(abs(WheelInputRouter.zoomFactor(deltaY: -10, sensitivity: 1) - 0.95) < 1e-12)

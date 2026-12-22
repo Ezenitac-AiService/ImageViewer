@@ -40,12 +40,12 @@ struct GroupIntoFolderFlowTests {
         #expect(moves.count == 3)
         #expect(model.session.entries.count == 3)
 
-        model.undoLastAction()
+        await model.undoAndWait()
         for url in tree.images.prefix(3) { #expect(exists(url)) }
         #expect(!exists(folder))
         #expect(trash.trashedNames == ["Trip"])
         #expect(model.lastUndoableAction == nil)
-        #expect(model.session.entries.count == 6)
+        #expect(model.session.entries.map(\.id) == tree.images.map(\.lastPathComponent))
     }
 
     @Test("A failure at item k rolls back to zero displaced files and trashes the folder")
@@ -78,7 +78,7 @@ struct GroupIntoFolderFlowTests {
         try GalleryFixtureBuilder.writeImage("extra.png", in: folder)
         // Someone re-created img002.png at its original path: Undo must not overwrite it.
         try Data("new".utf8).write(to: tree.images[1])
-        model.undoLastAction()
+        await model.undoAndWait()
         #expect(exists(folder))
         #expect(exists(folder.appendingPathComponent("extra.png")))
         #expect(exists(folder.appendingPathComponent("img002.png")))
@@ -113,8 +113,13 @@ struct GroupIntoFolderFlowTests {
         let image = try #require(model.browserItems.first { $0.name == "img001.png" })
         #expect(model.groupValidation(for: [image, folderItem]) == .disabled(.containsFolderOrArchive))
         #expect(model.groupValidation(for: []) == .disabled(.empty))
-        let link = BrowserItem(id: "link", kind: .image, name: "link.png", url: tree.symlink)
-        #expect(model.groupValidation(for: [link]) == .disabled(.symlink))
+        // A listed file replaced by a symlink is caught before anything moves (checked off the main actor).
+        model.requestNewFolderFromSelection([image])
+        try FileManager.default.moveItem(at: tree.images[0], to: tree.root.appendingPathComponent("away.png"))
+        try FileManager.default.createSymbolicLink(at: tree.images[0], withDestinationURL: tree.images[1])
+        #expect(await model.confirmNewFolder() == nil)
+        #expect(model.newFolderPrompt?.error == model.groupDisabledReasonText(.symlink))
+        #expect(!exists(tree.folder.appendingPathComponent(model.localized("group.defaultName"))))
     }
 
     @Test("No source path permanently deletes user content (Constitution VII)")

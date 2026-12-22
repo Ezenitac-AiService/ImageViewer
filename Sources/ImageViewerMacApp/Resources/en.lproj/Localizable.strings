@@ -93,6 +93,8 @@
 "menu.copyFile" = "Copy File";
 "menu.copyImage" = "Copy Image";
 "menu.rename" = "Rename…";
+"menu.rename.disabled.multiple" = "Select only one item to rename it";
+"menu.rename.disabled.container" = "Folders and archives cannot be renamed here";
 "menu.moveToFolder" = "Move to Folder…";
 "menu.copyToFolder" = "Copy to Folder…";
 "menu.clearTagFilter" = "Clear Tag Filter";
@@ -279,6 +281,8 @@
 "batch.progress.title.move" = "Moving…";
 "batch.progress.title.copy" = "Copying…";
 "batch.progress.title.group" = "Creating folder…";
+"batch.progress.title.undo" = "Undoing…";
+"batch.progress.title.tag" = "Updating tags…";
 "batch.cancel" = "Cancel";
 "batch.rollingBack" = "Cancelling and restoring…";
 "batch.rolledBack" = "Cancelled. Every processed item was restored.";
@@ -296,3 +300,10 @@
 "info.selection.kind.video" = "Videos";
 "info.selection.kind.folder" = "Folders";
 "info.selection.kind.archive" = "Archives";
+"error.organizeIntoItself" = "A folder can’t be moved or copied into itself.";
+"batch.busy" = "Try again when the file operation has finished.";
+"info.selection.camera" = "Camera";
+"info.selection.lens" = "Lens";
+"info.selection.exposure" = "Exposure";
+"info.selection.aperture" = "Aperture";
+"info.selection.iso" = "ISO";
