@@ -54,6 +54,9 @@ apply to local uninstrumented runs.
 | Large selection | 10,000 disposable files: tag all, Trash all, `⌘Z` | Controls keep responding. Progress appears after 1 s, without Cancel for tags and Undo (FR-015b) |
 | Selection and menu bar | Select 3 other cards, use the File and Tags menus. Then open the New Folder prompt | Commands act on the 3 cards, Rename is disabled. With the prompt open, no file command runs (FR-015, FR-019) |
 | Partial Undo | Trash 5, empty 2 from the Trash, `⌘Z` | 3 restored, a notice names the 2 missing (follow-up Q3) |
+| Quit during a batch | Move 10,000 disposable files, press `⌘Q` midway. Repeat with `⌘Z` running, and by closing the last window | The batch rolls back, or Undo finishes, then the app quits. The last window stays open until then. No file is displaced (FR-015a) |
+| Two windows | Open two folders from Finder, press `⌘F`, type | The key window's field gets the text (FR-019) |
+| Gestures on a video | Enable gestures, show a video, right-drag ←/→, then right-click | Container prev/next. The player's own menu and controls still work (C2) |
 | Archive Show Info | Select 3 pages inside a `.cbz`, Show Info | Uncompressed total, compressed total as secondary (follow-up Q4) |
 | Disabled cases | Selection inside `.cbz`; selection with a folder; a file on an external volume | Menu disabled with a reason |
 | Show Info | 1,000 files; then 2 large folders | Immediate total < 1 s; "Calculating…" then a total matching Finder (C9) |

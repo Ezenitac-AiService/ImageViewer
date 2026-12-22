@@ -283,6 +283,7 @@
 "batch.progress.title.group" = "Creating folder…";
 "batch.progress.title.undo" = "Undoing…";
 "batch.progress.title.tag" = "Updating tags…";
+"batch.progress.title.rollback" = "Restoring…";
 "batch.cancel" = "Cancel";
 "batch.rollingBack" = "Cancelling and restoring…";
 "batch.rolledBack" = "Cancelled. Every processed item was restored.";

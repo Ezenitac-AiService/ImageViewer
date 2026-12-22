@@ -27,6 +27,8 @@ guarantees that tests MUST assert. Types are defined in [data-model.md](../data-
   no context menu.
 - A right click with no drag still opens the context menu, even when gestures are on.
 - Gestures disarm the `017` boundary confirmation (`noteNonBoundaryInput`).
+- Gestures also work while a video is shown. The player keeps its own clicks, scrolling, and context
+  menu, and with gestures off nothing changes.
 
 ## C3. Keys `W` / `S` (FR-010)
 
@@ -89,6 +91,11 @@ guarantees that tests MUST assert. Types are defined in [data-model.md](../data-
   - Group → files back and the empty folder to the Trash.
 
   A cancelled or rolled-back batch leaves no Undo record (FR-015a).
+- While rolling back, progress (`n` of total) shows without Cancel. Errors are localized and name the
+  item.
+- Quitting while an operation runs waits: a batch is cancelled and rolled back, Undo and tagging
+  finish, then the app quits. A failed rollback keeps the app open with the message. The last viewer
+  window does not close while an operation runs.
 - Undo is one slot. After batch Trash or batch Move, one `⌘Z` restores every item of that batch. Batch
   Copy is not undoable, as in `015`.
 - Color tags apply to every selected item. Tags are outside Undo, as in `015`.

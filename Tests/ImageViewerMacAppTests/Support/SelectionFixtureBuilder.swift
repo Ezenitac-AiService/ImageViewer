@@ -186,9 +186,15 @@ func waitUntil(timeout: Duration = .seconds(10), _ condition: @MainActor () -> B
 final class BlockingOrganizer: FileOrganizing, @unchecked Sendable {
     private let base = SystemFileOrganizer()
     let release = DispatchSemaphore(value: 0)
+    let blocksMoves: Bool
+
+    init(blocksMoves: Bool = false) { self.blocksMoves = blocksMoves }
 
     func renameItem(at sourceURL: URL, to destinationURL: URL) throws { try base.renameItem(at: sourceURL, to: destinationURL) }
-    func moveItem(at sourceURL: URL, to destinationURL: URL) throws { try base.moveItem(at: sourceURL, to: destinationURL) }
+    func moveItem(at sourceURL: URL, to destinationURL: URL) throws {
+        if blocksMoves { release.wait() }
+        try base.moveItem(at: sourceURL, to: destinationURL)
+    }
     func copyItem(at sourceURL: URL, to destinationURL: URL) throws {
         release.wait()
         try base.copyItem(at: sourceURL, to: destinationURL)

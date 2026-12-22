@@ -93,7 +93,7 @@ extension MacViewerModel {
             switch command {
             case .trash: await requestBatchTrash(items)
             case .reveal: revealItems(items)
-            case .copyFile: copyFiles(items)
+            case .copyFile: await copyFiles(items)
             case .rename: if items.count == 1, let entry = items[0].entry { requestRename(entry) }
             case .move: await moveItems(items)
             case .copy: await copyItems(items)
@@ -112,8 +112,8 @@ extension MacViewerModel {
         }
     }
 
-    private func copyFiles(_ items: [BrowserItem]) {
-        if !clipboardPresenter.copyFileReferences(urls: items.map(\.url)) {
+    private func copyFiles(_ items: [BrowserItem]) async {
+        if await !clipboardPresenter.copyFileReferences(urls: items.map(\.url)) {
             diagnosticMessage = localized("error.organizeFailed")
         }
     }
@@ -144,6 +144,7 @@ enum TextFieldUndo {
 enum ViewerWindows {
     private static let windows = NSHashTable<NSWindow>.weakObjects()
     static func register(_ window: NSWindow) { windows.add(window) }
+    static var all: [NSWindow] { windows.allObjects }
     static func contains(_ window: NSWindow?) -> Bool { window.map(windows.contains) ?? false }
 }
 

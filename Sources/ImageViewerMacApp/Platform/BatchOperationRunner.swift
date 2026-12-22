@@ -2,6 +2,26 @@ import Foundation
 import ImageViewerCore
 import os
 
+/// One item a rollback could not deal with, and why (`018` T102). Views localize the reason.
+public struct BatchFailure: Equatable, Sendable {
+    public enum Reason: Equatable, Sendable {
+        case organize(FileOrganizationError)
+        case trash(TrashDeletionError)
+        case other
+    }
+
+    /// Redacted basename.
+    public let itemName: String
+    public let reason: Reason
+
+    public init(itemName: String, error: Error) {
+        self.itemName = LogRedactor.sanitize(itemName)
+        if let error = error as? FileOrganizationError { reason = .organize(error) }
+        else if let error = error as? TrashDeletionError { reason = .trash(error) }
+        else { reason = .other }
+    }
+}
+
 /// Runs one batch kind over `n` items, item by item, cooperatively cancellable between items,
 /// with progress shown only after `1 s` and a full rollback on cancel or failure
 /// (`018` FR-015a, data-model.md §7, contract C7).
@@ -20,7 +40,19 @@ public final class BatchOperationRunner: ObservableObject {
         case failing
         case completed
         case rolledBack
-        case rollbackFailed([String])
+        case rollbackFailed([BatchFailure])
+
+        public var isRunning: Bool {
+            switch self {
+            case .running, .cancelling, .failing: return true
+            default: return false
+            }
+        }
+    }
+
+    public struct Progress: Equatable, Sendable {
+        public let done: Int
+        public let total: Int
     }
 
     public enum Outcome<Done: Sendable>: Sendable {
@@ -28,10 +60,19 @@ public final class BatchOperationRunner: ObservableObject {
         /// `failedItemName` is nil when the user cancelled.
         case rolledBack(failedItemName: String?, error: Error?)
         /// The rollback stopped at a failing step; both errors are reported, nothing is deleted.
-        case rollbackFailed([String])
+        case rollbackFailed([BatchFailure])
     }
 
-    @Published public private(set) var state: State = .idle
+    @Published public private(set) var state: State = .idle {
+        didSet {
+            guard !isRunning, !idleWaiters.isEmpty else { return }
+            let waiters = idleWaiters
+            idleWaiters = []
+            waiters.forEach { $0.resume() }
+        }
+    }
+    /// Items put back so far while a cancelled or failed batch rolls back (T101).
+    @Published public private(set) var rollbackProgress: Progress?
     @Published public private(set) var kind: Kind?
     /// True once a running batch has taken longer than `progressDelay`.
     @Published public private(set) var isProgressVisible = false
@@ -39,10 +80,12 @@ public final class BatchOperationRunner: ObservableObject {
     public let progressDelay: Duration
     private let clock: MonotonicClock
     private var cancelRequested = false
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private var startedAt: ContinuousClock.Instant
 
     /// Undo and tagging cannot be cancelled: stopping midway would leave a mixed state (FR-015b).
-    public var canCancel: Bool { kind != .undo && kind != .tag }
+    /// A rollback cannot be cancelled either.
+    public var canCancel: Bool { kind != .undo && kind != .tag && rollbackProgress == nil }
 
     public init(clock: MonotonicClock = SystemMonotonicClock(), progressDelay: Duration = .seconds(1)) {
         self.clock = clock
@@ -50,11 +93,12 @@ public final class BatchOperationRunner: ObservableObject {
         self.progressDelay = progressDelay
     }
 
-    public var isRunning: Bool {
-        switch state {
-        case .running, .cancelling, .failing: return true
-        default: return false
-        }
+    public var isRunning: Bool { state.isRunning }
+
+    /// Returns once nothing runs any more, including a rollback.
+    func waitUntilIdle() async {
+        guard isRunning else { return }
+        await withCheckedContinuation { idleWaiters.append($0) }
     }
 
     public var progress: (done: Int, total: Int)? {
@@ -64,7 +108,7 @@ public final class BatchOperationRunner: ObservableObject {
 
     /// Requests a cooperative cancel; it takes effect before the next item.
     public func cancel() {
-        guard isRunning, canCancel else { return }
+        guard case .running = state, canCancel else { return }
         cancelRequested = true
         state = .cancelling
     }
@@ -77,13 +121,19 @@ public final class BatchOperationRunner: ObservableObject {
         name: (Item) -> String,
         perform: @escaping @Sendable (Item) throws -> Done,
         rollback: @escaping @Sendable (Done) throws -> Void,
-        finalRollback: (@Sendable () throws -> Void)? = nil
+        finalRollback: (@Sendable () throws -> Void)? = nil,
+        finalRollbackName: String = ""
     ) async -> Outcome<Done> {
         self.kind = kind
         cancelRequested = false
         isProgressVisible = false
         let start = clock.now()
+        startedAt = start
         var done: [Done] = []
+        func undoAll(failedName: String? = nil, error: Error? = nil) async -> Outcome<Done> {
+            await rollBack(zip(items, done).map { (name($0), $1) }, rollback: rollback, finalRollback: finalRollback,
+                           finalRollbackName: finalRollbackName, failedName: failedName, error: error)
+        }
         state = .running(done: 0, total: items.count)
         let ticker = Task { @MainActor [weak self, progressDelay] in
             // The clock decides; the sleep only wakes this up once the delay may have passed.
@@ -94,23 +144,19 @@ public final class BatchOperationRunner: ObservableObject {
         defer {
             ticker.cancel()
             isProgressVisible = false
+            rollbackProgress = nil
         }
 
         for item in items {
             await Task.yield()
-            if cancelRequested || Task.isCancelled {
-                return await rollBack(done, rollback: rollback, finalRollback: finalRollback, failedName: nil, error: nil)
-            }
+            if cancelRequested || Task.isCancelled { return await undoAll() }
             do {
                 done.append(try await Self.offMain { try perform(item) })
             } catch {
                 state = .failing
-                return await rollBack(done, rollback: rollback, finalRollback: finalRollback,
-                                      failedName: LogRedactor.sanitize(name(item)), error: error)
+                return await undoAll(failedName: LogRedactor.sanitize(name(item)), error: error)
             }
-            if cancelRequested {
-                return await rollBack(done, rollback: rollback, finalRollback: finalRollback, failedName: nil, error: nil)
-            }
+            if cancelRequested { return await undoAll() }
             state = .running(done: done.count, total: items.count)
             showProgressIfDue(since: start)
         }
@@ -178,46 +224,46 @@ public final class BatchOperationRunner: ObservableObject {
     }
 
     private func rollBack<Done: Sendable>(
-        _ done: [Done],
+        _ done: [(name: String, value: Done)],
         rollback: @escaping @Sendable (Done) throws -> Void,
         finalRollback: (@Sendable () throws -> Void)?,
+        finalRollbackName: String,
         failedName: String?,
         error: Error?
     ) async -> Outcome<Done> {
-        var errors: [String] = []
+        var errors: [BatchFailure] = []
         if let failedName, let partial = error as? PartialCopyError {
             // The failed item could not be cleaned up: stop here and report both errors (T084).
-            errors = partial.descriptions.map { "\(failedName): \($0)" }
+            errors = partial.failures(itemName: failedName)
             state = .rollbackFailed(errors)
             return .rollbackFailed(errors)
         }
-        if let failedName, let error { errors.append("\(failedName): \(Self.describe(error))") }
-        for item in done.reversed() {
+        if let failedName, let error { errors.append(BatchFailure(itemName: failedName, error: error)) }
+        rollbackProgress = Progress(done: 0, total: done.count)
+        showProgressIfDue(since: startedAt)
+        for (count, item) in done.reversed().enumerated() {
+            let value = item.value
             do {
-                try await Self.offMain { try rollback(item) }
+                try await Self.offMain { try rollback(value) }
             } catch let rollbackError {
-                errors.append(Self.describe(rollbackError))
+                errors.append(BatchFailure(itemName: item.name, error: rollbackError))
                 state = .rollbackFailed(errors)
                 return .rollbackFailed(errors)
             }
+            rollbackProgress = Progress(done: count + 1, total: done.count)
+            showProgressIfDue(since: startedAt)
         }
         if let finalRollback {
             do {
                 try await Self.offMain(finalRollback)
             } catch let rollbackError {
-                errors.append(Self.describe(rollbackError))
+                errors.append(BatchFailure(itemName: finalRollbackName, error: rollbackError))
                 state = .rollbackFailed(errors)
                 return .rollbackFailed(errors)
             }
         }
         state = .rolledBack
         return .rolledBack(failedItemName: failedName, error: error)
-    }
-
-    nonisolated static func describe(_ error: Error) -> String {
-        if let error = error as? FileOrganizationError { return "\(error)" }
-        if let error = error as? TrashDeletionError { return "\(error)" }
-        return "failed"
     }
 }
 

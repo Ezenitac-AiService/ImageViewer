@@ -224,6 +224,21 @@ extension MacViewerModel {
             rollback: { _ = try trash.moveToTrash(at: $0) }
         )
         reportBatch(outcome)
+        applyDeferredRecursiveListing()
+    }
+
+    /// A file action's failures in the user's language (T102, FR-021).
+    func localizedFailures(_ failures: [BatchFailure]) -> String {
+        let parts = failures.map { failure in
+            let reason: String
+            switch failure.reason {
+            case .organize(let error): reason = localizedOrganizeError(error)
+            case .trash(let error): reason = localizedTrashError(error)
+            case .other: reason = localized("error.organizeFailed")
+            }
+            return "\(failure.itemName) – \(reason.trimmingCharacters(in: CharacterSet(charactersIn: ".")))"
+        }
+        return String(format: localized("batch.rollbackFailed"), parts.joined(separator: "; "))
     }
 
     // MARK: Tags and Reveal (outside Undo, as in `015`)
@@ -272,6 +287,7 @@ extension MacViewerModel {
         scanCoordinator.updateContainerTags(containerTags)
         diagnosticMessage = failed ? localized("error.tagFailed") : nil
         batchRunner.finish()
+        applyDeferredRecursiveListing()
     }
 
     public func revealItems(_ items: [BrowserItem]) {
@@ -359,6 +375,7 @@ extension MacViewerModel {
         stopSlideshow()
         decodeTask?.cancel()
         let executor = GroupIntoFolderExecutor(organizer: fileOrganizer, trash: trashOperator)
+        defer { applyDeferredRecursiveListing() }
         let outcome = await executor.execute(entries: entries, folderName: trimmed, in: parent, runner: batchRunner)
         switch outcome {
         case .completed(let folderURL, let moves):
@@ -385,7 +402,7 @@ extension MacViewerModel {
             await dropMissingEntries(entries.map(\.entry))
             await refreshBrowserAfterFileChange()
             showCurrentEntry()
-            diagnosticMessage = String(format: localized("batch.rollbackFailed"), errors.joined(separator: "; "))
+            diagnosticMessage = localizedFailures(errors)
             return nil
         }
     }
@@ -445,6 +462,7 @@ extension MacViewerModel {
         reportBatch(outcome)
         browserSelection.retain(only: browserVisibleOrder)
         showCurrentEntry()
+        applyDeferredRecursiveListing()
         return stored
     }
 
@@ -462,7 +480,7 @@ extension MacViewerModel {
         case .rolledBack(nil, _):
             diagnosticMessage = localized("batch.rolledBack")
         case .rollbackFailed(let errors):
-            diagnosticMessage = String(format: localized("batch.rollbackFailed"), errors.joined(separator: "; "))
+            diagnosticMessage = localizedFailures(errors)
         }
     }
 

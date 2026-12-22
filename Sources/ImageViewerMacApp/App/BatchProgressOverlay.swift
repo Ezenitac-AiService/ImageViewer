@@ -2,7 +2,7 @@ import ImageViewerCore
 import SwiftUI
 
 /// Progress for a batch still running after `1 s`: `n` of total and Cancel (`018` FR-015a, T068).
-/// Undo and tagging have no Cancel (FR-015b).
+/// Undo, tagging, and a rollback have no Cancel (FR-015a, FR-015b).
 /// While a batch runs, `ShortcutContext.isBatchProgressOverlay` blocks navigation keys.
 public struct BatchProgressOverlay: View {
     @ObservedObject var runner: BatchOperationRunner
@@ -13,13 +13,22 @@ public struct BatchProgressOverlay: View {
         self.localize = localize
     }
 
+    private var shownProgress: BatchOperationRunner.Progress? {
+        runner.rollbackProgress ?? runner.progress.map { .init(done: $0.done, total: $0.total) }
+    }
+
+    private var titleKey: String {
+        runner.rollbackProgress == nil ? (runner.kind?.rawValue ?? "move") : "rollback"
+    }
+
     public var body: some View {
-        if runner.isProgressVisible, let progress = runner.progress {
+        if runner.isProgressVisible, let progress = shownProgress {
             let text = String(format: localize("batch.progress"), progress.done, progress.total)
             VStack(alignment: .leading, spacing: 10) {
-                Text(localize("batch.progress.title.\(runner.kind?.rawValue ?? "move")"))
+                Text(localize("batch.progress.title.\(titleKey)"))
                     .font(.headline)
                 ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
+                    .id(titleKey)  // a rollback starts its own bar instead of sliding back from the old value
                     .accessibilityLabel(text)
                     .accessibilityValue(text)
                 HStack {

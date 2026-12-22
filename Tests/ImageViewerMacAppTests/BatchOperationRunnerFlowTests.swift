@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
@@ -141,7 +143,8 @@ struct BatchOperationRunnerFlowTests {
             return
         }
         #expect(errors.count == 2)
-        #expect(errors[0].contains("item3"))
+        #expect(errors[0] == BatchFailure(itemName: "item3", error: FileOrganizationError.permissionDenied))
+        #expect(errors[1] == BatchFailure(itemName: "item1", error: FileOrganizationError.nameCollision))
         #expect(rolledBack.values == [2])
     }
 
@@ -214,9 +217,9 @@ struct BatchOperationRunnerFlowTests {
         #expect(exists(folder.appendingPathComponent("img002.png")))
         #expect(exists(tree.images[2]))
         #expect(trash.trashedNames.isEmpty)
-        if case .rollbackFailed(let errors) = model.batchRunner.state { #expect(errors.count == 2) }
+        if case .rollbackFailed(let errors) = model.batchRunner.state { #expect(errors.map(\.itemName) == ["img003.png", "img002.png"]) }
         else { Issue.record("expected rollbackFailed state") }
-        #expect(model.diagnosticMessage?.contains("img003.png") == true)
+        try expectLocalizedFailure(model, names: ["img003.png", "img002.png"])
     }
 
     @Test("Partial Undo restores the rest, names the failures, and clears the slot")
@@ -316,7 +319,7 @@ struct BatchOperationRunnerFlowTests {
         #expect(!trash.trashedNames.contains("nested"))
         if case .rollbackFailed(let errors) = model.batchRunner.state { #expect(errors.count == 2) }
         else { Issue.record("expected rollbackFailed, got \(model.batchRunner.state)") }
-        #expect(model.diagnosticMessage?.contains("nested") == true)
+        try expectLocalizedFailure(model, names: ["nested"])
     }
 
     @Test("A name already taken at the destination is never treated as a partial copy")
@@ -340,6 +343,204 @@ struct BatchOperationRunnerFlowTests {
             if let data = try? Data(contentsOf: folder.appendingPathComponent(path)) { result[path] = data }
         }
         return result
+    }
+
+    // MARK: T102 (FR-021)
+
+    /// The message names every item and explains it in the user's language, without Swift case names.
+    private func expectLocalizedFailure(_ model: MacViewerModel, names: [String]) throws {
+        let message = try #require(model.diagnosticMessage)
+        for name in names { #expect(message.contains(name), "\(message)") }
+        let reason = model.localized("error.trashPermissionDenied").trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        #expect(message.contains(reason), "\(message)")
+        for raw in ["permissionDenied", "nameCollision", "undoCollision", "failed;"] { #expect(!message.contains(raw), "\(message)") }
+    }
+
+    @Test("Copying the current file: a failed cleanup is explained in the user's language too", arguments: [AppLocale.ko, .en])
+    func singleCopyCleanupMessage(locale: AppLocale) async throws {
+        let tree = try SelectionFixtureBuilder.build()
+        defer { tree.cleanUp() }
+        let destination = try GalleryFixtureBuilder.makeFolder("dest", in: tree.root)
+        let trash = FolderTrashOperator(trash: tree.trash)
+        trash.failOn("img001.png")
+        let model = await SelectionTestModel.make(tree: tree, organizer: PartialCopyOrganizer(), trash: trash)
+        model.updateGallerySettings { $0.locale = locale }
+        model.copyCurrentToFolder(destinationFolderURL: destination)
+        try expectLocalizedFailure(model, names: ["img001.png"])
+    }
+
+    // MARK: T101 — rollback progress
+
+    @Test("A rollback shows its own progress after 1 s, without Cancel", arguments: [true, false])
+    func rollbackProgress(cancelled: Bool) async {
+        let clock = ManualClock()
+        let runner = BatchOperationRunner(clock: clock)
+        let seen = Recorder<String>()
+        let heights = Recorder<CGFloat>()
+        let outcome = await runner.run(
+            kind: .move, items: Array(0..<4), name: { "item\($0)" },
+            perform: { i -> Int in
+                if i == 3 {
+                    clock.advance(by: .seconds(2))
+                    if cancelled { onMain { runner.cancel() } } else { throw FileOrganizationError.permissionDenied }
+                }
+                return i
+            },
+            rollback: { _ in
+                onMain {
+                    let progress = runner.rollbackProgress
+                    seen.append("\(runner.isProgressVisible) \(progress?.done ?? -1)/\(progress?.total ?? -1) \(runner.canCancel)")
+                    let overlay = NSHostingView(rootView: BatchProgressOverlay(runner: runner, localize: { $0 }))
+                    overlay.layoutSubtreeIfNeeded()
+                    heights.append(overlay.fittingSize.height)
+                }
+            }
+        )
+        guard case .rolledBack = outcome else { Issue.record("not rolled back"); return }
+        let total = cancelled ? 4 : 3
+        #expect(seen.values == (0..<total).map { "true \($0)/\(total) false" })
+        #expect(heights.values.allSatisfy { $0 > 50 }, "\(heights.values)")
+        #expect(runner.rollbackProgress == nil)
+        #expect(!runner.isProgressVisible)
+    }
+
+    // MARK: T099 — quitting during an operation
+
+    @Test("Quitting mid-batch rolls everything back before the app quits")
+    func quitRollsBack() async throws {
+        let tree = try SelectionFixtureBuilder.build()
+        defer { tree.cleanUp() }
+        let destination = try GalleryFixtureBuilder.makeFolder("dest", in: tree.root)
+        let organizer = BlockingOrganizer()
+        let model = await SelectionTestModel.make(tree: tree, organizer: organizer, trash: FolderTrashOperator(trash: tree.trash))
+        let delegate = ImageViewerAppDelegate()
+        delegate.model = model
+        var replies: [Bool] = []
+        delegate.replyToTerminate = { replies.append($0) }
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+
+        let batch = Task { await model.copyItems(select(model, four), to: destination) }
+        #expect(await waitUntil { model.batchRunner.isRunning })
+        organizer.release.signal()
+        #expect(await waitUntil { model.batchRunner.progress?.done == 1 })
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        #expect(replies.isEmpty)
+        organizer.release.signal()
+        #expect(await waitUntil { !replies.isEmpty })
+        #expect(replies == [true])
+        await batch.value
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+        for url in tree.images { #expect(exists(url)) }
+    }
+
+    @Test("Quitting during Undo lets it finish first")
+    func quitWaitsForUndo() async throws {
+        let tree = try SelectionFixtureBuilder.build()
+        defer { tree.cleanUp() }
+        let trash = SlowRestoreTrash(inner: FolderTrashOperator(trash: tree.trash))
+        let model = await SelectionTestModel.make(tree: tree, trash: trash)
+        await model.requestBatchTrash(select(model, ["img001.png", "img002.png"]))
+        await model.confirmBatchTrash()
+        model.undoLastAction()
+        let delegate = ImageViewerAppDelegate()
+        delegate.model = model
+        var replies: [Bool] = []
+        delegate.replyToTerminate = { replies.append($0) }
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        trash.release.signal()
+        trash.release.signal()
+        #expect(await waitUntil { !replies.isEmpty })
+        #expect(replies == [true])
+        for url in tree.images { #expect(exists(url)) }
+    }
+
+    @Test("When the rollback fails, the app stays open and shows the message")
+    func quitStaysOpenAfterFailedRollback() async throws {
+        let tree = try SelectionFixtureBuilder.build()
+        defer { tree.cleanUp() }
+        let destination = try GalleryFixtureBuilder.makeFolder("dest", in: tree.root)
+        let organizer = BlockingOrganizer()
+        let trash = FolderTrashOperator(trash: tree.trash)
+        trash.failOn("img001.png")
+        let model = await SelectionTestModel.make(tree: tree, organizer: organizer, trash: trash)
+        let delegate = ImageViewerAppDelegate()
+        delegate.model = model
+        var replies: [Bool] = []
+        delegate.replyToTerminate = { replies.append($0) }
+        let batch = Task { await model.copyItems(select(model, four), to: destination) }
+        #expect(await waitUntil { model.batchRunner.isRunning })
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        organizer.release.signal()
+        #expect(await waitUntil { !replies.isEmpty })
+        await batch.value
+        #expect(replies == [false])
+        #expect(model.diagnosticMessage?.contains("img001.png") == true)
+    }
+
+    @Test("The last viewer window stays open while an operation runs, then closes")
+    func lastWindowWaits() async throws {
+        let tree = try SelectionFixtureBuilder.build()
+        defer { tree.cleanUp() }
+        let destination = try GalleryFixtureBuilder.makeFolder("dest", in: tree.root)
+        let organizer = BlockingOrganizer()
+        let model = await SelectionTestModel.make(tree: tree, organizer: organizer, trash: FolderTrashOperator(trash: tree.trash))
+        func window() -> NSWindow {
+            let window = ClosableWindow(contentRect: CGRect(x: -3000, y: -3000, width: 200, height: 100),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.orderFront(nil)
+            return window
+        }
+        let original = CloseRecorder()
+        let (first, second) = (window(), window())
+        first.delegate = original
+        let guardian = LastWindowGuard(model: model, windows: { [first, second] })
+        let batch = Task { await model.copyItems(select(model, four), to: destination) }
+        #expect(await waitUntil { model.batchRunner.isRunning })
+        second.performClose(nil)
+        #expect(!second.isVisible)
+        first.performClose(nil)
+        #expect(first.isVisible)
+        #expect(original.asked == 0)
+        organizer.release.signal()
+        #expect(await waitUntil { !first.isVisible })
+        await batch.value
+        #expect(original.asked == 1)
+        #expect(first.delegate === original)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+        withExtendedLifetime(guardian) {}
+    }
+
+    // MARK: T105 — a setting changed mid-batch
+
+    @Test("A recursive-subfolders change during a batch reaches the list when the batch ends")
+    func recursiveChangeIsDeferred() async throws {
+        let tree = try SelectionFixtureBuilder.build()
+        defer { tree.cleanUp() }
+        try GalleryFixtureBuilder.writeImage("inner.png", in: tree.nested)
+        let destination = try GalleryFixtureBuilder.makeFolder("dest", in: tree.root)
+        let organizer = BlockingOrganizer(blocksMoves: true)
+        let model = await SelectionTestModel.make(tree: tree, organizer: organizer, trash: FolderTrashOperator(trash: tree.trash))
+        let batch = Task { await model.moveItems(select(model, ["img001.png"]), to: destination) }
+        #expect(await waitUntil { model.batchRunner.isRunning })
+        func setRecursive(_ value: Bool) {
+            model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels,
+                                 slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds,
+                                 locale: model.settings.locale, recursiveSubfoldersEnabled: value)
+        }
+        setRecursive(true)
+        #expect(model.settings.recursiveSubfoldersEnabled)
+        #expect(!model.isRecursiveEffective)
+        #expect(model.browserItems.contains { $0.name == "nested" })
+        organizer.release.signal()
+        await batch.value
+        #expect(model.isRecursiveEffective)
+        #expect(model.session.entries.contains { $0.url.lastPathComponent == "inner.png" })
+        // The finished batch keeps its Undo.
+        organizer.release.signal()  // Undo moves the file back through the same organizer.
+        await model.undoAndWait()
+        #expect(exists(tree.images[0]))
+        #expect(model.session.entries.contains { $0.url.lastPathComponent == "img001.png" })
     }
 
     // MARK: T081 (FR-015b)
@@ -387,6 +588,31 @@ struct BatchOperationRunnerFlowTests {
         #expect(model.entryTags["img002.png"] == nil)
         #expect(model.entryTags["img003.png"] == [.blue])
         #expect(model.diagnosticMessage == model.localized("error.tagFailed"))
+    }
+}
+
+/// Closes like a click on the close button, without AppKit's button animation: that animation stops
+/// the test runner's main run loop, and the runner then exits with status 0 before the other tests.
+private final class ClosableWindow: NSWindow {
+    override func performClose(_ sender: Any?) {
+        if delegate?.windowShouldClose?(self) ?? true { close() }
+    }
+}
+
+/// Counts how often the window asked its own delegate.
+@MainActor
+private final class CloseRecorder: NSObject, NSWindowDelegate {
+    var asked = 0
+    func windowShouldClose(_ sender: NSWindow) -> Bool { asked += 1; return true }
+}
+
+/// A copy that leaves a partial file behind and then fails.
+private struct PartialCopyOrganizer: FileOrganizing {
+    func renameItem(at sourceURL: URL, to destinationURL: URL) throws {}
+    func moveItem(at sourceURL: URL, to destinationURL: URL) throws {}
+    func copyItem(at sourceURL: URL, to destinationURL: URL) throws {
+        try Data([1]).write(to: destinationURL)
+        throw FileOrganizationError.permissionDenied
     }
 }
 

@@ -283,6 +283,7 @@
 "batch.progress.title.group" = "폴더 만드는 중…";
 "batch.progress.title.undo" = "되돌리는 중…";
 "batch.progress.title.tag" = "태그를 바꾸는 중…";
+"batch.progress.title.rollback" = "되돌리는 중…";
 "batch.cancel" = "취소";
 "batch.rollingBack" = "취소하고 되돌리는 중…";
 "batch.rolledBack" = "취소했습니다. 처리한 항목은 모두 되돌렸습니다.";

@@ -149,7 +149,8 @@ The settings file stays within the existing `<= 64 KB` cap.
 
 ### `FolderSizeCalculator` (app layer, `Platform/`)
 
-- `func sum(_ folders: [URL], root: URL) async throws -> Int64`. It is cooperative-cancellable
+- `func sum(_ folders: [URL], root: URL) async throws -> Result`, where `Result` has `bytes: Int64`,
+  `isPartial: Bool`, and `visitedEntries: Int`. It is cooperative-cancellable
   (`Task.checkCancellation` every 256 entries).
 - It skips symlinks, never leaves `root`, counts regular files' `totalFileSize` (falling back to
   `fileSize`), and treats unreadable entries as zero while marking the result partial.
@@ -194,12 +195,13 @@ The settings file stays within the existing `<= 64 KB` cap.
 ### `BatchOperationRunner` (app layer, FR-015a, follow-up Q2: B)
 
 - Runs one batch kind (`trash`, `move`, `copy`, `group`) over `n` items, item by item. It is
-  cooperative-cancellable between items.
+  cooperative-cancellable between items. The kinds `undo` and `tag` run without Cancel (FR-015b).
 - States: `running(done: k, total: n)` → `completed(record)`, or `cancelling` / `failing` →
   `rolledBack` | `rollbackFailed(errors)`.
 - File operations and rollbacks run off the main actor. The session changes once, after the batch.
 - Progress is published only once `MonotonicClock` reports more than `1 s` since start, even
   while the first item is still running.
+- `cancelling` and `failing` publish rollback progress (`n` of total) under the same `1 s` rule.
 - Rollback per kind:
   - Trash → restore from the Trash;
   - Move → move back;

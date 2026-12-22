@@ -122,6 +122,8 @@ public final class MacViewerModel: ObservableObject {
         }
     }
     private var undoMoveDestinationScopeURL: URL?
+    /// The recursive mode the list still shows after the setting changed during a file operation.
+    var deferredRecursiveListing: Bool?
     @Published public var pendingEncryptedArchiveURL: URL?
     @Published public var archivePasswordError: String?
     @Published public var archivePasswordInput: String = ""
@@ -214,12 +216,7 @@ public final class MacViewerModel: ObservableObject {
         }
         // Menus and overlays read `batchRunner.isRunning` through this model (FR-015b, FR-019).
         batchStateForwarder = batchRunner.$state
-            .map { state in
-                switch state {
-                case .running, .cancelling, .failing: return true
-                default: return false
-                }
-            }
+            .map(\.isRunning)
             .removeDuplicates()
             .sink { [weak self] _ in self?.objectWillChange.send() }
         // Menu enablement (Back/Forward) observes the viewer model only.
@@ -265,7 +262,8 @@ public final class MacViewerModel: ObservableObject {
             entries: [ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 0, mediaKind: .video)],
             currentIndex: 0,
             slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
-            localePreference: settings.locale
+            localePreference: settings.locale,
+            isSidebarVisible: session.isSidebarVisible
         )
         thumbnailCoordinator.resetForNewSession()
         scanCoordinator.reset()
@@ -309,7 +307,8 @@ public final class MacViewerModel: ObservableObject {
             entries: [ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 0)],
             currentIndex: 0,
             slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
-            localePreference: settings.locale
+            localePreference: settings.locale,
+            isSidebarVisible: session.isSidebarVisible
         )
         thumbnailCoordinator.resetForNewSession()
         scanCoordinator.reset()
@@ -368,7 +367,8 @@ public final class MacViewerModel: ObservableObject {
                 entries: entries,
                 currentIndex: landingIndex(in: entries, landing: landing, selectedItemID: selectedItemID),
                 slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
-                localePreference: settings.locale
+                localePreference: settings.locale,
+                isSidebarVisible: session.isSidebarVisible
             )
             thumbnailCoordinator.resetForNewSession()
             startCaptureDateLoadingIfNeeded()
@@ -592,7 +592,8 @@ public final class MacViewerModel: ObservableObject {
                 entries: entries,
                 currentIndex: landingIndex(in: entries, landing: landing, selectedItemID: selectedItemID),
                 slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
-                localePreference: settings.locale
+                localePreference: settings.locale,
+                isSidebarVisible: session.isSidebarVisible
             )
             thumbnailCoordinator.resetForNewSession()
             scanCoordinator.reset()
@@ -786,6 +787,7 @@ public final class MacViewerModel: ObservableObject {
         if let url = session.currentEntry?.url {
             scheduleDecode(url: url, isSlideshowAdvance: false, keepsMessage: true)
         }
+        applyDeferredRecursiveListing()
     }
 
     /// Moves one item of a multi-item record back. Never overwrites and never touches the session.
@@ -1004,10 +1006,7 @@ public final class MacViewerModel: ObservableObject {
         } catch let err as FileOrganizationError {
             diagnosticMessage = localizedOrganizeError(err)
         } catch let err as PartialCopyError {
-            diagnosticMessage = String(
-                format: localized("batch.rollbackFailed"),
-                "\(LogRedactor.sanitize(entry.url.lastPathComponent)): \(err.descriptions.joined(separator: "; "))"
-            )
+            diagnosticMessage = localizedFailures(err.failures(itemName: entry.url.lastPathComponent))
         } catch {
             diagnosticMessage = localized("error.organizeFailed")
         }
@@ -1218,10 +1217,14 @@ public final class MacViewerModel: ObservableObject {
         updated.videoMutedByDefault = videoMutedByDefault ?? settings.videoMutedByDefault
         updated.videoLoopEnabled = videoLoopEnabled ?? settings.videoLoopEnabled
         updated = updated.normalized()
+        if recursiveChanged, batchRunner.isRunning {
+            // The list keeps its old mode until the operation ends (`018` T105).
+            deferredRecursiveListing = deferredRecursiveListing ?? settings.recursiveSubfoldersEnabled
+        }
         settings = updated
         session.setSlideshowInterval(updated.slideshowIntervalSeconds)
         session.localePreference = updated.locale
-        if recursiveChanged, case .folder(let currentRoot, _) = session.accessMode {
+        if recursiveChanged, deferredRecursiveListing == nil, case .folder(let currentRoot, _) = session.accessMode {
             openFolder(url: currentRoot, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: authorizedParentRootURL)
         }
         do {
@@ -1231,6 +1234,32 @@ public final class MacViewerModel: ObservableObject {
         } catch {
             diagnosticMessage = LocalizedStrings.message(for: .settingsCorruptedOrOversized, locale: updated.locale)
         }
+    }
+
+    /// Reloads the list for a recursive-subfolders change made while a file operation ran (`018` T105).
+    /// The finished operation keeps its Undo record and its message.
+    func applyDeferredRecursiveListing() {
+        guard let listed = deferredRecursiveListing, !batchRunner.isRunning else { return }
+        deferredRecursiveListing = nil
+        guard listed != settings.recursiveSubfoldersEnabled, case .folder(let root, _) = session.accessMode else { return }
+        let (action, scope, message) = (lastUndoableAction, undoMoveDestinationScopeURL, diagnosticMessage)
+        undoMoveDestinationScopeURL = nil
+        openFolder(url: root, persistBookmark: false, acquireSecurityScope: false,
+                   authorizedParentRoot: authorizedParentRootURL ?? root, selectedItemID: session.currentEntry?.id)
+        setUndoableAction(action, retainedScopeURL: scope)
+        guard let message else { return }
+        diagnosticMessage = message
+        if let entry = session.currentEntry { scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true) }
+    }
+
+    /// Ends a running file operation safely before quitting (`018` T099): a batch is cancelled and
+    /// rolled back, Undo and tagging finish. Returns `false` when a rollback failed, so the app stays
+    /// open with the message.
+    func endFileOperationsForQuit() async -> Bool {
+        batchRunner.cancel()
+        await batchRunner.waitUntilIdle()
+        if case .rollbackFailed = batchRunner.state { return false }
+        return true
     }
 
     public func localized(_ key: String) -> String {
@@ -1395,7 +1424,15 @@ public final class MacViewerModel: ObservableObject {
 /// Dock drag-and-drop, and IINA-style fullscreen presentation notifications.
 @MainActor
 public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
-    public weak var model: MacViewerModel?
+    public weak var model: MacViewerModel? {
+        didSet {
+            guard model !== oldValue else { return }
+            lastWindowGuard = model.map { LastWindowGuard(model: $0) }
+        }
+    }
+    private var lastWindowGuard: LastWindowGuard?
+    /// AppKit's answer channel for a delayed quit (tests record the reply instead).
+    var replyToTerminate: @MainActor (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
     private var observers: [NSObjectProtocol] = []
     private var mouseMonitor: Any?
     private var keyMonitor: Any?
@@ -1522,6 +1559,13 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         } else {
             model?.openSingleFile(url: first, acquireSecurityScope: true)
         }
+    }
+
+    /// A file operation always ends safely before the app quits (`018` T099, FR-015a).
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, model.batchRunner.isRunning else { return .terminateNow }
+        Task { replyToTerminate(await model.endFileOperationsForQuit()) }
+        return .terminateLater
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -1753,7 +1797,13 @@ public struct MainViewerView: View {
                     if model.viewMode == .browser {
                         ThumbnailBrowserView(model: model, coordinator: model.thumbnailCoordinator)
                     } else if model.session.currentEntry?.mediaKind == .video {
-                        VideoCanvasView(player: model.videoController.player)
+                        VideoCanvasView(
+                            player: model.videoController.player,
+                            mouseOptions: CanvasMouseOptions(settings: model.settings),
+                            isPointerInputSuppressed: model.shortcutContext.hasBlockingFocus,
+                            onGestureCommand: { command in Task { await model.runInputCommand(command) } },
+                            onGestureHint: { model.gestureHint = $0 }
+                        )
                     } else {
                         ImageCanvasView(
                         image: model.currentImage,

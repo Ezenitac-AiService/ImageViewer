@@ -75,6 +75,61 @@ struct GestureFlowTests {
         )!
     }
 
+    @Test("Gestures work on a video; clean right clicks and everything else stay with the player (T104)")
+    func videoGestures() {
+        let view = VideoCanvasNSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let player = RightClickRecorder(frame: view.bounds)
+        view.addSubview(player)
+        var commands: [GalleryCommand] = []
+        var hints: [DragDirection?] = []
+        view.onGestureCommand = { commands.append($0) }
+        view.onGestureHint = { hints.append($0) }
+
+        // Off (default): the view never takes a right click.
+        #expect(!view.takesRightClick)
+        view.mouseOptions = CanvasMouseOptions(rightDragGesturesEnabled: true)
+        #expect(view.takesRightClick)
+        view.isPointerInputSuppressed = true
+        #expect(!view.takesRightClick)
+        view.isPointerInputSuppressed = false
+
+        view.rightMouseDown(with: event(.rightMouseDown, 200, 150))
+        view.rightMouseDragged(with: event(.rightMouseDragged, 140, 150))
+        #expect(hints == [.left])
+        view.rightMouseUp(with: event(.rightMouseUp, 140, 150))
+        #expect(commands == [.containerJumpPrevious])
+        #expect(hints.last == .some(nil))
+        #expect(player.rightDowns == 0)
+
+        // Dragged out and back: nothing runs and no menu opens.
+        view.rightMouseDown(with: event(.rightMouseDown, 200, 150))
+        view.rightMouseDragged(with: event(.rightMouseDragged, 200, 210))
+        view.rightMouseDragged(with: event(.rightMouseDragged, 200, 155))
+        view.rightMouseUp(with: event(.rightMouseUp, 200, 155))
+        #expect(commands.count == 1)
+        #expect(player.rightDowns == 0)
+
+        // A clean right click reaches the player.
+        view.rightMouseDown(with: event(.rightMouseDown, 200, 150))
+        view.rightMouseUp(with: event(.rightMouseUp, 201, 150))
+        #expect(player.rightDowns == 1)
+        #expect(commands.count == 1)
+    }
+
+    @Test("A clean right click that the player does not handle goes up the responder chain once (T104)")
+    func videoRightClickBubbles() {
+        let parent = RightClickRecorder(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let view = VideoCanvasNSView(frame: parent.bounds)
+        parent.addSubview(view)
+        view.addSubview(NSView(frame: view.bounds))  // like the player: passes the event to its superview
+        view.mouseOptions = CanvasMouseOptions(rightDragGesturesEnabled: true)
+        for _ in 0..<2 {
+            view.rightMouseDown(with: event(.rightMouseDown, 200, 150))
+            view.rightMouseUp(with: event(.rightMouseUp, 200, 150))
+        }
+        #expect(parent.rightDowns == 2)
+    }
+
     @Test("With gestures on, a committed or cancelled right drag opens no context menu; a clean right click does (SC-006)")
     func contextMenuSuppression() {
         let canvas = CanvasHostNSView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
@@ -117,4 +172,10 @@ struct GestureFlowTests {
         canvas.rightMouseUp(with: event(.rightMouseUp, 300, 150))
         #expect(commands == [.containerJumpNext])
     }
+}
+
+/// Stands in for the player's own controls.
+private final class RightClickRecorder: NSView {
+    var rightDowns = 0
+    override func rightMouseDown(with event: NSEvent) { rightDowns += 1 }
 }

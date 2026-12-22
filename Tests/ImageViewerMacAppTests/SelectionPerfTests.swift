@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import ImageViewerCore
@@ -141,6 +142,21 @@ struct SelectionPerfTests {
         await expectResponsive("new folder undo") { await model.undoAndWait() }
         #expect(model.session.entries.count == Self.scale)
         #expect(!FileManager.default.fileExists(atPath: try #require(folder).path))
+    }
+
+    @Test("10,000 items: Copy File keeps the main actor free (T100)")
+    func scaleCopyFile() async throws {
+        // A private pasteboard: the user's clipboard is never touched.
+        let name = NSPasteboard.Name("iv-test-\(UUID().uuidString)")
+        defer { NSPasteboard(name: name).releaseGlobally() }
+        let presenter = SystemClipboardAndFinderPresenter(pasteboardName: name)
+        let urls = (0..<Self.scale).map { URL(fileURLWithPath: "/tmp/iv-none/img\($0).png") }
+        var copied = false
+        await expectResponsive("copy file") { copied = await presenter.copyFileReferences(urls: urls) }
+        #expect(copied)
+        let items = try #require(NSPasteboard(name: name).pasteboardItems)
+        #expect(items.count == Self.scale)
+        #expect(items.last?.string(forType: .fileURL) == urls.last?.absoluteString)
     }
 
     @Test("10,000 items: Show Info, Reveal, and menu enablement keep the main actor free (T095)")

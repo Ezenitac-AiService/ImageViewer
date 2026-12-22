@@ -24,7 +24,7 @@ public protocol ClipboardAndFinderPresenting {
     func revealInFinder(urls: [URL])
     func copyFileReference(url: URL) -> Bool
     /// Puts every file on the clipboard with one write (`018` T082).
-    func copyFileReferences(urls: [URL]) -> Bool
+    func copyFileReferences(urls: [URL]) async -> Bool
     func copyImage(_ image: CGImage) -> Bool
     func chooseDestinationFolder(suggestedURL: URL?) -> URL?
 }
@@ -178,7 +178,12 @@ public struct SystemFinderTagOperator: FinderTagging {
 /// Production Reveal in Finder & NSPasteboard adapter (`R1`, `F3`).
 @MainActor
 public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenting {
-    public init() {}
+    private let pasteboardName: NSPasteboard.Name
+
+    /// Tests pass a private pasteboard name, so they never touch the user's clipboard.
+    public init(pasteboardName: NSPasteboard.Name = .general) {
+        self.pasteboardName = pasteboardName
+    }
 
     public func revealInFinder(url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
@@ -191,10 +196,16 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
         NSWorkspace.shared.activateFileViewerSelecting(urls)
     }
 
-    public func copyFileReference(url: URL) -> Bool { copyFileReferences(urls: [url]) }
+    public func copyFileReference(url: URL) -> Bool { Self.write([url], to: pasteboardName) }
 
-    public func copyFileReferences(urls: [URL]) -> Bool {
-        let pb = NSPasteboard.general
+    /// Off the main actor: 10,000 files take more than half a second (`018` T100).
+    public func copyFileReferences(urls: [URL]) async -> Bool {
+        let name = pasteboardName
+        return await Task.detached(priority: .userInitiated) { Self.write(urls, to: name) }.value
+    }
+
+    private nonisolated static func write(_ urls: [URL], to name: NSPasteboard.Name) -> Bool {
+        let pb = NSPasteboard(name: name)
         pb.clearContents()
         return pb.writeObjects(urls.map { $0 as NSURL })
     }
@@ -204,7 +215,7 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
         guard let pngData = rep.representation(using: .png, properties: [:]) else {
             return false
         }
-        let pb = NSPasteboard.general
+        let pb = NSPasteboard(name: pasteboardName)
         pb.clearContents()
         let item = NSPasteboardItem()
         item.setData(pngData, forType: .png)
@@ -229,8 +240,8 @@ struct PartialCopyError: Error {
     let copy: Error
     let cleanup: Error
 
-    var descriptions: [String] {
-        [copy, cleanup].map { BatchOperationRunner.describe($0) }
+    func failures(itemName: String) -> [BatchFailure] {
+        [copy, cleanup].map { BatchFailure(itemName: itemName, error: $0) }
     }
 }
 
@@ -304,7 +315,7 @@ public enum GroupIntoFolderOutcome: Equatable, Sendable {
     /// Failed or cancelled at `failedItemName` (nil when cancelled); every moved file went back.
     case rolledBack(failedItemName: String?, error: FileOrganizationError?)
     /// Rollback itself failed: nothing more was touched (no deletes, no overwrites).
-    case rollbackFailed(errors: [String])
+    case rollbackFailed(errors: [BatchFailure])
 }
 
 /// Creates the folder, moves each file into it, and rolls back on failure or cancel
@@ -349,7 +360,8 @@ public struct GroupIntoFolderExecutor {
                 return GroupedMove(entry: item.entry, originalIndex: item.index, originalURL: item.entry.url, movedURL: destination)
             },
             rollback: { move in try organizer.moveItem(at: move.movedURL, to: move.originalURL) },
-            finalRollback: { _ = try organizer.trashFolderIfEmpty(folderURL, trash: trash) }
+            finalRollback: { _ = try organizer.trashFolderIfEmpty(folderURL, trash: trash) },
+            finalRollbackName: folderURL.lastPathComponent
         )
         switch outcome {
         case .completed(let moves):
