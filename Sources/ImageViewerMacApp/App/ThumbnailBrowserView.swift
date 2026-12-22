@@ -37,6 +37,10 @@ public struct ThumbnailBrowserView: View {
                     .onChange(of: model.browserSelectedID) { _, id in
                         if let id { withAnimation(.easeOut(duration: 0.12)) { reader.scrollTo(id, anchor: .center) } }
                     }
+                    // Q22: the one-time capture-date re-sort keeps the selection visible.
+                    .onChange(of: model.captureDateResortCount) { _, _ in
+                        if let id = model.browserHighlightedID { reader.scrollTo(id, anchor: .center) }
+                    }
                 }
                 .onAppear { model.browserContentWidth = width }
                 .onChange(of: width) { _, newWidth in model.browserContentWidth = newWidth }

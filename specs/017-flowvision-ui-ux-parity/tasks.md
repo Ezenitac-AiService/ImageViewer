@@ -482,3 +482,10 @@ T054, T055, T056  →  T057, T059 in parallel  →  T058 → T060
 - [X] T069 Add an "Add to Favorites" context-menu action on `[Folders]` tree folder nodes (never archive leaves) in `Sources/ImageViewerMacApp/App/GallerySidebarView.swift`, backed by a model method that reuses `FavoritesStore.add` and its duplicate/limit errors; add a flow test per FR-007 (missing)
 - [X] T070 Show a localized notice when the 20-favorite limit is reached (toolbar Favorites menu and sidebar Add controls), not only a disabled control, per FR-007 (partial)
 - [X] T071 Document the `PerfBudget` scaling (10× under sanitizers, 3× on CI; spec budgets apply to local uninstrumented runs) in `specs/017-flowvision-ui-ux-parity/quickstart.md`, or replace it with a sanitizer-only skip, per SC-003 / SC-006 (unrequested)
+
+---
+
+## Phase 9: Convergence
+
+- [X] T072 Disarm the pending boundary confirmation on any other input — a modal overlay or text field gaining focus, `↑`/`↓` or browser selection changes, and other keys or clicks — not only on navigation and container changes, in `Sources/ImageViewerMacApp/App/GalleryNavigationModel.swift` and the key/mouse monitors; add a flow test in `Tests/ImageViewerMacAppTests/ArchiveContainerFlowTests.swift` per FR-005 and Edge Cases "Container boundary (Q17)" (partial)
+- [X] T073 Scroll the browser to keep the selected item visible after the one-time EXIF capture-date re-sort (observe `captureDateResortCount` in `Sources/ImageViewerMacApp/App/ThumbnailBrowserView.swift`) per FR-002 (Q22) (partial)

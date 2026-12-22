@@ -68,6 +68,11 @@ public final class GalleryNavigationModel: ObservableObject {
 
 /// Unmodified letter keys of the gallery (Q18): `A` previous container, `D` next container.
 public enum GalleryKeyMap {
+    /// Only an unmodified `←`/`→` (key codes 123/124) is the confirming second press (FR-005).
+    public static func keepsBoundaryArmed(keyCode: UInt16, hasModifiers: Bool) -> Bool {
+        !hasModifiers && (keyCode == 123 || keyCode == 124)
+    }
+
     public static func containerJumpDirection(for characters: String?) -> FolderNavigationDirection? {
         switch characters?.lowercased() {
         case "a": return .previous
@@ -335,5 +340,14 @@ extension MacViewerModel {
             return index
         }
         return landing == .last ? entries.count - 1 : 0
+    }
+}
+
+extension MacViewerModel {
+    /// FR-005 / Q17: any input other than the confirming `←`/`→` disarms a pending boundary hint.
+    public func noteNonBoundaryInput() {
+        guard gallery.arbiter.isArmed else { return }
+        gallery.arbiter.disarm()
+        if gallery.notice?.kind == .boundaryHint { gallery.notice = nil }
     }
 }

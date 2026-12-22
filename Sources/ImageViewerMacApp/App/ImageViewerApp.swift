@@ -24,7 +24,9 @@ public final class MacViewerModel: ObservableObject {
     @Published public var isDropTargeted: Bool = false
     @Published public var viewMode: BrowserViewMode = .singleImage
     @Published public var authorizedParentRootURL: URL?
-    @Published public var trashConfirmation: TrashConfirmationState?
+    @Published public var trashConfirmation: TrashConfirmationState? {
+        didSet { if trashConfirmation != nil { noteNonBoundaryInput() } }
+    }
     @Published public var lastUndoableAction: UndoableActionRecord?
     public var lastTrashedRecord: LastTrashedRecord? {
         get {
@@ -53,7 +55,9 @@ public final class MacViewerModel: ObservableObject {
             }
         }
     }
-    @Published public var isRenamePresented: Bool = false
+    @Published public var isRenamePresented: Bool = false {
+        didSet { if isRenamePresented { noteNonBoundaryInput() } }
+    }
     @Published public var renameBaseNameInput: String = ""
     @Published public var renameError: String?
     @Published public var entryTags: [String: Set<FinderColorTag>] = [:]
@@ -107,13 +111,15 @@ public final class MacViewerModel: ObservableObject {
     /// Keyboard (`↑`/`↓`) selection in the browser; `nil` follows the current entry.
     @Published public var browserSelectedID: String?
     /// Number of single re-sorts after EXIF loading (Q22; observable in tests).
-    public internal(set) var captureDateResortCount = 0
+    @Published public internal(set) var captureDateResortCount = 0
     /// Width of the browser content area, reported by `ThumbnailBrowserView`.
     public var browserContentWidth: CGFloat = 0
     /// Size of the single-image canvas, reported by `MainViewerView` (keyboard pan clamping).
     public var canvasViewportSize: CGSize = .zero
     /// Set by text fields (`⌘F` bar) so `ShortcutGate` suppresses navigation keys.
-    @Published public var isTextInputFocused: Bool = false
+    @Published public var isTextInputFocused: Bool = false {
+        didSet { if isTextInputFocused { noteNonBoundaryInput() } }
+    }
     @Published public var transitionTrigger: Int = 0
     @Published public var activeTransitionEffect: SlideshowTransitionEffect = .none
 
@@ -1272,6 +1278,16 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         // Fullscreen cursor auto-hide restarts its 2 s idle timer on every movement (R11).
         moveMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .keyDown, .leftMouseDown, .scrollWheel]) { [weak self] event in
             self?.refreshCursorHider()
+            // FR-005: a key other than the confirming `←`/`→`, or a click, disarms the boundary hint.
+            if event.type == .leftMouseDown {
+                self?.model?.noteNonBoundaryInput()
+            } else if event.type == .keyDown {
+                let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                    .subtracting([.capsLock, .numericPad, .function])
+                if !GalleryKeyMap.keepsBoundaryArmed(keyCode: event.keyCode, hasModifiers: !modifiers.isEmpty) {
+                    self?.model?.noteNonBoundaryInput()
+                }
+            }
             return event
         }
 

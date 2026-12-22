@@ -171,3 +171,65 @@ struct GalleryKeyMapTests {
         #expect(GalleryKeyMap.containerJumpDirection(for: nil) == nil)
     }
 }
+
+@Suite("017 Boundary hint disarms on other input (T072, FR-005 Q17)", .serialized)
+@MainActor
+struct BoundaryDisarmTests {
+    private func armedAtEndOfB() async throws -> (GalleryFixtureBuilder.SiblingTree, MacViewerModel) {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        let model = GalleryTestModel.make(settingsDir: tree.root)
+        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        await model.openContainer(try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)), origin: .user)
+        model.selectEntry(at: 2)
+        await model.navigateItem(.next)
+        #expect(model.gallery.arbiter.isArmed)
+        return (tree, model)
+    }
+
+    /// After the interruption the next `→` must only re-arm, never advance.
+    private func expectStillInB(_ model: MacViewerModel, _ tree: GalleryFixtureBuilder.SiblingTree) async {
+        #expect(!model.gallery.arbiter.isArmed)
+        #expect(model.gallery.notice?.kind != .boundaryHint)
+        await model.navigateItem(.next)
+        #expect(model.currentContainer == ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+        #expect(model.gallery.arbiter.isArmed)
+    }
+
+    @Test("Opening and closing a modal disarms")
+    func modal() async throws {
+        let (tree, model) = try await armedAtEndOfB()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        model.isRenamePresented = true
+        model.isRenamePresented = false
+        await expectStillInB(model, tree)
+    }
+
+    @Test("Text field focus disarms")
+    func textFocus() async throws {
+        let (tree, model) = try await armedAtEndOfB()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        model.isTextInputFocused = true
+        model.isTextInputFocused = false
+        await expectStillInB(model, tree)
+    }
+
+    @Test("Other keys or clicks disarm; an unmodified ←/→ keeps the hint armed")
+    func otherInput() async throws {
+        let (tree, model) = try await armedAtEndOfB()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        #expect(GalleryKeyMap.keepsBoundaryArmed(keyCode: 124, hasModifiers: false))
+        #expect(GalleryKeyMap.keepsBoundaryArmed(keyCode: 123, hasModifiers: false))
+        #expect(!GalleryKeyMap.keepsBoundaryArmed(keyCode: 124, hasModifiers: true))
+        #expect(!GalleryKeyMap.keepsBoundaryArmed(keyCode: 0, hasModifiers: false))
+        model.noteNonBoundaryInput()
+        await expectStillInB(model, tree)
+    }
+
+    @Test("Browser ↑/↓ selection moves disarm")
+    func browserSelection() async throws {
+        let (tree, model) = try await armedAtEndOfB()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        model.moveBrowserSelection(.up)
+        await expectStillInB(model, tree)
+    }
+}

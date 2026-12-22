@@ -63,6 +63,7 @@ extension MacViewerModel {
 
     /// `↑`/`↓` in the browser: nearest center in the adjacent row; clamps at the edges (FR-012, Q19).
     public func moveBrowserSelection(_ direction: BrowserVerticalDirection) {
+        noteNonBoundaryInput()
         guard viewMode == .browser, !shortcutContext.hasBlockingFocus else { return }
         let items = browserItems
         guard !items.isEmpty else { return }
