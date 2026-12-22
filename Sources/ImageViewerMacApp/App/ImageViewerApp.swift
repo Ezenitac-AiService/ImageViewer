@@ -32,6 +32,9 @@ public final class MacViewerModel: ObservableObject {
     @Published public internal(set) var holdRestoreTransform: ViewTransform?
     /// `018` live right-drag hint (contract C2).
     @Published public var gestureHint: DragDirection?
+    /// Goes up when a file action may have changed folders or archives; the sidebar tree then lists
+    /// its loaded folders again (`018` T113).
+    @Published var folderTreeRevision = 0
     /// `018` US4 browser multi-selection (contract C6).
     /// Any change closes Show Info and cancels its folder-size task (contract C9, T074).
     @Published public var browserSelection = BrowserSelection() {
@@ -854,18 +857,18 @@ public final class MacViewerModel: ObservableObject {
         }
     }
 
-    public func copyCurrentFile() {
+    public func copyCurrentFile() async {
         if isArchiveSession {
             diagnosticMessage = localized("error.archiveReadOnly")
             return
         }
         guard let entry = session.currentEntry else { return }
-        if !clipboardPresenter.copyFileReference(url: entry.url) {
+        if await !clipboardPresenter.copyFileReferences(urls: [entry.url]) {
             diagnosticMessage = localized("error.organizeFailed")
         }
     }
 
-    public func copyCurrentImage() {
+    public func copyCurrentImage() async {
         let cgImage: CGImage?
         if let current = currentImage {
             cgImage = current
@@ -878,7 +881,7 @@ public final class MacViewerModel: ObservableObject {
             diagnosticMessage = localized("error.copyImageUnavailable")
             return
         }
-        if !clipboardPresenter.copyImage(cgImage) {
+        if await !clipboardPresenter.copyImage(cgImage) {
             diagnosticMessage = localized("error.organizeFailed")
         }
     }

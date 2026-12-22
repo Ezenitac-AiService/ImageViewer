@@ -11,6 +11,7 @@ public final class FolderTreeModel: ObservableObject {
     @Published public private(set) var children: [String: [BrowserItem]] = [:]
     @Published public var expanded: Set<String> = []
     private let scanner = ContainerScanner()
+    private var refreshCount = 0
 
     public init() {}
 
@@ -33,6 +34,25 @@ public final class FolderTreeModel: ObservableObject {
             .filter { $0.kind.isContainer }
         children[key] = items
         return items
+    }
+
+    /// Lists every loaded folder again, off the main actor, after a file action (`018` T113). Open
+    /// folders stay open; a folder that is gone is forgotten. A newer refresh or root wins.
+    func refresh(sortMode: NaturalSortMode) async {
+        refreshCount += 1
+        let (count, startedFor, scanner) = (refreshCount, root, self.scanner)
+        let paths = Array(children.keys)
+        let listings = await Task.detached(priority: .userInitiated) {
+            paths.map { path in
+                let items = try? scanner.scanFolder(URL(fileURLWithPath: path, isDirectory: true), recursive: false, sortMode: sortMode)
+                return (path: path, items: items?.filter { $0.kind.isContainer })
+            }
+        }.value
+        guard count == refreshCount, startedFor == root else { return }
+        var updated = children
+        for listing in listings { updated[listing.path] = listing.items }
+        expanded.subtract(listings.filter { $0.items == nil }.map(\.path))
+        children = updated
     }
 
     public func isExpanded(_ folder: URL) -> Bool {
@@ -85,6 +105,9 @@ public struct GallerySidebarView: View {
         }
         .onChange(of: model.authorizedParentRootURL) { _, root in
             tree.setRoot(root, sortMode: model.settings.naturalSortMode)
+        }
+        .onChange(of: model.folderTreeRevision) {
+            Task { await tree.refresh(sortMode: model.settings.naturalSortMode) }
         }
     }
 

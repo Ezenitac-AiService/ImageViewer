@@ -498,7 +498,7 @@ struct BatchOperationRunnerFlowTests {
         let batch = Task { await model.copyItems(select(model, four), to: destination) }
         #expect(await waitUntil { model.batchRunner.isRunning })
         second.performClose(nil)
-        #expect(!second.isVisible)
+        #expect(await waitUntil { !second.isVisible })
         first.performClose(nil)
         #expect(first.isVisible)
         #expect(original.asked == 0)
@@ -507,6 +507,49 @@ struct BatchOperationRunnerFlowTests {
         await batch.value
         #expect(original.asked == 1)
         #expect(first.delegate === original)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+        withExtendedLifetime(guardian) {}
+    }
+
+    @Test("A viewer window opened during an operation is held too (T112)")
+    func windowOpenedMidBatchIsHeld() async throws {
+        let tree = try SelectionFixtureBuilder.build()
+        defer { tree.cleanUp() }
+        let destination = try GalleryFixtureBuilder.makeFolder("dest", in: tree.root)
+        let organizer = BlockingOrganizer()
+        let model = await SelectionTestModel.make(tree: tree, organizer: organizer, trash: FolderTrashOperator(trash: tree.trash))
+        func window() -> NSWindow {
+            let window = OwnDelegateWindow(contentRect: CGRect(x: -3000, y: -3000, width: 200, height: 100),
+                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.orderFront(nil)
+            return window
+        }
+        let firstDelegate = CloseRecorder()
+        var windows = [window()]
+        windows[0].delegate = firstDelegate
+        let guardian = LastWindowGuard(model: model, windows: { windows })
+        let batch = Task { await model.copyItems(select(model, four), to: destination) }
+        #expect(await waitUntil { model.batchRunner.isRunning })
+        let late = window()
+        windows.append(late)
+        late.update()  // AppKit sends this on every event pass
+        // SwiftUI may set its own delegate after the window is on screen.
+        let original = CloseRecorder()
+        late.delegate = original
+        late.update()
+        windows[0].performClose(nil)
+        #expect(await waitUntil { !windows[0].isVisible })  // not the last window
+        #expect(firstDelegate.asked == 1)
+        #expect(model.batchRunner.isRunning)
+        late.performClose(nil)
+        #expect(late.isVisible)
+        #expect(original.asked == 0)
+        for _ in four { organizer.release.signal() }  // the batch ends even when nothing cancelled it
+        #expect(await waitUntil { !late.isVisible })
+        await batch.value
+        #expect(original.asked == 1)
+        #expect(late.delegate === original)
         #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
         withExtendedLifetime(guardian) {}
     }
@@ -596,6 +639,14 @@ struct BatchOperationRunnerFlowTests {
 private final class ClosableWindow: NSWindow {
     override func performClose(_ sender: Any?) {
         if delegate?.windowShouldClose?(self) ?? true { close() }
+    }
+}
+
+/// Like a SwiftUI window: it closes only while its own delegate is in place (T112).
+private final class OwnDelegateWindow: NSWindow {
+    override func performClose(_ sender: Any?) {
+        guard delegate?.windowShouldClose?(self) ?? true, delegate == nil || delegate is CloseRecorder else { return }
+        close()
     }
 }
 

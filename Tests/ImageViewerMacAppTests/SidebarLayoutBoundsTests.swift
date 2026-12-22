@@ -88,6 +88,54 @@ struct SidebarLayoutBoundsTests {
         #expect(!model.isExpanded(tree.parent))
     }
 
+    @Test("A refresh lists new and missing folders and keeps the open ones open (018 T113)")
+    func refreshKeepsExpansion() async throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let gone = try GalleryFixtureBuilder.makeFolder("gone", in: tree.parent)
+        _ = try GalleryFixtureBuilder.makeFolder("inner", in: gone)
+        let model = FolderTreeModel()
+        model.setRoot(tree.parent, sortMode: .windowsCompatible)
+        model.expand(tree.folderA, sortMode: .windowsCompatible)
+        model.expand(gone, sortMode: .windowsCompatible)
+        func names(_ folder: URL) -> [String] {
+            (model.children[ContainerLocation.canonicalize(folder).path] ?? []).map(\.name)
+        }
+        _ = try GalleryFixtureBuilder.makeFolder("made", in: tree.parent)
+        _ = try GalleryFixtureBuilder.makeFolder("deep", in: tree.folderA)
+        try FileManager.default.moveItem(at: gone, to: tree.root.appendingPathComponent("elsewhere"))
+        await model.refresh(sortMode: .windowsCompatible)
+        #expect(names(tree.parent).contains("made"))
+        #expect(!names(tree.parent).contains("gone"))
+        #expect(names(tree.folderA) == ["deep"])
+        #expect(model.isExpanded(tree.parent))
+        #expect(model.isExpanded(tree.folderA))
+        #expect(!model.isExpanded(gone))
+        #expect(model.children[ContainerLocation.canonicalize(gone).path] == nil)
+    }
+
+    @Test("File actions that change folders ask the sidebar tree to refresh (018 T113)")
+    func fileActionsRefreshTheTree() async throws {
+        let tree = try SelectionFixtureBuilder.build()
+        defer { tree.cleanUp() }
+        let destination = try GalleryFixtureBuilder.makeFolder("dest", in: tree.root)
+        let model = await SelectionTestModel.make(tree: tree, trash: FolderTrashOperator(trash: tree.trash))
+        func items(_ kind: ItemKind) -> [BrowserItem] { model.browserItems.filter { $0.kind == kind } }
+        func refreshes(_ action: () async -> Void) async -> Bool {
+            let before = model.folderTreeRevision
+            await action()
+            return model.folderTreeRevision != before
+        }
+        model.requestNewFolderFromSelection(Array(items(.image).prefix(2)))
+        #expect(await refreshes { await model.confirmNewFolder() })
+        #expect(await refreshes { await model.undoAndWait() })
+        let folder = try #require(items(.folder).first)
+        #expect(await refreshes { await model.copyItems([folder], to: destination) })
+        #expect(await refreshes { await model.runBatchTrash([folder]) })
+        #expect(await refreshes { await model.undoAndWait() })
+        #expect(await !refreshes { await model.copyItems(Array(items(.image).prefix(1)), to: destination) })
+    }
+
     @Test("No tree in single-file mode (Q25)")
     func noTreeInSingleFile() throws {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()

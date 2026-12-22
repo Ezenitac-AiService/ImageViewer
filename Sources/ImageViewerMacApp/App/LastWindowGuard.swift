@@ -7,14 +7,18 @@ import ImageViewerCore
 /// quitting: the operation ends safely first, and the window closes afterwards.
 ///
 /// The window's own delegate is replaced only while an operation runs, and every other delegate
-/// call is forwarded to it.
+/// call is forwarded to it. Windows opened meanwhile are held once they are on screen (T112). A
+/// SwiftUI window closes only with its own delegate, so a window that may close gets it back first.
 @MainActor
 final class LastWindowGuard {
     private let windows: () -> [NSWindow]
     private weak var model: MacViewerModel?
     private var proxies: [WindowCloseProxy] = []
     private var observation: AnyCancellable?
+    private var windowUpdates: AnyCancellable?
     private var isClosing = false
+    /// The window that is closing with its own delegate in place.
+    private weak var handedBack: NSWindow?
 
     init(model: MacViewerModel, windows: @escaping () -> [NSWindow] = { ViewerWindows.all }) {
         self.model = model
@@ -29,19 +33,36 @@ final class LastWindowGuard {
 
     private func hold() {
         release()
-        proxies = windows().map { window in
-            WindowCloseProxy(window: window) { [weak self] in self?.shouldClose($0) ?? true }
-        }
+        windows().forEach(hold)
+        // AppKit posts this for every window on each event pass. It also covers a delegate that
+        // SwiftUI sets after the window is on screen.
+        windowUpdates = NotificationCenter.default.publisher(for: NSWindow.didUpdateNotification)
+            .sink { [weak self] notification in
+                MainActor.assumeIsolated {
+                    guard let self, let window = notification.object as? NSWindow, window.isVisible,
+                          window !== self.handedBack, !(window.delegate is WindowCloseProxy),
+                          self.windows().contains(where: { $0 === window }) else { return }
+                    self.hold(window)
+                }
+            }
+    }
+
+    private func hold(_ window: NSWindow) {
+        proxies.append(WindowCloseProxy(window: window) { [weak self] in self?.shouldClose($0) ?? true })
     }
 
     private func release() {
-        proxies.forEach { $0.restore() }
+        windowUpdates = nil
+        proxies.reversed().forEach { $0.restore() }
         proxies = []
     }
 
     private func shouldClose(_ window: NSWindow) -> Bool {
         guard let model, model.batchRunner.isRunning else { return true }
-        guard !windows().contains(where: { $0 !== window && ($0.isVisible || $0.isMiniaturized) }) else { return true }
+        guard !windows().contains(where: { $0 !== window && ($0.isVisible || $0.isMiniaturized) }) else {
+            handBackAndClose(window)
+            return false
+        }
         guard !isClosing else { return false }
         isClosing = true
         Task { [weak self, weak window] in
@@ -51,15 +72,27 @@ final class LastWindowGuard {
         }
         return false
     }
+
+    private func handBackAndClose(_ window: NSWindow) {
+        Task { [weak self, weak window] in
+            guard let self, let window else { return }
+            handedBack = window
+            proxies.reversed().filter { $0.window === window }.forEach { $0.restore() }
+            proxies.removeAll { $0.window === window }
+            window.performClose(nil)
+            handedBack = nil
+        }
+    }
 }
 
 /// Stands in for a window's delegate and decides only `windowShouldClose`.
 @MainActor
 private final class WindowCloseProxy: NSObject, NSWindowDelegate {
-    private weak var window: NSWindow?
+    private(set) weak var window: NSWindow?
     private let mayClose: (NSWindow) -> Bool
-    /// Set once; the Objective-C runtime reads it while forwarding.
-    private nonisolated(unsafe) weak var original: (any NSWindowDelegate)?
+    /// Set once; the Objective-C runtime reads it while forwarding. Strong, because SwiftUI lets go
+    /// of its delegate while another one is in its place.
+    private nonisolated(unsafe) let original: (any NSWindowDelegate)?
 
     init(window: NSWindow, mayClose: @escaping (NSWindow) -> Bool) {
         self.window = window

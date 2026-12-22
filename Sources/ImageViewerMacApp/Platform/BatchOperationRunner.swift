@@ -129,9 +129,11 @@ public final class BatchOperationRunner: ObservableObject {
         isProgressVisible = false
         let start = clock.now()
         startedAt = start
+        // Names are read up front: the caller's closure is not `Sendable`, so nothing async may hold it.
+        let names = items.map(name)
         var done: [Done] = []
         func undoAll(failedName: String? = nil, error: Error? = nil) async -> Outcome<Done> {
-            await rollBack(zip(items, done).map { (name($0), $1) }, rollback: rollback, finalRollback: finalRollback,
+            await rollBack(zip(names, done).map { ($0, $1) }, rollback: rollback, finalRollback: finalRollback,
                            finalRollbackName: finalRollbackName, failedName: failedName, error: error)
         }
         state = .running(done: 0, total: items.count)
@@ -147,14 +149,14 @@ public final class BatchOperationRunner: ObservableObject {
             rollbackProgress = nil
         }
 
-        for item in items {
+        for (index, item) in items.enumerated() {
             await Task.yield()
             if cancelRequested || Task.isCancelled { return await undoAll() }
             do {
                 done.append(try await Self.offMain { try perform(item) })
             } catch {
                 state = .failing
-                return await undoAll(failedName: LogRedactor.sanitize(name(item)), error: error)
+                return await undoAll(failedName: LogRedactor.sanitize(names[index]), error: error)
             }
             if cancelRequested { return await undoAll() }
             state = .running(done: done.count, total: items.count)

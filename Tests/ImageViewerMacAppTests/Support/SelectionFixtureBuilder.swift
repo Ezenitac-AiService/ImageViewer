@@ -210,7 +210,6 @@ final class RevealRecorder: ClipboardAndFinderPresenting {
     func revealInFinder(urls: [URL]) { reveals.append(urls) }
     private(set) var copiedFiles: [URL] = []
     var destination: URL?
-    func copyFileReference(url: URL) -> Bool { copyFileReferences(urls: [url]) }
     func copyFileReferences(urls: [URL]) -> Bool { copiedFiles.append(contentsOf: urls); return true }
     func copyImage(_ image: CGImage) -> Bool { true }
     func chooseDestinationFolder(suggestedURL: URL?) -> URL? { destination }

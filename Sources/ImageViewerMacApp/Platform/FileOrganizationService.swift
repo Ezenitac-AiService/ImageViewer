@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageViewerCore
+import os
 
 /// Narrow OS boundary for explicit user-initiated file organization (`Constitution IV`, `v4.4.0`).
 public protocol FileOrganizing: Sendable {
@@ -22,10 +23,9 @@ public protocol ClipboardAndFinderPresenting {
     func revealInFinder(url: URL)
     /// Selects every URL with one Finder call (`018` T075).
     func revealInFinder(urls: [URL])
-    func copyFileReference(url: URL) -> Bool
     /// Puts every file on the clipboard with one write (`018` T082).
     func copyFileReferences(urls: [URL]) async -> Bool
-    func copyImage(_ image: CGImage) -> Bool
+    func copyImage(_ image: CGImage) async -> Bool
     func chooseDestinationFolder(suggestedURL: URL?) -> URL?
 }
 
@@ -179,6 +179,10 @@ public struct SystemFinderTagOperator: FinderTagging {
 @MainActor
 public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenting {
     private let pasteboardName: NSPasteboard.Name
+    /// Every write runs here, one after another, so two copies never mix (`018` T111).
+    private let writeQueue = DispatchQueue(label: "com.ezenitac.imageviewer.clipboard", qos: .userInitiated)
+    /// The number of the newest copy; a waiting write that a newer copy has replaced is skipped.
+    private let newestCopy = OSAllocatedUnfairLock(initialState: 0)
 
     /// Tests pass a private pasteboard name, so they never touch the user's clipboard.
     public init(pasteboardName: NSPasteboard.Name = .general) {
@@ -196,30 +200,37 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
         NSWorkspace.shared.activateFileViewerSelecting(urls)
     }
 
-    public func copyFileReference(url: URL) -> Bool { Self.write([url], to: pasteboardName) }
-
     /// Off the main actor: 10,000 files take more than half a second (`018` T100).
     public func copyFileReferences(urls: [URL]) async -> Bool {
-        let name = pasteboardName
-        return await Task.detached(priority: .userInitiated) { Self.write(urls, to: name) }.value
-    }
-
-    private nonisolated static func write(_ urls: [URL], to name: NSPasteboard.Name) -> Bool {
-        let pb = NSPasteboard(name: name)
-        pb.clearContents()
-        return pb.writeObjects(urls.map { $0 as NSURL })
-    }
-
-    public func copyImage(_ image: CGImage) -> Bool {
-        let rep = NSBitmapImageRep(cgImage: image)
-        guard let pngData = rep.representation(using: .png, properties: [:]) else {
-            return false
+        await write { pasteboard in
+            pasteboard.clearContents()
+            return pasteboard.writeObjects(urls.map { $0 as NSURL })
         }
-        let pb = NSPasteboard(name: pasteboardName)
-        pb.clearContents()
-        let item = NSPasteboardItem()
-        item.setData(pngData, forType: .png)
-        return pb.writeObjects([item])
+    }
+
+    public func copyImage(_ image: CGImage) async -> Bool {
+        await write { pasteboard in
+            guard let pngData = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                return false
+            }
+            pasteboard.clearContents()
+            let item = NSPasteboardItem()
+            item.setData(pngData, forType: .png)
+            return pasteboard.writeObjects([item])
+        }
+    }
+
+    /// A skipped write reports success: the newer copy is what the user asked for last.
+    private func write(_ body: @escaping @Sendable (NSPasteboard) -> Bool) async -> Bool {
+        let name = pasteboardName
+        let newest = newestCopy
+        let copy = newest.withLock { $0 += 1; return $0 }
+        return await withCheckedContinuation { continuation in
+            writeQueue.async {
+                guard newest.withLock({ $0 }) == copy else { return continuation.resume(returning: true) }
+                continuation.resume(returning: autoreleasepool { body(NSPasteboard(name: name)) })
+            }
+        }
     }
 
     public func chooseDestinationFolder(suggestedURL: URL?) -> URL? {

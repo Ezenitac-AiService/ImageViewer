@@ -27,7 +27,9 @@ extension MacViewerModel {
     public func canvasContextMenu() -> NSMenu? {
         guard session.currentEntry != nil else { return nil }
         let menu = NSMenu()
-        menu.addItem(ClosureMenuItem(title: localized("menu.copyImage")) { [weak self] in self?.copyCurrentImage() })
+        menu.addItem(ClosureMenuItem(title: localized("menu.copyImage")) { [weak self] in
+            Task { await self?.copyCurrentImage() }
+        })
         menu.addItem(ClosureMenuItem(title: localized("menu.revealInFinder")) { [weak self] in self?.revealCurrentInFinder() })
         menu.addItem(.separator())
         menu.addItem(ClosureMenuItem(title: localized("menu.rotateCW")) { [weak self] in self?.rotateClockwise() })

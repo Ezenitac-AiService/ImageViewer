@@ -223,6 +223,8 @@ extension MacViewerModel {
             },
             rollback: { _ = try trash.moveToTrash(at: $0) }
         )
+        // The destination may be a folder the sidebar tree shows (T113).
+        if case .rolledBack = outcome {} else if items.contains(where: { $0.kind.isContainer }) { folderTreeRevision += 1 }
         reportBatch(outcome)
         applyDeferredRecursiveListing()
     }
@@ -514,6 +516,7 @@ extension MacViewerModel {
 
     /// Rescans the containers of the current folder after a folder was created or trashed.
     func refreshBrowserAfterFileChange() async {
+        folderTreeRevision += 1
         guard case .folder(let rootURL, _) = session.accessMode else { return }
         let folder = currentFolderURL ?? rootURL
         await scanCoordinator.rescan(folder: folder, sortMode: settings.naturalSortMode, previewStyle: settings.folderPreviewStyle)

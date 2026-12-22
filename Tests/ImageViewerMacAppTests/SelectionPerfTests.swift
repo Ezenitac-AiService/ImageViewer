@@ -165,6 +165,39 @@ struct SelectionPerfTests {
         #expect(items.last?.string(forType: .fileURL) == urls.last?.absoluteString)
     }
 
+    @Test("Copies that overlap leave exactly the newest one on the clipboard (T111)")
+    func overlappingCopies() async throws {
+        let image = try #require(CGContext(
+            data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )?.makeImage())
+        let many = (0..<Self.scale).map { URL(fileURLWithPath: "/tmp/iv-none/old\($0).png") }
+        let few = (0..<10).map { URL(fileURLWithPath: "/tmp/iv-none/new\($0).png") }
+        for delay in [0, 20, 100] {
+            for copiesImage in [false, true] {
+                let name = NSPasteboard.Name("iv-test-\(UUID().uuidString)")
+                defer { NSPasteboard(name: name).releaseGlobally() }
+                let presenter = SystemClipboardAndFinderPresenter(pasteboardName: name)
+                var results: [Bool] = []
+                await expectResponsive("overlapping copies") {
+                    let first = Task { await presenter.copyFileReferences(urls: many) }
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    await Task.yield()
+                    results.append(copiesImage ? await presenter.copyImage(image) : await presenter.copyFileReferences(urls: few))
+                    results.append(await first.value)
+                }
+                #expect(results == [true, true])
+                let items = NSPasteboard(name: name).pasteboardItems ?? []
+                if copiesImage {
+                    #expect(items.count == 1)
+                    #expect(items.first?.types.contains(.png) == true)
+                } else {
+                    #expect(items.map { $0.string(forType: .fileURL) } == few.map(\.absoluteString))
+                }
+            }
+        }
+    }
+
     @Test("10,000 items: Show Info, Reveal, and menu enablement keep the main actor free (T095)")
     func scaleInfoRevealMenus() async throws {
         let tree = try SelectionFixtureBuilder.buildFlat(count: Self.scale)

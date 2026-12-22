@@ -28,13 +28,14 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - Some file commands still ran while a confirmation or prompt was open.
 - A folder copy that failed midway left a partial folder behind. The partial copy now goes to the Trash.
 - `⌘F` did not focus the filter field, and `⌘Z` did nothing in text fields.
-- Quitting during a batch (`⌘Q` or closing the last window) left some files moved. Trash, Move, Copy, and New Folder now roll back fully, and Undo and tagging finish, before the app quits. If a rollback fails, the app stays open and says so.
+- Quitting during a batch (`⌘Q` or closing the last window) left some files moved. Trash, Move, Copy, and New Folder now roll back fully, and Undo and tagging finish, before the app quits. If a rollback fails, the app stays open and says so. A window opened during the operation is also kept open when it is the last one.
 - Rolling back a batch showed no progress, and the rollback-failure message showed untranslated error names and left out the file name.
-- The app paused while copying many files with Copy File.
+- The app paused while copying many files with Copy File. Copying again before it ends leaves only the newest copy on the clipboard.
 - With two or more windows open, `⌘F` could focus the filter field of another window.
 - A change of the recursive-subfolders setting during a file operation did not reach the list. It now applies when the operation ends.
 - The sidebar (`⌘L`) closed every time another folder or archive was opened.
 - Choosing a folder by name in the sidebar did not show its subfolders, and expanding a subfolder folded the whole tree.
+- The folder tree in the sidebar did not change when a folder or archive was created, moved, sent to the Trash, or restored.
 - Renaming a video turned it into an image entry.
 - Wheel zoom from Actual Size (`⌘1`) made the image jump, and the zoom lock did not remember Actual Size or fit.
 - The Info HUD (`⌘I`) covered the lock indicator.

@@ -16,11 +16,6 @@ private final class RecordingClipboardPresenter: ClipboardAndFinderPresenting {
         revealedURLs.append(url)
     }
 
-    func copyFileReference(url: URL) -> Bool {
-        copiedFiles.append(url)
-        return true
-    }
-
     func copyFileReferences(urls: [URL]) -> Bool {
         copiedFiles.append(contentsOf: urls)
         return true
@@ -62,7 +57,7 @@ struct FileOrganizationFlowTests {
 
     @MainActor
     @Test("US1: Reveal in Finder, Copy File, Copy Image, and archive read-only guards (Q3: A)")
-    func revealAndClipboardRespectArchiveMode() throws {
+    func revealAndClipboardRespectArchiveMode() async throws {
         let dir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -78,7 +73,7 @@ struct FileOrganizationFlowTests {
         let resolvedImg = try #require(model.session.currentEntry?.url)
 
         model.revealCurrentInFinder()
-        model.copyCurrentFile()
+        await model.copyCurrentFile()
         #expect(presenter.revealedURLs == [resolvedImg])
         #expect(presenter.copiedFiles == [resolvedImg])
 
@@ -94,7 +89,7 @@ struct FileOrganizationFlowTests {
         model.revealCurrentInFinder()
         #expect(presenter.revealedURLs == [archiveURL])
 
-        model.copyCurrentFile()
+        await model.copyCurrentFile()
         #expect(model.diagnosticMessage != nil)
         model.requestRename()
         #expect(!model.isRenamePresented)
