@@ -1,0 +1,353 @@
+import AppKit
+import Foundation
+import ImageViewerCore
+
+/// Why a container was opened; every origin except `.history` and `.restore` records history (contract C2).
+public enum NavigationOrigin: Equatable, Sendable {
+    case user
+    case history
+    case jump
+    case goUp
+    case boundary
+    case restore
+
+    var recordsHistory: Bool { self != .history && self != .restore }
+}
+
+/// Transient, localized, VoiceOver-announced notice shown over the canvas/browser.
+public struct GalleryNotice: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case boundaryHint
+        case noMoreItems
+        case jumped
+        case needsFolderAccess
+    }
+
+    public let kind: Kind
+    public let text: String
+}
+
+/// Container / history / boundary state for one window (`017`, `T026`).
+/// Pure decisions live in Core (`SiblingContainerNavigator`, `NavigationHistory`,
+/// `BoundaryAdvanceArbiter`, `ShortcutGate`); this class only holds their state.
+@MainActor
+public final class GalleryNavigationModel: ObservableObject {
+    @Published public internal(set) var history = NavigationHistory()
+    @Published public internal(set) var notice: GalleryNotice?
+    public internal(set) var arbiter: BoundaryAdvanceArbiter
+    public let navigator: SiblingContainerNavigator
+
+    /// Where to return when the password prompt of an entered archive is cancelled.
+    var pendingRestore: HistoryEntry?
+    /// History entry recorded only once an encrypted archive is unlocked.
+    var pendingPush: HistoryEntry?
+    private var noticeClearTask: Task<Void, Never>?
+
+    public init(qualifier: ArchiveQualifying, clock: MonotonicClock = SystemMonotonicClock()) {
+        self.navigator = SiblingContainerNavigator(qualifier: qualifier)
+        self.arbiter = BoundaryAdvanceArbiter(clock: clock)
+    }
+
+    func post(_ kind: GalleryNotice.Kind, _ text: String) {
+        notice = GalleryNotice(kind: kind, text: text)
+        AccessibilityAnnouncer.announce(text)
+        noticeClearTask?.cancel()
+        let shown = notice
+        noticeClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled, let self, self.notice == shown else { return }
+            self.notice = nil
+        }
+    }
+
+    func clearNotice() {
+        noticeClearTask?.cancel()
+        notice = nil
+    }
+}
+
+/// Unmodified letter keys of the gallery (Q18): `A` previous container, `D` next container.
+public enum GalleryKeyMap {
+    /// Only an unmodified `←`/`→` (key codes 123/124) is the confirming second press (FR-005).
+    public static func keepsBoundaryArmed(keyCode: UInt16, hasModifiers: Bool) -> Bool {
+        !hasModifiers && (keyCode == 123 || keyCode == 124)
+    }
+
+    public static func containerJumpDirection(for characters: String?) -> FolderNavigationDirection? {
+        switch characters?.lowercased() {
+        case "a": return .previous
+        case "d": return .next
+        default: return nil
+        }
+    }
+}
+
+// MARK: - MacViewerModel orchestration (FR-005, FR-006, Q10, Q13, Q17, Q18, Q25)
+
+extension MacViewerModel {
+    /// The container the session currently shows, or `nil` without folder consent.
+    public var currentContainer: ContainerLocation? {
+        guard let root = authorizedParentRootURL else { return nil }
+        switch session.accessMode {
+        case .folder(let url, _):
+            return ContainerLocation.folder(url, authorizedRoot: root)
+        case .archive(let url, _):
+            return ContainerLocation.archive(url, authorizedRoot: root)
+        case .singleFile:
+            return nil
+        }
+    }
+
+    public var shortcutContext: ShortcutContext {
+        let access: GateAccessMode
+        switch session.accessMode {
+        case .singleFile: access = .singleFile
+        case .folder: access = authorizedParentRootURL == nil ? .singleFile : .folder
+        case .archive: access = currentContainer == nil ? .singleFile : .archive
+        }
+        var atRoot = false
+        if case .folder(let url)? = currentContainer, let root = authorizedParentRootURL {
+            atRoot = url.path == ContainerLocation.canonicalize(root).path
+        }
+        return ShortcutContext(
+            isTrashOverlay: isTrashConfirmationPresented,
+            isPasswordOverlay: isArchivePasswordPresented,
+            isRenameOverlay: isRenamePresented,
+            isTextInputFocused: isTextInputFocused,
+            accessMode: access,
+            viewMode: viewMode == .browser ? .browser : .single,
+            isAtAuthorizedRoot: atRoot,
+            isZoomedBeyondFit: session.zoomScale > 1.0001
+        )
+    }
+
+    /// IDs of the active navigation set (the filtered set while a filter is active, Q7).
+    public var navigationEntryIDs: [String] {
+        filteredEntries.map(\.entry.id)
+    }
+
+    // MARK: Opening containers
+
+    public func openContainer(
+        _ location: ContainerLocation,
+        origin: NavigationOrigin,
+        landing: BoundaryLandingPosition = .first,
+        selectedItemID: String? = nil,
+        restoreTo explicitRestore: HistoryEntry? = nil
+    ) async {
+        guard let root = authorizedParentRootURL, location.isInside(root: root) else { return }
+        gallery.arbiter.disarm()
+        if origin != .restore, location != currentContainer { applyCarryOverPolicy() }
+
+        // Anchor the location we are leaving in history before moving on.
+        if origin.recordsHistory, let current = currentContainer {
+            if gallery.history.current?.location != current {
+                gallery.history.push(HistoryEntry(location: current))
+            }
+            gallery.history.updateCurrent(scrollAnchorID: session.currentEntry?.id, selectedItemID: session.currentEntry?.id)
+        }
+        let leaving = explicitRestore ?? currentContainer.map {
+            HistoryEntry(location: $0, scrollAnchorID: session.currentEntry?.id, selectedItemID: session.currentEntry?.id)
+        }
+        let newEntry = HistoryEntry(location: location)
+
+        switch location {
+        case .folder(let url):
+            openFolder(
+                url: url,
+                persistBookmark: false,
+                acquireSecurityScope: false,
+                authorizedParentRoot: root,
+                landing: landing,
+                selectedItemID: selectedItemID
+            )
+            if origin.recordsHistory { gallery.history.push(newEntry) }
+        case .archive(let url, _):
+            gallery.pendingRestore = leaving
+            gallery.pendingPush = origin.recordsHistory ? newEntry : nil
+            await loadArchive(
+                url: url,
+                acquireSecurityScope: false,
+                authorizedRoot: root,
+                landing: landing,
+                selectedItemID: selectedItemID
+            )
+            if !isArchivePasswordPresented {
+                if let push = gallery.pendingPush { gallery.history.push(push) }
+                gallery.pendingPush = nil
+                gallery.pendingRestore = nil
+            }
+        }
+    }
+
+    /// Records the encrypted archive in history once it has been unlocked.
+    func commitPendingArchiveHistory() {
+        if let push = gallery.pendingPush { gallery.history.push(push) }
+        gallery.pendingPush = nil
+        gallery.pendingRestore = nil
+    }
+
+    /// Password Cancel: return to the previous container, scroll anchor and selection (contract C2).
+    public func cancelArchivePasswordAndRestore() async {
+        let restore = gallery.pendingRestore
+        gallery.pendingRestore = nil
+        gallery.pendingPush = nil
+        clearActiveArchivePassword()
+        guard let restore else { return }
+        await openContainer(restore.location, origin: .restore, selectedItemID: restore.selectedItemID)
+    }
+
+    // MARK: Commands
+
+    @discardableResult
+    private func gate(_ command: GalleryCommand) -> Bool {
+        switch ShortcutGate.decide(command, context: shortcutContext) {
+        case .allow:
+            return true
+        case .deny:
+            return false
+        case .needsFolderAccess:
+            gallery.post(.needsFolderAccess, localized("container.grantFolderAccess"))
+            return false
+        }
+    }
+
+    /// `⌘↑` Go Up (Q13): archive → its folder, folder → parent; disabled at the root.
+    public func goUp() async {
+        guard gate(.goUp), let root = authorizedParentRootURL,
+              let parent = currentContainer?.parent(authorizedRoot: root) else { return }
+        await openContainer(parent, origin: .goUp)
+    }
+
+    public func navigateBack() async {
+        guard gate(.historyBack) else { return }
+        await moveInHistory(forward: false)
+    }
+
+    public func navigateForward() async {
+        guard gate(.historyForward) else { return }
+        await moveInHistory(forward: true)
+    }
+
+    private func moveInHistory(forward: Bool) async {
+        guard let root = authorizedParentRootURL else { return }
+        let leaving = currentContainer.map {
+            HistoryEntry(location: $0, scrollAnchorID: session.currentEntry?.id, selectedItemID: session.currentEntry?.id)
+        }
+        if let current = currentContainer, gallery.history.current?.location == current {
+            gallery.history.updateCurrent(scrollAnchorID: session.currentEntry?.id, selectedItemID: session.currentEntry?.id)
+        }
+        let isValid: (HistoryEntry) -> Bool = { entry in
+            entry.location.isInside(root: root) && FileManager.default.fileExists(atPath: entry.location.url.path)
+        }
+        let target = forward ? gallery.history.forward(isValid: isValid) : gallery.history.back(isValid: isValid)
+        guard let target else { return }
+        await openContainer(target.location, origin: .history, selectedItemID: target.selectedItemID, restoreTo: leaving)
+    }
+
+    /// `⌥←`/`⌥→`, `A`/`D`, side buttons: immediate jump to the first image (Q18).
+    public func jumpContainer(_ direction: FolderNavigationDirection) async {
+        let command: GalleryCommand = direction == .next ? .containerJumpNext : .containerJumpPrevious
+        guard gate(command), let root = authorizedParentRootURL, let current = currentContainer else { return }
+        gallery.arbiter.disarm()
+        guard let target = await gallery.navigator.adjacent(
+            from: current, root: root, direction: direction, naturalSortMode: settings.naturalSortMode
+        ) else { return }
+        await openContainer(target, origin: .jump, landing: .first)
+        gallery.post(.jumped, String(format: localized("container.opened"), target.displayName))
+    }
+
+    /// Mouse buttons 3/4 per `mouseSideButtonAction` (Q18).
+    public func handleSideButton(_ direction: FolderNavigationDirection) async {
+        switch settings.mouseSideButtonAction {
+        case .containerJump:
+            await jumpContainer(direction)
+        case .history:
+            if direction == .previous { await navigateBack() } else { await navigateForward() }
+        }
+    }
+
+    /// Manual `←`/`→` with the Q17 boundary behavior. Slideshow advancement never comes here.
+    public func navigateItem(_ direction: FolderNavigationDirection) async {
+        let command: GalleryCommand = direction == .next ? .nextItem : .previousItem
+        guard gate(command) else { return }
+        let navigationSet = navigationEntryIDs
+
+        guard let root = authorizedParentRootURL, let current = currentContainer else {
+            // Single-file mode or a directly opened archive: pre-`017` behavior.
+            if direction == .next { nextImage() } else { previousImage() }
+            return
+        }
+
+        let atBoundary = BoundaryAdvanceArbiter.isAtBoundary(
+            currentID: session.currentEntry?.id, navigationSet: navigationSet, direction: direction
+        )
+        guard atBoundary else {
+            gallery.arbiter.disarm()
+            stepWithin(navigationSet, direction: direction)
+            return
+        }
+
+        let behavior = settings.containerBoundaryBehavior
+        var target: ContainerLocation?
+        if behavior != .wrapWithinContainer {
+            target = await gallery.navigator.adjacent(
+                from: current, root: root, direction: direction, naturalSortMode: settings.naturalSortMode
+            )
+        }
+
+        switch gallery.arbiter.handlePress(direction, isAtBoundary: true, target: target, behavior: behavior) {
+        case .notAtBoundary:
+            stepWithin(navigationSet, direction: direction)
+        case .wrap:
+            wrapWithin(navigationSet, direction: direction)
+        case .armed(let t, let d):
+            let key = d == .next ? "boundary.hintNext" : "boundary.hintPrevious"
+            gallery.post(.boundaryHint, String(format: localized(key), t.displayName))
+        case .advance(let t, let d):
+            await openContainer(t, origin: .boundary, landing: BoundaryAdvanceArbiter.landingPosition(for: d))
+            gallery.post(.jumped, String(format: localized("container.opened"), t.displayName))
+        case .noMoreItems(let d):
+            gallery.post(.noMoreItems, localized(d == .next ? "boundary.noMoreNext" : "boundary.noMorePrevious"))
+        }
+    }
+
+    private func stepWithin(_ ids: [String], direction: FolderNavigationDirection) {
+        guard !ids.isEmpty else { return }
+        let targetID: String
+        if let currentID = session.currentEntry?.id, let i = ids.firstIndex(of: currentID) {
+            let next = direction == .next ? i + 1 : i - 1
+            guard ids.indices.contains(next) else { return }
+            targetID = ids[next]
+        } else {
+            targetID = direction == .next ? ids[0] : ids[ids.count - 1]
+        }
+        if let index = session.entries.firstIndex(where: { $0.id == targetID }) {
+            selectEntry(at: index)
+        }
+    }
+
+    private func wrapWithin(_ ids: [String], direction: FolderNavigationDirection) {
+        guard let targetID = direction == .next ? ids.first : ids.last,
+              let index = session.entries.firstIndex(where: { $0.id == targetID }) else { return }
+        selectEntry(at: index)
+    }
+
+    /// Selects the landing entry after a container opens: an explicit ID wins, then first/last.
+    func landingIndex(in entries: [ImageEntry], landing: BoundaryLandingPosition, selectedItemID: String?) -> Int? {
+        guard !entries.isEmpty else { return nil }
+        if let selectedItemID, let index = entries.firstIndex(where: { $0.id == selectedItemID }) {
+            return index
+        }
+        return landing == .last ? entries.count - 1 : 0
+    }
+}
+
+extension MacViewerModel {
+    /// FR-005 / Q17: any input other than the confirming `←`/`→` disarms a pending boundary hint.
+    public func noteNonBoundaryInput() {
+        guard gallery.arbiter.isArmed else { return }
+        gallery.arbiter.disarm()
+        if gallery.notice?.kind == .boundaryHint { gallery.notice = nil }
+    }
+}

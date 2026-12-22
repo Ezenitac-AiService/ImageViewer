@@ -2,8 +2,13 @@
 
 # 보안 정책
 
-- 모든 외부 이미지, 경로, 드래그 앤 드롭 입력, 북마크, 설정 파일은 신뢰할 수 없는 입력(Zero Trust)으로 취급합니다.
-- **최소 권한 App Sandbox + Hardened Runtime**: `user-selected.read-only`, `bookmarks.app-scope`만 허용하며 네트워크 권한을 부여하지 않습니다.
-- **`ImageIO` 심층 방어 및 잔여 리스크**: 구체적 리프 UTI 화이트리스트(`CGImageSourceSetAllowableTypes`, 추상 `public.image` 금지), `kCGImageSourceShouldCache: false`, 압축 바이트 상한(`512 MB`), 기본 픽셀 상한(`150 MP`), 스크립트 위장 차단을 적용합니다. **전용 XPC 헬퍼 프로세스 격리**는 후속 보안 강화 마일스톤으로 예정되어 있으며, 현재는 인프로세스 파싱 잔여 리스크가 존재합니다.
-- **N-2 롤링 OS 보안 정책**: 2026년 12월 기준 `macOS 15 (Sequoia)+`를 최소 지원 버전으로 유지하며 매년 재평가합니다.
+- 모든 외부 이미지, 동영상, 압축 파일, 경로, 드래그 앤 드롭 입력, 북마크, 설정 파일은 신뢰할 수 없는 입력(Zero Trust)으로 취급합니다.
+- **최소 권한 App Sandbox + Hardened Runtime (`v4.4.0`)**:
+  - 메인 앱(`ImageViewerMacApp`): `user-selected.read-write`는 **사용자의 명시적 요청에 의한 작업(휴지통 이동 삭제, 이름 변경·동일 볼륨 이동·복사, Finder 컬러 태그 쓰기)**에만 사용하며, 영구 삭제(`unlink`)와 백그라운드 자동 수정은 금지합니다. `bookmarks.app-scope` 외에 네트워크 권한은 부여하지 않습니다.
+  - 격리 디코더(`DecoderService.xpc`): 독립 최소 샌드박스(`app-sandbox` 단독, `inherit` 없음)로 동작하며 **쓰기 권한이 전혀 없는 완전 읽기 전용**입니다.
+- **격리 XPC 디코더(`DecoderService.xpc`)**: 모든 이미지·압축 파일 디코딩은 `DecoderService.xpc`로 격리되며, `IOSurface` 제로 CPU 복사와 커널 속성 교차 검증, `15s` 타임아웃, 동일 파일 `0`회 재시도를 강제합니다.
+- **`ImageIO` 심층 방어**: 시작 시 `CGImageSourceSetAllowableTypes` 구체적 리프 UTI 화이트리스트 1회 고정(추상 `public.image` 금지), `kCGImageSourceShouldCache: false`, 압축 바이트 상한(`512 MB`), 기본 픽셀 상한(`150 MP`), 스크립트/문서 위장 차단(`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`)을 적용합니다.
+- **압축 파일·동영상·경로 안전**: `.zip`/`.cbz`는 읽기 전용 랜덤 액세스 스트리밍(`64 KB` raw DEFLATE, `CWE-409` 방어)만 허용하며 내부 동영상·쓰기 작업을 차단합니다. `.mp4`/`.mov`/`.m4v`는 스크립트 거부 우선 ISO BMFF `ftyp` 매직 바이트 스니핑과 로컬 정규 파일 검증을 거칩니다. 재귀 열거·폴더 점프·파일 정리는 심볼릭 링크를 거부(`CWE-22`)하고 승인된 루트 범위 내부에서만 수행합니다.
+- **설정 저장소**: 컨테이너 내 `Application Support/ImageViewer/settings.json` (원자적 저장, `64 KB` 상한, 심볼릭 링크 거부).
+- **N-2 롤링 OS 보안 정책**: 2026년 12월 기준 `macOS 15 (Sequoia)+` (`arm64`)를 최소 지원 버전으로 유지하며 매년 재평가합니다.
 - 보안 취약점은 공개 이슈 대신 저장소 비공개 보안 채널을 통해 제보해 주세요.

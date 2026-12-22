@@ -2,31 +2,107 @@
 
 # ImageViewer
 
-`Ezenitac-AiService/ImageViewer`는 `edith2580/ImageViewer` (`v1.0.6`)에서 독립 포크된 **Apple 전용 네이티브 이미지 뷰어**입니다.
+![어두운 슬레이트 인디고 배경 위 ImageViewer 앱 아이콘과 가로형 배너](docs/assets/github-banner.png)
 
-## 지원 플랫폼
+`macOS 15+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.1`
 
-- **macOS (Apple Silicon `arm64`, macOS 15 Sequoia 이상)**: Swift 6 네이티브 앱(`ImageViewerMacApp` + `DecoderService.xpc` 격리 디코더 + `ImageViewerCore`). SwiftUI 셸과 Metal/CoreAnimation 캔버스 기반, 외부 의존성 `0개`.
-- **지원 제외**: `iOS`(현재 미지원), `Linux`, `Android`, Intel `x86_64`, `Windows`. 이전 기록은 `legacy-rust-v1.1.0-alpha.2`, `legacy-v1.0.6` 태그에 보존.
+빠르고 안전하게 사진·만화 압축 파일·동영상을 탐색하는 Apple Silicon macOS 네이티브 뷰어입니다.
 
-## 아키텍처 및 보안 요약
+## 주요 기능
 
-- **외부 Swift 패키지 의존성**: `0개` (Apple 시스템 프레임워크 전용)
-- **App Sandbox 최소 권한**: `user-selected.read-write` (사용자 요청 휴지통 이동 전용, `DecoderService.xpc`는 완전 읽기 전용), `bookmarks.app-scope` (네트워크 권한 없음)
-- **`ImageIO` 심층 방어**: 시작 시 `CGImageSourceSetAllowableTypes` 구체적 리프 UTI 1회 고정, `kCGImageSourceShouldCache: false`, 압축 바이트 상한(`512 MB`), 기본 픽셀 상한(`150 MP`), 스크립트/문서 위장 차단(`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`)
-- **설정 저장소**: 컨테이너 내 `Application Support/ImageViewer/settings.json` (원자적 저장, `64 KB` 상한, 심볼릭 링크 거부)
-- **문서 안내**: [지원 기능 및 등급](docs/CAPABILITIES.md) | [첫 실행 안내](docs/FIRST_LAUNCH.md) | [보안 정책](SECURITY.md) | [기여 가이드](CONTRIBUTING.md)
+- **탐색 및 적응형 브라우저**: 단일 파일·폴더 열기, 드래그 앤 드롭, 그리드·폭포수(Masonry) 브라우저(`⌘G`), 이전/다음 형제 폴더 이동(`⌥←`/`⌥→`·마우스 사이드 버튼), 하위 폴더 재귀 열람(기본 OFF), 하단 고정 썸네일 바(`⌥⌘T`).
+- **읽기 전용 압축 파일 뷰어**: `.zip` / `.cbz` 내부 이미지를 임시 압축 해제 없이 스트리밍으로 바로 열람합니다(암호화 압축, 한국어/일본어 파일명 인코딩 폴백, 자연스러운 파일명 순서 정렬 지원).
+- **확장 포맷·HDR/EDR·동영상**: `JXL`, `EXR`, `PSD`, `DDS`, `HDR/Radiance` 확장 포맷과 HDR/EDR 고명암 표시를 지원하며, `.mp4`/`.mov`/`.m4v` 동영상은 썸네일과 인라인 재생을 제공합니다.
+- **Finder 스타일 파일 정리 및 태그**: Finder에서 보기, 파일·이미지(PNG) 복사, 확장자 보존 이름 변경, 동일 볼륨 원자적 이동·복사, 7색 Finder 컬러 태그·필터, 휴지통으로 이동(`Delete`/`⌘⌫`) 및 통합 실행 취소(`⌘Z`).
+- **화면 제어 및 다국어**: EXIF 자동 회전·보기 회전, 확대·축소·이동, 슬라이드쇼 전환, 정보 HUD(`⌘I`), 몰입형 전체화면(`⌃⌘F`), 한국어(`ko`)·영어(`en`) UI.
 
-## 개발 및 검증 명령
+![반투명 유리 카드와 폭포수 갤러리 창을 표현한 ImageViewer 콘셉트 미리보기](docs/assets/web-hero.png)
+<sub>위 이미지는 프로젝트 디자인 콘셉트 미리보기입니다.</sub>
+
+## 단축키
+
+지원 포맷의 전체 목록과 기능 등급·제외 항목은 [지원 기능 및 등급](docs/CAPABILITIES.md)에서 확인할 수 있습니다.
+
+| 구분 | 단축키 | 동작 |
+| :--- | :--- | :--- |
+| **탐색** | `⌘G` | 단일 이미지 / 그리드·폭포수 브라우저 전환 |
+| **탐색** | `←` / `→` | 이전 / 다음 미디어 |
+| **탐색** | `⌥←` / `⌥→` | 이전 / 다음 형제 폴더 (마우스 사이드 버튼 지원) |
+| **보기** | `Space` | 동영상 재생·일시정지 / 이미지 슬라이드쇼 |
+| **보기** | `⌘L` / `⌘I` | 사이드바 / 정보 HUD 토글 |
+| **보기** | `⌥⌘T` | 하단 썸네일 바 모드 순환 |
+| **보기** | `⌘R` / `⇧⌘R` | 시계 방향 / 반시계 방향 보기 회전 |
+| **보기** | `⌃⌘F` | 몰입형 전체화면 전환 |
+| **정리** | `Delete` / `⌘⌫` | 휴지통으로 이동 (확인 창 지원) |
+| **정리** | `⌘Z` | 최근 작업 실행 취소 (휴지통·이름 변경·이동) |
+
+## 시작하기
+
+### 지원 환경 및 요구 사항
+
+- **지원**: Apple Silicon(`arm64`), **macOS 15 Sequoia 이상**, Swift 6 도구체인(Xcode 또는 Command Line Tools)
+- **지원 제외**: `iOS`(현재 미지원), `Linux`, `Android`, Intel `x86_64`, `Windows`
+
+### 빌드 및 실행
 
 ```bash
+# 저장소 클론 후 프로젝트 폴더로 이동
+cd ImageViewer
+
+# Release .app 번들 및 .dmg 패키징 (Apple Silicon arm64)
+./packaging/macos/package-macos.sh
+
+# 빌드된 앱 실행
+open dist/ImageViewer.app
+```
+
+> [!NOTE]
+> 기본 서명은 ad-hoc(`-`)으로 처리되며 `dist/ImageViewer.app`과 `dist/ImageViewer-macos-arm64.dmg`가 생성됩니다. 재빌드 시 폴더 북마크가 초기화될 수 있으며, 첫 실행 및 폴더 승인 절차는 [첫 실행 안내](docs/FIRST_LAUNCH.md)를 참고하세요.
+
+## 보안 및 아키텍처
+
+- **외부 의존성 `0개`**: Apple 시스템 프레임워크(`SwiftUI`, `AppKit`, `Metal`, `ImageIO`, `AVFoundation`)만 사용합니다.
+- **네트워크 권한 없음**: 로컬 파일만 처리하며 외부 전송·자동 업데이터가 없습니다.
+- **격리 디코딩**: 외부 이미지·압축 파일은 별도 읽기 전용 XPC 프로세스(`DecoderService.xpc`)에서 처리합니다.
+
+<details>
+<summary>기술 아키텍처 및 보안 상세</summary>
+
+- **App Sandbox 최소 권한 (`v4.4.0`)**: `user-selected.read-write`는 사용자 명시 요청 작업(휴지통으로 이동, 이름 변경·동일 볼륨 이동·복사, Finder 컬러 태그 쓰기)에만 사용하며 영구 삭제와 백그라운드 자동 수정은 금지합니다. `bookmarks.app-scope` 외에 네트워크 권한은 없습니다.
+- **`DecoderService.xpc` 격리**: 독립 최소 샌드박스(`app-sandbox` 단독, `inherit` 없음)로 동작하며 `IOSurface` 제로 CPU 복사, 커널 속성 교차 검증, `15s` 타임아웃, 동일 파일 `0`회 재시도를 적용합니다.
+- **`ImageIO` 심층 방어**: 시작 시 `CGImageSourceSetAllowableTypes` 구체적 리프 UTI 1회 고정, `kCGImageSourceShouldCache: false`, 압축 바이트 상한(`512 MB`), 기본 픽셀 상한(`150 MP`), 스크립트/문서 위장 차단(`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`).
+- **설정 저장소**: 컨테이너 내 `Application Support/ImageViewer/settings.json` (원자적 저장, `64 KB` 상한, 심볼릭 링크 거부).
+
+</details>
+
+## 개발·검증 및 문서
+
+```bash
+# 1. Swift 6 빌드
 swift build -Xswiftc -swift-version -Xswiftc 6
+
+# 2. 단위·통합 테스트 실행
 swift test -Xswiftc -swift-version -Xswiftc 6
+
+# 3. 동시성 안전성 검증 (Thread Sanitizer)
 swift test --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
+
+# 4. 메모리 안전성 검증 (Address Sanitizer)
 swift test --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
+
+# 5. 문서·현지화·저장소 거버넌스 검증
 python3 packaging/verify/verify-repo-governance.py
 ```
 
+- **문서 안내**:
+  - [지원 기능 및 등급](docs/CAPABILITIES.md) — 지원 포맷·기능 등급 및 제외 항목
+  - [첫 실행 안내](docs/FIRST_LAUNCH.md) — 파일·압축·동영상 열기 및 폴더 접근 권한 안내
+  - [보안 정책](SECURITY.md) — App Sandbox(`v4.4.0`), `DecoderService.xpc` 격리 및 취약점 제보
+  - [변경 이력](CHANGELOG.md) — 버전별 주요 변경 및 `008`–`016` 기능 이력
+  - [기여 가이드](CONTRIBUTING.md) — 개발·PR 기여 원칙
+
 ## 라이선스 및 업스트림 안내
 
-본 프로젝트는 **GNU GPLv3 (`GPL-3.0-only`)** 라이선스를 따릅니다. 원작자 `edith2580`의 저작권 고지를 보존하며([NOTICE](NOTICE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)), 본 포크 관련 이슈는 원작자가 아닌 `Ezenitac-AiService/ImageViewer` 저장소로 등록해 주세요.
+본 프로젝트는 **GNU GPLv3 (`GPL-3.0-only`)** 라이선스를 따르며, `edith2580/ImageViewer` (`v1.0.6`)에서 독립 포크되었습니다. 이전 기록은 `legacy-rust-v1.1.0-alpha.2`, `legacy-v1.0.6` 불변 태그에 보존되어 있습니다.
+
+원작자 `edith2580`의 저작권 고지를 보존합니다([NOTICE](NOTICE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). 버그 제보 및 문의는 원작자 저장소가 아닌 `Ezenitac-AiService/ImageViewer` 저장소 이슈로 등록해 주세요.
