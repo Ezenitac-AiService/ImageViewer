@@ -84,7 +84,7 @@ solely to pass tests MUST NOT be introduced anywhere in production targets.
 - **Memory/Concurrency Safety & Authentic OS Boundaries**: Core security validation, path
   canonicalization, settings normalization, and state orchestration MUST enforce Swift 6 strict
   concurrency (`-swift-version 6`, `Sendable`, actor isolation, `@MainActor` on UI/AppKit
-  bridges), guard post-macOS-15 APIs with explicit `#available` checks to prevent drift from
+  bridges), guard post-macOS-26 APIs with explicit `#available` checks to prevent drift from
   newer local toolchains, and avoid unsafe pointer APIs or unreviewed `@unchecked Sendable`
   suppressions. External OS boundaries that cannot execute identically across all headless test
   hosts (modal file panels, Security-Scoped Bookmark persistence, clock/timers, Launch Services
@@ -104,8 +104,8 @@ and evaluation verdict MUST be grounded in evidence actively retrieved via resea
 direct codebase/runtime inspection.
 
 - **Mandatory Source Hierarchy**: Every architectural decision, Apple framework integration
-  (SwiftUI, AppKit, CoreAnimation, `ImageIO`, App Sandbox, Hardened Runtime), OS N-2 security
-  lifecycle policy, CI runner selection, security control, and performance claim MUST cite
+  (SwiftUI, AppKit, CoreAnimation, `ImageIO`, App Sandbox, Hardened Runtime), OS N-1 support /
+  security lifecycle policy, CI runner selection, security control, and performance claim MUST cite
   primary evidence from official Apple/GitHub documentation, authoritative benchmarks,
   peer-reviewed guidance, or industry standards.
 - **Traceable Reporting**: Research artifacts (`research.md`), design plans (`plan.md`), and
@@ -222,14 +222,19 @@ third-party attribution, and courteous upstream boundaries at all times.
 ## Technical Stack & Architectural Constraints
 
 - **Target Platforms (macOS Native, Apple Silicon `arm64`)**:
-  - **Supported (Build & Verification)**: **`macOS` (Apple Silicon `arm64`, `macOS 15 Sequoia` or later)**. Every release artifact MUST build AND pass Launch Services / launch verification (starts, displays UI window, renders reference image, exits cleanly) before publication; any failure blocks publication.
-  - **Rolling N-2 OS Support Policy**: The minimum supported `macOS` deployment target is
-    governed by Apple's **N-2 security support window** (as of December 2026: `macOS 27`,
-    `macOS 26`, and `macOS 15`). When Apple drops security updates for the oldest supported major
-    version, contributors MUST re-evaluate the deployment target promptly so untrusted image
-    parsing never depends on EOL OS codecs.
+  - **Supported (Build & Verification)**: **`macOS` (Apple Silicon `arm64`, `macOS 26` or later)**. Every release artifact MUST build AND pass Launch Services / launch verification (starts, displays UI window, renders reference image, exits cleanly) before publication; any failure blocks publication.
+  - **Rolling N-1 OS Support Policy**: The minimum supported `macOS` deployment target is the
+    **previous major release** relative to the newest generally available major release
+    (as of December 2026: `macOS 27` and `macOS 26`; minimum `macOS 26`). Older majors still
+    inside Apple's N-2 security window (currently `macOS 15 Sequoia`) are deliberately
+    **excluded** because their SDKs diverge from the verified toolchain and block merges with
+    SDK-only compile failures. When a new major ships, contributors MUST re-evaluate the
+    deployment target and CI runners with cited evidence (Principle V); a target MUST NEVER be
+    an OS that no longer receives Apple security updates, so untrusted image parsing never
+    depends on EOL OS codecs. Users on excluded OS versions keep the last release that
+    supported them, and release notes MUST say so.
   - **Excluded / Unsupported Platforms**: **`iOS`** (currently unsupported; no active target or CI),
-    **`Linux Ubuntu Desktop`**, **`Android`**, **Intel `x86_64` `macOS`**, and **`Windows`** are
+    **`Linux Ubuntu Desktop`**, **`Android`**, **Intel `x86_64` `macOS`**, **`macOS 15 Sequoia` and earlier**, and **`Windows`** are
     excluded from active code, packaging, CI, and releases. Historical implementations remain
     preserved strictly under immutable Git archive tags (`legacy-v1.0.6` for C#/.NET `v1.0.6`;
     `legacy-rust-*` for the retired Rust workspace and Linux assets) and archived specs
@@ -253,7 +258,7 @@ third-party attribution, and courteous upstream boundaries at all times.
     wide-gamut color profiles, distinguishing `public.heics` from static `public.heic`, and
     applying safe zero-delta frame-duration fallbacks such as `0.1 s` for animated `WebP`).
   - **Tiers**: Every user-facing format/capability is classified **Core** (verified on shipped
-    `macOS 15+ arm64`), **Extended** (verified individually), or **Unavailable** in a
+    `macOS 26+ arm64`), **Extended** (verified individually), or **Unavailable** in a
     published bilingual capability register. Read-only **`.zip`/`.cbz` archives** are **Core**
     (parsed, decompressed, and decrypted strictly inside `DecoderService.xpc` with zero external
     dependencies). Exotic non-`ImageIO` decoders (`PSD`, `DDS`, `PCX`, `JXL`, `EXR`) and `.7z`/`.rar`
@@ -287,7 +292,7 @@ third-party attribution, and courteous upstream boundaries at all times.
 ## Development Workflow & Quality Gates
 
 - **Phase 0 Research Gate (`/speckit-plan`)**: Every architectural choice, Apple API/framework,
-  N-2 deployment target, security control, and performance claim MUST cite verified official
+  N-1 deployment target, security control, and performance claim MUST cite verified official
   references or empirical measurements (Principle V).
 - **TDD & Task Ordering Gate (`/speckit-tasks`, `/speckit-implement`)**: Test tasks MUST
   precede production implementation tasks per story, enforcing Red-Green-Refactor without
@@ -305,7 +310,7 @@ third-party attribution, and courteous upstream boundaries at all times.
 - **Apple Silicon Build, Lint & Test Gate**: Build, Swift 6 strict concurrency checks
   (`-swift-version 6`), linting, full automated test suites, and isolated `--scratch-path`
   TSan/ASan sanitizer passes MUST pass cleanly on official GitHub Actions Apple Silicon
-  runners (`macos-15` and `macos-26`). Hosts lacking full Xcode (Command Line Tools only) MAY
+  runners (`macos-26`, plus `macos-27` once generally available). Hosts lacking full Xcode (Command Line Tools only) MAY
   verify pure core package tests locally, and MUST disclose unverified `.app`/bundle steps
   explicitly until verified on CI or an Xcode host.
 - **Launch Verification Gate (Release)**: Before any release is published, the packaged
@@ -313,8 +318,8 @@ third-party attribution, and courteous upstream boundaries at all times.
   confirming **zero non-system dynamic libraries** and least-privilege entitlements for both
   the main app and any embedded helper) plus TCC-free Launch Services (`open -a`) +
   `CGWindowListCopyWindowInfo` launch verification (starts, opens fixture safely under App
-  Sandbox, displays window, renders image, exits cleanly) on both active CI runner OS versions
-  (`macos-15`, `macos-26`); any failure blocks publication. Release notes MUST disclose
+  Sandbox, displays window, renders image, exits cleanly) on every active CI runner OS version
+  (`macos-26`, plus `macos-27` once generally available); any failure blocks publication. Release notes MUST disclose
   interactive clean-Mac acceptance status (`AXUIElement`/VoiceOver/`XCUITest`
   where not automated in headless CI), signing/notarization status (ad-hoc vs. Developer ID),
   and excluded/retired targets (including `iOS`).
@@ -347,4 +352,4 @@ third-party attribution, and courteous upstream boundaries at all times.
   `/speckit-tasks`, `/speckit-analyze`, `/speckit-implement`) and code review MUST verify
   adherence to Principles I–VIII and record verification evidence explicitly.
 
-**Version**: 4.4.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-21
+**Version**: 5.0.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-22
