@@ -41,6 +41,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - Renaming a video turned it into an image entry.
 - Wheel zoom from Actual Size (`⌘1`) made the image jump, and the zoom lock did not remember Actual Size or fit.
 - The Info HUD (`⌘I`) covered the lock indicator.
+- Images with equal names in different folders showed each other's thumbnail when subfolders were listed, and inside archives. A file in a subfolder that got the name of a trashed one also showed the old picture.
 
 ### Changed
 - **Native macOS Swift 6 cutover**: Archived the prior Rust workspace under immutable tag `legacy-rust-v1.1.0-alpha.2`, removed it from `main`, and cut over to a zero-external-dependency `SwiftPM` architecture (`ImageViewerCore` + `ImageViewerMacApp` + `ImageViewerDecoderService`).

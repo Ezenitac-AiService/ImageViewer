@@ -23,10 +23,14 @@ public struct ThumbnailCacheKey: Hashable, Sendable {
     public static let maxPixelSizeAllowed = 768
     public static let defaultPixelSize = 160
 
+    /// Sanitized file name, safe to show. Files in different folders can share it.
     public let entryID: String
     public let maxPixelSize: Int
+    /// The whole entry ID with its folder: it tells files with equal names apart. Never log or show it.
+    fileprivate let identity: String
 
     public init(entryID: String, maxPixelSize: Int = ThumbnailCacheKey.defaultPixelSize) {
+        identity = entryID
         let base = URL(fileURLWithPath: entryID).lastPathComponent
         self.entryID = LogRedactor.sanitize(base)
         self.maxPixelSize = min(max(maxPixelSize, Self.minPixelSize), Self.maxPixelSizeAllowed)
@@ -157,7 +161,7 @@ public struct ThumbnailLRUCache<Value> {
 
     /// Drops every size cached for `entryIDs`, scanning only what the bounded cache holds (`018` T081).
     public mutating func removeValues(forEntryIDs entryIDs: Set<String>) {
-        for key in order where entryIDs.contains(key.entryID) { removeValue(forKey: key) }
+        for key in order where entryIDs.contains(key.identity) { removeValue(forKey: key) }
     }
 
     private mutating func moveToFront(_ key: ThumbnailCacheKey) {

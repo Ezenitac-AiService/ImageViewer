@@ -23,6 +23,29 @@ struct ThumbnailStripTests {
         #expect(small.maxPixelSize == 32)
     }
 
+    @Test("Files with equal names in different folders have different keys")
+    func keysKeepTheFolder() {
+        #expect(ThumbnailCacheKey(entryID: "A/pic.png") != ThumbnailCacheKey(entryID: "B/pic.png"))
+        #expect(ThumbnailCacheKey(entryID: "A/pic.png") != ThumbnailCacheKey(entryID: "pic.png"))
+        #expect(ThumbnailCacheKey(entryID: "A/pic.png") == ThumbnailCacheKey(entryID: "A/pic.png"))
+        #expect(ThumbnailCacheKey(entryID: "A/pic.png").entryID == "pic.png")
+    }
+
+    @Test("Removing entries of a subfolder removes every size of them, and nothing of another folder")
+    func removesEntriesOfSubfolders() {
+        var cache = ThumbnailLRUCache<Int>(profile: .browser)
+        for (index, id) in ["A/pic.png", "B/pic.png", "pic.png"].enumerated() {
+            for size in [160, 320] { cache.insert(index, for: ThumbnailCacheKey(entryID: id, maxPixelSize: size), byteCount: 1) }
+        }
+        cache.removeValues(forEntryIDs: ["A/pic.png"])
+        for size in [160, 320] {
+            #expect(cache.value(for: ThumbnailCacheKey(entryID: "A/pic.png", maxPixelSize: size)) == nil)
+            #expect(cache.value(for: ThumbnailCacheKey(entryID: "B/pic.png", maxPixelSize: size)) == 1)
+            #expect(cache.value(for: ThumbnailCacheKey(entryID: "pic.png", maxPixelSize: size)) == 2)
+        }
+        #expect(cache.totalBytes == 4)
+    }
+
     @Test("ThumbnailLRUCache enforces <= 64 entry and <= 16 MB byte caps with LRU eviction")
     func lruCacheBounds() {
         var cache = ThumbnailLRUCache<Data>(maxEntries: 64, maxTotalBytes: 16_777_216)
