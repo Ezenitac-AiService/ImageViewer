@@ -19,6 +19,10 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 - Owns the stored `AppSettings` and is its only writer.
 - `update(_:from:)` compares old and new. Changed app-wide fields reach every session. Changed per-tab
   fields are saved as defaults and stay with the calling session.
+- Everything outside `SessionViewOptions` is app-wide, including `thumbnailStripMode`, `hdrDisplayEnabled`, and
+  `naturalSortMode`, also when changed from a toolbar or menu.
+- `lastFolderBookmarkData` is the folder the user opened most recently in any tab. Restoring or switching
+  tabs does not change it.
 - A failed save keeps the values in memory and shows the existing localized message.
 
 ### `SessionViewOptions` (FR-001, FR-001a)
@@ -47,6 +51,8 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
   `origin: SessionID`.
 - Applied to a list by the pure function `FolderChange.apply(to:current:)`. The current item stays when
   it still exists, follows its rename, and otherwise moves to its neighbor (`011` rule).
+- A hidden session only records that its folder changed. It rescans when it returns, and its file commands
+  stay disabled until the list is current.
 - A session whose own root was removed or renamed enters `locationMissing(nearestParent:)`.
 
 ### `FolderAccessGrant` (`@MainActor` class, R6)
@@ -83,11 +89,15 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 | Field | Rule |
 |-------|------|
 | `version: Int` | must be `1`, otherwise ignored |
+| `omittedCount: Int` | `>= 0`, otherwise `0`; tabs not saved because of the limit |
 | `grants: [Data]` | each `<= 4 KB` |
 | `windows[].frontTab: Int` | clamped to a valid tab |
 | `windows[].tabs[]` | `grantIndex`, `relativePath`, `kind` (`folder`, `archive`, `file`), `currentItemID?`, `viewMode` |
 
-- Whole file `<= 256 KB`, at most `40` tabs. Larger or malformed files are ignored as a whole.
+- Whole file `<= 256 KB`, at most `40` tabs. The writer keeps the front tab of every window first, then the
+  others in order, and counts the rest in `omittedCount`. If more than `40` windows are open, the front `40`
+  windows keep their front tab. If the file would exceed its size, the writer drops tabs from the end of the
+  same order and counts them too. Larger or malformed files are ignored as a whole.
 - `relativePath` passes the existing root-boundary and symlink checks. An entry that fails is skipped
   and counted.
 

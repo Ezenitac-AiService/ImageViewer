@@ -67,7 +67,7 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
 
 - **Decision**: After an operation, the owning session publishes a `FolderChange` (removed, renamed,
   and added paths). Other sessions apply removals and renames directly to their list, and rescan off
-  the main actor only for additions.
+  the main actor only for additions. A hidden tab (R7) only notes the change and rescans when it returns.
 - **Evidence**: `017` measured the first screen of a 10,000-item folder at `0.7 s` (roadmap), and the
   budget test passes at `<= 1 s`. A direct change needs no scan, so it leaves room inside `1 s`.
 - **Rejected**: Watching the file system. It would also react to changes by other apps, which is new
@@ -107,7 +107,7 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
 
 - **Decision**: A separate file `windows.json` beside the settings file, with the same guards as
   `SettingsStore` (atomic write, symlink rejection, size cap, fail closed to "nothing to restore").
-  Cap: `256 KB`, `40` tabs. Tabs of the same authorized root share one bookmark entry, each at most
+  Cap: `256 KB`, `40` tabs; further tabs are not saved, and the next start says how many. Tabs of the same authorized root share one bookmark entry, each at most
   `4 KB` as for favorites.
 - The list is written only in `applicationWillTerminate`. At start it is read once and at once
   replaced by an empty list, so a crash leaves nothing to restore.

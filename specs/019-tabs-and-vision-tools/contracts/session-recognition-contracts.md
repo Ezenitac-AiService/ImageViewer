@@ -6,7 +6,8 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 
 - Any action in session A leaves these of session B equal: location, item, mode, transform, locks,
   scroll, sort, layout, card size, filter, selection, sidebar, history, Undo.
-- A Settings change is visible in every session. A per-tab change is visible only in its session and in
+- A Settings change is visible in every session. So is a change of the thumbnail strip mode, HDR display, or
+  filename sort order from a toolbar or menu. A per-tab change is visible only in its session and in
   sessions created afterwards.
 
 ## C2. Routing (FR-002)
@@ -26,6 +27,8 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 | Several folders or archives | one window or tab each, at most `10`; one notice gives the number not opened |
 | Several images from one folder | one window or tab |
 | A location that is already open | opens again; no jump to the existing one |
+| One image file | single-file mode; neighboring files are not read until the user allows the folder |
+| System setting "Prefer tabs" is "Always" | new windows may join as tabs; each keeps its own session |
 | App not running | exactly the requested windows, no empty one |
 | `Open…`, drop into a window | replaces the front tab's content |
 
@@ -35,7 +38,11 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   localized reason is available. Browsing commands stay enabled.
 - The lock is free again after success, failure, cancel, failed rollback, and closing the tab.
 - `⌘Z` changes only the front session's last operation, or nothing.
-- A `FolderChange` for up to `10,000` items reaches other sessions within `1 s` and never blocks controls
+- Confirming a Trash checks the lock and the items again. A held lock moves nothing and shows the reason;
+  changed items lead to a new confirmation.
+- A hidden session does no work for a `FolderChange`. It rescans when it returns, before its file commands
+  are enabled.
+- A `FolderChange` for up to `10,000` items reaches other visible sessions within `1 s` and never blocks controls
   for more than `100 ms`.
 - An injected failure at any item leaves no file lost or displaced, and every tab shows the real folder
   (SC-010).
@@ -52,7 +59,8 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 ## C6. Restoring (FR-008a)
 
 - Setting off: the file does not exist or holds an empty list, before and after a quit.
-- Setting on, normal quit: windows, order, front tabs, items, and modes return (SC-004a).
+- Setting on, normal quit: windows, order, front tabs, items, and modes return (SC-004a). With 41 tabs, 40 return, every front tab among them, and one notice gives the number `1`.
+- Items opened from Finder during restoring open in addition and come to the front.
 - After start the stored list is empty until the next normal quit, so a crash restores nothing.
 - Hostile files (over `256 KB`, wrong version, bad JSON, symlink, `..` paths, absolute paths, index out of
   range, `10,000` tabs) never crash, never open anything outside a granted root, and never block start.
