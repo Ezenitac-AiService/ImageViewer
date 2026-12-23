@@ -23,6 +23,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 ### Fixed
 - Rotation (`⌘R`/`⇧⌘R` and the rotation lock) did not appear on screen for images from the isolated decoder. It now runs on the GPU.
 - `A`/`D`/`W`/`S`/`F` and the browser `⌘A` did not work while a Korean input source was active.
+- Some thumbnails kept the failure icon (⚠︎) or the previous folder's picture after a folder change or Undo.
 - The app crashed when many items disappeared from the thumbnail browser at once.
 - The app froze while undoing or tagging many items. It now shows progress after `1 s` and blocks other file actions until it is done.
 - Some file commands still ran while a confirmation or prompt was open.
