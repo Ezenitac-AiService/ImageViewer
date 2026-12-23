@@ -17,7 +17,8 @@ struct BrowserCardContextMenu: View {
 
     var body: some View {
         let targets = self.targets
-        let blocked = model.isBrowserInputBlocked
+        let busyElsewhere = model.fileCommandBlockedReason
+        let blocked = model.isBrowserInputBlocked || busyElsewhere != nil
         let mutable = model.isSelectionMutable && !blocked
         let validation = model.groupValidation(for: targets)
 
@@ -26,6 +27,7 @@ struct BrowserCardContextMenu: View {
             model.showInfo(for: items, anchorID: item.id)
         }
         Divider()
+        if let busyElsewhere { Text(busyElsewhere) }
         Button(model.localized("selection.menu.newFolder")) {
             model.requestNewFolderFromSelection(select())
         }

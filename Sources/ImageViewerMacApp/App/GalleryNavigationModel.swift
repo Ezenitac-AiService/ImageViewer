@@ -23,6 +23,8 @@ public struct GalleryNotice: Equatable, Sendable {
         case needsFolderAccess
         /// The saved locked zoom was out of range (`018` contract C4).
         case zoomClamped
+        /// More items were opened at once than the limit (`019` FR-003).
+        case openLimit
     }
 
     public let kind: Kind

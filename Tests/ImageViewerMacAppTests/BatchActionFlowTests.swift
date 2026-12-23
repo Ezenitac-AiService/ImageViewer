@@ -146,7 +146,7 @@ struct BatchActionFlowTests {
             #expect(!text.contains("delete immediately"), "\(url.lastPathComponent)")
             #expect(!text.contains("[.shift, .command]) // delete"), "\(url.lastPathComponent)")
         }
-        let app = try String(contentsOf: appDir.appendingPathComponent("App/ImageViewerApp.swift"), encoding: .utf8)
+        let app = try String(contentsOf: appDir.appendingPathComponent("App/ViewerCommands.swift"), encoding: .utf8)
         #expect(!app.contains(".keyboardShortcut(.delete, modifiers: [.shift"))
         #expect(!app.contains(".keyboardShortcut(.delete, modifiers: [.command, .option"))
     }

@@ -7,25 +7,11 @@ import Testing
 struct MenuShortcutUniquenessTests {
     private static let appSource = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Sources/ImageViewerMacApp/App/ImageViewerApp.swift")
+        .appendingPathComponent("Sources/ImageViewerMacApp/App/ViewerCommands.swift")
 
-    /// The `.commands { … }` block of the `App` scene, brace-matched.
+    /// The whole menu bar lives in one file (`019` T004).
     private static func commandsBlock() throws -> String {
-        let text = try String(contentsOf: appSource, encoding: .utf8)
-        guard let start = text.range(of: ".commands {") else { return "" }
-        var depth = 0
-        var index = text.index(before: start.upperBound)
-        while index < text.endIndex {
-            switch text[index] {
-            case "{": depth += 1
-            case "}":
-                depth -= 1
-                if depth == 0 { return String(text[start.lowerBound...index]) }
-            default: break
-            }
-            index = text.index(after: index)
-        }
-        return String(text[start.lowerBound...])
+        try String(contentsOf: appSource, encoding: .utf8)
     }
 
     static func shortcuts() throws -> [String] {

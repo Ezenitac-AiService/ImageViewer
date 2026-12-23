@@ -1,0 +1,63 @@
+import Foundation
+@testable import ImageViewerCore
+@testable import ImageViewerMacApp
+
+/// `019` T002: folders `A` and `B` with equal file names and different pictures, an archive, and
+/// several sessions that share one settings file, one file-operation lock, and one access registry.
+@MainActor
+struct SessionFixture {
+    let root: URL
+    let a: URL
+    let b: URL
+    let nested: URL
+    let archive: URL
+    let trash: FolderTrashOperator
+    let store: SettingsStore
+    let context: ViewerAppContext
+
+    nonisolated static let names = (1...6).map { String(format: "img%03d.png", $0) }
+
+    static func build(count: Int = 6) throws -> SessionFixture {
+        let root = try GalleryFixtureBuilder.makeTempRoot("iv-019")
+        let a = try GalleryFixtureBuilder.makeFolder("A", in: root)
+        let b = try GalleryFixtureBuilder.makeFolder("B", in: root)
+        for name in names.prefix(count) {
+            try GalleryFixtureBuilder.writeImage(name, in: a)
+            try GalleryFixtureBuilder.writeImage(name, in: b)
+        }
+        let nested = try GalleryFixtureBuilder.makeFolder("nested", in: a)
+        try GalleryFixtureBuilder.writeImage("inner.png", in: nested)
+        let archive = try GalleryFixtureBuilder.writeArchive("book.cbz", in: a, data: GalleryFixtureBuilder.imageZip())
+        let trash = FolderTrashOperator(trash: try GalleryFixtureBuilder.makeFolder("FakeTrash", in: root))
+        let store = SettingsStore(fileURL: root.appendingPathComponent("settings.json"))
+        return SessionFixture(root: root, a: a, b: b, nested: nested, archive: archive, trash: trash, store: store,
+                              context: ViewerAppContext(settingsStore: store))
+    }
+
+    func session(organizer: FileOrganizing = SystemFileOrganizer(), trash custom: TrashFileOperator? = nil) -> MacViewerModel {
+        MacViewerModel(
+            context: context,
+            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() }),
+            trashOperator: custom ?? trash,
+            fileOrganizer: organizer,
+            clipboardPresenter: RevealRecorder()
+        )
+    }
+
+    /// A session showing `folder` in the browser.
+    func session(showing folder: URL, organizer: FileOrganizing = SystemFileOrganizer(),
+                 trash custom: TrashFileOperator? = nil) async -> MacViewerModel {
+        let model = session(organizer: organizer, trash: custom)
+        model.openFolder(url: folder, persistBookmark: false, acquireSecurityScope: false)
+        await model.scanCoordinator.waitUntilIdle()
+        model.viewMode = .browser
+        return model
+    }
+
+    func cleanUp() { try? FileManager.default.removeItem(at: root) }
+}
+
+extension MacViewerModel {
+    var entryNames: [String] { session.entries.map(\.url.lastPathComponent) }
+    func items(_ names: String...) -> [BrowserItem] { browserItems.filter { names.contains($0.name) } }
+}

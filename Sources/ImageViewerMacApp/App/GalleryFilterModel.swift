@@ -52,7 +52,7 @@ extension MacViewerModel {
             clearAllFilters()
         }
         if !settings.keepRecursiveAcrossFolders, settings.recursiveSubfoldersEnabled {
-            updateGallerySettings { $0.recursiveSubfoldersEnabled = false }
+            viewOptions.isRecursive = false  // this window only (`019` FR-001a)
         }
         foldedNameCache.removeAll(keepingCapacity: true)
     }

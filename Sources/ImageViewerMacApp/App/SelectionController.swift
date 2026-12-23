@@ -106,8 +106,7 @@ extension MacViewerModel {
             diagnosticMessage = localized("error.archiveReadOnly")
             return
         }
-        guard !isBrowserInputBlocked else { return }
-        guard !items.isEmpty else { return }
+        guard !isBrowserInputBlocked, !items.isEmpty, !refuseWhileOthersWork() else { return }
         if case .singleFile = session.accessMode {
             // The only card is the opened file: the `015` single-file rules apply (T087).
             requestMoveToTrash()
@@ -116,20 +115,31 @@ extension MacViewerModel {
         stopSlideshow()
         videoController.teardown()
         if items.count >= 2 || settings.confirmBeforeTrash {
-            batchTrashConfirmation = BatchTrashConfirmation(
-                itemIDs: items.map(\.id),
-                sampleNames: items.prefix(3).map { LogRedactor.sanitize($0.name) }
-            )
+            askBeforeTrashing(items)
         } else {
             await runBatchTrash(items)
         }
     }
 
+    private func askBeforeTrashing(_ items: [BrowserItem]) {
+        batchTrashConfirmation = BatchTrashConfirmation(
+            itemIDs: items.map(\.id),
+            sampleNames: items.prefix(3).map { LogRedactor.sanitize($0.name) }
+        )
+    }
+
     public func confirmBatchTrash() async {
         guard let confirmation = batchTrashConfirmation else { return }
         batchTrashConfirmation = nil
+        guard !refuseWhileOthersWork() else { return }
+        // The items may have changed while the question was open (`019`, Constitution VII).
         let ids = Set(confirmation.itemIDs)
-        await runBatchTrash(browserItems.filter { ids.contains($0.id) })
+        let items = browserItems.filter { ids.contains($0.id) }
+        guard items.count == confirmation.count else {
+            if items.isEmpty { diagnosticMessage = localized("error.trashMissing") } else { askBeforeTrashing(items) }
+            return
+        }
+        await runBatchTrash(items)
     }
 
     public func cancelBatchTrash() {
@@ -141,7 +151,8 @@ extension MacViewerModel {
             diagnosticMessage = localized("error.archiveReadOnly")
             return
         }
-        guard !items.isEmpty, !batchRunner.isRunning else { return }
+        guard !items.isEmpty, !batchRunner.isRunning, beginFileOperation() else { return }
+        defer { endFileOperation() }
         decodeTask?.cancel()
         let trash = trashOperator
         let outcome = await batchRunner.run(
@@ -170,13 +181,14 @@ extension MacViewerModel {
             diagnosticMessage = localized("error.archiveReadOnly")
             return
         }
-        guard !items.isEmpty, !isBrowserInputBlocked else { return }
+        guard !items.isEmpty, !isBrowserInputBlocked, !refuseWhileOthersWork() else { return }
         stopSlideshow()
         guard let folderURL = destinationFolderURL
             ?? clipboardPresenter.chooseDestinationFolder(suggestedURL: items[0].url.deletingLastPathComponent()),
-            !isBrowserInputBlocked
+            !isBrowserInputBlocked, beginFileOperation()
         else { return }
-        let scoped = folderURL.startAccessingSecurityScopedResource()
+        defer { endFileOperation() }
+        let access = context.access.grant(for: folderURL)
         decodeTask?.cancel()
         let organizer = fileOrganizer
         let outcome = await batchRunner.run(
@@ -190,11 +202,10 @@ extension MacViewerModel {
             },
             rollback: { try organizer.moveItem(at: $0.newURL, to: $0.item.url) }
         )
-        let stored = await finishRelocation(outcome, items: items, retainedScopeURL: scoped ? folderURL : nil) { relocation, entry, index in
+        await finishRelocation(outcome, items: items, movedTo: folderURL, retaining: access) { relocation, entry, index in
             guard let entry else { return .containerMove(originalURL: relocation.item.url, movedURL: relocation.newURL) }
             return .move(entry: entry, originalIndex: index, originalURL: relocation.item.url, movedURL: relocation.newURL)
         }
-        if scoped, !stored { folderURL.stopAccessingSecurityScopedResource() }
     }
 
     /// Batch Copy is not undoable (`015`); a cancelled copy moves its created copies to the Trash.
@@ -203,13 +214,14 @@ extension MacViewerModel {
             diagnosticMessage = localized("error.archiveReadOnly")
             return
         }
-        guard !items.isEmpty, !isBrowserInputBlocked else { return }
+        guard !items.isEmpty, !isBrowserInputBlocked, !refuseWhileOthersWork() else { return }
         guard let folderURL = destinationFolderURL
             ?? clipboardPresenter.chooseDestinationFolder(suggestedURL: items[0].url.deletingLastPathComponent()),
-            !isBrowserInputBlocked
+            !isBrowserInputBlocked, beginFileOperation()
         else { return }
-        let scoped = folderURL.startAccessingSecurityScopedResource()
-        defer { if scoped { folderURL.stopAccessingSecurityScopedResource() } }
+        defer { endFileOperation() }
+        let access = context.access.grant(for: folderURL)
+        defer { withExtendedLifetime(access) {} }
         let organizer = fileOrganizer
         let trash = trashOperator
         let outcome = await batchRunner.run(
@@ -225,6 +237,12 @@ extension MacViewerModel {
         )
         // The destination may be a folder the sidebar tree shows (T113).
         if case .rolledBack = outcome {} else if items.contains(where: { $0.kind.isContainer }) { folderTreeRevision += 1 }
+        let hasContainers = items.contains { $0.kind.isContainer }
+        switch outcome {
+        case .completed(let copies): publishChange(added: copies, changesContainers: hasContainers)
+        case .rollbackFailed: publishChange(directories: [folderURL], changesContainers: hasContainers)
+        case .rolledBack: break
+        }
         reportBatch(outcome)
         applyDeferredRecursiveListing()
     }
@@ -251,7 +269,8 @@ extension MacViewerModel {
             diagnosticMessage = localized("error.archiveReadOnly")
             return
         }
-        guard !items.isEmpty, !isBrowserInputBlocked, batchRunner.begin(.tag, total: items.count) else { return }
+        guard !items.isEmpty, !isBrowserInputBlocked, !batchRunner.isRunning, beginFileOperation() else { return }
+        guard batchRunner.begin(.tag, total: items.count) else { return endFileOperation() }
         Task { await applyColorTag(color, to: items) }
     }
 
@@ -277,9 +296,11 @@ extension MacViewerModel {
         var failed = false
         var mediaTags = entryTags
         var containerTags: [String: Set<FinderColorTag>] = [:]
+        var written: [URL: Set<FinderColorTag>] = [:]
         for (item, result) in zip(items, results) {
             switch result {
             case .success(let tags?):
+                written[item.url] = tags
                 if item.kind.isContainer { containerTags[item.id] = tags } else { mediaTags[item.id] = tags }
             case .success(nil): break
             case .failure: failed = true
@@ -288,7 +309,9 @@ extension MacViewerModel {
         entryTags = mediaTags
         scanCoordinator.updateContainerTags(containerTags)
         diagnosticMessage = failed ? localized("error.tagFailed") : nil
+        publishChange(tags: written)
         batchRunner.finish()
+        endFileOperation()
         applyDeferredRecursiveListing()
     }
 
@@ -335,7 +358,7 @@ extension MacViewerModel {
     }
 
     public func requestNewFolderFromSelection(_ items: [BrowserItem]) {
-        guard !isBrowserInputBlocked, groupValidation(for: items) == .ok, let parent = currentFolderURL else { return }
+        guard !isBrowserInputBlocked, !refuseWhileOthersWork(), groupValidation(for: items) == .ok, let parent = currentFolderURL else { return }
         let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [])
         newFolderPrompt = NewFolderPromptState(
             name: GroupIntoFolderPlan.uniqueFolderName(base: localized("group.defaultName"), existing: existing),
@@ -374,6 +397,13 @@ extension MacViewerModel {
         }
         guard newFolderPrompt != nil, !batchRunner.isRunning else { return nil }
         newFolderPrompt = nil
+        // Another window may have moved some of the files while the prompt was open (`019`).
+        guard entries.count == ids.count else {
+            diagnosticMessage = localized("error.trashMissing")
+            return nil
+        }
+        guard beginFileOperation() else { return nil }
+        defer { endFileOperation() }
         stopSlideshow()
         decodeTask?.cancel()
         let executor = GroupIntoFolderExecutor(organizer: fileOrganizer, trash: trashOperator)
@@ -386,6 +416,7 @@ extension MacViewerModel {
             session.removeEntries(ids: movedIDs)
             setUndoableAction(.groupIntoFolder(folderURL: folderURL, moves: moves.sorted { $0.originalIndex < $1.originalIndex }))
             browserSelection.clear()
+            publishChange(removed: moves.map(\.originalURL), added: [folderURL] + moves.map(\.movedURL), changesContainers: true)
             await refreshBrowserAfterFileChange()
             browserSelectedID = folderURL.path
             diagnosticMessage = nil
@@ -402,6 +433,7 @@ extension MacViewerModel {
             return nil
         case .rollbackFailed(let errors):
             await dropMissingEntries(entries.map(\.entry))
+            publishChange(directories: [parent], changesContainers: true)
             await refreshBrowserAfterFileChange()
             showCurrentEntry()
             diagnosticMessage = localizedFailures(errors)
@@ -422,15 +454,13 @@ extension MacViewerModel {
 
     /// Applies a finished batch Trash or Move to the session and stores one Undo record. Files are
     /// already in place (or rolled back), so the session changes once, on the main actor.
-    /// Returns whether an Undo record was stored.
-    @discardableResult
     func finishRelocation(
         _ outcome: BatchOperationRunner.Outcome<BatchRelocation>,
         items: [BrowserItem],
-        retainedScopeURL: URL? = nil,
+        movedTo destination: URL? = nil,
+        retaining access: FolderAccessGrant? = nil,
         record: (BatchRelocation, ImageEntry?, Int) -> UndoableActionRecord
-    ) async -> Bool {
-        var stored = false
+    ) async {
         switch outcome {
         case .completed(let relocations):
             // Compare the URL too: a same-named entry of another container must stay.
@@ -449,14 +479,17 @@ extension MacViewerModel {
             }
             thumbnailCoordinator.purgeThumbnails(for: removedIDs)
             session.removeEntries(ids: removedIDs)
+            publishChange(removed: relocations.map(\.item.url), added: destination == nil ? [] : relocations.map(\.newURL),
+                          changesContainers: items.contains { $0.kind.isContainer })
             if !records.isEmpty {
-                setUndoableAction(records.count == 1 ? records[0] : .batch(records), retainedScopeURL: retainedScopeURL)
-                stored = true
+                setUndoableAction(records.count == 1 ? records[0] : .batch(records), retaining: access)
             }
         case .rolledBack:
             break
         case .rollbackFailed:
             await dropMissingEntries(items.compactMap(\.entry))
+            publishChange(directories: Array(Set(items.map { $0.url.deletingLastPathComponent() })) + (destination.map { [$0] } ?? []),
+                          changesContainers: items.contains { $0.kind.isContainer })
         }
         if case .rolledBack = outcome {} else if items.contains(where: { $0.kind.isContainer }) {
             await refreshBrowserAfterFileChange()
@@ -465,7 +498,6 @@ extension MacViewerModel {
         browserSelection.retain(only: browserVisibleOrder)
         showCurrentEntry()
         applyDeferredRecursiveListing()
-        return stored
     }
 
     /// Clears the message after a completed batch, or explains the rollback.
@@ -504,7 +536,7 @@ extension MacViewerModel {
         }.value
     }
 
-    private func showCurrentEntry() {
+    func showCurrentEntry() {
         if let entry = session.currentEntry {
             scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true)
         } else {

@@ -68,15 +68,18 @@ public final class ContainerScanCoordinator: ObservableObject {
     }
 
     /// Lists again off the main actor after a file action (`018` T081). The result is dropped when
-    /// another scan started meanwhile.
-    func rescan(folder: URL, sortMode: NaturalSortMode, previewStyle: FolderPreviewStyle) async {
+    /// another scan started meanwhile. Returns the folder's own media files in name order, or `nil`
+    /// when this scan does not have the complete list.
+    @discardableResult
+    func rescan(folder: URL, sortMode: NaturalSortMode, previewStyle: FolderPreviewStyle) async -> [ImageEntry]? {
         let startedFor = generation
         let scanner = self.scanner
         let listing = await Task.detached(priority: .userInitiated) {
             Self.list(folder, scanner: scanner, sortMode: sortMode, previewStyle: previewStyle)
         }.value
-        guard startedFor == generation else { return }
+        guard startedFor == generation else { return nil }
         apply(listing)
+        return listing.entries
     }
 
     /// One folder listing: containers, media info by id, and the preview images of each folder.
@@ -84,14 +87,20 @@ public final class ContainerScanCoordinator: ObservableObject {
         var containers: [BrowserItem] = []
         var mediaInfo: [String: BrowserItem] = [:]
         var previewURLs: [String: [URL]] = [:]
+        /// `nil` when the folder could not be read, or containers used up part of the entry limit.
+        var entries: [ImageEntry]?
     }
 
     private nonisolated static func list(
         _ folder: URL, scanner: ContainerScanner, sortMode: NaturalSortMode, previewStyle: FolderPreviewStyle
     ) -> Listing {
-        let items = (try? scanner.scanFolder(folder, recursive: false, sortMode: sortMode)) ?? []
+        let scanned = try? scanner.scanFolder(folder, recursive: false, sortMode: sortMode)
+        let items = scanned ?? []
         var listing = Listing()
         listing.containers = items.filter { $0.kind.isContainer }
+        if scanned != nil, listing.containers.isEmpty || items.count < DirectoryEnumerator.defaultMaxEntries {
+            listing.entries = items.compactMap(\.entry)
+        }
         listing.mediaInfo = Dictionary(items.filter { !$0.kind.isContainer }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         if previewStyle != .icon {
             let limit = previewStyle == .collage ? collageImageCount : 1

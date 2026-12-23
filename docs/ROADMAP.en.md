@@ -2,12 +2,12 @@
 
 # ImageViewer Roadmap, Analysis & Research Record
 
-> Last updated: `2026-12-21` (`main` @ `a733ea0`, Constitution `v4.4.0`)
+> Last updated: `2026-12-23` (`main` @ `54f397b`, Constitution `v5.1.0`)
 > Durable reference restoring project status, verified research findings, and deferred milestones across sessions.
 
 ---
 
-## 1. Completed & Merged Milestones (`main` @ `a733ea0`)
+## 1. Completed & Merged Milestones (`main` @ `54f397b`)
 
 | Feature | PR / Commit | Summary |
 |---------|-------------|---------|
@@ -21,6 +21,7 @@
 | `014-hdr-and-extended-formats` | PR #16 (`4f142e0`) | HDR/EDR toggle (default ON, 3-part activation), `JXL`/`EXR`/`PSD`/`DDS`/`HDR` extended formats |
 | `015-finder-organize-and-tags` | PR #17 (`eac98c2`) | Constitution `v4.4.0`, Reveal/Copy (PNG), Rename (ext kept, 2-step APFS rollback), Move/Copy, unified single-slot `⌘Z` Undo, 7-color Finder tags & OR filter |
 | `016-video-media` | PR #18 (`a733ea0`) | Native `.mp4`/`.mov`/`.m4v` thumbnails (`image(at:)`) & inline playback (muted autoplay + loop), context `Space`, `⌘O` archive routing fix |
+| `018-gestures-and-view-locks` | PR #23 (`df48323`), #24 (`b192240`), #25 (`d7eab86`), #26 (`54f397b`) | Minimum OS `macOS 26`, hold-to-zoom, rotation and zoom locks, right-drag gestures, wheel and edge-click options, browser multi-select and batches, New Folder from Selection, Show Info |
 
 ---
 
@@ -42,21 +43,17 @@
 
 ## 3. Planned / Deferred Milestones
 
-1. **`018-gestures-and-view-locks` (P2)** — Phase 3 split from `017` (`017` `US5` / `FR-009` deferral)
-   - **Done**: minimum OS `macOS 26` (US1, Constitution `v5.0.0`, PR #23)
-   - **Implemented (PR ②, branch `018-interactions`)**: all US2–US4 items below; manual checks M1–M5 pending
-   - Hold-to-zoom (`100%` / fit), optional right-drag gestures & `W/A/S/D`
-   - Rotation/zoom locks, wheel mode (navigate vs zoom) & sensitivity, edge-click navigation, tooltip toggle
-   - Browser multi-select (`Shift`/`⌘`), expanded context menu (New Folder from Selection, Show Info popover; zero `Shift+Delete` permanent delete)
-2. **`019-tabs-and-vision-tools` (P3, optional)** — Phase 4 split from `017`
+1. **`019-tabs-and-vision-tools`** — Phase 4 split from `017` (`specs/019-tabs-and-vision-tools/`, three PRs)
+   - **Implemented (PR ①, branch `019-tabs-and-vision-tools`, not merged)**: independent windows, file changes shared between windows, one file operation at a time
+   - Remaining: PR ② tabs, restoring, Always on Top; PR ③ text and QR recognition
    - Native `NSWindow` tabs (`⌘`-click background tab, `⌘⇧T` reopen), Always-on-Top
    - On-device Apple `Vision` OCR / QR (zero external deps / network)
-3. **`020-release-hardening` — Signing, Notarization & Manual Acceptance**
+2. **`020-release-hardening` — Signing, Notarization & Manual Acceptance**
    - Developer ID signing & Apple notarization (persistent cross-rebuild bookmarks)
    - Physical HDR/EDR hardware brightness verification
    - Real `JXL`/`EXR`/`PSD`/`DDS`/`HDR`/video fixture visual verification
    - Manual desktop checks: Finder `Reveal`, sandboxed `NSOpenPanel`, cross-app `Cmd+V`, `AXUIElement`/VoiceOver
-4. **`021-perf-harness` — Apple Silicon Benchmark Harness**
+3. **`021-perf-harness` — Apple Silicon Benchmark Harness**
    - Automated measurement for 10,000-file first image `<= 1 s`, control latency `<= 100 ms`, memory target `<= 470 MB`
 5. **Deferred / `Unavailable` Formats**
    - `.7z`, `.rar` extended archives (requires GPLv3/security audit & dependency decision)

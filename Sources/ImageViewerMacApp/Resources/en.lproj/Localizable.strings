@@ -308,3 +308,9 @@
 "info.selection.exposure" = "Exposure";
 "info.selection.aperture" = "Aperture";
 "info.selection.iso" = "ISO";
+
+/* 019 windows and tabs */
+"batch.busyElsewhere" = "Another window is changing files. Try again when it has finished.";
+"missing.message" = "“%@” was moved or put in the Trash from another window.";
+"missing.openParent" = "Open Parent Folder";
+"open.limit" = "Up to %1$d items open at once. %2$d were not opened.";

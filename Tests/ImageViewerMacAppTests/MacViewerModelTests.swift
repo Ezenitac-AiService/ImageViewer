@@ -189,7 +189,7 @@ struct MacViewerModelTests {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let model = MacViewerModel(settingsStore: SettingsStore(fileURL: settingsURL))
-        let settingsHost = NSHostingView(rootView: SettingsView(model: model))
+        let settingsHost = NSHostingView(rootView: SettingsView(hub: model.context.settings))
         settingsHost.layoutSubtreeIfNeeded()
         let settingsSize = settingsHost.fittingSize
         #expect(settingsSize.width > 0)
