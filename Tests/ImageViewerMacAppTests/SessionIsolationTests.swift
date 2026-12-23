@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import ImageViewerCore
@@ -85,5 +86,48 @@ struct SessionIsolationTests {
         for step in 0..<100 { await actions[step % actions.count]() }
         #expect(active.gallery.history != same.gallery.history)
         #expect([Snapshot(same), Snapshot(other)] == before)
+    }
+
+    @Test("Scrolling and working in one window keeps the scroll position of another (T088)")
+    func scrollPosition() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        for index in 7...60 { try GalleryFixtureBuilder.writeImage(String(format: "img%03d.png", index), in: f.files.a) }
+        f.coordinator.open([f.files.a])
+        f.coordinator.open([f.files.a])
+        try #require(f.coordinator.controllers.count == 2)
+        let windows = f.coordinator.controllers.map(\.window)
+        let models = f.coordinator.controllers.map(\.model)
+        for model in models {
+            await model.scanCoordinator.waitUntilIdle()
+            model.viewMode = .browser
+        }
+        func scroller(_ window: NSWindow) -> NSScrollView? {
+            window.contentView?.layoutSubtreeIfNeeded()
+            func find(_ view: NSView) -> [NSScrollView] {
+                ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(find)
+            }
+            return window.contentView.map(find)?.filter { ($0.documentView?.frame.height ?? 0) > $0.contentView.bounds.height + 600 }
+                .max { $0.frame.width < $1.frame.width }
+        }
+        #expect(await waitUntil { windows.allSatisfy { scroller($0) != nil } })
+        let first = try #require(scroller(windows[0]))
+        let second = try #require(scroller(windows[1]))
+        second.contentView.scroll(to: CGPoint(x: 0, y: 300))
+        second.reflectScrolledClipView(second.contentView)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(abs(second.contentView.bounds.minY - 300) < 1)
+
+        first.contentView.scroll(to: CGPoint(x: 0, y: 550))
+        first.reflectScrolledClipView(first.contentView)
+        #expect(abs(first.contentView.bounds.minY - 550) < 1)
+        models[0].browserSelectedID = "img060.png"
+        models[0].browserSelection.toggle("img050.png")
+        models[0].updateGallerySettings { $0.browserSortAscending = false }
+        models[0].updateGallerySettings { $0.thumbnailCardSize += 20 }
+        models[0].toggleBrowserMode()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(scroller(windows[1]) === second)
+        #expect(abs(second.contentView.bounds.minY - 300) < 1)
     }
 }

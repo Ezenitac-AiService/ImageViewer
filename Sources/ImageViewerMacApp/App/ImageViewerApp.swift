@@ -95,6 +95,8 @@ public final class MacViewerModel: ObservableObject {
             }
         }
     }
+    /// The entry the Rename overlay is about, fixed when it opens. Never the current entry instead: that
+    /// may be a neighbor by now (`019` T084).
     @Published var renameTarget: ImageEntry?
     @Published public var isRenamePresented: Bool = false {
         didSet { if isRenamePresented { noteNonBoundaryInput() } }
@@ -278,11 +280,12 @@ public final class MacViewerModel: ObservableObject {
         return true
     }
 
-    public func openSingleVideo(url: URL, acquireSecurityScope: Bool = false) {
+    public func openSingleVideo(url: URL, acquireSecurityScope: Bool = false, keepsAccess: Bool = false) {
         guard !refuseWhileBatchRuns() else { return }
         stopSlideshow()
         videoController.teardown()
-        takeAccess(to: acquireSecurityScope ? url : nil)
+        // A file that returns keeps its access: a renamed URL could not claim it again.
+        if !keepsAccess { takeAccess(to: acquireSecurityScope ? url : nil) }
         missingLocation = nil
         session = ViewerSession(
             accessMode: .singleFile(url: url),
@@ -321,11 +324,12 @@ public final class MacViewerModel: ObservableObject {
         }
     }
 
-    public func openSingleFile(url: URL, acquireSecurityScope: Bool = false) {
+    public func openSingleFile(url: URL, acquireSecurityScope: Bool = false, keepsAccess: Bool = false) {
         guard !refuseWhileBatchRuns() else { return }
         stopSlideshow()
         videoController.teardown()
-        takeAccess(to: acquireSecurityScope ? url : nil)
+        // A file that returns keeps its access: a renamed URL could not claim it again.
+        if !keepsAccess { takeAccess(to: acquireSecurityScope ? url : nil) }
         missingLocation = nil
         session = ViewerSession(
             accessMode: .singleFile(url: url),
@@ -786,11 +790,13 @@ public final class MacViewerModel: ObservableObject {
         let results = await batchRunner.performAll(records, prepare: { _ in }, perform: { _, record, _ in
             try Self.restoreFile(of: record, trash: trash, organizer: organizer)
         })
+        var trashedFolder: URL?
         if let groupFolder {
             // Only an empty folder goes to the Trash; a non-empty one stays (Constitution VII).
-            await Task.detached(priority: .userInitiated) {
-                _ = try? organizer.trashFolderIfEmpty(groupFolder, trash: trash)
+            let isTrashed = await Task.detached(priority: .userInitiated) {
+                (try? organizer.trashFolderIfEmpty(groupFolder, trash: trash)) ?? false
             }.value
+            if isTrashed { trashedFolder = groupFolder }
         }
         var restored: [(entry: ImageEntry, index: Int)] = []
         var failures: [String] = []
@@ -811,7 +817,7 @@ public final class MacViewerModel: ObservableObject {
             }
         }
         session.insertRestoredEntries(restored)
-        publishChange(directories: groupFolder.map { [$0.deletingLastPathComponent()] } ?? [], removed: left, added: returned,
+        publishChange(directories: groupFolder.map { [$0.deletingLastPathComponent()] } ?? [], removed: left + [trashedFolder].compactMap { $0 }, added: returned,
                       changesContainers: action.affectsContainers)
         if action.affectsContainers { await refreshBrowserAfterFileChange() }
         setUndoableAction(nil)
@@ -925,9 +931,6 @@ public final class MacViewerModel: ObservableObject {
         }
     }
 
-    /// The entry the Rename overlay is about: the given card, else the current entry.
-    var renameEntry: ImageEntry? { renameTarget ?? session.currentEntry }
-
     public func requestRename() { requestRename(nil) }
 
     func requestRename(_ target: ImageEntry?) {
@@ -939,7 +942,7 @@ public final class MacViewerModel: ObservableObject {
         guard let entry = target ?? session.currentEntry else { return }
         stopSlideshow()
         videoController.teardown()
-        renameTarget = target
+        renameTarget = entry
         renameBaseNameInput = entry.url.deletingPathExtension().lastPathComponent
         renameError = nil
         isRenamePresented = true
@@ -952,7 +955,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func confirmRename() {
-        guard isRenamePresented, let entry = renameEntry else { return }
+        guard isRenamePresented, let entry = renameTarget else { return }
         if isArchiveSession {
             cancelRename()
             diagnosticMessage = localized("error.archiveReadOnly")
@@ -964,19 +967,21 @@ public final class MacViewerModel: ObservableObject {
         do {
             let renamedURL = try RenameFilenameValidator.buildRenamedURL(for: originalURL, newBaseName: renameBaseNameInput)
             // Cancel in-flight decode & purge stale thumbnail cache before renaming (`A2`).
-            let isCurrent = entry.id == session.currentEntry?.id
+            // Compare URLs: another folder opened meanwhile can list an equal name.
+            let isCurrent = originalURL == session.currentEntry?.url
+            let isListed = isCurrent || session.entries.contains { $0.url == originalURL }
             if isCurrent { decodeTask?.cancel() }
-            thumbnailCoordinator.purgeThumbnail(for: entry.id)
+            if isListed { thumbnailCoordinator.purgeThumbnail(for: entry.id) }
 
             try fileOrganizer.renameItem(at: originalURL, to: renamedURL)
             publishChange(renamed: [originalURL: renamedURL])
             let updatedEntry = entry.relocated(to: renamedURL)
             let newID = updatedEntry.id
-            if let tags = entryTags.removeValue(forKey: entry.id) {
-                entryTags[newID] = tags
+            if isListed {
+                if let tags = entryTags.removeValue(forKey: entry.id) { entryTags[newID] = tags }
+                session.replaceEntry(id: entry.id, with: updatedEntry)
+                followRename(from: entry.id, to: newID)
             }
-            session.replaceEntry(id: entry.id, with: updatedEntry)
-            followRename(from: entry.id, to: newID)
             setUndoableAction(.rename(entryID: entry.id, originalURL: originalURL, renamedURL: renamedURL))
             cancelRename()
             diagnosticMessage = nil
@@ -1683,7 +1688,7 @@ public struct MainViewerView: View {
                 BatchTrashConfirmationOverlay(model: model, state: batchState)
             } else if model.newFolderPrompt != nil {
                 NewFolderPromptOverlay(model: model)
-            } else if model.isRenamePresented, let entry = model.renameEntry {
+            } else if model.isRenamePresented, let entry = model.renameTarget {
                 RenameOverlay(model: model, originalExtension: entry.url.pathExtension)
             } else if let archiveURL = model.pendingEncryptedArchiveURL {
                 ArchivePasswordOverlay(

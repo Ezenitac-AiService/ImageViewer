@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import SwiftUI
 import Testing
 @testable import ImageViewerCore
@@ -171,7 +172,221 @@ struct SessionFileChangeTests {
         #expect(one.fileActionMessage != nil)
     }
 
+    // MARK: Prompts that belong to a file (T084, T091)
+
+    enum Elsewhere: CaseIterable, Sendable { case trashed, moved, renamed }
+
+    @Test("A Rename prompt stays with its file when another window changes it (T084)",
+          arguments: Elsewhere.allCases, [true, false])
+    func renamePromptKeepsItsFile(change: Elsewhere, fromCard: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.root)
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
+        if fromCard {
+            two.requestRename(try #require(two.items("img003.png").first?.entry))
+        } else {
+            two.viewMode = .singleImage
+            two.selectEntry(at: 2)
+            two.requestRename()
+        }
+        #expect(two.isRenamePresented && two.renameBaseNameInput == "img003")
+        two.renameBaseNameInput = "typed"
+        let others = SessionFixture.names.filter { $0 != "img003.png" }
+
+        switch change {
+        case .trashed:
+            await one.requestBatchTrash(one.items("img003.png"))
+            await one.confirmBatchTrash()
+        case .moved:
+            await one.moveItems(one.items("img003.png"), to: dest)
+        case .renamed:
+            one.requestRename(try #require(one.items("img003.png").first?.entry))
+            one.renameBaseNameInput = "elsewhere"
+            one.confirmRename()
+            #expect(two.isRenamePresented && two.renameBaseNameInput == "typed")
+            #expect(two.renameTarget?.url.lastPathComponent == "elsewhere.png")
+            two.confirmRename()
+            #expect(!two.isRenamePresented)
+            #expect(try onDisk(f.a) == (others + ["typed.png"]).sorted())
+            #expect(two.entryNames.sorted() == (others + ["typed.png"]).sorted())
+            return
+        }
+        #expect(!two.isRenamePresented)
+        #expect(two.diagnosticMessage == two.localized("error.trashMissing"))
+        two.confirmRename()
+        #expect(try onDisk(f.a) == others)
+        #expect(two.entryNames == others)
+    }
+
+    @Test("A Rename prompt never renames a file of a folder opened meanwhile (T084)")
+    func renamePromptAndAnotherFolder() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await f.session(showing: f.a)
+        model.selectEntry(at: 0)
+        model.requestRename()
+        model.renameBaseNameInput = "typed"
+        model.openFolder(url: f.b, persistBookmark: false, acquireSecurityScope: false)
+        model.confirmRename()
+        #expect(try onDisk(f.b) == SessionFixture.names)
+        #expect(model.entryNames == SessionFixture.names)
+    }
+
+    @Test("The password prompt closes with its archive and asks again after Undo (T091)", arguments: [true, false])
+    func passwordPromptFollowsArchive(alone: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let locked = try GalleryFixtureBuilder.writeArchive("locked.cbz", in: f.a, data: GalleryFixtureBuilder.imageZip(encrypted: true))
+        let one = await f.session(showing: f.a)
+        let two: MacViewerModel
+        if alone {
+            two = f.session()
+            two.openSelectedURL(locked, acquireSecurityScope: false)
+        } else {
+            two = await f.session(showing: f.a)
+            await two.openContainer(try #require(ContainerLocation.archive(locked, authorizedRoot: f.a)), origin: .user)
+        }
+        #expect(await waitUntil { two.isArchivePasswordPresented })
+        two.archivePasswordInput = "typed"
+        await one.requestBatchTrash(one.items("locked.cbz"))
+        await one.confirmBatchTrash()
+        #expect(two.missingLocation?.name == "locked.cbz")
+        #expect(!two.isArchivePasswordPresented && two.archivePasswordInput.isEmpty)
+        await one.undoAndWait()
+        #expect(await waitUntil { two.missingLocation == nil && two.isArchivePasswordPresented })
+
+        two.submitArchivePassword("secret")
+        #expect(two.activeArchivePassword != nil)
+        await one.requestBatchTrash(one.items("locked.cbz"))
+        await one.confirmBatchTrash()
+        #expect(two.missingLocation != nil && two.activeArchivePassword == nil)
+    }
+
+    // MARK: Media
+
+    @Test("A single image or video returns with its kind and access (T085)", arguments: [false, true], [false, true])
+    func singleFileReturns(video: Bool, renamedFirst: Bool) async throws {
+        let log = OSAllocatedUnfairLock(initialState: [String]())
+        let f = try SessionFixture.build(access: FolderAccessRegistry(
+            start: { url in log.withLock { $0.append("start \(url.lastPathComponent)") }; return true },
+            stop: { url in log.withLock { $0.append("stop \(url.lastPathComponent)") } }
+        ))
+        defer { f.cleanUp() }
+        let clip = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: f.a)
+        var file = video ? clip : f.a.appendingPathComponent("img002.png")
+        let access = ["start \(file.lastPathComponent)"]
+        let one = await f.session(showing: f.a)
+        let two = f.session()
+        two.openSelectedURL(file)
+        #expect(log.withLock { $0 } == access)
+        if renamedFirst {
+            one.requestRename(try #require(one.items(file.lastPathComponent).first?.entry))
+            one.renameBaseNameInput = "renamed"
+            one.confirmRename()
+            file = f.a.appendingPathComponent("renamed").appendingPathExtension(file.pathExtension)
+        }
+        await one.requestBatchTrash(one.items(file.lastPathComponent))
+        await one.confirmBatchTrash()
+        #expect(two.missingLocation != nil && two.videoController.player == nil)
+        await one.undoAndWait()
+        #expect(await waitUntil { two.missingLocation == nil })
+        #expect(two.entryNames == [file.lastPathComponent])
+        #expect(two.session.currentEntry?.mediaKind == (video ? .video : .image))
+        #expect(two.videoController.activeURL?.lastPathComponent == (video ? file.lastPathComponent : nil))
+        #expect(two.activeSecurityScopedURL != nil)
+        #expect(log.withLock { $0 } == access)
+    }
+
+    @Test("A video stops when another window trashes it, the last item of the folder (T086)")
+    func lastVideoStops() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let clips = try GalleryFixtureBuilder.makeFolder("clips", in: f.root)
+        try await GalleryFixtureBuilder.writeClip("clip.mp4", in: clips)
+        let one = await f.session(showing: clips)
+        let two = await f.session(showing: clips)
+        two.viewMode = .singleImage
+        #expect(two.videoController.player != nil)
+        await one.requestBatchTrash(one.items("clip.mp4"))
+        await one.confirmBatchTrash()
+        #expect(two.session.entries.isEmpty)
+        #expect(two.videoController.player == nil && two.videoController.activeURL == nil)
+    }
+
     // MARK: Missing folder
+
+    @Test("Undo of New Folder tells a window that shows the folder, only when it is gone (T090)", arguments: [true, false])
+    func undoneGroupFolder(becomesEmpty: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
+        one.requestNewFolderFromSelection(one.items("img001.png", "img002.png"))
+        one.newFolderPrompt?.name = "group"
+        let group = try #require(await one.confirmNewFolder())
+        await two.openContainer(try #require(ContainerLocation.folder(group, authorizedRoot: f.a)), origin: .user)
+        #expect(two.entryNames == ["img001.png", "img002.png"])
+        if !becomesEmpty { try GalleryFixtureBuilder.writeImage("extra.png", in: group) }
+        await one.undoAndWait()
+        #expect(try onDisk(f.a) == SessionFixture.names)
+        #expect(FileManager.default.fileExists(atPath: group.path) == !becomesEmpty)
+        #expect(two.missingLocation?.name == (becomesEmpty ? "group" : nil))
+        #expect(!two.entryNames.contains("img001.png"))
+    }
+
+    @Test("A folder moved elsewhere, and an archive or a single file trashed elsewhere, are missing (T088)")
+    func otherLocationsGoMissing() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.root)
+        let one = await f.session(showing: f.a)
+        let folder = await f.session(showing: f.nested)
+        let archive = f.session()
+        await archive.loadArchive(url: f.archive, acquireSecurityScope: false, authorizedRoot: nil)
+        let single = f.session()
+        single.openSelectedURL(f.a.appendingPathComponent("img004.png"), acquireSecurityScope: false)
+        await one.moveItems(one.items("nested"), to: dest)
+        #expect(folder.missingLocation?.name == "nested")
+        #expect(archive.missingLocation == nil && single.missingLocation == nil)
+        await one.requestBatchTrash(one.items("book.cbz", "img004.png"))
+        await one.confirmBatchTrash()
+        #expect(archive.missingLocation?.name == "book.cbz")
+        #expect(single.missingLocation?.name == "img004.png")
+        for model in [folder, archive, single] { #expect(model.session.entries.isEmpty && !model.canPerform(.trash)) }
+    }
+
+    @Test("A single file renamed elsewhere stays open under its new name (T088)")
+    func singleFileFollowsRename() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let one = await f.session(showing: f.a)
+        let two = f.session()
+        two.openSelectedURL(f.a.appendingPathComponent("img002.png"), acquireSecurityScope: false)
+        one.requestRename(try #require(one.items("img002.png").first?.entry))
+        one.renameBaseNameInput = "renamed"
+        one.confirmRename()
+        #expect(two.missingLocation == nil && two.entryNames == ["renamed.png"])
+        #expect(two.session.accessMode == .singleFile(url: f.a.appendingPathComponent("renamed.png")))
+    }
+
+    @Test("New Folder from Selection moves nothing when one of its files went away (T088)")
+    func newFolderChecksAgain() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
+        one.requestNewFolderFromSelection(one.items("img001.png", "img002.png", "img003.png"))
+        one.newFolderPrompt?.name = "group"
+        await two.requestBatchTrash(two.items("img002.png"))
+        await two.confirmBatchTrash()
+        #expect(await one.confirmNewFolder() == nil)
+        #expect(one.newFolderPrompt == nil)
+        #expect(one.diagnosticMessage == one.localized("error.trashMissing"))
+        #expect(try onDisk(f.a) == SessionFixture.names.filter { $0 != "img002.png" })
+        #expect(!FileManager.default.fileExists(atPath: f.a.appendingPathComponent("group").path))
+    }
 
     @Test("A window whose folder is trashed elsewhere says so, offers the parent, and returns after Undo")
     func missingFolder() async throws {

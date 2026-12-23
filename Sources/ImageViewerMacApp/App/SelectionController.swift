@@ -540,6 +540,8 @@ extension MacViewerModel {
         if let entry = session.currentEntry {
             scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true)
         } else {
+            decodeTask?.cancel()
+            videoController.teardown()
             currentImage = nil
             currentSurface = nil
             currentInfo = nil

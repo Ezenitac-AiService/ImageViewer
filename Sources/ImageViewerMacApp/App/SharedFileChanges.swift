@@ -73,6 +73,7 @@ extension MacViewerModel {
             if change.restores(missing.path) { reopenLocation() }
             return
         }
+        updateRenamePrompt(for: change)
         switch session.accessMode {
         case .folder(let root, _):
             let rootPath = listedRootPath ?? ContainerLocation.canonicalize(root).path
@@ -93,6 +94,19 @@ extension MacViewerModel {
             } else if let renamed = change.renamed[path] {
                 followSingleFileRename(url, to: URL(fileURLWithPath: renamed).lastPathComponent)
             }
+        }
+    }
+
+    /// A Rename prompt belongs to one file: it follows that file, and closes when the file is gone.
+    private func updateRenamePrompt(for change: FolderChange) {
+        guard isRenamePresented, let target = renameTarget else { return }
+        let path = FolderChange.path(of: target.url)
+        if change.removes(path) {
+            cancelRename()
+            diagnosticMessage = localized("error.trashMissing")
+        } else if let renamed = change.renamed[path] {
+            let name = URL(fileURLWithPath: renamed).lastPathComponent
+            renameTarget = target.relocated(to: target.url.deletingLastPathComponent().appendingPathComponent(name, isDirectory: false))
         }
     }
 
@@ -194,6 +208,7 @@ extension MacViewerModel {
         batchTrashConfirmation = nil
         newFolderPrompt = nil
         cancelRename()
+        clearActiveArchivePassword()
         browserSelection.clear()
         browserSelectedID = nil
         thumbnailCoordinator.resetForNewSession()
@@ -225,7 +240,11 @@ extension MacViewerModel {
             let root = authorizedParentRootURL
             Task { await loadArchive(url: url, acquireSecurityScope: root == nil, authorizedRoot: root) }
         case .singleFile(let url):
-            openSingleFile(url: url)
+            if DirectoryEnumerator.videoExtensions.contains(url.pathExtension.lowercased()) {
+                openSingleVideo(url: url, keepsAccess: true)
+            } else {
+                openSingleFile(url: url, keepsAccess: true)
+            }
         }
     }
 
