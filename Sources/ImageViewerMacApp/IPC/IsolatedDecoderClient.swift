@@ -751,23 +751,45 @@ public actor IsolatedDecoderClient {
         healthState = .failed(error: error, failedFileKey: fileKey)
     }
 
+    /// Runs `operation`, but throws `.helperTimedOut` once `duration` has passed, even if the operation
+    /// is still pending. A live XPC call ignores cancellation and ends only when its transport is
+    /// invalidated, which the caller does after this throws. A task group would wait for that call
+    /// first and never return.
+    ///
+    /// Cancelling the caller does not end the wait early: the request keeps its file handle until the
+    /// helper replies or the timeout passes, and the shared transport is left alone.
     private func withTimeout<T: Sendable>(
         _ duration: Duration,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await operation()
+        let work = Task { try await operation() }
+        let timedOut = ViewerError.helperTimedOut
+        do {
+            let result = try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+                    let guardBox = ReplyGuard()
+                    let timer = Task {
+                        try await Task.sleep(for: duration)
+                        guard guardBox.tryFinish() else { return }
+                        work.cancel()
+                        continuation.resume(throwing: timedOut)
+                    }
+                    Task {
+                        let result = await work.result
+                        timer.cancel()
+                        guard guardBox.tryFinish() else { return }
+                        continuation.resume(with: result)
+                    }
+                }
+            } onCancel: {
+                work.cancel()
             }
-            group.addTask {
-                try await Task.sleep(for: duration)
-                throw ViewerError.helperTimedOut
-            }
-            guard let result = try await group.next() else {
-                throw ViewerError.helperTimedOut
-            }
-            group.cancelAll()
+            try Task.checkCancellation()
             return result
+        } catch {
+            // A reply that arrives after the caller gave up says nothing about the file or the helper.
+            if Task.isCancelled, error as? ViewerError != timedOut { throw CancellationError() }
+            throw error
         }
     }
 }
