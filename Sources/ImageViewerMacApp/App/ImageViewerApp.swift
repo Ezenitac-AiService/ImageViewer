@@ -13,11 +13,18 @@ import UniformTypeIdentifiers
 @MainActor
 public final class MacViewerModel: ObservableObject {
     @Published public var session: ViewerSession
-    @Published public var settings: AppSettings
+    @Published public var settings: AppSettings {
+        didSet { if settings.locale != oldValue.locale { languageDidChange() } }
+    }
     @Published public var currentImage: CGImage?
     @Published public var currentSurface: IsolatedDecodedFrame?
     @Published public var currentInfo: ImageInfoSnapshot?
-    @Published public var diagnosticMessage: String?
+    @Published var diagnostic: LocalizedMessage?
+    /// `diagnostic` in the current language. The app itself sets `diagnostic`.
+    public var diagnosticMessage: String? {
+        get { diagnostic?.text(in: settings.locale) }
+        set { diagnostic = newValue.map(LocalizedMessage.verbatim) }
+    }
     @Published public var isFullscreen: Bool = false
     @Published public var isTopHovering: Bool = false
     @Published public var isBottomHovering: Bool = false
@@ -87,7 +94,8 @@ public final class MacViewerModel: ObservableObject {
         didSet { if isRenamePresented { noteNonBoundaryInput() } }
     }
     @Published public var renameBaseNameInput: String = ""
-    @Published public var renameError: String?
+    @Published var renameFailure: LocalizedMessage?
+    public var renameError: String? { renameFailure?.text(in: settings.locale) }
     @Published public var entryTags: [String: Set<FinderColorTag>] = [:]
     @Published public var tagFilter: TagFilterState = TagFilterState() {
         didSet { if tagFilter != oldValue { browserSelection.clear() } }
@@ -128,7 +136,8 @@ public final class MacViewerModel: ObservableObject {
     /// The recursive mode the list still shows after the setting changed during a file operation.
     var deferredRecursiveListing: Bool?
     @Published public var pendingEncryptedArchiveURL: URL?
-    @Published public var archivePasswordError: String?
+    @Published var archivePasswordFailure: LocalizedMessage?
+    public var archivePasswordError: String? { archivePasswordFailure?.text(in: settings.locale) }
     @Published public var archivePasswordInput: String = ""
     var activeArchivePassword: Data?
     private var isTrashInFlight: Bool = false
@@ -208,6 +217,7 @@ public final class MacViewerModel: ObservableObject {
         self.clipboardPresenter = clipboardPresenter ?? SystemClipboardAndFinderPresenter()
         let loadResult = settingsStore.load()
         self.settings = loadResult.settings
+        self.gallery.locale = loadResult.settings.locale
         self.hasPendingZoomClampNotice = loadResult.didClampLockedZoom
         self.session = ViewerSession(
             accessMode: .folder(rootURL: URL(fileURLWithPath: "/"), bookmarkState: .none),
@@ -215,7 +225,7 @@ public final class MacViewerModel: ObservableObject {
             localePreference: loadResult.settings.locale
         )
         if let err = loadResult.recoveredFromError {
-            self.diagnosticMessage = LocalizedStrings.message(for: err, locale: loadResult.settings.locale)
+            self.diagnostic = .error(err)
         }
         // Menus and overlays read `batchRunner.isRunning` through this model (FR-015b, FR-019).
         batchStateForwarder = batchRunner.$state
@@ -248,7 +258,7 @@ public final class MacViewerModel: ObservableObject {
     /// Containers never change under a running batch (`018` T071).
     func refuseWhileBatchRuns() -> Bool {
         guard batchRunner.isRunning else { return false }
-        diagnosticMessage = localized("batch.busy")
+        diagnostic = .key("batch.busy")
         return true
     }
 
@@ -282,9 +292,9 @@ public final class MacViewerModel: ObservableObject {
             muted: settings.videoMutedByDefault,
             loop: settings.videoLoopEnabled
         ) {
-            diagnosticMessage = localized("error.videoUnsupported")
+            diagnostic = .key("error.videoUnsupported")
         } else {
-            diagnosticMessage = nil
+            diagnostic = nil
         }
     }
 
@@ -385,7 +395,7 @@ public final class MacViewerModel: ObservableObject {
                 currentInfo = nil
             }
         } catch {
-            diagnosticMessage = LocalizedStrings.message(for: .sandboxAccessDenied, locale: settings.locale)
+            diagnostic = .error(.sandboxAccessDenied)
         }
     }
 
@@ -409,7 +419,7 @@ public final class MacViewerModel: ObservableObject {
             }
             return true
         }
-        diagnosticMessage = LocalizedStrings.message(for: .unsupportedFormat, locale: settings.locale)
+        diagnostic = .error(.unsupportedFormat)
         return false
     }
 
@@ -528,7 +538,7 @@ public final class MacViewerModel: ObservableObject {
                   direction: direction,
                   sortMode: settings.naturalSortMode
               ) else {
-            diagnosticMessage = localized("error.folderJumpNeedsParent")
+            diagnostic = .key("error.folderJumpNeedsParent")
             return
         }
         openFolder(url: target, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: authRoot)
@@ -542,7 +552,7 @@ public final class MacViewerModel: ObservableObject {
         archivePasswordInput = ""
         thumbnailCoordinator.activeArchivePasswordData = nil
         pendingEncryptedArchiveURL = nil
-        archivePasswordError = nil
+        archivePasswordFailure = nil
     }
 
     public func openArchive(url: URL, acquireSecurityScope: Bool = false) {
@@ -604,16 +614,16 @@ public final class MacViewerModel: ObservableObject {
             browserSelection.clear()
             lastTrashedRecord = nil
             trashConfirmation = nil
-            diagnosticMessage = nil
+            diagnostic = nil
 
             if index.hasEncryptedEntries {
                 pendingEncryptedArchiveURL = url
-                archivePasswordError = nil
+                archivePasswordFailure = nil
             } else if let current = session.currentEntry {
                 scheduleDecode(url: current.url, isSlideshowAdvance: false)
             }
         } catch {
-            diagnosticMessage = localized("error.archiveCorrupt")
+            diagnostic = .key("error.archiveCorrupt")
         }
     }
 
@@ -622,7 +632,7 @@ public final class MacViewerModel: ObservableObject {
         activeArchivePassword = data
         thumbnailCoordinator.activeArchivePasswordData = data
         pendingEncryptedArchiveURL = nil
-        archivePasswordError = nil
+        archivePasswordFailure = nil
         commitPendingArchiveHistory()
         if let first = session.currentEntry {
             scheduleDecode(url: first.url, isSlideshowAdvance: false)
@@ -643,7 +653,7 @@ public final class MacViewerModel: ObservableObject {
         guard !isBrowserInputBlocked, !isTrashInFlight else { return }
         // In-archive entries are strictly read-only (`012-archive-viewer`, `FR-007`, `Z3`).
         if isArchiveSession {
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
         guard let entry = session.currentEntry else { return }
@@ -705,28 +715,28 @@ public final class MacViewerModel: ObservableObject {
         switch action {
         case .trash(_, _, _, _, let isSingleFileMode):
             if isSingleFileMode {
-                diagnosticMessage = localized("error.trashUndoFinder")
+                diagnostic = .key("error.trashUndoFinder")
                 return
             }
             do {
                 try restoreUndoRecord(action)
                 setUndoableAction(nil)
-                diagnosticMessage = nil
+                diagnostic = nil
             } catch let err as TrashDeletionError {
-                diagnosticMessage = localizedTrashError(err)
+                diagnostic = .trash(err)
             } catch {
-                diagnosticMessage = localized("error.trashUndoFinder")
+                diagnostic = .key("error.trashUndoFinder")
             }
 
         case .rename, .move:
             do {
                 try restoreUndoRecord(action)
                 setUndoableAction(nil)
-                diagnosticMessage = nil
+                diagnostic = nil
             } catch let err as FileOrganizationError {
-                diagnosticMessage = localizedOrganizeError(err)
+                diagnostic = .organize(err)
             } catch {
-                diagnosticMessage = localized("error.organizeFailed")
+                diagnostic = .key("error.organizeFailed")
             }
 
         case .batch, .groupIntoFolder, .containerTrash, .containerMove:
@@ -781,10 +791,9 @@ public final class MacViewerModel: ObservableObject {
         if action.affectsContainers { await refreshBrowserAfterFileChange() }
         setUndoableAction(nil)
         if failures.isEmpty {
-            diagnosticMessage = nil
+            diagnostic = nil
         } else {
-            let names = failures.prefix(3).joined(separator: ", ")
-            diagnosticMessage = String(format: localized("batch.undoPartial"), failures.count, names)
+            diagnostic = .undoPartial(failures)
         }
         batchRunner.finish()
         if let url = session.currentEntry?.url {
@@ -859,12 +868,12 @@ public final class MacViewerModel: ObservableObject {
 
     public func copyCurrentFile() async {
         if isArchiveSession {
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
         guard let entry = session.currentEntry else { return }
         if await !clipboardPresenter.copyFileReferences(urls: [entry.url]) {
-            diagnosticMessage = localized("error.organizeFailed")
+            diagnostic = .key("error.organizeFailed")
         }
     }
 
@@ -878,11 +887,11 @@ public final class MacViewerModel: ObservableObject {
             cgImage = nil
         }
         guard let cgImage else {
-            diagnosticMessage = localized("error.copyImageUnavailable")
+            diagnostic = .key("error.copyImageUnavailable")
             return
         }
         if await !clipboardPresenter.copyImage(cgImage) {
-            diagnosticMessage = localized("error.organizeFailed")
+            diagnostic = .key("error.organizeFailed")
         }
     }
 
@@ -894,7 +903,7 @@ public final class MacViewerModel: ObservableObject {
     func requestRename(_ target: ImageEntry?) {
         guard !isBrowserInputBlocked else { return }
         if isArchiveSession {
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
         guard let entry = target ?? session.currentEntry else { return }
@@ -902,21 +911,21 @@ public final class MacViewerModel: ObservableObject {
         videoController.teardown()
         renameTarget = target
         renameBaseNameInput = entry.url.deletingPathExtension().lastPathComponent
-        renameError = nil
+        renameFailure = nil
         isRenamePresented = true
     }
 
     public func cancelRename() {
         isRenamePresented = false
         renameTarget = nil
-        renameError = nil
+        renameFailure = nil
     }
 
     public func confirmRename() {
         guard isRenamePresented, let entry = renameEntry else { return }
         if isArchiveSession {
             cancelRename()
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
         let originalURL = entry.url
@@ -937,19 +946,19 @@ public final class MacViewerModel: ObservableObject {
             followRename(from: entry.id, to: newID)
             setUndoableAction(.rename(entryID: entry.id, originalURL: originalURL, renamedURL: renamedURL))
             cancelRename()
-            diagnosticMessage = nil
+            diagnostic = nil
             if isCurrent { scheduleDecode(url: renamedURL, isSlideshowAdvance: false) }
         } catch let err as FileOrganizationError {
-            renameError = localizedOrganizeError(err)
+            renameFailure = .organize(err)
         } catch {
-            renameError = localized("error.organizeFailed")
+            renameFailure = .key("error.organizeFailed")
         }
     }
 
     public func moveCurrentToFolder(destinationFolderURL: URL? = nil) {
         guard !isBrowserInputBlocked else { return }
         if isArchiveSession {
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
         guard let entry = session.currentEntry else { return }
@@ -974,7 +983,7 @@ public final class MacViewerModel: ObservableObject {
             } else if scoped {
                 folderURL.stopAccessingSecurityScopedResource()
             }
-            diagnosticMessage = nil
+            diagnostic = nil
             if let next = session.currentEntry {
                 scheduleDecode(url: next.url, isSlideshowAdvance: false)
             } else {
@@ -984,17 +993,17 @@ public final class MacViewerModel: ObservableObject {
             }
         } catch let err as FileOrganizationError {
             if scoped { folderURL.stopAccessingSecurityScopedResource() }
-            diagnosticMessage = localizedOrganizeError(err)
+            diagnostic = .organize(err)
         } catch {
             if scoped { folderURL.stopAccessingSecurityScopedResource() }
-            diagnosticMessage = localized("error.organizeFailed")
+            diagnostic = .key("error.organizeFailed")
         }
     }
 
     public func copyCurrentToFolder(destinationFolderURL: URL? = nil) {
         guard !isBrowserInputBlocked else { return }
         if isArchiveSession {
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
         guard let entry = session.currentEntry else { return }
@@ -1005,32 +1014,32 @@ public final class MacViewerModel: ObservableObject {
         let destinationURL = folderURL.appendingPathComponent(entry.url.lastPathComponent, isDirectory: false)
         do {
             try fileOrganizer.copyItem(at: entry.url, to: destinationURL, cleaningUpWith: trashOperator)
-            diagnosticMessage = nil
+            diagnostic = nil
         } catch let err as FileOrganizationError {
-            diagnosticMessage = localizedOrganizeError(err)
+            diagnostic = .organize(err)
         } catch let err as PartialCopyError {
-            diagnosticMessage = localizedFailures(err.failures(itemName: entry.url.lastPathComponent))
+            diagnostic = .failures(err.failures(itemName: entry.url.lastPathComponent))
         } catch {
-            diagnosticMessage = localized("error.organizeFailed")
+            diagnostic = .key("error.organizeFailed")
         }
     }
 
     public func toggleColorTag(_ color: FinderColorTag, for entry: ImageEntry? = nil) {
         guard !isBrowserInputBlocked else { return }
         if isArchiveSession {
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
         guard let target = entry ?? session.currentEntry else { return }
         do {
             let existing = try finderTagOperator.readTagNames(at: target.url)
-            let preferred = localized("tag.\(color.rawValue)")
+            let preferred = AppLanguage.text("tag.\(color.rawValue)", in: .system)  // file data, as Finder writes it
             let updated = FinderColorTag.toggleTag(color, in: existing, preferredName: preferred)
             try finderTagOperator.writeTagNames(updated, at: target.url)
             entryTags[target.id] = FinderColorTag.canonicalSet(from: updated)
-            diagnosticMessage = nil
+            diagnostic = nil
         } catch {
-            diagnosticMessage = localized("error.tagFailed")
+            diagnostic = .key("error.tagFailed")
         }
     }
 
@@ -1059,22 +1068,6 @@ public final class MacViewerModel: ObservableObject {
         undoMoveDestinationScopeURL = retainedScopeURL
     }
 
-    func localizedOrganizeError(_ error: FileOrganizationError) -> String {
-        switch error {
-        case .invalidFileName: return localized("error.organizeInvalidName")
-        case .nameCollision: return localized("error.organizeCollision")
-        case .crossVolumeMoveUnsupported: return localized("error.organizeCrossVolume")
-        case .outsideAuthorizedRoot: return localized("error.trashOutsideRoot")
-        case .symlinkRejected: return localized("error.trashOutsideRoot")
-        case .archiveReadOnly: return localized("error.archiveReadOnly")
-        case .fileMissing: return localized("error.trashMissing")
-        case .permissionDenied: return localized("error.trashPermissionDenied")
-        case .undoCollision: return localized("error.trashUndoCollision")
-        case .destinationInsideSource: return localized("error.organizeIntoItself")
-        case .failed: return localized("error.organizeFailed")
-        }
-    }
-
     private func executeMoveToTrash(target: TrashConfirmationState, persistRememberChoice: Bool) {
         guard !isTrashInFlight else { return }
         isTrashInFlight = true
@@ -1087,17 +1080,17 @@ public final class MacViewerModel: ObservableObject {
             isSingleFile = true
             guard target.url.standardizedFileURL == authorizedURL.standardizedFileURL,
                   (try? PathGuard.rejectSymlink(at: target.url)) != nil else {
-                diagnosticMessage = localized("error.trashOutsideRoot")
+                diagnostic = .key("error.trashOutsideRoot")
                 return
             }
         case .folder(let rootURL, _):
             isSingleFile = false
             guard (try? PathGuard.validateContainedRegularFile(target.url, inside: rootURL)) != nil else {
-                diagnosticMessage = localized("error.trashOutsideRoot")
+                diagnostic = .key("error.trashOutsideRoot")
                 return
             }
         case .archive:
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
 
@@ -1124,7 +1117,7 @@ public final class MacViewerModel: ObservableObject {
                     isSingleFileMode: isSingleFile
                 )
             }
-            diagnosticMessage = nil
+            diagnostic = nil
             if let next = session.currentEntry {
                 scheduleDecode(url: next.url, isSlideshowAdvance: false)
             } else {
@@ -1133,21 +1126,9 @@ public final class MacViewerModel: ObservableObject {
                 currentInfo = nil
             }
         } catch let err as TrashDeletionError {
-            diagnosticMessage = localizedTrashError(err)
+            diagnostic = .trash(err)
         } catch {
-            diagnosticMessage = localized("error.trashFailed")
-        }
-    }
-
-    func localizedTrashError(_ error: TrashDeletionError) -> String {
-        switch error {
-        case .outsideAuthorizedRoot: return localized("error.trashOutsideRoot")
-        case .trashUnsupportedOnVolume: return localized("error.trashUnsupported")
-        case .permissionDenied: return localized("error.trashPermissionDenied")
-        case .fileMissing: return localized("error.trashMissing")
-        case .undoCollision: return localized("error.trashUndoCollision")
-        case .undoRequiresFinder: return localized("error.trashUndoFinder")
-        case .failed: return localized("error.trashFailed")
+            diagnostic = .key("error.trashFailed")
         }
     }
 
@@ -1232,10 +1213,8 @@ public final class MacViewerModel: ObservableObject {
         }
         do {
             try settingsStore.save(updated)
-        } catch let err as ViewerError {
-            diagnosticMessage = LocalizedStrings.message(for: err, locale: updated.locale)
         } catch {
-            diagnosticMessage = LocalizedStrings.message(for: .settingsCorruptedOrOversized, locale: updated.locale)
+            diagnostic = .settingsError(error)
         }
     }
 
@@ -1245,13 +1224,13 @@ public final class MacViewerModel: ObservableObject {
         guard let listed = deferredRecursiveListing, !batchRunner.isRunning else { return }
         deferredRecursiveListing = nil
         guard listed != settings.recursiveSubfoldersEnabled, case .folder(let root, _) = session.accessMode else { return }
-        let (action, scope, message) = (lastUndoableAction, undoMoveDestinationScopeURL, diagnosticMessage)
+        let (action, scope, message) = (lastUndoableAction, undoMoveDestinationScopeURL, diagnostic)
         undoMoveDestinationScopeURL = nil
         openFolder(url: root, persistBookmark: false, acquireSecurityScope: false,
                    authorizedParentRoot: authorizedParentRootURL ?? root, selectedItemID: session.currentEntry?.id)
         setUndoableAction(action, retainedScopeURL: scope)
         guard let message else { return }
-        diagnosticMessage = message
+        diagnostic = message
         if let entry = session.currentEntry { scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true) }
     }
 
@@ -1265,15 +1244,12 @@ public final class MacViewerModel: ObservableObject {
         return true
     }
 
-    public func localized(_ key: String) -> String {
-        let bundle: Bundle
-        if Bundle.main.bundleURL.pathExtension == "app",
-           Bundle.main.path(forResource: "Localizable", ofType: "strings") != nil {
-            bundle = .main
-        } else {
-            bundle = .module
-        }
-        return NSLocalizedString(key, bundle: bundle, comment: "")
+    public func localized(_ key: String) -> String { AppLanguage.text(key, in: settings.locale) }
+
+    /// Texts already on screen follow a change of the language setting too.
+    private func languageDidChange() {
+        gallery.locale = settings.locale
+        newFolderPrompt?.translate(to: settings.locale)
     }
 
     func refreshInfoZoom() {
@@ -1295,7 +1271,7 @@ public final class MacViewerModel: ObservableObject {
     /// `keepsMessage`: a file action just posted its result (for example a rollback), so decoding the
     /// current image must not clear or replace that message (`018` T097).
     func scheduleDecode(url: URL, isSlideshowAdvance: Bool, keepsMessage: Bool = false) {
-        let keepsMessage = keepsMessage && diagnosticMessage != nil
+        let keepsMessage = keepsMessage && diagnostic != nil
         decodeTask?.cancel()
         applyViewLocksForNewImage()
         if session.currentEntry?.mediaKind == .video {
@@ -1308,15 +1284,14 @@ public final class MacViewerModel: ObservableObject {
                 muted: settings.videoMutedByDefault,
                 loop: settings.videoLoopEnabled
             ) {
-                if !keepsMessage { diagnosticMessage = localized("error.videoUnsupported") }
+                if !keepsMessage { diagnostic = .key("error.videoUnsupported") }
             } else if !keepsMessage {
-                diagnosticMessage = nil
+                diagnostic = nil
             }
             return
         }
         videoController.teardown()
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
-        let locale = settings.locale
         let coordinator = self.generationCoordinator
         let player = self.animationPlayer
         let decoderClient = self.isolatedDecoderClient
@@ -1366,7 +1341,7 @@ public final class MacViewerModel: ObservableObject {
                     self?.activeTransitionEffect = .none
                 }
 
-                if !keepsMessage { self?.diagnosticMessage = nil }
+                if !keepsMessage { self?.diagnostic = nil }
                 self?.currentImage = nil
                 self?.currentSurface = frame
                 self?.currentInfo = ImageInfoSnapshot(url: url, metadata: meta, zoomScale: self?.session.zoomScale ?? 1.0)
@@ -1399,16 +1374,16 @@ public final class MacViewerModel: ObservableObject {
                 self?.currentInfo = nil
                 if let desc = activeEntryDescriptor, desc.isEncrypted, err == .decodeFailed {
                     self?.pendingEncryptedArchiveURL = url
-                    self?.archivePasswordError = self?.localized("error.archiveWrongPassword")
+                    self?.archivePasswordFailure = .key("error.archiveWrongPassword")
                 } else if !keepsMessage {
-                    self?.diagnosticMessage = LocalizedStrings.message(for: err, locale: locale)
+                    self?.diagnostic = .error(err)
                 }
             } catch {
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 self?.currentImage = nil
                 self?.currentSurface = nil
                 self?.currentInfo = nil
-                if !keepsMessage { self?.diagnosticMessage = LocalizedStrings.message(for: .helperCrashed, locale: locale) }
+                if !keepsMessage { self?.diagnostic = .error(.helperCrashed) }
             }
         }
     }
@@ -1431,9 +1406,11 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         didSet {
             guard model !== oldValue else { return }
             lastWindowGuard = model.map { LastWindowGuard(model: $0) }
+            standardMenus = model.map { StandardMenuTranslator(locale: $0.$settings.map(\.locale).eraseToAnyPublisher()) }
         }
     }
     private var lastWindowGuard: LastWindowGuard?
+    private var standardMenus: StandardMenuTranslator?
     /// AppKit's answer channel for a delayed quit (tests record the reply instead).
     var replyToTerminate: @MainActor (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
     private var observers: [NSObjectProtocol] = []
@@ -1653,7 +1630,7 @@ public struct ImageViewerApp: App {
                 Button(model.localized("menu.copyToFolder")) { Task { await model.perform(.copy) } }
                     .disabled(!model.canPerform(.copy))
             }
-            CommandMenu("Tags") {
+            CommandMenu(model.localized("selection.menu.tags")) {
                 ForEach(FinderColorTag.allCases, id: \.self) { color in
                     Button(model.localized("tag.\(color.rawValue)")) {
                         model.performTag(color)
@@ -1665,7 +1642,7 @@ public struct ImageViewerApp: App {
                 Button(model.localized("menu.clearTagFilter")) { model.clearTagFilter() }
                     .disabled(!model.tagFilter.isActive)
             }
-            CommandMenu("Navigation") {
+            CommandMenu(model.localized("menu.title.navigation")) {
                 Button(model.localized("menu.previous")) { Task { await model.navigateItem(.previous) } }
                     .keyboardShortcut(.leftArrow, modifiers: [])
                     .disabled(!model.session.canNavigateSiblings || !ShortcutGate.allows(.previousItem, context: model.shortcutContext))
@@ -1697,7 +1674,8 @@ public struct ImageViewerApp: App {
                     .keyboardShortcut("i", modifiers: .command)
                     .disabled(model.isTrashConfirmationPresented)
             }
-            CommandMenu("View") {
+            // In the View menu that macOS always adds.
+            CommandGroup(before: .toolbar) {
                 Button(model.localized("menu.zoomIn")) { model.zoomBy(factor: 1.25) }
                     .keyboardShortcut("+", modifiers: .command)
                 Button(model.localized("menu.zoomOut")) { model.zoomBy(factor: 0.8) }
@@ -1749,6 +1727,7 @@ public struct ImageViewerApp: App {
 
         Settings {
             SettingsView(model: model)
+                .navigationTitle(model.localized("settings.window.title"))
         }
     }
 }
@@ -1952,7 +1931,7 @@ public struct InfoHUDView: View {
             Text(info.basename).font(.headline).lineLimit(2)
             Text("\(model.localized("info.dimensions")): \(info.pixelWidth) × \(info.pixelHeight)")
             Text("\(model.localized("info.format")): \(info.format.rawValue)")
-            Text("\(model.localized("info.size")): \(ByteCountFormatter.string(fromByteCount: info.fileSizeBytes, countStyle: .file))")
+            Text("\(model.localized("info.size")): \(AppLanguage.byteCount(info.fileSizeBytes, in: model.settings.locale))")
             Text("\(model.localized("info.frames")): \(info.frameCount)")
             Text("\(model.localized("info.orientation")): \(info.exifOrientation.rawValue)")
             Text("\(model.localized("info.zoom")): \(info.zoomPercent)%")
@@ -2026,8 +2005,14 @@ public struct SidebarView: View {
 /// full-width About section outside `Form` so left labels and right text never clip).
 public struct SettingsView: View {
     @ObservedObject var model: MacViewerModel
+    var maxHeight: CGFloat?
 
     public var body: some View {
+        ScreenFittedScroll(maxHeight: maxHeight) { form }
+            .frame(width: 480)
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {

@@ -5,15 +5,13 @@ import SwiftUI
 /// basenames only; missing single-image fields are omitted, not shown empty.
 public struct SelectionInfoPopover: View {
     let summary: SelectionInfoSummary
+    let locale: AppLocale
     let localize: (String) -> String
 
-    public init(summary: SelectionInfoSummary, localize: @escaping (String) -> String) {
+    public init(summary: SelectionInfoSummary, locale: AppLocale = .system, localize: @escaping (String) -> String) {
         self.summary = summary
+        self.locale = locale
         self.localize = localize
-    }
-
-    static func bytes(_ value: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
     }
 
     public var body: some View {
@@ -32,7 +30,7 @@ public struct SelectionInfoPopover: View {
             row(localize("info.selection.total"), totalText)
                 .accessibilityAddTraits(.updatesFrequently)
             if let compressed = summary.archiveCompressedBytes {
-                row(localize("info.selection.compressed"), Self.bytes(compressed))
+                row(localize("info.selection.compressed"), AppLanguage.byteCount(compressed, in: locale))
                     .foregroundStyle(.secondary)
             }
             if summary.folderBytes == .failed || summary.isFolderSizePartial {
@@ -43,7 +41,7 @@ public struct SelectionInfoPopover: View {
                 row(localize("info.selection.dimensions"), "\(single.pixelWidth) × \(single.pixelHeight)")
                 row(localize("info.selection.format"), single.format.rawValue.uppercased())
                 if let date = summary.singleCaptureDate {
-                    row(localize("info.selection.captured"), Self.captureText(date))
+                    row(localize("info.selection.captured"), Self.captureText(date, locale: AppLanguage.formatLocale(for: locale)))
                 }
                 if let camera = summary.singleCamera {
                     ForEach(Self.cameraRows(camera), id: \.key) { row(localize($0.key), $0.value) }
@@ -83,7 +81,7 @@ public struct SelectionInfoPopover: View {
     }
 
     private var totalText: String {
-        let base = Self.bytes(summary.totalBytes)
+        let base = AppLanguage.byteCount(summary.totalBytes, in: locale)
         return summary.isCalculating ? "\(base) · \(localize("info.selection.calculating"))" : base
     }
 

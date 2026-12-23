@@ -150,10 +150,8 @@ extension MacViewerModel {
         settings = updated
         do {
             try settingsStore.save(updated)
-        } catch let err as ViewerError {
-            diagnosticMessage = LocalizedStrings.message(for: err, locale: updated.locale)
         } catch {
-            diagnosticMessage = LocalizedStrings.message(for: .settingsCorruptedOrOversized, locale: updated.locale)
+            diagnostic = .settingsError(error)
         }
         if previewChanged, case .folder(let url, _) = session.accessMode {
             scanCoordinator.scan(folder: url, sortMode: updated.naturalSortMode, previewStyle: updated.folderPreviewStyle)

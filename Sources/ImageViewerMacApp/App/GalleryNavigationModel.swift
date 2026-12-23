@@ -26,7 +26,19 @@ public struct GalleryNotice: Equatable, Sendable {
     }
 
     public let kind: Kind
-    public let text: String
+    public private(set) var text: String
+    private let message: LocalizedMessage
+
+    init(kind: Kind, message: LocalizedMessage, locale: AppLocale) {
+        self.kind = kind
+        self.message = message
+        text = message.text(in: locale)
+    }
+
+    /// The same notice, in whatever language it is shown.
+    func isSame(as other: GalleryNotice) -> Bool { kind == other.kind && message == other.message }
+
+    mutating func translate(to locale: AppLocale) { text = message.text(in: locale) }
 }
 
 /// Container / history / boundary state for one window (`017`, `T026`).
@@ -36,6 +48,10 @@ public struct GalleryNotice: Equatable, Sendable {
 public final class GalleryNavigationModel: ObservableObject {
     @Published public internal(set) var history = NavigationHistory()
     @Published public internal(set) var notice: GalleryNotice?
+    /// The language setting; a shown notice follows it.
+    var locale: AppLocale = .system {
+        didSet { notice?.translate(to: locale) }
+    }
     public internal(set) var arbiter: BoundaryAdvanceArbiter
     public let navigator: SiblingContainerNavigator
 
@@ -50,14 +66,14 @@ public final class GalleryNavigationModel: ObservableObject {
         self.arbiter = BoundaryAdvanceArbiter(clock: clock)
     }
 
-    func post(_ kind: GalleryNotice.Kind, _ text: String) {
-        notice = GalleryNotice(kind: kind, text: text)
-        AccessibilityAnnouncer.announce(text)
+    func post(_ kind: GalleryNotice.Kind, _ message: LocalizedMessage) {
+        let posted = GalleryNotice(kind: kind, message: message, locale: locale)
+        notice = posted
+        AccessibilityAnnouncer.announce(posted.text)
         noticeClearTask?.cancel()
-        let shown = notice
         noticeClearTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2.5))
-            guard !Task.isCancelled, let self, self.notice == shown else { return }
+            guard !Task.isCancelled, let self, self.notice?.isSame(as: posted) == true else { return }
             self.notice = nil
         }
     }
@@ -246,7 +262,7 @@ extension MacViewerModel {
         case .deny:
             return false
         case .needsFolderAccess:
-            gallery.post(.needsFolderAccess, localized("container.grantFolderAccess"))
+            gallery.post(.needsFolderAccess, .key("container.grantFolderAccess"))
             return false
         }
     }
@@ -293,7 +309,7 @@ extension MacViewerModel {
             from: current, root: root, direction: direction, naturalSortMode: settings.naturalSortMode
         ) else { return }
         await openContainer(target, origin: .jump, landing: .first)
-        gallery.post(.jumped, String(format: localized("container.opened"), target.displayName))
+        gallery.post(.jumped, .key("container.opened", name: target.displayName))
     }
 
     /// Mouse buttons 3/4 per `mouseSideButtonAction` (Q18).
@@ -342,12 +358,12 @@ extension MacViewerModel {
             wrapWithin(navigationSet, direction: direction)
         case .armed(let t, let d):
             let key = d == .next ? "boundary.hintNext" : "boundary.hintPrevious"
-            gallery.post(.boundaryHint, String(format: localized(key), t.displayName))
+            gallery.post(.boundaryHint, .key(key, name: t.displayName))
         case .advance(let t, let d):
             await openContainer(t, origin: .boundary, landing: BoundaryAdvanceArbiter.landingPosition(for: d))
-            gallery.post(.jumped, String(format: localized("container.opened"), t.displayName))
+            gallery.post(.jumped, .key("container.opened", name: t.displayName))
         case .noMoreItems(let d):
-            gallery.post(.noMoreItems, localized(d == .next ? "boundary.noMoreNext" : "boundary.noMorePrevious"))
+            gallery.post(.noMoreItems, .key(d == .next ? "boundary.noMoreNext" : "boundary.noMorePrevious"))
         }
     }
 

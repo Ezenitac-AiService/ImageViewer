@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file.
 
 ## [2.0.0-alpha.1] - Unreleased (Apple Silicon macOS-native Swift 6 cutover & features `008`–`016`)
 
-Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026-12-22 under Constitution `v4.1.0`–`v5.1.0`.
+Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026-12-23 under Constitution `v4.1.0`–`v5.1.0`.
 
 ### Added
 - **Isolated XPC decoder (`009`)**: Standalone minimal-sandbox `DecoderService.xpc` (`app-sandbox` only) with zero-CPU-copy `IOSurface` handoff, kernel-property cross-check, `15s` timeout, and `0` same-file retries.
@@ -40,6 +40,9 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - The window body stayed blank when a folder or file was opened while the app was not running.
 - Renaming a video turned it into an image entry.
 - Wheel zoom from Actual Size (`⌘1`) made the image jump, and the zoom lock did not remember Actual Size or fit.
+- The language setting changed only error messages. Menus, tooltips, prompts, Settings, sizes and dates, and messages already on screen now follow it in every window at once, without a restart. What macOS itself shows keeps the system language: the Open panel, the Services submenu, and the window tiling, Writing Tools, AutoFill, dictation, and emoji items. Finder tag names saved to files also keep the system language.
+- The menu bar had two View menus. They are now one.
+- The lower part of the Settings window, with the language setting, could not be reached on small screens. The window now fits the screen height and scrolls.
 - The Info HUD (`⌘I`) covered the lock indicator.
 
 ### Changed

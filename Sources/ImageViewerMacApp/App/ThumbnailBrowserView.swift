@@ -177,6 +177,7 @@ public struct ThumbnailBrowserView: View {
                 imageHeight: frame.height,
                 showMetadataLine: model.settings.showCardMetadataLine,
                 folderPreviewStyle: model.settings.folderPreviewStyle,
+                locale: model.settings.locale,
                 localize: model.localized
             )
         }
@@ -191,7 +192,7 @@ public struct ThumbnailBrowserView: View {
             arrowEdge: .bottom
         ) {
             if let info = model.selectionInfo {
-                SelectionInfoPopover(summary: info, localize: model.localized)
+                SelectionInfoPopover(summary: info, locale: model.settings.locale, localize: model.localized)
             }
         }
         .id(item.id)

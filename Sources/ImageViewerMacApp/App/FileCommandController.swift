@@ -114,7 +114,7 @@ extension MacViewerModel {
 
     private func copyFiles(_ items: [BrowserItem]) async {
         if await !clipboardPresenter.copyFileReferences(urls: items.map(\.url)) {
-            diagnosticMessage = localized("error.organizeFailed")
+            diagnostic = .key("error.organizeFailed")
         }
     }
 
