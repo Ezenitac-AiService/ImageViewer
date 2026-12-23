@@ -23,7 +23,7 @@ Expected: all pass, no skipped test, and unchanged entitlements for the app and 
 
 ## Fixtures
 
-- Folders `A` and `B` with 12 images each, equal file names, different pictures.
+- Folders `A` and `B` with 12 images each, equal file names, different pictures. `A` also has a subfolder with two images.
 - Folder `Many` with 6,000 small files.
 - One `.zip` with images and one encrypted `.zip`.
 - `clip.mp4`, a short playable video with sound.
@@ -48,8 +48,15 @@ Expected: all pass, no skipped test, and unchanged entitlements for the app and 
 | 12 | Show `A` in both, open Rename for an image in window 1, Trash that image in window 2 | The prompt closes with a message; no other file is renamed |
 | 13 | Show the folder in window 1, and open one image and `clip.mp4` in their own windows. In window 1 Trash the image, then `⌘Z`. Do the same with the clip | Each window shows the missing state, then the same image or the playable video |
 | 14 | Show a folder with one playing video in both, Trash the video in window 2 | Picture and sound stop in window 1 |
-| 15 | In window 1 make a new folder from two images, open that folder in window 2, then `⌘Z` in window 1 | Window 2 shows the missing state; both images are back in window 1 |
+| 15 | In window 1 make a new folder from two images with the card's context menu and type a name at once, open that folder in window 2, then `⌘Z` in window 1 | The folder has the typed name; window 2 shows the missing state; both images are back in window 1 |
 | 16 | Open the encrypted `.zip` in window 2 so that it asks for the password, Trash it in window 1, then `⌘Z` | The prompt closes and the missing state shows, then the app asks for the password again |
+| 17 | Show `A`, ask to Trash two images, then drop `B` into the window. Do the same with New Folder from Selection, and with "Open…" | The prompt closes; no file in `A` or `B` moves |
+| 18 | Go to the fourth image of `A`, Trash another image, turn the subfolder option on and off in Settings, then `⌘Z`. Turn the option on, open Rename for an image of the subfolder, and turn the option off | The fourth image stays; the other image returns. The Rename prompt closes with a message |
+| 19 | Show `A` at its fourth image in window 1 and Trash another image there. In window 2 show the folder above `A` and Trash `A`. Press `⌘Z` in window 1, then in window 2, then in window 1 | Window 1 shows the missing state and its `⌘Z` does nothing. Then `A` returns at the fourth image, and at last the other image returns |
+| 20 | Show `A` in both. In window 1 ask to Trash the first and second image. In window 2 Trash the first image and rename the third to its name. Confirm in window 1, then cancel. In window 1 rename the fourth image to `x`, in window 2 Trash `x` and rename the fifth image to `x`, then `⌘Z` in window 1 | Window 1 asks again with one image. `⌘Z` gives a message; the images renamed in window 2 keep their names |
+| 21 | Open the first image of `A` alone in window 2, Trash it in window 1, then copy the image with the same name from `B` to `A` in window 3 | Window 2 keeps the missing state |
+| 22 | Show `A` in three windows. In window 3 Trash the first image, in window 1 rename the second to its name, and in window 2 Trash that one. Then `⌘Z` in window 3, and `⌘Z` in window 1 | The first image returns. Window 1 gives a message, and the first image keeps its name |
+| 23 | Show `A` in two windows and select the card of its subfolder in window 1. In window 2 Trash the subfolder, then make a new folder with the same name from two images | Window 1 shows no selection after the Trash and after the new folder appears |
 
 ## PR ② Tabs, restoring, Always on Top (packaged app)
 

@@ -7,8 +7,9 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 - Any action in session A leaves these of session B equal: location, item, mode, transform, locks,
   scroll, sort, layout, card size, filter, selection, sidebar, history, Undo.
 - A Settings change is visible in every session. So is a change of the thumbnail strip mode, HDR display, or
-  filename sort order from a toolbar or menu. A per-tab change is visible only in its session and in
-  sessions created afterwards.
+  filename sort order from a toolbar or menu. A filename sort order changed from a toolbar or menu clears the
+  selection only in its own session; changed in Settings, it clears the selection in every session. A per-tab
+  change is visible only in its session and in sessions created afterwards.
 
 ## C2. Routing (FR-002)
 
@@ -37,21 +38,41 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 - While the lock is held, `canPerform` of every file-changing command is `false` in other sessions, and a
   localized reason is available. Browsing commands stay enabled.
 - The lock is free again after success, failure, cancel, failed rollback, and closing the tab.
-- `⌘Z` changes only the front session's last operation, or nothing.
+- `⌘Z` changes only the front session's last operation, or nothing. Opening another folder, archive, or file discards
+  the session's Undo step, also when the user opens the location already shown. When the app itself lists the same
+  location again, the step stays, and so do the current item and the selected items that are still listed.
 - Confirming a Trash checks the lock and the items again. A held lock moves nothing and shows the reason;
   changed items lead to a new confirmation.
 - A rename prompt keeps its file. If the file goes away elsewhere, the prompt closes with a message; if it
   is renamed elsewhere, the prompt follows it. No other file is ever renamed.
 - Confirming New Folder from Selection checks the files again. If any is gone or renamed, nothing moves and
   the prompt closes with a message.
+- A Trash confirmation, a New Folder prompt, and an Undo step act only on their own files, never on another file that has the
+  same location by now. A file that was removed or renamed elsewhere, or that a failed
+  rollback of the session itself left in another place, counts as gone. It counts again only when Undo
+  elsewhere reverses the same operation and really puts the file back (`FileWatch`).
+- A selected file, folder, or archive that is removed elsewhere, or lost in a failed rollback of the session itself, leaves the selection at once, before the list or the cards are
+  read again, and is not selected again when any item gets its location. A selected file that is renamed elsewhere stays
+  selected under its new name.
+- `⌘Z` restores the files of its step that are there and reports the others. A step for one file that is gone changes
+  nothing, gives a message, and stays.
+- A listing that was read before a file change, of the session itself or of another one, never replaces the newer list.
 - When a session's own folder, archive, or single file goes away, every open prompt of that session closes,
   including the archive password prompt, and a typed password is forgotten.
+- When a session starts to open another folder, archive, or file, every open prompt closes and nothing is done, also
+  if that opening fails. A confirmation acts only on the files it was opened for, compared by their full location and
+  not by name, and still the same files (see above). The location already shown counts too when the user opens it. When the app itself lists the same
+  location again, the prompt stays. If the file of a rename prompt is no longer listed, that prompt closes with a
+  message. A Trash or New Folder confirmation treats an item that is no longer listed as gone, and says that it
+  is no longer in the list, not that the file is missing.
 - A session whose own folder, archive, or single file goes away shows the missing-folder state. When the
-  item returns, it opens again with the same media kind and folder access. A single file renamed elsewhere is
-  followed instead.
-- A hidden session applies a `FolderChange` at once only to its own location, its current item, and the
-  target of an open rename prompt, without reading the disk or loading anything. It rescans its list when
-  it returns, and its file commands stay disabled until the list is current.
+  item itself returns, because Undo elsewhere reverses the operation that took it away, and not when another item gets its location, it opens again with the same media kind, folder access, and Undo step, at the item
+  it showed, or at the first item if that one is gone. Until then `canPerform` of Undo is `false` there. A single
+  file renamed elsewhere is followed instead.
+- A hidden session applies a `FolderChange` at once only to its own location, its current item, its
+  selection, the files of every open prompt, and the files of its Undo step, without reading the disk or loading anything. It rescans its list when
+  it returns, and its file commands stay disabled until the list is current. The same holds when an app-wide option
+  that needs a new listing changes: subfolders, filename sort order, or folder preview.
 - A `FolderChange` for up to `10,000` items reaches other visible sessions within `1 s` and never blocks controls
   for more than `100 ms`.
 - An injected failure at any item leaves no file lost or displaced, and every tab shows the real folder

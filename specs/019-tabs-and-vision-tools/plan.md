@@ -34,7 +34,7 @@ packaged-app checks from [quickstart.md](./quickstart.md)
 within `200 ms`; 12 MP text recognition within `3 s` after the one-time preparation
 
 **Constraints**: No network entitlement or request; no new entitlement; `150 MB` extra memory for 10 tabs; one
-file operation at a time; one window without tabs behaves as today
+file operation at a time; one window without tabs behaves as today, except for the changes stated in the spec (FR-024)
 
 **Scale/Scope**: 10,000 items per folder, unlimited tabs with 10 as the measured case, 40 restored tabs, 27
 requirements, 5 stories, 3 pull requests
@@ -49,7 +49,7 @@ No open "NEEDS CLARIFICATION" items.
 |------------------|--------|------------------|
 | I. Korean communication | PASS | Replies and commits in Korean. Roadmap, capabilities, and changelog change in both languages (FR-025). |
 | II. English specs and code, VoiceOver | PASS | Artifacts and identifiers in English. New text in `ko`/`en` with VoiceOver labels (FR-023). |
-| III. TDD | PASS | Pure types (`SessionViewOptions`, `FolderChange`, `ClosedTabStack`, `SavedWindowList`, `CodeAction`, `TextSelection`) are written test first. New panes get layout-bounds tests. |
+| III. TDD | PASS | Pure types (`SessionViewOptions`, `FolderChange`, `FileWatch`, `ClosedTabStack`, `SavedWindowList`, `CodeAction`, `TextSelection`) are written test first. New panes get layout-bounds tests. |
 | IV. No mocks or bypass | PASS | File operations run on real temporary folders. Only the browser hand-over sits behind a narrow protocol. |
 | V. Evidence | PASS | R2, R10, R11, and R14 are measured, others cite code or SDK headers. Estimates are marked. |
 | VI. Skeptical verification | PASS | Unproven points become the first tasks of their pull request (see Risks). Each pull request is checked in the packaged app. |
@@ -86,6 +86,7 @@ specs/019-tabs-and-vision-tools/
 Sources/ImageViewerCore/
 ├── Session/SessionViewOptions.swift           # new ①
 ├── Session/FolderChange.swift                 # new ①
+├── Session/FileWatch.swift                    # new ①
 ├── Session/ClosedTabStack.swift               # new ②
 ├── Persistence/SettingsStore.swift            # ② two settings
 ├── Persistence/SavedWindowList.swift          # new ②
@@ -128,6 +129,8 @@ handling to `ImageViewerMacApp`, and recognition to `ImageViewerDecoderService`.
 4. Replace `LastWindowGuard`. Its `018` tests are rewritten against the window controller and keep every
    assertion.
 5. Documents: `018` as merged, `019` part ①.
+6. Gaps found after step 5 (tasks, Phases 9–11). `FileWatch` ties prompts, Undo steps, and missing locations to their own
+   files, the selection drops items that went away, and a new listing keeps the state of each window. The packaged-app check and the full automated run come last.
 
 ### PR ② Tabs, restoring, Always on Top (US2, US5, FR-006–FR-011, FR-022, setting of FR-003)
 
@@ -143,7 +146,7 @@ selection overlay, QR codes, and the confirmation. Depends only on PR ①.
 
 | Risk | Handling |
 |------|----------|
-| PR ① touches the start, quit, and file-operation paths | Step 1 moves code only. Quickstart PR ① steps 1–16 in the packaged app before merging |
+| PR ① touches the start, quit, and file-operation paths | Step 1 moves code only. Quickstart PR ① steps 1–23 in the packaged app before merging |
 | Tab switching and `⌘W` were not observed in the probe (R2) | First task of PR ② |
 | Recognition inside the real helper is not proven (R12) | First task of PR ③. If it fails, return to planning |
 | One-time preparation of about 16 s (R10) | Own message, Cancel, `60 s` limit. May repeat after system updates |

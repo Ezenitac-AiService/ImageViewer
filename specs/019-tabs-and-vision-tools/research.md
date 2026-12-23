@@ -68,9 +68,14 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
 - **Decision**: After an operation, the owning session publishes a `FolderChange` (removed, renamed,
   and added paths, and color tags). Other sessions apply removals and renames directly to their list, and rescan off
   the main actor only for additions. A hidden tab (R7) updates only its
-  location, current item, and rename prompt, and rescans when it returns.
+  location, current item, selection, and the files of its open prompts and its Undo step, and rescans when it returns.
+  Every change carries the number of its operation, and an Undo names the operation that it reverses. A file
+  that went away counts as back only when that operation is undone, because its path alone does not tell it
+  from another file.
 - **Evidence**: `017` measured the first screen of a 10,000-item folder at `0.7 s` (roadmap), and the
   budget test passes at `<= 1 s`. A direct change needs no scan, so it leaves room inside `1 s`.
+- **Rejected**: Telling files apart by their file number. It survives a rename but not the safe save of an
+  editor [MEASURED], so `⌘Z` would refuse a file that the user only edited.
 - **Rejected**: Watching the file system. It would also react to changes by other apps, which is new
   behavior outside this scope.
 
