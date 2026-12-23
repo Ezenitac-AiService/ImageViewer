@@ -162,6 +162,8 @@ public struct ThumbnailBrowserView: View {
             isSelected: model.browserHighlightedID == item.id,
             isMultiSelected: model.browserSelection.contains(item.id)
         )
+        let scale = Double(NSScreen.main?.backingScaleFactor ?? 2)
+        let pixels = ThumbnailSizeBucket.pixelSize(forCardSize: Double(max(frame.width, frame.height)), scale: scale)
         return Button {
             // C6: `⌘` toggles, `Shift` extends, a plain click clears and opens (`017` Q4).
             let flags = NSApp.currentEvent?.modifierFlags ?? []
@@ -193,15 +195,9 @@ public struct ThumbnailBrowserView: View {
             }
         }
         .id(item.id)
+        .requestsThumbnail(for: item.entry, pixelSize: pixels, profile: .browser, from: coordinator)
         .onAppear {
-            guard let entry = item.entry else { return }
-            let scale = Double(NSScreen.main?.backingScaleFactor ?? 2)
-            let pixels = ThumbnailSizeBucket.pixelSize(forCardSize: Double(max(frame.width, frame.height)), scale: scale)
-            coordinator.requestThumbnail(for: entry, pixelSize: pixels, profile: .browser)
-            scan.requestDuration(for: entry)
-        }
-        .onDisappear {
-            if item.entry != nil { coordinator.cancelThumbnail(for: item.id) }
+            if let entry = item.entry { scan.requestDuration(for: entry) }
         }
     }
 }

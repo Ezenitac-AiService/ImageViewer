@@ -541,6 +541,9 @@ public actor IsolatedDecoderClient {
                 await transport.invalidate()
             }
             throw err
+        } catch is CancellationError {
+            // The caller gave up; the helper is healthy and other requests still share it.
+            throw CancellationError()
         } catch {
             activeTransport = nil
             await transport.invalidate()
@@ -578,6 +581,9 @@ public actor IsolatedDecoderClient {
                 await transport.invalidate()
             }
             throw err
+        } catch is CancellationError {
+            // The caller gave up; the helper is healthy and other requests still share it.
+            throw CancellationError()
         } catch {
             activeTransport = nil
             await transport.invalidate()
@@ -615,6 +621,9 @@ public actor IsolatedDecoderClient {
                 await transport.invalidate()
             }
             throw err
+        } catch is CancellationError {
+            // The caller gave up; the helper is healthy and other requests still share it.
+            throw CancellationError()
         } catch {
             activeTransport = nil
             await transport.invalidate()
@@ -654,6 +663,9 @@ public actor IsolatedDecoderClient {
                 await transport.invalidate()
             }
             throw err
+        } catch is CancellationError {
+            // The caller gave up; the helper is healthy and other requests still share it.
+            throw CancellationError()
         } catch {
             activeTransport = nil
             await transport.invalidate()
@@ -695,6 +707,9 @@ public actor IsolatedDecoderClient {
                 await transport.invalidate()
             }
             throw err
+        } catch is CancellationError {
+            // The caller gave up; the helper is healthy and other requests still share it.
+            throw CancellationError()
         } catch {
             activeTransport = nil
             await transport.invalidate()
