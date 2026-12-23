@@ -43,6 +43,7 @@ Expected: all pass, no skipped test, and unchanged entitlements for the app and 
 | 8 | Quit during a move | Files are rolled back, then the app quits |
 | 9 | Settings: change language and wheel mode | Both windows follow |
 | 10 | Fullscreen in window 1 | Window 2 is not affected |
+| 11 | Show `A` in both, ask to Trash three images in window 1, Trash one of them in window 2, then confirm in window 1 | The app asks again with two images |
 
 ## PR ② Tabs, restoring, Always on Top (packaged app)
 
@@ -57,6 +58,7 @@ Expected: all pass, no skipped test, and unchanged entitlements for the app and 
 | 7 | Restore off, quit, look at `windows.json` in the container | Missing or an empty list |
 | 8 | Always on Top, switch tabs, fullscreen and back | Stays above other apps |
 | 9 | 10 tabs on large photos | Memory within SC-003 |
+| 10 | Restore on: 41 tabs, quit, start | 40 tabs return, and a notice gives the one not saved |
 
 ## PR ③ Recognition (packaged app)
 

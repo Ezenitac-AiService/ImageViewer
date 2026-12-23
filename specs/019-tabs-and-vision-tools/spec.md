@@ -150,7 +150,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 - **Subfolder listing**: The option in Settings stays app-wide. When a folder change turns subfolder listing off, because it is not kept across folders, that affects only the tab that changed folder.
 - **Opening several items from Finder**: Selecting several folders or archives opens each one in its own window or tab, following the setting in FR-003. Several images from the same folder open once.
 - **App not running**: Opening a folder starts exactly one window that shows it, with no extra empty window (`PR #25` behavior is kept).
-- **Window tabs preference**: If the system setting "Prefer tabs when opening documents" is "Always", new windows may appear as tabs. Each still has its own session.
+- **Window tabs preference**: If the system setting "Prefer tabs when opening documents" is "Always", new windows may appear as tabs. Each still has its own session. PR ① keeps all windows separate, and joining them as tabs starts with PR ②.
 - **First recognition after installation**: The system prepares recognition once, which can take about 15 seconds. After `3 s` the progress says that recognition is being prepared. It can be cancelled, and browsing keeps working.
 - **Animated images and videos**: Recognition uses the frame on screen for animated images and pauses the animation while the result is visible. It is unavailable for videos and in the browser grid.
 - **Very large or unusual images**: Recognition may use a reduced copy of a very large image. It never exceeds the existing image limits and never crashes on extreme sizes or aspect ratios.
@@ -178,7 +178,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 - **FR-008a**: A setting "Restore windows and tabs" (default off) MUST restore the windows, tab order, front tab, and each tab's location, current item, and view mode after a normal quit. The list MUST be stored only while the setting is on, MUST be erased when it is turned off, and MUST NOT contain passwords, selections, filters, Undo steps, or recognized text. Up to `40` tabs MUST be saved: the front tab of every window first, then the others in order. The next start MUST give the number not saved in the same notice as skipped tabs. Restored entries MUST be validated as untrusted input. Only the front tab of each window loads at start; the others load when shown.
 - **FR-009**: `⌘W` MUST close the front tab only. Standard system tab actions (switch, reorder, drag out, merge windows) MUST work and keep each tab's state.
 - **FR-010**: A tab title MUST show the current folder or archive name, and in single view the current file name. The full path MUST NOT appear in the title.
-- **FR-011**: Hidden tabs MUST stop video, sound, slideshow, thumbnail loading, and recognition, and MUST release full-size images. A returning tab MUST show its image again without a user action.
+- **FR-011**: Hidden tabs MUST stop video, sound, slideshow, thumbnail loading, and recognition, and MUST release full-size images. A returning tab MUST show its image again without a user action. A file operation MUST NOT stop because its tab is hidden.
 
 **Text recognition**
 

@@ -28,7 +28,7 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 | Several images from one folder | one window or tab |
 | A location that is already open | opens again; no jump to the existing one |
 | One image file | single-file mode; neighboring files are not read until the user allows the folder |
-| System setting "Prefer tabs" is "Always" | new windows may join as tabs; each keeps its own session |
+| System setting "Prefer tabs" is "Always" | PR ①: separate windows. From PR ②: new windows may join as tabs; each keeps its own session |
 | App not running | exactly the requested windows, no empty one |
 | `Open…`, drop into a window | replaces the front tab's content |
 
@@ -54,7 +54,8 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   rotation never opens a tab.
 - Reopening follows closing order and restores location and item every time the location still exists (SC-004). An unavailable location shows a message and creates no tab.
 - Title: `folder` or `folder — file`. Never contains `/`-separated parent folders.
-- A hidden tab has no player, no running task, no full-size image, and empty thumbnail caches.
+- A hidden tab has no player, no browsing, loading, or recognition task, no full-size image, and empty thumbnail caches. Its
+  own file operation runs to its end.
 
 ## C6. Restoring (FR-008a)
 
