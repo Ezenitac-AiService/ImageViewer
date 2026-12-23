@@ -57,15 +57,12 @@ public struct ThumbnailStripView: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        .id(idx)
+                        // The entry, not its index: with an index the lazy stack takes card 0 of the next
+                        // folder for card 0 of this one, keeps the stale card and skips `onAppear`.
+                        .id(entry.id)
                         .tooltip(safeName)
                         .accessibilityLabel(safeName)
-                        .onAppear {
-                            coordinator.requestThumbnail(for: entry)
-                        }
-                        .onDisappear {
-                            coordinator.cancelThumbnail(for: entry.id)
-                        }
+                        .requestsThumbnail(for: entry, profile: .strip, from: coordinator)
                     }
                 }
                 .padding(.horizontal, 10)
@@ -74,9 +71,9 @@ public struct ThumbnailStripView: View {
             .frame(height: 84)
             .background(.ultraThinMaterial)
             .onChange(of: model.session.currentIndex) { _, newIndex in
-                if let newIndex {
+                if let newIndex, model.session.entries.indices.contains(newIndex) {
                     withAnimation(.easeInOut(duration: 0.15)) {
-                        proxy.scrollTo(newIndex, anchor: .center)
+                        proxy.scrollTo(model.session.entries[newIndex].id, anchor: .center)
                     }
                 }
                 coordinator.scheduleIdlePrefetch(entries: model.session.entries, currentIndex: newIndex)

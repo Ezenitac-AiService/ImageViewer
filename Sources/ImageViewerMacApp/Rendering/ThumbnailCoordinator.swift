@@ -23,7 +23,18 @@ public final class ThumbnailCoordinator: ObservableObject {
     private let client: IsolatedDecoderClient
     private var cache = ThumbnailLRUCache<NSImage>(profile: .strip)
     private var browserCache = ThumbnailLRUCache<NSImage>(profile: .browser)
-    private var inFlightTasks: [String: Task<Void, Never>] = [:]
+    /// Bumped by `resetForNewSession()`: cards that stay on screen must request again.
+    @Published public private(set) var sessionEpoch: UInt64 = 0
+
+    /// `generationID` tells a cancelled decode that ends late apart from its replacement.
+    private struct InFlightDecode {
+        let generationID: UInt64
+        let task: Task<Void, Never>
+    }
+    private var inFlightTasks: [String: InFlightDecode] = [:]
+    /// On-screen cards per entry. The same entry can briefly have two (strip and browser, or a card
+    /// moving between rows), so one card disappearing must not cancel the other's request.
+    private var owners: [String: Set<UUID>] = [:]
     private struct PendingRequest {
         let entry: ImageEntry
         let key: ThumbnailCacheKey
@@ -50,14 +61,20 @@ public final class ThumbnailCoordinator: ObservableObject {
         images.removeAll()
         states.removeAll()
         activeArchivePasswordData = nil
+        owners.removeAll()
+        sessionEpoch &+= 1
     }
 
     public func cancelAll() {
         prefetchTask?.cancel()
         prefetchTask = nil
+        for request in pendingQueue {
+            markCancelled(request.entry.id)
+        }
         pendingQueue.removeAll()
-        for (_, task) in inFlightTasks {
-            task.cancel()
+        for (entryID, decode) in inFlightTasks {
+            decode.task.cancel()
+            markCancelled(entryID)
         }
         inFlightTasks.removeAll()
     }
@@ -67,7 +84,9 @@ public final class ThumbnailCoordinator: ObservableObject {
     }
 
     /// Browser cards request a bucketed size (`ThumbnailSizeBucket`) into the browser cache.
-    public func requestThumbnail(for entry: ImageEntry, pixelSize: Int, profile: ThumbnailCacheProfile) {
+    /// `owner` identifies the on-screen card; pass the same value to `cancelThumbnail(for:owner:)`.
+    public func requestThumbnail(for entry: ImageEntry, pixelSize: Int, profile: ThumbnailCacheProfile, owner: UUID? = nil) {
+        if let owner { owners[entry.id, default: []].insert(owner) }
         let key = ThumbnailCacheKey(entryID: entry.id, maxPixelSize: pixelSize)
         if let cached = cachedValue(for: key, profile: profile) {
             images[entry.id] = cached
@@ -110,13 +129,10 @@ public final class ThumbnailCoordinator: ObservableObject {
         let passwordData = activeArchivePasswordData
         let decoderClient = self.client
 
-        inFlightTasks[entryID] = Task { [weak self] in
-            defer {
-                self?.inFlightTasks.removeValue(forKey: entryID)
-                self?.drainPendingQueue()
-            }
+        let task = Task { [weak self] in
+            defer { self?.finishDecode(entryID: entryID, generationID: genID) }
             if entry.mediaKind == .video {
-                await self?.generateVideoThumbnail(url: url, entryID: entryID, key: key, profile: profile)
+                await self?.generateVideoThumbnail(url: url, entryID: entryID, generationID: genID, key: key, profile: profile)
                 return
             }
             do {
@@ -138,7 +154,7 @@ public final class ThumbnailCoordinator: ObservableObject {
                         limits: .default
                     )
                 }
-                guard !Task.isCancelled else { return }
+                guard self?.isCurrent(entryID: entryID, generationID: genID) == true else { return }
                 guard let nsImage = Self.copyNSImage(from: frame) else {
                     self?.states[entryID] = .failedPlaceholder
                     return
@@ -147,14 +163,27 @@ public final class ThumbnailCoordinator: ObservableObject {
                 self?.store(nsImage, for: key, byteCount: byteEstimate, profile: profile)
                 self?.images[entryID] = nsImage
                 self?.states[entryID] = .ready
-            } catch is CancellationError {
-                if self?.states[entryID] == .loading {
-                    self?.states[entryID] = .idle
-                }
             } catch {
+                guard self?.isCurrent(entryID: entryID, generationID: genID) == true else { return }
                 self?.states[entryID] = .failedPlaceholder
             }
         }
+        inFlightTasks[entryID] = InFlightDecode(generationID: genID, task: task)
+    }
+
+    /// `false` once the decode was cancelled or replaced: its result must not be published.
+    private func isCurrent(entryID: String, generationID: UInt64) -> Bool {
+        inFlightTasks[entryID]?.generationID == generationID
+    }
+
+    private func finishDecode(entryID: String, generationID: UInt64) {
+        guard isCurrent(entryID: entryID, generationID: generationID) else { return }
+        inFlightTasks.removeValue(forKey: entryID)
+        drainPendingQueue()
+    }
+
+    private func markCancelled(_ entryID: String) {
+        if states[entryID] == .loading { states[entryID] = .idle }
     }
 
     private func drainPendingQueue() {
@@ -173,15 +202,17 @@ public final class ThumbnailCoordinator: ObservableObject {
         }
     }
 
-    public func cancelThumbnail(for entryID: String) {
-        if let idx = pendingQueue.firstIndex(where: { $0.entry.id == entryID }) {
-            pendingQueue.remove(at: idx)
-            if states[entryID] == .loading {
-                states[entryID] = .idle
-            }
+    /// With an `owner`, cancels only when no other on-screen card still wants the entry.
+    public func cancelThumbnail(for entryID: String, owner: UUID? = nil) {
+        if let owner {
+            // Unknown owner: a card of an earlier session disappearing late.
+            guard owners[entryID]?.remove(owner) != nil else { return }
+            guard owners[entryID]?.isEmpty == true else { return }
         }
-        inFlightTasks[entryID]?.cancel()
-        inFlightTasks.removeValue(forKey: entryID)
+        owners.removeValue(forKey: entryID)
+        pendingQueue.removeAll { $0.entry.id == entryID }
+        inFlightTasks.removeValue(forKey: entryID)?.task.cancel()
+        markCancelled(entryID)
         drainPendingQueue()
     }
 
@@ -191,7 +222,8 @@ public final class ThumbnailCoordinator: ObservableObject {
         prefetchTask?.cancel()
         prefetchTask = nil
         pendingQueue.removeAll { entryIDs.contains($0.entry.id) }
-        for id in inFlightTasks.keys where entryIDs.contains(id) { inFlightTasks.removeValue(forKey: id)?.cancel() }
+        for id in inFlightTasks.keys where entryIDs.contains(id) { inFlightTasks.removeValue(forKey: id)?.task.cancel() }
+        for id in entryIDs { owners.removeValue(forKey: id) }
         cache.removeValues(forEntryIDs: entryIDs)
         browserCache.removeValues(forEntryIDs: entryIDs)
         if images.keys.contains(where: entryIDs.contains) { images = images.filter { !entryIDs.contains($0.key) } }
@@ -265,9 +297,8 @@ public final class ThumbnailCoordinator: ObservableObject {
                         self?.images[entry.id] = nsImage
                         self?.states[entry.id] = .ready
                     }
-                } catch is CancellationError {
-                    return
                 } catch {
+                    guard !Task.isCancelled else { return }
                     await MainActor.run {
                         self?.states[entry.id] = .failedPlaceholder
                     }
@@ -320,7 +351,7 @@ public final class ThumbnailCoordinator: ObservableObject {
 
     /// Generates a bounded video preview thumbnail using the modern async `image(at:)` API
     /// (avoiding `macOS 15`-deprecated synchronous `copyCGImage`, `016`, `V1`).
-    private func generateVideoThumbnail(url: URL, entryID: String, key: ThumbnailCacheKey, profile: ThumbnailCacheProfile) async {
+    private func generateVideoThumbnail(url: URL, entryID: String, generationID: UInt64, key: ThumbnailCacheKey, profile: ThumbnailCacheProfile) async {
         guard url.isFileURL,
               (try? PathGuard.rejectSymlink(at: url)) != nil,
               (try? VideoMagicByteSniffer.detect(url: url)) != nil else {
@@ -333,17 +364,14 @@ public final class ThumbnailCoordinator: ObservableObject {
         generator.maximumSize = CGSize(width: key.maxPixelSize, height: key.maxPixelSize)
         do {
             let (cgImage, _) = try await generator.image(at: .zero)
-            guard !Task.isCancelled else { return }
+            guard isCurrent(entryID: entryID, generationID: generationID) else { return }
             let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
             let byteEstimate = Int64(max(1, cgImage.bytesPerRow * cgImage.height))
             store(nsImage, for: key, byteCount: byteEstimate, profile: profile)
             images[entryID] = nsImage
             states[entryID] = .ready
-        } catch is CancellationError {
-            if states[entryID] == .loading {
-                states[entryID] = .idle
-            }
         } catch {
+            guard isCurrent(entryID: entryID, generationID: generationID) else { return }
             states[entryID] = .failedPlaceholder
         }
     }
