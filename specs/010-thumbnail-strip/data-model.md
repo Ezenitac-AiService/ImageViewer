@@ -12,7 +12,7 @@ Helper: `nextMode()` cycles `alwaysShow` → `autoHide` → `hidden` → `always
 ## 2. `ThumbnailCacheKey` (struct, `Hashable`, `Sendable`)
 | Field | Type | Constraints |
 |-------|------|-------------|
-| `entryID` | `String` | Sanitized entry basename (zero raw host paths) |
+| `entryID` | `String` | Entry ID exactly as listed (relative path in a recursive listing), so equal file names in different subfolders stay separate; printing the key yields only the sanitized basename (zero raw host paths) |
 | `maxPixelSize` | `Int` | Clamped `32...256` (default `160`) |
 
 ## 3. `ThumbnailItemState` (enum, `Equatable`, `Sendable`)

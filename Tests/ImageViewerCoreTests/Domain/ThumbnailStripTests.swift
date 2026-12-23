@@ -11,16 +11,35 @@ struct ThumbnailStripTests {
         #expect(ThumbnailStripMode.hidden.nextMode() == .alwaysShow)
     }
 
-    @Test("ThumbnailCacheKey sanitizes basename and clamps maxPixelSize into 32...768")
+    @Test("ThumbnailCacheKey prints a sanitized basename and clamps maxPixelSize into 32...768")
     func cacheKeySanitization() {
         let key = ThumbnailCacheKey(entryID: "/Users/alice/secret\r\n.png", maxPixelSize: 9999)
-        #expect(!key.entryID.contains("/Users/alice"))
-        #expect(!key.entryID.contains("\r"))
-        #expect(!key.entryID.contains("\n"))
+        for text in ["\(key)", String(reflecting: key), "\([key])"] {
+            #expect(text.contains("secret.png"))
+            #expect(!text.contains("alice"))
+            #expect(!text.contains("\r"))
+            #expect(!text.contains("\n"))
+        }
         #expect(key.maxPixelSize == 768)
 
         let small = ThumbnailCacheKey(entryID: "a.png", maxPixelSize: 4)
         #expect(small.maxPixelSize == 32)
+    }
+
+    @Test("Equal file names in different subfolders have separate keys and cache entries", arguments: [
+        ("C/1.png", "D/1.png"), ("A/C/1.png", "A/D/1.png"), ("1.png", "C/1.png"), ("a\n.png", "a.png"),
+    ])
+    func cacheKeyIsUniquePerEntry(first: String, second: String) {
+        let (firstKey, secondKey) = (ThumbnailCacheKey(entryID: first), ThumbnailCacheKey(entryID: second))
+        #expect(firstKey != secondKey)
+
+        var cache = ThumbnailLRUCache<Int>()
+        cache.insert(1, for: firstKey, byteCount: 1)
+        #expect(cache.value(for: secondKey) == nil)
+        cache.insert(2, for: secondKey, byteCount: 1)
+        cache.removeValues(forEntryIDs: [first])
+        #expect(cache.value(for: firstKey) == nil)
+        #expect(cache.value(for: secondKey) == 2)
     }
 
     @Test("ThumbnailLRUCache enforces <= 64 entry and <= 16 MB byte caps with LRU eviction")
