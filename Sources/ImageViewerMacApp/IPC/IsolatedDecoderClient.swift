@@ -442,7 +442,9 @@ public actor IsolatedDecoderClient {
     public let timeoutDuration: Duration
     private let transportFactory: @Sendable () -> DecoderXPCTransport
     private var activeTransport: DecoderXPCTransport?
-    private var lastFailedFileKey: String?
+    /// Full identity of the file behind `.failed`. Compared, never printed: `failedFileKey` carries only
+    /// the sanitized name, which files in different folders can share.
+    private var lastFailedFile: URL?
     public private(set) var healthState: HelperHealthState = .idle
     public private(set) var metrics = DecoderBoundaryMetrics()
 
@@ -460,10 +462,10 @@ public actor IsolatedDecoderClient {
         frameIndex: Int = 0,
         limits: ResourceLimits = .default
     ) async throws -> IsolatedDecodedFrame {
-        let fileKey = LogRedactor.sanitize(url.lastPathComponent)
+        let file = url.standardizedFileURL
 
         // Zero automatic retries on the same crashing/timed-out file (`FR-004`).
-        if case .failed(let previousError, let failedKey) = healthState, failedKey == fileKey {
+        if case .failed(let previousError, _) = healthState, lastFailedFile == file {
             throw previousError
         }
 
@@ -506,16 +508,16 @@ public actor IsolatedDecoderClient {
                 + Double(elapsed.components.attoseconds) / 1e15
             metrics.surfaceAllocBytes = Int64(IOSurfaceGetAllocSize(frame.surface))
             healthState = .idle
-            lastFailedFileKey = nil
+            lastFailedFile = nil
             return frame
         } catch let err as ViewerError {
-            await handleFault(error: err, fileKey: fileKey, transport: transport)
+            await handleFault(error: err, file: file, transport: transport)
             throw err
         } catch is CancellationError {
             healthState = .idle
             throw CancellationError()
         } catch {
-            await handleFault(error: .helperCrashed, fileKey: fileKey, transport: transport)
+            await handleFault(error: .helperCrashed, file: file, transport: transport)
             throw ViewerError.helperCrashed
         }
     }
@@ -736,7 +738,7 @@ public actor IsolatedDecoderClient {
 
     private func handleFault(
         error: ViewerError,
-        fileKey: String,
+        file: URL,
         transport: DecoderXPCTransport
     ) async {
         if error == .helperTimedOut {
@@ -747,8 +749,8 @@ public actor IsolatedDecoderClient {
             activeTransport = nil
             await transport.invalidate()
         }
-        lastFailedFileKey = fileKey
-        healthState = .failed(error: error, failedFileKey: fileKey)
+        lastFailedFile = file
+        healthState = .failed(error: error, failedFileKey: LogRedactor.sanitize(file.lastPathComponent))
     }
 
     private func withTimeout<T: Sendable>(
