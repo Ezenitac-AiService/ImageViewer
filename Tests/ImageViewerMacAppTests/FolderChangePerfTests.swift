@@ -50,5 +50,87 @@ struct FolderChangePerfTests {
         #expect(measured.relist <= limits.relist)
         #expect(measured.stall <= limits.block)
     }
+
+    /// The best of up to three runs, see `budget()`.
+    private func expectBlock(_ name: String, _ run: () async throws -> Duration) async rethrows {
+        let limit = PerfBudget.scaled(.milliseconds(100))
+        var best: Duration?
+        for _ in 0..<3 {
+            await MainActorProbe.waitForQuiet()
+            let block = try await run()
+            print("019 \(name): longest stall \(block)")
+            best = min(best ?? block, block)
+            if let best, best <= limit { break }
+        }
+        #expect(try! #require(best) <= limit, "\(name)")
+    }
+
+    private func sessions(_ tree: SelectionFixtureBuilder.Tree, count: Int) -> [MacViewerModel] {
+        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")))
+        let client = IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() })
+        return (0..<count).map { _ in
+            let model = MacViewerModel(context: context, isolatedDecoderClient: client)
+            model.openFolder(url: tree.folder, persistBookmark: false)
+            model.viewMode = .browser
+            return model
+        }
+    }
+
+    @Test("Removing 10,000 selected items (T103)")
+    func selection() async throws {
+        let tree = try SelectionFixtureBuilder.buildFlat(count: 10_000)
+        defer { tree.cleanUp() }
+        let both = sessions(tree, count: 2)
+        let (model, origin) = (both[0], both[1])
+        await expectBlock("removal of a selection") {
+            model.openFolder(url: tree.folder, persistBookmark: false)
+            model.browserSelection.selectAll(model.session.entries.map(\.id))
+            let block = await MainActorProbe.longestBlock { origin.publishChange(removed: tree.images) }
+            #expect(model.browserSelection.isEmpty && model.session.entries.isEmpty)
+            return block
+        }
+    }
+
+    @Test("A change of 10,000 items reaches an open confirmation and an Undo step (T100)")
+    func watches() async throws {
+        let tree = try SelectionFixtureBuilder.buildFlat(count: 10_000)
+        defer { tree.cleanUp() }
+        let both = sessions(tree, count: 2)
+        let (model, origin) = (both[0], both[1])
+        let entries = model.session.entries
+        let records = entries.enumerated().map {
+            UndoableActionRecord.move(entry: $1, originalIndex: $0, originalURL: tree.root.appendingPathComponent($1.id), movedURL: $1.url)
+        }
+        await expectBlock("change with a prompt and an Undo step") {
+            model.openFolder(url: tree.folder, persistBookmark: false)
+            model.setUndoableAction(.batch(records))
+            await model.requestBatchTrash(model.browserItems)
+            #expect(model.batchTrashConfirmation?.count == 10_000 && model.promptFiles.areAllPresent && model.undoFiles.areAllPresent)
+            let block = await MainActorProbe.longestBlock { origin.publishChange(removed: tree.images) }
+            #expect(model.promptFiles.present.isEmpty && model.undoFiles.present.isEmpty)
+            model.cancelBatchTrash()
+            return block
+        }
+    }
+
+    @Test("Changing the subfolder option with 3 windows on 10,000 files each (T097)")
+    func subfolderOption() async throws {
+        // A list holds at most 10,000 files, so the subfolder has the last one.
+        let tree = try SelectionFixtureBuilder.buildFlat(count: 9_999)
+        defer { tree.cleanUp() }
+        let sub = try GalleryFixtureBuilder.makeFolder("sub", in: tree.folder)
+        try GalleryFixtureBuilder.writeImage("inner.png", in: sub)
+        let models = sessions(tree, count: 3)
+        for model in models { model.selectEntry(at: 5_000) }
+        await expectBlock("subfolder option") {
+            await MainActorProbe.longestBlock {
+                for (on, count) in [(true, 10_000), (false, 9_999)] {
+                    models[0].context.settings.update { $0.recursiveSubfoldersEnabled = on }
+                    #expect(await waitUntil { models.allSatisfy { $0.relistTask == nil && $0.session.entries.count == count } })
+                }
+            }
+        }
+        for model in models { #expect(model.session.currentIndex == 5_000) }
+    }
 }
 }

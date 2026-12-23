@@ -14,10 +14,14 @@ public struct FolderChange: Equatable, Sendable {
     /// A folder or an archive came or went, so sidebar trees and cards change as well.
     public var changesContainers: Bool
     public let origin: UUID
+    /// New for every operation; its Undo step keeps it.
+    public let operation: OperationID
+    /// The operation that this Undo reverses.
+    public let undoes: OperationID?
 
     public init(directories: Set<String> = [], removed: Set<String> = [], renamed: [String: String] = [:],
                 added: Set<String> = [], tags: [String: Set<FinderColorTag>] = [:], changesContainers: Bool = false,
-                origin: UUID) {
+                origin: UUID, operation: OperationID = OperationID(), undoes: OperationID? = nil) {
         self.directories = directories.union(added.map(Self.parent(of:)))
         self.removed = removed
         self.renamed = renamed
@@ -25,6 +29,8 @@ public struct FolderChange: Equatable, Sendable {
         self.tags = tags
         self.changesContainers = changesContainers
         self.origin = origin
+        self.operation = operation
+        self.undoes = undoes
     }
 
     public var isEmpty: Bool { directories.isEmpty && removed.isEmpty && renamed.isEmpty && tags.isEmpty }
@@ -39,7 +45,7 @@ public struct FolderChange: Equatable, Sendable {
     }
 
     static func parent(of path: String) -> String {
-        guard let slash = path.lastIndex(of: "/"), slash != path.startIndex else { return "/" }
+        guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")), slash != path.startIndex else { return "/" }
         return String(path[..<slash])
     }
 
@@ -57,7 +63,6 @@ public struct FolderChange: Equatable, Sendable {
     // MARK: A window's own location
 
     public func removes(_ location: String) -> Bool { Self.covers(removed, location) }
-    public func restores(_ location: String) -> Bool { Self.covers(added, location) }
 
     /// Whether a list of `root` can have gained items.
     public func needsRelisting(root: String, recursive: Bool) -> Bool {
@@ -66,18 +71,35 @@ public struct FolderChange: Equatable, Sendable {
         return directories.contains { Self.contains($0, in: root) }
     }
 
-    /// `path` itself or a folder above it is in `set`.
+    /// `path` itself or a folder above it is in the set.
     private static func covers(_ set: Set<String>, _ path: String) -> Bool {
-        guard !set.isEmpty else { return false }
+        !set.isEmpty && covers(path, set.contains)
+    }
+
+    static func covers(_ path: String, _ contains: (String) -> Bool) -> Bool {
         var current = path
         while current != "/" {
-            if set.contains(current) { return true }
+            if contains(current) { return true }
             current = parent(of: current)
         }
         return false
     }
 
     // MARK: Lists
+
+    /// The IDs that items of `root` have after this change: the same, a new one, or `nil` when gone.
+    public func updatedIDs(_ ids: [String], root: String) -> [String?] {
+        var goneFolders: [String: Bool] = [:]
+        return ids.map { id in
+            let path = Self.join(root, id)
+            if removed.contains(path) { return nil }
+            let folder = Self.parent(of: path)
+            let isGone = goneFolders[folder] ?? Self.covers(removed, folder)
+            goneFolders[folder] = isGone
+            if isGone { return nil }
+            return renamed[path].map { Self.relative($0, to: root) } ?? id
+        }
+    }
 
     public enum CurrentItem: Equatable, Sendable {
         case unchanged, renamed, replaced

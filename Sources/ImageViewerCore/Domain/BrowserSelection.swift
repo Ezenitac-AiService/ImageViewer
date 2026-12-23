@@ -59,6 +59,12 @@ public struct BrowserSelection: Equatable, Sendable {
         if let anchor, !visible.contains(anchor) { self.anchor = nil }
     }
 
+    /// Follows items that were renamed (their new ID) or are gone (`nil`), in place (`019` T103).
+    public mutating func update(_ newID: (String) -> String?) {
+        ids = Self.unique(ids.compactMap(newID))
+        anchor = anchor.flatMap(newID)
+    }
+
     /// The selected IDs in the given visible order.
     public func ordered(by visibleOrder: [String]) -> [String] {
         let set = Set(ids)

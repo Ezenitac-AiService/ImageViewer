@@ -76,7 +76,5 @@ struct FolderChangeTests {
         #expect(change(removed: ["/r"]).removes("/r/A"))
         #expect(!change(removed: ["/r/A/a.png"]).removes("/r/A"))
         #expect(!change(removed: ["/r/A"]).removes("/r/AB"))
-        #expect(change(added: ["/r"]).restores("/r/A"))
-        #expect(!change(added: ["/r/B"]).restores("/r/A"))
     }
 }

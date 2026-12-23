@@ -47,7 +47,8 @@ extension MacViewerModel {
             return (viewMode != .browser || browserSelection.isEmpty) && (currentImage != nil || currentSurface != nil)
         case .undo:
             // While a text field has focus, `⌘Z` and `⌘⌫` belong to the field.
-            return !isBrowserInputBlocked && !isTextInputFocused && lastUndoableAction != nil
+            // A step is about files of a location that is missing now, so it waits (`019` T098).
+            return !isBrowserInputBlocked && !isTextInputFocused && lastUndoableAction != nil && missingLocation == nil
         case .trash:
             return !isBrowserInputBlocked && !isTextInputFocused && !isArchiveSession && hasFileCommandTarget
         case .move, .copy, .tags:

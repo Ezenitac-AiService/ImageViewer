@@ -198,6 +198,17 @@ public indirect enum UndoableActionRecord: Equatable, Sendable {
         }
     }
 
+    /// Where the files of the step are now, and the folder it created. Items in the Trash are left
+    /// out: no window can change them (`019` data-model §1 `FileWatch`).
+    public var presentURLs: [URL] {
+        switch self {
+        case .trash, .containerTrash: return []
+        case .rename(_, _, let url), .move(_, _, _, let url), .containerMove(_, let url): return [url]
+        case .batch(let records): return records.flatMap(\.presentURLs)
+        case .groupIntoFolder(let folderURL, let moves): return moves.map(\.movedURL) + [folderURL]
+        }
+    }
+
     /// Whether undoing the record changes the folder and archive cards.
     public var affectsContainers: Bool {
         switch self {

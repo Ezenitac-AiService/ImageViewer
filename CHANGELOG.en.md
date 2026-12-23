@@ -28,6 +28,11 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - The app crashed when many items disappeared from the thumbnail browser at once.
 - The app froze while undoing or tagging many items. It now shows progress after `1 s` and blocks other file actions until it is done.
 - Some file commands still ran while a confirmation or prompt was open.
+- Confirming a Trash question or a New Folder prompt after opening another folder moved the files of that folder with the same names. Opening something else now closes the prompt.
+- The New Folder and Rename prompts opened from a context menu sometimes ignored typing.
+- After opening a single video, `⌘Z` put an image of the earlier folder into the video's list.
+- Turning subfolders on or off went back to the first image and dropped the selection and `⌘Z`. The current item, the selection, and `⌘Z` now stay.
+- When a move or New Folder failed and some files could not be put back, `⌘Z` or the selection could later apply to another file that got the same name.
 - A folder copy that failed midway left a partial folder behind. The partial copy now goes to the Trash.
 - `⌘F` did not focus the filter field, and `⌘Z` did nothing in text fields.
 - Quitting during a batch (`⌘Q` or closing the last window) left some files moved. Trash, Move, Copy, and New Folder now roll back fully, and Undo and tagging finish, before the app quits. If a rollback fails, the app stays open and says so. The window that runs an operation closes after the operation has ended safely.

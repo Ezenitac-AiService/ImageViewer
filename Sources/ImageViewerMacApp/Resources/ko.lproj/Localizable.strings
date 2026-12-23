@@ -64,6 +64,7 @@
 "error.trashUnsupported" = "이 볼륨은 휴지통을 지원하지 않습니다. 보안을 위해 영구 삭제는 허용되지 않습니다.";
 "error.trashPermissionDenied" = "파일을 휴지통으로 이동할 권한이 없거나 읽기 전용 볼륨입니다.";
 "error.trashMissing" = "파일이 이미 이동되었거나 존재하지 않습니다.";
+"error.notListed" = "파일이 더 이상 목록에 없습니다. 아무것도 바꾸지 않았습니다.";
 "error.trashFailed" = "파일을 휴지통으로 이동하지 못했습니다.";
 "error.trashUndoCollision" = "같은 이름의 파일이 이미 존재하여 복원할 수 없습니다.";
 "error.trashUndoFinder" = "보안 정책상 앱에서 복원할 수 없습니다. Finder의 휴지통에서 직접 복원해 주세요.";

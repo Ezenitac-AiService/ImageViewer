@@ -122,6 +122,7 @@ extension MacViewerModel {
     }
 
     private func askBeforeTrashing(_ items: [BrowserItem]) {
+        promptFiles = WatchedFiles(items.map(\.url))
         batchTrashConfirmation = BatchTrashConfirmation(
             itemIDs: items.map(\.id),
             sampleNames: items.prefix(3).map { LogRedactor.sanitize($0.name) }
@@ -132,11 +133,15 @@ extension MacViewerModel {
         guard let confirmation = batchTrashConfirmation else { return }
         batchTrashConfirmation = nil
         guard !refuseWhileOthersWork() else { return }
-        // The items may have changed while the question was open (`019`, Constitution VII).
+        // The items may have changed while the question was open (`019`, Constitution VII). A file
+        // counts only as the very file of the question, not as another one with its name.
         let ids = Set(confirmation.itemIDs)
-        let items = browserItems.filter { ids.contains($0.id) }
+        let present = promptFiles.present
+        promptFiles = WatchedFiles()
+        let items = browserItems.filter { ids.contains($0.id) && present.contains($0.url.path) }
         guard items.count == confirmation.count else {
-            if items.isEmpty { diagnosticMessage = localized("error.trashMissing") } else { askBeforeTrashing(items) }
+            if !items.isEmpty { askBeforeTrashing(items) }
+            else { diagnosticMessage = localized(present.isEmpty ? "error.trashMissing" : "error.notListed") }
             return
         }
         await runBatchTrash(items)
@@ -360,6 +365,7 @@ extension MacViewerModel {
     public func requestNewFolderFromSelection(_ items: [BrowserItem]) {
         guard !isBrowserInputBlocked, !refuseWhileOthersWork(), groupValidation(for: items) == .ok, let parent = currentFolderURL else { return }
         let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [])
+        promptFiles = WatchedFiles(items.map(\.url))
         newFolderPrompt = NewFolderPromptState(
             name: GroupIntoFolderPlan.uniqueFolderName(base: localized("group.defaultName"), existing: existing),
             error: nil,
@@ -387,6 +393,7 @@ extension MacViewerModel {
             return nil
         }
         let ids = Set(prompt.itemIDs)
+        let paths = promptFiles.paths
         let entries = session.entries.enumerated()
             .filter { ids.contains($0.element.id) }
             .map { (entry: $0.element, index: $0.offset) }
@@ -395,13 +402,15 @@ extension MacViewerModel {
             if newFolderPrompt != nil { newFolderPrompt = prompt }
             return nil
         }
-        guard newFolderPrompt != nil, !batchRunner.isRunning else { return nil }
+        // Another prompt may be open by now.
+        guard newFolderPrompt != nil, promptFiles.paths == paths, !batchRunner.isRunning else { return nil }
         newFolderPrompt = nil
         // Another window may have moved some of the files while the prompt was open (`019`).
-        guard entries.count == ids.count else {
-            diagnosticMessage = localized("error.trashMissing")
+        guard promptFiles.areAllPresent, Set(entries.map(\.entry.url.path)) == Set(paths) else {
+            diagnosticMessage = localized(promptFiles.areAllPresent ? "error.notListed" : "error.trashMissing")
             return nil
         }
+        promptFiles = WatchedFiles()
         guard beginFileOperation() else { return nil }
         defer { endFileOperation() }
         stopSlideshow()
@@ -411,12 +420,15 @@ extension MacViewerModel {
         let outcome = await executor.execute(entries: entries, folderName: trimmed, in: parent, runner: batchRunner)
         switch outcome {
         case .completed(let folderURL, let moves):
+            let (change, files) = await prepareChange(removed: moves.map(\.originalURL), added: [folderURL] + moves.map(\.movedURL),
+                                                      changesContainers: true, following: moves.map(\.movedURL) + [folderURL])
             let movedIDs = Set(moves.map(\.entry.id))
             thumbnailCoordinator.purgeThumbnails(for: movedIDs)
             session.removeEntries(ids: movedIDs)
-            setUndoableAction(.groupIntoFolder(folderURL: folderURL, moves: moves.sorted { $0.originalIndex < $1.originalIndex }))
             browserSelection.clear()
-            publishChange(removed: moves.map(\.originalURL), added: [folderURL] + moves.map(\.movedURL), changesContainers: true)
+            publish(change)
+            setUndoableAction(.groupIntoFolder(folderURL: folderURL, moves: moves.sorted { $0.originalIndex < $1.originalIndex }),
+                              operation: change.operation, files: files)
             await refreshBrowserAfterFileChange()
             browserSelectedID = folderURL.path
             diagnosticMessage = nil
@@ -432,8 +444,9 @@ extension MacViewerModel {
             showCurrentEntry()
             return nil
         case .rollbackFailed(let errors):
-            await dropMissingEntries(entries.map(\.entry))
-            publishChange(directories: [parent], changesContainers: true)
+            let gone = await dropMissing(entries.map(\.entry.url))
+            let change = publishChange(directories: [parent], removed: gone, changesContainers: true)
+            if let root = listedRootPath { updateSelection(for: change, root: root) }
             await refreshBrowserAfterFileChange()
             showCurrentEntry()
             diagnosticMessage = localizedFailures(errors)
@@ -463,6 +476,9 @@ extension MacViewerModel {
     ) async {
         switch outcome {
         case .completed(let relocations):
+            let newURLs = destination == nil ? [] : relocations.map(\.newURL)  // none in the Trash
+            let (change, files) = await prepareChange(removed: relocations.map(\.item.url), added: newURLs,
+                                                      changesContainers: items.contains { $0.kind.isContainer }, following: newURLs)
             // Compare the URL too: a same-named entry of another container must stay.
             let shown = Dictionary(session.entries.enumerated().map { ($0.element.id, (url: $0.element.url, index: $0.offset)) },
                                    uniquingKeysWith: { a, _ in a })
@@ -479,16 +495,16 @@ extension MacViewerModel {
             }
             thumbnailCoordinator.purgeThumbnails(for: removedIDs)
             session.removeEntries(ids: removedIDs)
-            publishChange(removed: relocations.map(\.item.url), added: destination == nil ? [] : relocations.map(\.newURL),
-                          changesContainers: items.contains { $0.kind.isContainer })
+            publish(change)
             if !records.isEmpty {
-                setUndoableAction(records.count == 1 ? records[0] : .batch(records), retaining: access)
+                setUndoableAction(records.count == 1 ? records[0] : .batch(records), operation: change.operation, files: files, retaining: access)
             }
         case .rolledBack:
             break
         case .rollbackFailed:
-            await dropMissingEntries(items.compactMap(\.entry))
+            let gone = await dropMissing(items.map(\.url))
             publishChange(directories: Array(Set(items.map { $0.url.deletingLastPathComponent() })) + (destination.map { [$0] } ?? []),
+                          removed: gone,
                           changesContainers: items.contains { $0.kind.isContainer })
         }
         if case .rolledBack = outcome {} else if items.contains(where: { $0.kind.isContainer }) {
@@ -518,13 +534,15 @@ extension MacViewerModel {
         }
     }
 
-    /// After a failed rollback some files stay displaced; stop listing the ones that are gone.
-    private func dropMissingEntries(_ entries: [ImageEntry]) async {
+    /// After a failed rollback some files stay displaced; stops listing the ones that are gone and
+    /// returns them.
+    private func dropMissing(_ urls: [URL]) async -> [URL] {
         let gone = await Task.detached(priority: .userInitiated) {
-            entries.filter { !FileManager.default.fileExists(atPath: $0.url.path) }
+            urls.filter { !FileManager.default.fileExists(atPath: $0.path) }
         }.value
-        let goneURLs = Dictionary(gone.map { ($0.id, $0.url) }, uniquingKeysWith: { a, _ in a })
-        session.removeEntries(ids: Set(session.entries.filter { goneURLs[$0.id] == $0.url }.map(\.id)))
+        let goneURLs = Set(gone)
+        session.removeEntries(ids: Set(session.entries.filter { goneURLs.contains($0.url) }.map(\.id)))
+        return gone
     }
 
     private nonisolated static func containsSymlink(_ urls: [URL]) async -> Bool {

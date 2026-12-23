@@ -141,6 +141,38 @@ public final class MacViewerModel: ObservableObject {
     }
     /// Keeps the destination of a Move accessible while `⌘Z` can still undo it.
     private var undoDestinationAccess: FolderAccessGrant?
+    /// The operation that the Undo step reverses, and where its files are now (`019` T099, T100).
+    private var undoOperation: OperationID?
+    var undoFiles = WatchedFiles()
+    /// Whether the list showed subfolders when the step was made: the step's list positions are of that list.
+    private var isUndoListRecursive = false
+
+    /// The complete Undo step, to keep it while the same location is opened again (`019` T098).
+    struct UndoStep {
+        fileprivate let action: UndoableActionRecord?
+        fileprivate let operation: OperationID?
+        fileprivate let files: WatchedFiles
+        fileprivate let access: FolderAccessGrant?
+        fileprivate let isListRecursive: Bool
+    }
+
+    var undoStep: UndoStep {
+        get {
+            UndoStep(action: lastUndoableAction, operation: undoOperation, files: undoFiles, access: undoDestinationAccess,
+                     isListRecursive: isUndoListRecursive)
+        }
+        set {
+            lastUndoableAction = newValue.action
+            undoOperation = newValue.operation
+            undoFiles = newValue.files
+            undoDestinationAccess = newValue.access
+            isUndoListRecursive = newValue.isListRecursive
+        }
+    }
+    /// The files of the open Trash confirmation or New Folder prompt (`019` T099).
+    var promptFiles = WatchedFiles()
+    /// The files of a batch are in place, but the list does not show it yet.
+    var isFinishingOperation = false
     /// The recursive mode the list still shows after the setting changed during a file operation.
     var deferredRecursiveListing: Bool?
     @Published public var pendingEncryptedArchiveURL: URL?
@@ -275,13 +307,14 @@ public final class MacViewerModel: ObservableObject {
 
     /// Containers never change under a running batch (`018` T071).
     func refuseWhileBatchRuns() -> Bool {
-        guard batchRunner.isRunning else { return false }
+        guard batchRunner.isRunning || isFinishingOperation else { return false }
         diagnosticMessage = localized("batch.busy")
         return true
     }
 
     public func openSingleVideo(url: URL, acquireSecurityScope: Bool = false, keepsAccess: Bool = false) {
         guard !refuseWhileBatchRuns() else { return }
+        closeFilePrompts()
         stopSlideshow()
         videoController.teardown()
         // A file that returns keeps its access: a renamed URL could not claim it again.
@@ -303,6 +336,7 @@ public final class MacViewerModel: ObservableObject {
         currentImage = nil
         currentSurface = nil
         currentInfo = nil
+        setUndoableAction(nil)
         if !videoController.load(
             url: url,
             autoplay: settings.videoAutoplayEnabled,
@@ -326,6 +360,7 @@ public final class MacViewerModel: ObservableObject {
 
     public func openSingleFile(url: URL, acquireSecurityScope: Bool = false, keepsAccess: Bool = false) {
         guard !refuseWhileBatchRuns() else { return }
+        closeFilePrompts()
         stopSlideshow()
         videoController.teardown()
         // A file that returns keeps its access: a renamed URL could not claim it again.
@@ -344,8 +379,7 @@ public final class MacViewerModel: ObservableObject {
         browserSelectedID = nil
         browserSelection.clear()
         clearActiveArchivePassword()
-        lastTrashedRecord = nil
-        trashConfirmation = nil
+        setUndoableAction(nil)
         scheduleDecode(url: url, isSlideshowAdvance: false)
     }
 
@@ -358,6 +392,7 @@ public final class MacViewerModel: ObservableObject {
         selectedItemID: String? = nil
     ) {
         guard !refuseWhileBatchRuns() else { return }
+        closeFilePrompts()
         stopSlideshow()
         gallery.arbiter.disarm()
         videoController.teardown()
@@ -401,8 +436,7 @@ public final class MacViewerModel: ObservableObject {
             thumbnailCoordinator.resetForNewSession()
             startCaptureDateLoadingIfNeeded()
             clearActiveArchivePassword()
-            lastTrashedRecord = nil
-            trashConfirmation = nil
+            setUndoableAction(nil)
             if let first = session.currentEntry {
                 scheduleDecode(url: first.url, isSlideshowAdvance: false)
             } else {
@@ -571,6 +605,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func openArchive(url: URL, acquireSecurityScope: Bool = false) {
+        if !batchRunner.isRunning, !isFinishingOperation { closeFilePrompts() }  // at once, not when the task starts
         Task { @MainActor [weak self] in
             await self?.loadArchive(url: url, acquireSecurityScope: acquireSecurityScope, authorizedRoot: nil)
         }
@@ -587,6 +622,7 @@ public final class MacViewerModel: ObservableObject {
         selectedItemID: String? = nil
     ) async {
         guard !refuseWhileBatchRuns() else { return }
+        closeFilePrompts()
         stopSlideshow()
         videoController.teardown()
         gallery.arbiter.disarm()
@@ -625,8 +661,8 @@ public final class MacViewerModel: ObservableObject {
             scanCoordinator.reset()
             browserSelectedID = nil
             browserSelection.clear()
-            lastTrashedRecord = nil
-            trashConfirmation = nil
+            setUndoableAction(nil)
+            closeFilePrompts()  // one may have opened while the archive was read
             diagnosticMessage = nil
 
             if index.hasEncryptedEntries {
@@ -680,6 +716,7 @@ public final class MacViewerModel: ObservableObject {
             rememberChoice: false
         )
         if settings.confirmBeforeTrash {
+            promptFiles = WatchedFiles([entry.url])
             trashConfirmation = captured
         } else {
             executeMoveToTrash(target: captured, persistRememberChoice: false)
@@ -716,6 +753,12 @@ public final class MacViewerModel: ObservableObject {
         guard let state = trashConfirmation, !isTrashInFlight else { return }
         let persistSuppress = state.rememberChoice
         trashConfirmation = nil
+        guard !refuseWhileOthersWork() else { return }
+        // Another file may have the name by now (Constitution VII).
+        guard promptFiles.paths == [state.url.path], promptFiles.areAllPresent else {
+            diagnosticMessage = localized("error.trashMissing")
+            return
+        }
         executeMoveToTrash(target: state, persistRememberChoice: persistSuppress)
     }
 
@@ -724,7 +767,12 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func undoLastAction() {
-        guard !isBrowserInputBlocked, let action = lastUndoableAction, beginFileOperation() else { return }
+        guard !isBrowserInputBlocked, missingLocation == nil, let action = lastUndoableAction, beginFileOperation() else { return }
+        // Another file may have the name by now. A step about one file waits until that file is back.
+        if action.itemCount == 1, !undoFiles.areAllPresent {
+            diagnosticMessage = localized("error.trashMissing")
+            return endFileOperation()
+        }
         switch action {
         case .batch, .groupIntoFolder, .containerTrash, .containerMove:
             undoMultiItemRecord(action)  // ends the operation when its files are back
@@ -787,11 +835,13 @@ public final class MacViewerModel: ObservableObject {
     private func performMultiItemUndo(_ action: UndoableActionRecord, records: [UndoableActionRecord], groupFolder: URL?) async {
         let trash = trashOperator
         let organizer = fileOrganizer
+        let (present, operation) = (undoFiles.present, undoOperation)
         let results = await batchRunner.performAll(records, prepare: { _ in }, perform: { _, record, _ in
+            guard record.presentURLs.allSatisfy({ present.contains($0.path) }) else { throw FileOrganizationError.fileMissing }
             try Self.restoreFile(of: record, trash: trash, organizer: organizer)
         })
         var trashedFolder: URL?
-        if let groupFolder {
+        if let groupFolder, present.contains(groupFolder.path) {
             // Only an empty folder goes to the Trash; a non-empty one stays (Constitution VII).
             let isTrashed = await Task.detached(priority: .userInitiated) {
                 (try? organizer.trashFolderIfEmpty(groupFolder, trash: trash)) ?? false
@@ -816,10 +866,16 @@ public final class MacViewerModel: ObservableObject {
             default: break
             }
         }
-        session.insertRestoredEntries(restored)
-        publishChange(directories: groupFolder.map { [$0.deletingLastPathComponent()] } ?? [], removed: left + [trashedFolder].compactMap { $0 }, added: returned,
-                      changesContainers: action.affectsContainers)
+        let (change, _) = await prepareChange(
+            directories: groupFolder.map { [$0.deletingLastPathComponent()] } ?? [], removed: left + [trashedFolder].compactMap { $0 },
+            added: returned, changesContainers: action.affectsContainers, undoes: operation
+        )
+        var canonical = CanonicalPaths()
+        session.insertRestoredEntries(restored.filter { covers($0.entry.url, &canonical) })
+        undoFiles = WatchedFiles()  // the step is used up
+        publish(change)
         if action.affectsContainers { await refreshBrowserAfterFileChange() }
+        relistIfUndoneInAnotherMode()
         setUndoableAction(nil)
         if failures.isEmpty {
             diagnosticMessage = nil
@@ -849,14 +905,42 @@ public final class MacViewerModel: ObservableObject {
         }
     }
 
+    /// Whether the list shows a file at `url`: a file of a subfolder only while subfolders are listed.
+    private func covers(_ url: URL, _ canonical: inout CanonicalPaths) -> Bool {
+        guard case .folder = session.accessMode, let root = listedRootPath else { return true }
+        let path = canonical.path(of: url)
+        return FolderChange.isDirectChild(path, of: root) || (isRecursiveEffective && FolderChange.contains(path, in: root))
+    }
+
+    /// Shows a file that Undo put back, unless the list no longer covers it (`019` T097).
+    private func showRestored(_ entry: ImageEntry, at index: Int) {
+        var canonical = CanonicalPaths()
+        guard covers(entry.url, &canonical) else { return }
+        decodeTask?.cancel()
+        session.insertRestoredEntry(entry, at: min(index, session.entries.count))
+        scheduleDecode(url: entry.url, isSlideshowAdvance: false)
+        relistIfUndoneInAnotherMode()
+    }
+
+    /// The positions of the step are of a list with other files: reads the right order again.
+    private func relistIfUndoneInAnotherMode() {
+        if isUndoListRecursive != isRecursiveEffective { relistCurrentFolder() }
+    }
+
+    /// A single opened file that this window renames stays the opened file, so that Trash and changes
+    /// made elsewhere still find it.
+    private func followOwnSingleFile(from old: URL, to new: URL) {
+        guard case .singleFile(let url) = session.accessMode, url.path == old.path else { return }
+        session.accessMode = .singleFile(url: new)
+    }
+
     /// Reverses one single-item record and updates the session (`015` semantics).
     func restoreUndoRecord(_ record: UndoableActionRecord) throws {
         switch record {
         case .trash(let entry, let originalIndex, let originalURL, let trashedURL, _):
             try trashOperator.restoreFromTrash(at: trashedURL, to: originalURL)
-            session.insertRestoredEntry(entry, at: min(originalIndex, session.entries.count))
-            publishChange(added: [originalURL])
-            scheduleDecode(url: originalURL, isSlideshowAdvance: false)
+            showRestored(entry, at: originalIndex)
+            publishChange(added: [originalURL], undoes: undoOperation)
 
         case .rename(let oldEntryID, let originalURL, let renamedURL):
             let listed = session.entries.first { $0.url == renamedURL }
@@ -864,7 +948,7 @@ public final class MacViewerModel: ObservableObject {
             let isCurrent = listed != nil && listed?.id == session.currentEntry?.id
             if isCurrent { decodeTask?.cancel() }
             try fileOrganizer.renameItem(at: renamedURL, to: originalURL)
-            publishChange(renamed: [renamedURL: originalURL])
+            publishChange(renamed: [renamedURL: originalURL], undoes: undoOperation)
             guard let restoredEntry = listed?.relocated(to: originalURL) else { return }
             thumbnailCoordinator.purgeThumbnail(for: newEntryID)
             if let tags = entryTags.removeValue(forKey: newEntryID) {
@@ -872,16 +956,13 @@ public final class MacViewerModel: ObservableObject {
             }
             session.replaceEntry(id: newEntryID, with: restoredEntry)
             followRename(from: newEntryID, to: oldEntryID)
+            followOwnSingleFile(from: renamedURL, to: originalURL)
             if isCurrent { scheduleDecode(url: originalURL, isSlideshowAdvance: false) }
 
         case .move(let entry, let originalIndex, let originalURL, let movedURL):
-            decodeTask?.cancel()
             try fileOrganizer.moveItem(at: movedURL, to: originalURL)
-            publishChange(removed: [movedURL], added: [originalURL])
-            if !session.entries.contains(where: { $0.id == entry.id }) {
-                session.insertRestoredEntry(entry, at: min(originalIndex, session.entries.count))
-            }
-            scheduleDecode(url: originalURL, isSlideshowAdvance: false)
+            publishChange(removed: [movedURL], added: [originalURL], undoes: undoOperation)
+            showRestored(entry, at: originalIndex)
 
         case .containerTrash, .containerMove, .batch, .groupIntoFolder:
             undoMultiItemRecord(record)
@@ -974,7 +1055,7 @@ public final class MacViewerModel: ObservableObject {
             if isListed { thumbnailCoordinator.purgeThumbnail(for: entry.id) }
 
             try fileOrganizer.renameItem(at: originalURL, to: renamedURL)
-            publishChange(renamed: [originalURL: renamedURL])
+            let change = publishChange(renamed: [originalURL: renamedURL])
             let updatedEntry = entry.relocated(to: renamedURL)
             let newID = updatedEntry.id
             if isListed {
@@ -982,7 +1063,8 @@ public final class MacViewerModel: ObservableObject {
                 session.replaceEntry(id: entry.id, with: updatedEntry)
                 followRename(from: entry.id, to: newID)
             }
-            setUndoableAction(.rename(entryID: entry.id, originalURL: originalURL, renamedURL: renamedURL))
+            followOwnSingleFile(from: originalURL, to: renamedURL)
+            setUndoableAction(.rename(entryID: entry.id, originalURL: originalURL, renamedURL: renamedURL), operation: change.operation)
             cancelRename()
             diagnosticMessage = nil
             if isCurrent { scheduleDecode(url: renamedURL, isSlideshowAdvance: false) }
@@ -1014,11 +1096,12 @@ public final class MacViewerModel: ObservableObject {
             thumbnailCoordinator.purgeThumbnail(for: entry.id)
 
             try fileOrganizer.moveItem(at: entry.url, to: destinationURL)
-            publishChange(removed: [entry.url], added: [destinationURL])
+            let change = publishChange(removed: [entry.url], added: [destinationURL])
             if let removed = session.removeEntry(id: entry.id) {
                 // Retain destination folder security scope while `.move` occupies Undo slot (`A3`).
                 setUndoableAction(
                     .move(entry: removed.entry, originalIndex: removed.index, originalURL: entry.url, movedURL: destinationURL),
+                    operation: change.operation,
                     retaining: access
                 )
             }
@@ -1100,8 +1183,14 @@ public final class MacViewerModel: ObservableObject {
         tagFilter = TagFilterState()
     }
 
-    func setUndoableAction(_ action: UndoableActionRecord?, retaining access: FolderAccessGrant? = nil) {
+    /// `operation` is the number of the change that the action published; `files` are the watches of
+    /// `action.presentURLs` when they are made already.
+    func setUndoableAction(_ action: UndoableActionRecord?, operation: OperationID? = nil, files: WatchedFiles? = nil,
+                           retaining access: FolderAccessGrant? = nil) {
         lastUndoableAction = action
+        undoOperation = operation
+        undoFiles = files ?? WatchedFiles(action?.presentURLs ?? [])
+        isUndoListRecursive = isRecursiveEffective
         undoDestinationAccess = access
     }
 
@@ -1129,6 +1218,12 @@ public final class MacViewerModel: ObservableObject {
             endFileOperation()
         }
 
+        // Asked of the item itself, so a symlink keeps its own message below.
+        guard (try? FileManager.default.attributesOfItem(atPath: target.url.path)) != nil else {
+            diagnosticMessage = localized("error.trashMissing")
+            return
+        }
+
         // Validate regular file strictly inside authorized scope (`FR-008`).
         let isSingleFile: Bool
         switch session.accessMode {
@@ -1149,6 +1244,11 @@ public final class MacViewerModel: ObservableObject {
             diagnosticMessage = localized("error.archiveReadOnly")
             return
         }
+        // The subfolder option may have taken it out of the list meanwhile (`019` T097).
+        guard session.entries.contains(where: { $0.url.path == target.url.path }) else {
+            diagnosticMessage = localized("error.notListed")
+            return
+        }
 
         // Cancel in-flight decode and purge thumbnail before touching the file (`FR-004`).
         decodeTask?.cancel()
@@ -1156,7 +1256,7 @@ public final class MacViewerModel: ObservableObject {
 
         do {
             let trashedURL = try trashOperator.moveToTrash(at: target.url)
-            publishChange(removed: [target.url])
+            let change = publishChange(removed: [target.url])
             if persistRememberChoice {
                 updateSettings(
                     maxPixelMegapixels: settings.maxPixelMegapixels,
@@ -1166,13 +1266,8 @@ public final class MacViewerModel: ObservableObject {
                 )
             }
             if let removed = session.removeEntry(id: target.entryID) {
-                lastTrashedRecord = LastTrashedRecord(
-                    entry: removed.entry,
-                    originalIndex: removed.index,
-                    originalURL: target.url,
-                    trashedURL: trashedURL,
-                    isSingleFileMode: isSingleFile
-                )
+                setUndoableAction(.trash(entry: removed.entry, originalIndex: removed.index, originalURL: target.url,
+                                         trashedURL: trashedURL, isSingleFileMode: isSingleFile), operation: change.operation)
             }
             diagnosticMessage = nil
             if let next = session.currentEntry {
@@ -1282,51 +1377,29 @@ public final class MacViewerModel: ObservableObject {
     }
 
     /// Applies changed settings to this window, whoever changed them (`019` R3).
-    func settingsDidChange(from old: AppSettings) {
+    func settingsDidChange(from old: AppSettings, clearsSelection: Bool = true) {
         let new = settings
         session.setSlideshowInterval(new.slideshowIntervalSeconds)
         session.localePreference = new.locale
         if new.naturalSortMode != old.naturalSortMode {
-            browserSelection.clear()
-            relistContainers(thenSort: true)
+            if clearsSelection { browserSelection.clear() }
+            relistCurrentFolder()
         } else if new.folderPreviewStyle != old.folderPreviewStyle {
-            relistContainers(thenSort: false)
+            relistCurrentFolder()
         }
         guard new.recursiveSubfoldersEnabled != old.recursiveSubfoldersEnabled else { return }
         if batchRunner.isRunning {
             // The list keeps its old mode until the operation ends (`018` T105).
             deferredRecursiveListing = deferredRecursiveListing ?? old.recursiveSubfoldersEnabled
         }
-        if deferredRecursiveListing == nil, case .folder(let currentRoot, _) = session.accessMode {
-            openFolder(url: currentRoot, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: authorizedParentRootURL)
-        }
-    }
-
-    /// Lists the current folder's cards again, off the main actor.
-    private func relistContainers(thenSort: Bool) {
-        guard case .folder(let url, _) = session.accessMode else { return }
-        Task { [weak self] in
-            guard let self else { return }
-            await self.scanCoordinator.rescan(folder: url, sortMode: self.settings.naturalSortMode, previewStyle: self.settings.folderPreviewStyle)
-            guard thenSort, self.currentFolderURL == url else { return }
-            self.applyBrowserSort()
-            self.startCaptureDateLoadingIfNeeded()
-        }
+        if deferredRecursiveListing == nil { relistCurrentFolder() }
     }
 
     /// Reloads the list for a recursive-subfolders change made while a file operation ran (`018` T105).
-    /// The finished operation keeps its Undo record and its message.
     func applyDeferredRecursiveListing() {
         guard let listed = deferredRecursiveListing, !batchRunner.isRunning else { return }
         deferredRecursiveListing = nil
-        guard listed != settings.recursiveSubfoldersEnabled, case .folder(let root, _) = session.accessMode else { return }
-        let (action, access, message) = (lastUndoableAction, undoDestinationAccess, diagnosticMessage)
-        openFolder(url: root, persistBookmark: false, acquireSecurityScope: false,
-                   authorizedParentRoot: authorizedParentRootURL ?? root, selectedItemID: session.currentEntry?.id)
-        setUndoableAction(action, retaining: access)
-        guard let message else { return }
-        diagnosticMessage = message
-        if let entry = session.currentEntry { scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true) }
+        if listed != settings.recursiveSubfoldersEnabled { relistCurrentFolder() }
     }
 
     /// Ends a running file operation safely before quitting (`018` T099): a batch is cancelled and

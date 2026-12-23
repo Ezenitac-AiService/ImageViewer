@@ -64,6 +64,7 @@
 "error.trashUnsupported" = "This volume does not support Trash. Permanent deletion is disabled for safety.";
 "error.trashPermissionDenied" = "Permission denied or read-only volume when moving to Trash.";
 "error.trashMissing" = "The file is missing or was already moved.";
+"error.notListed" = "The file is no longer in the list. Nothing was changed.";
 "error.trashFailed" = "Failed to move the file to Trash.";
 "error.trashUndoCollision" = "Cannot restore because a file with the same name already exists.";
 "error.trashUndoFinder" = "Cannot restore from inside the sandbox. Please restore this file from Trash in Finder.";

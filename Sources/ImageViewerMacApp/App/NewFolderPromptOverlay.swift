@@ -1,6 +1,21 @@
 import ImageViewerCore
 import SwiftUI
 
+extension View {
+    /// Gives the name field of a prompt the keyboard. A context menu that opened the prompt can take the
+    /// focus back while it closes, so the field asks again for a short time (`019` T094).
+    func promptFocus(_ focus: FocusState<Bool>.Binding) -> some View {
+        task {
+            focus.wrappedValue = true
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
+                if !focus.wrappedValue { focus.wrappedValue = true }
+            }
+        }
+    }
+}
+
 /// New Folder from Selection name prompt (`018` US4, T057, contract C8). While it is open,
 /// `ShortcutContext.isNewFolderPromptOverlay` blocks navigation keys.
 public struct NewFolderPromptOverlay: View {
@@ -64,7 +79,7 @@ public struct NewFolderPromptOverlay: View {
             .cornerRadius(12)
             .shadow(radius: 16)
             .padding(20)
-            .onAppear { isFieldFocused = true }
+            .promptFocus($isFieldFocused)
             .onKeyPress(.escape, phases: .down) { _ in
                 model.cancelNewFolderPrompt()
                 return .handled

@@ -502,7 +502,7 @@ struct BatchOperationRunnerFlowTests {
         organizer.release.signal()
         await batch.value
         #expect(model.isRecursiveEffective)
-        #expect(model.session.entries.contains { $0.url.lastPathComponent == "inner.png" })
+        #expect(await waitUntil { model.session.entries.contains { $0.url.lastPathComponent == "inner.png" } })
         // The finished batch keeps its Undo.
         organizer.release.signal()  // Undo moves the file back through the same organizer.
         await model.undoAndWait()

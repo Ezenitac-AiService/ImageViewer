@@ -109,7 +109,7 @@ struct AppSettingsHubTests {
         let two = await f.session(showing: f.a)
         f.context.settings.update { $0.recursiveSubfoldersEnabled = true; $0.keepRecursiveAcrossFolders = false }
         #expect(one.isRecursiveEffective && two.isRecursiveEffective)
-        #expect(two.session.entries.count == 7)
+        #expect(await waitUntil { one.session.entries.count == 7 && two.session.entries.count == 7 })
         let location = try #require(ContainerLocation.folder(f.nested, authorizedRoot: f.a))
         await one.openContainer(location, origin: .user)
         #expect(!one.isRecursiveEffective)

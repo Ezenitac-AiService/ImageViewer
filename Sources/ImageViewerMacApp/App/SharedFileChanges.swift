@@ -7,9 +7,53 @@ import SwiftUI
 /// Case "Deleted current folder").
 public struct MissingLocation: Equatable, Sendable {
     public let name: String
-    let path: String
+    /// Decides whether an item that appears there is the same one (T098).
+    var watch: FileWatch
+    var path: String { watch.path }
     /// The nearest folder above it that still exists.
     public let nearestParent: URL?
+    /// The item shown before, or `nil` when there was none.
+    var currentItemID: String?
+}
+
+/// `FolderChange.path(of:)` for many items: each folder is resolved once, and the paths are cut as
+/// strings, because taking 10,000 URLs apart holds the main actor too long.
+struct CanonicalPaths {
+    private var folders: [String: String] = [:]
+    private var last: (folder: String, prefix: String) = ("", "/")
+
+    mutating func path(of url: URL) -> String {
+        let path = url.path
+        guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return FolderChange.path(of: url) }
+        let folder = path[..<slash]
+        if folder != last.folder {
+            let key = String(folder)
+            let prefix = folders[key] ?? FolderChange.join(ContainerLocation.canonicalize(URL(fileURLWithPath: key.isEmpty ? "/" : key)).path, "")
+            folders[key] = prefix
+            last = (key, prefix)
+        }
+        return last.prefix + path[path.utf8.index(after: slash)...]
+    }
+}
+
+/// The files that an open prompt or the Undo step is about, each followed by a `FileWatch` (T099).
+struct WatchedFiles: Sendable {
+    private(set) var paths: [String]
+    private var watches: [FileWatch]
+
+    init(_ urls: [URL] = []) {
+        var canonical = CanonicalPaths()
+        paths = urls.map(\.path)
+        watches = urls.map { FileWatch(path: canonical.path(of: $0)) }
+    }
+
+    mutating func apply(_ change: FolderChange) {
+        if !watches.isEmpty { FileWatch.apply(change, to: &watches) }
+    }
+
+    /// The paths, as given, of the files that are still the same ones.
+    var present: Set<String> { Set(zip(paths, watches).lazy.filter { $1.isPresent }.map { $0.0 }) }
+    var areAllPresent: Bool { watches.allSatisfy(\.isPresent) }
 }
 
 /// One file operation at a time, and its result in every window (`019` FR-004, FR-005, contract C4).
@@ -42,26 +86,58 @@ extension MacViewerModel {
 
     // MARK: Telling the others
 
+    /// Reports what an operation of this window did: to its own prompts and Undo step, also when no
+    /// other window is open, and to the other windows.
+    @discardableResult
     func publishChange(directories: [URL] = [], removed: [URL] = [], renamed: [URL: URL] = [:], added: [URL] = [],
-                       tags: [URL: Set<FinderColorTag>] = [:], changesContainers: Bool = false) {
-        guard context.settings.allSessions.count > 1 else { return }
-        // Items of one operation mostly share a folder, so each folder is resolved once.
-        var folders: [String: String] = [:]
-        func path(_ url: URL) -> String {
-            let folder = url.deletingLastPathComponent()
-            let canonical = folders[folder.path] ?? ContainerLocation.canonicalize(folder).path
-            folders[folder.path] = canonical
-            return FolderChange.join(canonical, url.lastPathComponent)
-        }
-        context.publish(FolderChange(
+                       tags: [URL: Set<FinderColorTag>] = [:], changesContainers: Bool = false,
+                       undoes: OperationID? = nil) -> FolderChange {
+        let change = Self.makeChange(directories: directories, removed: removed, renamed: renamed, added: added, tags: tags,
+                                     changesContainers: changesContainers, origin: id, undoes: undoes)
+        publish(change)
+        return change
+    }
+
+    func publish(_ change: FolderChange) {
+        updateWatches(for: change)
+        context.fileLock.settle()
+        context.publish(change)
+    }
+
+    /// For an operation on many items: the change, and the files its Undo step follows, made off the
+    /// main actor. The window opens nothing else until they are there.
+    func prepareChange(directories: [URL] = [], removed: [URL], added: [URL], changesContainers: Bool, undoes: OperationID? = nil,
+                       following files: [URL] = []) async -> (change: FolderChange, files: WatchedFiles) {
+        isFinishingOperation = true
+        defer { isFinishingOperation = false }
+        let origin = id
+        return await Task.detached(priority: .userInitiated) {
+            (Self.makeChange(directories: directories, removed: removed, added: added, changesContainers: changesContainers,
+                             origin: origin, undoes: undoes), WatchedFiles(files))
+        }.value
+    }
+
+    private nonisolated static func makeChange(
+        directories: [URL], removed: [URL], renamed: [URL: URL] = [:], added: [URL], tags: [URL: Set<FinderColorTag>] = [:],
+        changesContainers: Bool, origin: UUID, undoes: OperationID?
+    ) -> FolderChange {
+        var canonical = CanonicalPaths()
+        func path(_ url: URL) -> String { canonical.path(of: url) }
+        return FolderChange(
             directories: Set(directories.map { ContainerLocation.canonicalize($0).path }),
             removed: Set(removed.map(path)),
             renamed: Dictionary(renamed.map { (path($0), path($1)) }, uniquingKeysWith: { a, _ in a }),
             added: Set(added.map(path)),
             tags: Dictionary(tags.map { (path($0), $1) }, uniquingKeysWith: { a, _ in a }),
             changesContainers: changesContainers,
-            origin: id
-        ))
+            origin: origin,
+            undoes: undoes
+        )
+    }
+
+    private func updateWatches(for change: FolderChange) {
+        promptFiles.apply(change)
+        undoFiles.apply(change)
     }
 
     // MARK: A change made elsewhere
@@ -69,15 +145,17 @@ extension MacViewerModel {
     func receive(_ change: FolderChange) {
         guard change.origin != id, !change.isEmpty else { return }
         if change.changesContainers { folderTreeRevision += 1 }
-        if let missing = missingLocation {
-            if change.restores(missing.path) { reopenLocation() }
+        updateWatches(for: change)
+        if missingLocation != nil {
+            missingLocation?.watch.apply(change)
+            if let missing = missingLocation, missing.watch.isPresent { reopenLocation(at: missing.currentItemID) }
             return
         }
         updateRenamePrompt(for: change)
         switch session.accessMode {
         case .folder(let root, _):
             let rootPath = listedRootPath ?? ContainerLocation.canonicalize(root).path
-            guard !change.removes(rootPath) else { return loseLocation(root, path: rootPath) }
+            guard !change.removes(rootPath) else { return loseLocation(root, path: rootPath, by: change) }
             applyToList(change, root: rootPath)
             if change.needsRelisting(root: rootPath, recursive: isRecursiveEffective) {
                 relistCurrentFolder()
@@ -86,11 +164,11 @@ extension MacViewerModel {
             }
         case .archive(let url, _):
             let path = FolderChange.path(of: url)
-            if change.removes(path) { loseLocation(url, path: path) }
+            if change.removes(path) { loseLocation(url, path: path, by: change) }
         case .singleFile(let url):
             let path = FolderChange.path(of: url)
             if change.removes(path) {
-                loseLocation(url, path: path)
+                loseLocation(url, path: path, by: change)
             } else if let renamed = change.renamed[path] {
                 followSingleFileRename(url, to: URL(fileURLWithPath: renamed).lastPathComponent)
             }
@@ -116,23 +194,36 @@ extension MacViewerModel {
             entryTags[id] = tags
             scanCoordinator.updateContainerTags([id: tags])
         }
-        guard !change.removed.isEmpty || !change.renamed.isEmpty, !session.entries.isEmpty else { return }
+        guard !change.removed.isEmpty || !change.renamed.isEmpty else { return }
+        updateSelection(for: change, root: root)
+        guard !session.entries.isEmpty else { return }
         let result = change.apply(to: session.entries, currentIndex: session.currentIndex, root: root)
         guard !result.removedIDs.isEmpty || !result.renamedIDs.isEmpty else { return }
         thumbnailCoordinator.purgeThumbnails(for: result.removedIDs.union(result.renamedIDs.keys))
-        for (old, new) in result.renamedIDs {
-            entryTags[new] = entryTags.removeValue(forKey: old)
-            followRename(from: old, to: new)
-        }
+        for (old, new) in result.renamedIDs { entryTags[new] = entryTags.removeValue(forKey: old) }
         var updated = session
         updated.entries = result.entries
         updated.currentIndex = result.currentIndex
         updated.generation &+= 1
         if result.current == .replaced { updated.transform.reset() }
         session = updated
-        if let selected = browserSelectedID, result.removedIDs.contains(selected) { browserSelectedID = nil }
         if !browserSelection.isEmpty { browserSelection.retain(only: browserVisibleOrder) }
         if result.current != .unchanged { showCurrentEntry() }
+    }
+
+    /// Takes items that are gone out of the selection at once, before any list is read again, so that
+    /// another item with the same name is never selected in their place (T103).
+    func updateSelection(for change: FolderChange, root: String) {
+        if !browserSelection.isEmpty {
+            let updated = Dictionary(zip(browserSelection.ids, change.updatedIDs(browserSelection.ids, root: root)), uniquingKeysWith: { a, _ in a })
+            var selection = browserSelection
+            selection.update { updated[$0] ?? nil }
+            if selection != browserSelection { browserSelection = selection }
+        }
+        if let focused = browserSelectedID {
+            let updated = change.updatedIDs([focused], root: root)[0]
+            if updated != focused { browserSelectedID = updated }
+        }
     }
 
     private func followSingleFileRename(_ url: URL, to name: String) {
@@ -145,9 +236,10 @@ extension MacViewerModel {
         showCurrentEntry()
     }
 
-    /// Lists the current folder again off the main actor. A change that arrives meanwhile starts it
-    /// over, so an older listing never brings a removed file back.
-    private func relistCurrentFolder() {
+    /// Lists the current folder again off the main actor, and keeps the state of the window. A change
+    /// that arrives meanwhile, also one of the window itself, starts it over, so an older listing
+    /// never brings a removed file back.
+    func relistCurrentFolder() {
         relistRequests += 1
         guard relistTask == nil else { return }
         relistTask = Task { [weak self] in
@@ -157,9 +249,13 @@ extension MacViewerModel {
     }
 
     private func runRelisting() async {
-        var served = 0
+        let lock = context.fileLock
+        var served: Int?
         while served != relistRequests, !Task.isCancelled {
+            // The window's own files are between two places until its operation ends.
+            if lock.owner == id { await lock.waitUntilSettled() }
             served = relistRequests
+            let read = lock.settledCount
             guard case .folder(let root, _) = session.accessMode, missingLocation == nil else { return }
             let (sortMode, recursive) = (settings.naturalSortMode, isRecursiveEffective)
             // The card scan reads the same folder, so its list is used when it is complete.
@@ -171,11 +267,25 @@ extension MacViewerModel {
             }
             guard let listed else { continue }
             guard served == relistRequests, currentFolderURL == root, missingLocation == nil else { continue }
+            guard read == lock.settledCount, !lock.isMovingFiles(for: id) else {
+                served = nil
+                continue
+            }
             applyListing(sortedForBrowser(listed))
+            startCaptureDateLoadingIfNeeded()
+            if lock.isMovingFiles {
+                // Another window moves files. If it has to put them back, this listing misses some.
+                await lock.waitUntilSettled()
+                served = nil
+            }
         }
     }
 
     private func applyListing(_ entries: [ImageEntry]) {
+        if isRenamePresented, let target = renameTarget, !entries.contains(where: { $0.url.path == target.url.path }) {
+            cancelRename()
+            diagnosticMessage = localized("error.notListed")
+        }
         guard entries != session.entries else { return }
         let old = session
         let known = Set(old.entries.map(\.id))
@@ -198,16 +308,27 @@ extension MacViewerModel {
         return await scanCoordinator.rescan(folder: root, sortMode: settings.naturalSortMode, previewStyle: settings.folderPreviewStyle)
     }
 
-    // MARK: A lost folder
+    // MARK: Prompts
 
-    private func loseLocation(_ url: URL, path: String) {
-        stopSlideshow()
-        videoController.teardown()
-        decodeTask?.cancel()
+    /// Closes every open prompt without doing anything: the window starts to show something else, or
+    /// its location is gone. A prompt never acts on files of another location (Constitution VII).
+    func closeFilePrompts() {
         trashConfirmation = nil
         batchTrashConfirmation = nil
         newFolderPrompt = nil
+        promptFiles = WatchedFiles()
         cancelRename()
+        if pendingEncryptedArchiveURL != nil { clearActiveArchivePassword() }
+    }
+
+    // MARK: A lost folder
+
+    private func loseLocation(_ url: URL, path: String, by change: FolderChange) {
+        let currentItemID = session.currentEntry?.id
+        stopSlideshow()
+        videoController.teardown()
+        decodeTask?.cancel()
+        closeFilePrompts()
         clearActiveArchivePassword()
         browserSelection.clear()
         browserSelectedID = nil
@@ -225,20 +346,26 @@ extension MacViewerModel {
         while !(FileManager.default.fileExists(atPath: parent.path, isDirectory: &isFolder) && isFolder.boolValue), parent.path != "/" {
             parent = parent.deletingLastPathComponent()
         }
-        let missing = MissingLocation(name: LogRedactor.sanitize(url.lastPathComponent), path: path,
-                                      nearestParent: parent.path == "/" ? nil : parent)
+        var watch = FileWatch(path: path)
+        watch.apply(change)
+        let missing = MissingLocation(name: LogRedactor.sanitize(url.lastPathComponent), watch: watch,
+                                      nearestParent: parent.path == "/" ? nil : parent, currentItemID: currentItemID)
         missingLocation = missing
         AccessibilityAnnouncer.announce(String(format: localized("missing.message"), missing.name))
     }
 
-    /// The folder is back (Undo in the other window): show it again.
-    private func reopenLocation() {
+    /// The location is back (Undo in the other window): shows it again at the item it showed, or at the
+    /// first one, with the Undo step the window had (T098).
+    private func reopenLocation(at itemID: String?) {
+        let step = undoStep
+        defer { undoStep = step }
         switch session.accessMode {
         case .folder(let url, _):
-            openFolder(url: url, persistBookmark: false, authorizedParentRoot: authorizedParentRootURL ?? url)
+            openFolder(url: url, persistBookmark: false, authorizedParentRoot: authorizedParentRootURL ?? url, selectedItemID: itemID)
         case .archive(let url, _):
+            // An archive has no Undo step of its own: nothing in it can be changed.
             let root = authorizedParentRootURL
-            Task { await loadArchive(url: url, acquireSecurityScope: root == nil, authorizedRoot: root) }
+            Task { await loadArchive(url: url, acquireSecurityScope: root == nil, authorizedRoot: root, selectedItemID: itemID) }
         case .singleFile(let url):
             if DirectoryEnumerator.videoExtensions.contains(url.pathExtension.lowercased()) {
                 openSingleVideo(url: url, keepsAccess: true)

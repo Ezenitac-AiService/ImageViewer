@@ -78,7 +78,8 @@ public final class AppSettingsHub: ObservableObject {
                 other.viewOptions.isRecursive = newOptions.isRecursive
             }
         }
-        for (other, old) in zip(others, before) { other.settingsDidChange(from: old) }
+        // A filename sort order changed in one window's toolbar clears only that window's selection.
+        for (other, old) in zip(others, before) { other.settingsDidChange(from: old, clearsSelection: session == nil) }
     }
 
     private static func sameAppWideFields(_ a: AppSettings, _ b: AppSettings) -> Bool {
