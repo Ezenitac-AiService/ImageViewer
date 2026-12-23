@@ -65,6 +65,10 @@ Expected: all pass, no skipped test, and unchanged entitlements for the app and 
 | 8 | Always on Top, switch tabs, fullscreen and back | Stays above other apps |
 | 9 | 10 tabs on large photos | Memory within SC-003 |
 | 10 | Restore on: 41 tabs, quit, start | 40 tabs return, and a notice gives the one not saved |
+| 11 | Set "Open items from Finder in" to New Tab, then open a folder from Finder with a window open, and again with none open | A new front tab in the front window, other tabs unchanged; then a new window |
+| 12 | Press `⌘T` with a folder open, then in a window with nothing open | A front tab at the same folder; then an empty start view |
+| 13 | Show `A` in two tabs, Trash one image in the front tab, then switch to the other tab | The other tab shows the current files before its file commands are enabled |
+| 14 | Always on Top in window 1 only: drag one of its tabs out, then merge that tab into window 2 | The new window stays above other apps; after merging, the tab follows window 2 and does not |
 
 ## PR ③ Recognition (packaged app)
 

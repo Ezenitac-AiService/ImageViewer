@@ -187,7 +187,8 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
 - **Evidence [MEASURED]**: The window level belongs to each `NSWindow`, and in a tab group each tab
   is its own `NSWindow`. Setting one tab left the others at the normal level.
 - **Decision**: Apply `.floating` to every window of the tab group, and again when a tab joins, leaves,
-  or the window leaves fullscreen. A tab dragged out keeps the option of the window it came from.
+  or the window leaves fullscreen. A tab dragged out keeps the option of the window it came from. A tab that joins
+  another window takes the option of that window.
 
 ## R15. Input and shortcuts
 

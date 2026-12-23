@@ -122,11 +122,11 @@
 - [ ] T037 [P] [US2] Write failing tests in `Tests/ImageViewerCoreTests/Session/ClosedTabStackTests.swift`: newest first, the limit, the dropped record releasing its grant, unavailable records reported one by one, and no password in a record (data-model.md §3 `ClosedTabStack`)
 - [ ] T038 [P] [US2] Write failing tests in `Tests/ImageViewerCoreTests/Persistence/SavedWindowListTests.swift`: round trip, shared grants, the writer with 41 tabs and with a file that would be too large, and every hostile file of C6
 - [ ] T039 [P] [US2] Extend `Tests/ImageViewerCoreTests/Persistence/SettingsStoreTests.swift` with failing tests for the defaults and unknown values of data-model.md `AppSettings.finderOpenTarget` and `AppSettings.restoreWindowsAndTabs`
-- [ ] T040 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/TabFlowTests.swift` for C5 with real windows: background tab order, `⌘T`, closing and reopening, an unavailable location, titles, state after 100 rounds over 10 tabs, detaching, and merging (SC-002 state part, SC-004). Also: with the system "Prefer tabs" setting on "Always", joined windows keep their own sessions
+- [ ] T040 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/TabFlowTests.swift` for C5 with real windows: background tab order, `⌘T`, closing and reopening, an unavailable location, titles, state after 100 rounds over 10 tabs, detaching, and merging (SC-002 state part, SC-004). Also: with the system "Prefer tabs" setting on "Always", joined windows keep their own sessions. Also: a reopened tab and a `⌘T` tab open directly after the current tab and in front, or in a new window when none is open, and closing a window with several tabs records each of them (FR-008)
 - [ ] T041 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/TabInputTests.swift`: wheel click, `⌥⌘`-click, card menu, sidebar menu, favorite menu, up to 10 selected cards, no selection change, no tab from turning the wheel, and `⌘`-click and `Shift`-click as in `018` (FR-006). Also: tab commands do nothing while a prompt is open in the front tab, and are available with no window open as in C2
 - [ ] T042 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/HiddenTabTests.swift` for FR-011: no player, browsing or loading task, full-size image, or cached thumbnail while hidden; a preview within its limit; video and slideshow resume only if they were running; an unanswered prompt survives, unless its file (rename) or the tab's own folder, archive, or file is gone; a folder changed while hidden is current on return before file commands are enabled. A file renamed or a folder trashed while hidden is followed or reported on return. A running file operation finishes while its tab is hidden
-- [ ] T043 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/WindowRestoreTests.swift` for C6 and SC-004a: 3 windows with 20 tabs return in order, only front tabs load, missing locations are skipped with one notice, turning the setting off empties the file, and a run without a normal quit restores nothing. Also: 41 tabs with the notice for the one not saved, items opened from Finder during restoring, and the first image at most `PerfBudget.scaled(500 ms)` later than without restoring
-- [ ] T044 [P] [US2] Write failing budget tests in `Tests/ImageViewerMacAppTests/TabPerfTests.swift`: a tab switch shows a picture within `PerfBudget.scaled(200 ms)`, and 10 tabs on large images stay within `150 MB` above one tab (SC-002, SC-003)
+- [ ] T043 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/WindowRestoreTests.swift` for C6 and SC-004a: 3 windows with 20 tabs return in order, only front tabs load, missing locations are skipped with one notice, turning the setting off empties the file, and a run without a normal quit restores nothing. Also: 41 tabs with the notice for the one not saved, items opened from Finder during restoring, and the first image at most `PerfBudget.scaled(500 ms)` later than without restoring. Also: a restored tab whose folder goes away before it is first shown gives the missing-folder state
+- [ ] T044 [P] [US2] Write failing budget tests in `Tests/ImageViewerMacAppTests/TabPerfTests.swift`: a tab switch shows a picture within `PerfBudget.scaled(200 ms)`, and 10 tabs on large images stay within `150 MB` above one tab (SC-002, SC-003). Also: returning to a tab whose folder of 10,000 items changed while it was hidden never blocks the main actor longer than `PerfBudget.scaled(100 ms)` (FR-004, Constitution "Responsiveness at scale")
 
 ### Implementation for User Story 2
 
@@ -137,7 +137,7 @@
 - [ ] T049 [US2] Implement the hidden and visible rules of data-model.md §2 `ViewerTab` in `Sources/ImageViewerMacApp/App/ViewerWindowController.swift`, `Sources/ImageViewerMacApp/App/ImageViewerApp.swift`, and `Sources/ImageViewerMacApp/Rendering/ThumbnailCoordinator.swift`. Apply a `FolderChange` to a hidden session as in data-model.md §1 `FolderChange` (`Sources/ImageViewerMacApp/App/SharedFileChanges.swift`), and rescan a changed folder on return. Then turn window tabbing on for the app with one tabbing identifier. T040, T042, and T044 pass (R7; depends on T048)
 - [ ] T050 [US2] Add "Open in New Tab", wheel click, and `⌥⌘`-click in `Sources/ImageViewerMacApp/App/ThumbnailBrowserView.swift`, `Sources/ImageViewerMacApp/App/SelectionController.swift`, and `Sources/ImageViewerMacApp/App/GallerySidebarView.swift`. A new tab holds the same `FolderAccessGrant`. The opening tests of T041 pass (depends on T048)
 - [ ] T051 [US2] Restore windows and tabs in `Sources/ImageViewerMacApp/App/WindowCoordinator.swift` and `Sources/ImageViewerMacApp/App/ImageViewerAppDelegate.swift`: write on a normal quit, read once, empty the file at once, give skipped and unsaved tabs in one notice, and check every entry with the existing path guard. T043 passes (FR-008a, R9; depends on T046, T047, T049)
-- [ ] T052 [US2] Follow the Finder setting when opening, and add both settings to `Sources/ImageViewerMacApp/App/GallerySettingsSection.swift` with layout-bounds tests in `Tests/ImageViewerMacAppTests/SidebarLayoutBoundsTests.swift`. Extend `Tests/ImageViewerMacAppTests/WindowRoutingTests.swift` for the New Tab choice (FR-003; depends on T047, T048)
+- [ ] T052 [US2] Write the routing and layout-bounds tests first and see them fail. Follow the Finder setting when opening, and add both settings to `Sources/ImageViewerMacApp/App/GallerySettingsSection.swift` with layout-bounds tests in `Tests/ImageViewerMacAppTests/SidebarLayoutBoundsTests.swift`. Extend `Tests/ImageViewerMacAppTests/WindowRoutingTests.swift` for the New Tab choice (FR-003; depends on T047, T048)
 - [ ] T053 [US2] Add the tab commands to `Sources/ImageViewerMacApp/App/ViewerCommands.swift`, disabled while a prompt is open in the front tab, with `ko` and `en` strings and VoiceOver text in `Sources/ImageViewerMacApp/Resources/`. T041, `MenuShortcutUniquenessTests`, and `LocalizationParityTests` pass (FR-023; depends on T048)
 
 **Checkpoint**: Tabs work. US5 can be added before the pull request is opened
@@ -152,7 +152,7 @@
 
 ### Tests for User Story 5 (write first, must fail) ⚠️
 
-- [ ] T054 [P] [US5] Write failing tests in `Tests/ImageViewerMacAppTests/AlwaysOnTopTests.swift` for C10: per window, the same level for every tab, joining and leaving tabs, after fullscreen, and off for new windows
+- [ ] T054 [P] [US5] Write failing tests in `Tests/ImageViewerMacAppTests/AlwaysOnTopTests.swift` for C10: per window, the same level for every tab, a tab dragged out keeps the state, and a tab joining a window takes that window's state, for on and off, after fullscreen, and off for new windows
 
 ### Implementation for User Story 5
 
@@ -161,7 +161,7 @@
 ### Finish pull request ②
 
 - [ ] T056 [US2] Update `CHANGELOG.md`, `CHANGELOG.en.md`, `docs/ROADMAP.md`, `docs/ROADMAP.en.md`, `docs/CAPABILITIES.md`, and `docs/CAPABILITIES.en.md` for tabs, restoring, and Always on Top (FR-025)
-- [ ] T057 [US2] Check steps 1–10 of "PR ②" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app, and record results, measured memory, and what was not checked in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T050, T051, T052, T055)
+- [ ] T057 [US2] Check steps 1–14 of "PR ②" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app, and record results, measured memory, and what was not checked in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T050, T051, T052, T055)
 - [ ] T058 [US2] After the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md` and record it in the Verification log (depends on T056, T057)
 
 **Checkpoint**: PR ② can be merged and released alone
@@ -186,16 +186,16 @@
 - [ ] T063 [P] [US3] Extend `Tests/ImageViewerMacAppTests/IsolatedDecoderClientTests.swift` with failing tests for C7: wrong generation, oversized and broken replies, cancel and timeout without effect on decoding, and a file that changed after it was shown
 - [ ] T064 [P] [US3] Write failing tests in `Tests/ImageViewerMacAppTests/RecognitionFlowTests.swift` for C8 and data-model.md §4 `RecognitionState`: progress after `500 ms`, "preparing" after `3 s`, `Esc`, item change, hidden tab, animated image paused, unavailable for videos and in the browser, plain and encrypted archives, `⌘C` routing, and no recognized content in logs or messages
 - [ ] T065 [P] [US3] Write failing layout and geometry tests in `Tests/ImageViewerMacAppTests/RecognitionOverlayTests.swift`: boxes stay on their pixels for zoom, pan, and all four rotations, and the overlay fits in `ko` and `en`, and it renders while its marks grow, shrink, and become empty at once (Constitution III)
+- [ ] T072 [P] [US3] Write a failing budget test in `Tests/ImageViewerMacAppTests/RecognitionPerfTests.swift`: after one preparing run, a 12-megapixel page finishes within `PerfBudget.scaled(3 s)`, and the main actor is never blocked longer than `PerfBudget.scaled(100 ms)` (SC-005; depends on T060)
 
 ### Implementation for User Story 3
 
 - [ ] T066 [P] [US3] Implement `Sources/ImageViewerCore/Domain/RecognitionModels.swift` with data-model.md `RecognizedTextLine.text`, `RecognizedTextLine.box`, `RecognizedTextLine.characterBoxes`, `TextSelection.anchor`, and `TextSelection.focus`, including the limits of §4. T061 passes
 - [ ] T067 [US3] Implement text recognition in `Sources/ImageViewerDecoderService/ImageRecognizer.swift`, Korean before English, on the frame decoded from the file handle. T062 passes (FR-013, R10; depends on T059, T066)
 - [ ] T068 [US3] Add the text call of C7 to `Sources/ImageViewerCore/IPC/DecoderXPCProtocol.swift`, the helper's service object in `Sources/ImageViewerDecoderService/`, and `Sources/ImageViewerMacApp/IPC/IsolatedDecoderClient.swift`, on its own connection with a `60 s` limit and a check for a changed file. T063 passes (FR-019, FR-021; depends on T067)
-- [ ] T069 [US3] Implement `Sources/ImageViewerMacApp/App/RecognitionController.swift` (data-model.md §4 `RecognitionState`). T064 passes (FR-012, FR-015, FR-020; depends on T068)
+- [ ] T069 [US3] Implement `Sources/ImageViewerMacApp/App/RecognitionController.swift` (data-model.md §4 `RecognitionState`). T064 and T072 pass (FR-012, FR-015, FR-020; depends on T068)
 - [ ] T070 [US3] Implement `Sources/ImageViewerMacApp/App/RecognitionOverlay.swift`: marks, selection by dragging, `⌘A`, `⌘C`, and text readable by VoiceOver. T065 passes (FR-014, FR-023; depends on T069)
 - [ ] T071 [US3] Add "Recognize Text" (`⇧⌘E`) to `Sources/ImageViewerMacApp/App/ViewerCommands.swift` and the canvas menu, with `ko` and `en` strings in `Sources/ImageViewerMacApp/Resources/`. `MenuShortcutUniquenessTests` and `LocalizationParityTests` pass (depends on T070)
-- [ ] T072 [US3] Add a budget test to `Tests/ImageViewerMacAppTests/RecognitionPerfTests.swift`: after one preparing run, a 12-megapixel page finishes within `PerfBudget.scaled(3 s)`, and the main actor is never blocked longer than `PerfBudget.scaled(100 ms)` (SC-005; depends on T069)
 
 **Checkpoint**: Text recognition works without the QR command
 
@@ -211,13 +211,13 @@
 
 - [ ] T073 [P] [US4] Write failing tests in `Tests/ImageViewerCoreTests/Domain/CodeActionTests.swift` for every row of C9, look-alike hosts, control and direction characters, and content above the display limit (SC-008)
 - [ ] T074 [P] [US4] Extend `Tests/ImageViewerMacAppTests/ImageRecognizerTests.swift` with failing tests for 20 QR images (rotated, small, several codes) and the enlarged second try (SC-007)
-- [ ] T075 [P] [US4] Write failing tests in `Tests/ImageViewerMacAppTests/QRCodeFlowTests.swift`: choosing one of several codes, copying the complete content, confirmation with Cancel as default, nothing opened without it (recorded at the system boundary), and no code found, and the code marks render while they grow, shrink, and become empty at once (Constitution III)
+- [ ] T075 [P] [US4] Write failing tests in `Tests/ImageViewerMacAppTests/QRCodeFlowTests.swift`: choosing one of several codes, copying the complete content, confirmation with Cancel as default, nothing opened without it (recorded at the system boundary), and no code found, and the code marks render while they grow, shrink, and become empty at once (Constitution III). Also: layout-bounds tests of the confirmation in `ko` and `en`
 
 ### Implementation for User Story 4
 
 - [ ] T076 [US4] Add data-model.md `RecognizedCode.content`, `RecognizedCode.displayContent`, `RecognizedCode.box`, and `CodeAction` to `Sources/ImageViewerCore/Domain/RecognitionModels.swift`. T073 passes (FR-017, FR-018)
 - [ ] T077 [US4] Add QR reading to `Sources/ImageViewerDecoderService/ImageRecognizer.swift` and its call to `Sources/ImageViewerCore/IPC/DecoderXPCProtocol.swift` and `Sources/ImageViewerMacApp/IPC/IsolatedDecoderClient.swift`. T074 passes (R11; depends on T076)
-- [ ] T078 [US4] Show codes in `Sources/ImageViewerMacApp/App/RecognitionOverlay.swift`, add `Sources/ImageViewerMacApp/App/QRConfirmationOverlay.swift` with layout-bounds tests in `ko` and `en`, and hand the address to the browser through a narrow protocol in `Sources/ImageViewerMacApp/Platform/MacPlatformAdapters.swift`. T075 passes (FR-016, FR-017, R13; depends on T077)
+- [ ] T078 [US4] Show codes in `Sources/ImageViewerMacApp/App/RecognitionOverlay.swift`, add `Sources/ImageViewerMacApp/App/QRConfirmationOverlay.swift`, and hand the address to the browser through a narrow protocol in `Sources/ImageViewerMacApp/Platform/MacPlatformAdapters.swift`. T075 passes (FR-016, FR-017, R13; depends on T077)
 - [ ] T079 [US4] Add "Read QR Code" (`⇧⌘K`) to `Sources/ImageViewerMacApp/App/ViewerCommands.swift` and the canvas menu, with `ko` and `en` strings and VoiceOver text in `Sources/ImageViewerMacApp/Resources/`. `MenuShortcutUniquenessTests` and `LocalizationParityTests` pass (FR-023; depends on T078)
 
 **Checkpoint**: All five stories work
@@ -226,7 +226,7 @@
 
 ## Phase 8: Polish & Finish pull request ③
 
-- [ ] T080 [P] Add checks to `packaging/verify/verify-repo-governance.py` with tests in `packaging/verify/test_verify_repo_governance.py`: no network entitlement in either entitlements file, and `Vision` imported only in `Sources/ImageViewerDecoderService/` (FR-019, FR-021)
+- [ ] T080 [P] Write the tests first and see them fail. Add checks to `packaging/verify/verify-repo-governance.py` with tests in `packaging/verify/test_verify_repo_governance.py`: no network entitlement in either entitlements file, and `Vision` imported only in `Sources/ImageViewerDecoderService/` (FR-019, FR-021)
 - [ ] T081 Update `CHANGELOG.md`, `CHANGELOG.en.md`, `docs/ROADMAP.md`, `docs/ROADMAP.en.md`, `docs/CAPABILITIES.md`, and `docs/CAPABILITIES.en.md`: recognition, and `019` as implemented (FR-025)
 - [ ] T082 Check steps 1–8 of "PR ③" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app, including no network connection (SC-009). Record results and the open manual checks M1–M3 in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T071, T072, T079)
 - [ ] T083 After the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md` and record it in the Verification log. No test skipped or weakened (depends on T080, T081, T082)
@@ -261,7 +261,7 @@ These never run at the same time: T003, T004, T011, T012, T013, T026, T030, T049
 - **Phase 2**: T005, T006, T007 together, then T008 and T009 together
 - **US1**: T015–T021 together, then T022, T023, and T032 together
 - **US2**: T037–T044 together after T036, then T045, T046, T047 together
-- **US3**: T060 first, then T061–T065 together; T066 as soon as T061 fails as expected
+- **US3**: T060 first, then T061–T065 and T072 together; T066 as soon as T061 fails as expected
 - **US4**: T073, T074, T075 together
 - After PR ① is ready, US2 and US3 can proceed side by side
 
@@ -344,5 +344,5 @@ of T088 fails, add a fix task before T089.
 - [ ] T087 [US1] Map the window position fix found during T034 to its requirement: `WindowCoordinator.cascadedFrame(after:on:)` in `Sources/ImageViewerMacApp/App/WindowCoordinator.swift`, so that up to 10 windows opened at once never cover each other exactly. Confirm that the `cascade` test in `Tests/ImageViewerMacAppTests/WindowRoutingTests.swift` covers it; no code change expected, per FR-003 and Constitution "Traceability & Convergence Gate" (partial)
 - [ ] T088 [US1] Add the missing cases of T018 to `Tests/ImageViewerMacAppTests/SessionFileChangeTests.swift`: a folder moved elsewhere, and an archive and a single file trashed elsewhere, each show the missing-folder state. They work today, so these tests pass at once, per T018 and FR-004 (partial). Also: a single file renamed elsewhere stays open under its new name, and confirming New Folder from Selection after one of its files went away moves nothing. In `Tests/ImageViewerMacAppTests/SessionIsolationTests.swift`, with real windows, actions in one window leave the scroll position of another unchanged (FR-001, C1)
 - [ ] T090 [US1] Show the missing-folder state when Undo of New Folder from Selection in another window trashes the folder that a window shows. Today `performMultiItemUndo` in `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` does not report that folder as removed. Report it only when it really went to the Trash. Test first in `Tests/ImageViewerMacAppTests/SessionFileChangeTests.swift`, per FR-004 and spec Edge Case "Deleted current folder" (partial)
-- [ ] T091 [US1] Close the archive password prompt when its archive is trashed or moved in another window. Today `loseLocation()` in `Sources/ImageViewerMacApp/App/SharedFileChanges.swift` closes every other prompt but leaves this one over the missing-folder view. Also forget the typed password. When the archive returns, the app asks again. Test first in `Tests/ImageViewerMacAppTests/SessionFileChangeTests.swift`, for an archive opened alone and from its folder, per FR-004 and spec Edge Case "Unanswered prompt in a hidden tab" (partial)
+- [ ] T091 [US1] Close the archive password prompt when its archive is trashed or moved in another window. Today `loseLocation()` in `Sources/ImageViewerMacApp/App/SharedFileChanges.swift` closes every other prompt but leaves this one over the missing-folder view. Also forget the typed password. When the archive returns, the app asks again. Test first in `Tests/ImageViewerMacAppTests/SessionFileChangeTests.swift`, for an archive opened alone and from its folder, per FR-004 and spec Edge Case "Unanswered prompt" (partial)
 - [ ] T089 [US1] After the last edit of T084–T088, T090, and T091, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md` (tests, TSan, ASan, governance, packaging) and check steps 12–16 of "PR ①" in the packaged app on disposable files. Record the results in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md`, per Constitution "Traceability & Convergence Gate" (missing)

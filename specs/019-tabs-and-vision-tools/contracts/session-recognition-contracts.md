@@ -44,6 +44,8 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   is renamed elsewhere, the prompt follows it. No other file is ever renamed.
 - Confirming New Folder from Selection checks the files again. If any is gone or renamed, nothing moves and
   the prompt closes with a message.
+- When a session's own folder, archive, or single file goes away, every open prompt of that session closes,
+  including the archive password prompt, and a typed password is forgotten.
 - A session whose own folder, archive, or single file goes away shows the missing-folder state. When the
   item returns, it opens again with the same media kind and folder access. A single file renamed elsewhere is
   followed instead.
@@ -61,6 +63,9 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 - Wheel click and `⌥⌘`-click open only the clicked card and do not change the selection. The wheel's
   rotation never opens a tab.
 - Reopening follows closing order and restores location and item every time the location still exists (SC-004). An unavailable location shows a message and creates no tab.
+- A reopened tab and a `⌘T` tab open directly after the current tab of the front window and come to the
+  front, or in a new window when none is open. Closing a window with several tabs records each of them, so
+  repeated `⌘⇧T` reopens them, within the limit of `10`.
 - Title: `folder` or `folder — file`. Never contains `/`-separated parent folders.
 - A hidden tab has no player, no browsing, loading, or recognition task, no full-size image, and empty thumbnail caches. Its
   own file operation runs to its end.
@@ -69,6 +74,8 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 
 - Setting off: the file does not exist or holds an empty list, before and after a quit.
 - Setting on, normal quit: windows, order, front tabs, items, and modes return (SC-004a). With 41 tabs, 40 return, every front tab among them, and one notice gives the number `1`.
+- If the location of a restored tab goes away after the start but before the tab is first shown, the tab
+  stays and shows the missing-folder state when it is shown.
 - Items opened from Finder during restoring open in addition and come to the front.
 - After start the stored list is empty until the next normal quit, so a crash restores nothing.
 - Hostile files (over `256 KB`, wrong version, bad JSON, symlink, `..` paths, absolute paths, index out of
@@ -119,4 +126,5 @@ Rules:
 ## C10. Always on Top (FR-022)
 
 - Every tab of the window has the same level. Joining, leaving, or fullscreen never leaves a mixed
-  group. A new window and every app start begin with the option off.
+  group. A tab dragged out keeps the state of the window it left, and a tab that joins another window takes
+  the state of that window. Every other new window and every app start begin with the option off.
