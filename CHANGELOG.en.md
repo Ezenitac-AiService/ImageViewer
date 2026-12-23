@@ -36,6 +36,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - The sidebar (`⌘L`) closed every time another folder or archive was opened.
 - Choosing a folder by name in the sidebar did not show its subfolders, and expanding a subfolder folded the whole tree.
 - The folder tree in the sidebar did not change when a folder or archive was created, moved, sent to the Trash, or restored.
+- The window body stayed blank when a folder or file was opened while the app was not running.
 - Renaming a video turned it into an image entry.
 - Wheel zoom from Actual Size (`⌘1`) made the image jump, and the zoom lock did not remember Actual Size or fit.
 - The Info HUD (`⌘I`) covered the lock indicator.

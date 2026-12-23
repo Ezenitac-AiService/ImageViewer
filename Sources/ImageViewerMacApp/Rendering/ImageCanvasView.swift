@@ -211,7 +211,7 @@ public final class CanvasHostNSView: NSView {
     public override init(frame frameRect: NSRect) {
         self.metalRenderer = MetalImageRenderer.makeSystemDefault()
         if let renderer = self.metalRenderer {
-            let mtk = MTKView(frame: frameRect, device: renderer.device)
+            let mtk = OnDemandMetalView(frame: frameRect, device: renderer.device)
             MetalImageRenderer.configure(mtkView: mtk, device: renderer.device)
             mtk.delegate = renderer
             self.metalView = mtk
