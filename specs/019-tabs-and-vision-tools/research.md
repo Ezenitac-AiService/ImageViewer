@@ -66,8 +66,9 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
 ## R5. Showing file changes in other tabs (FR-004)
 
 - **Decision**: After an operation, the owning session publishes a `FolderChange` (removed, renamed,
-  and added paths). Other sessions apply removals and renames directly to their list, and rescan off
-  the main actor only for additions. A hidden tab (R7) only notes the change and rescans when it returns.
+  and added paths, and color tags). Other sessions apply removals and renames directly to their list, and rescan off
+  the main actor only for additions. A hidden tab (R7) updates only its
+  location, current item, and rename prompt, and rescans when it returns.
 - **Evidence**: `017` measured the first screen of a 10,000-item folder at `0.7 s` (roadmap), and the
   budget test passes at `<= 1 s`. A direct change needs no scan, so it leaves room inside `1 s`.
 - **Rejected**: Watching the file system. It would also react to changes by other apps, which is new

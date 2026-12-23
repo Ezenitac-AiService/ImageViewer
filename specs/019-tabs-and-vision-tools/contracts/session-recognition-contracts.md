@@ -42,10 +42,14 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   changed items lead to a new confirmation.
 - A rename prompt keeps its file. If the file goes away elsewhere, the prompt closes with a message; if it
   is renamed elsewhere, the prompt follows it. No other file is ever renamed.
+- Confirming New Folder from Selection checks the files again. If any is gone or renamed, nothing moves and
+  the prompt closes with a message.
 - A session whose own folder, archive, or single file goes away shows the missing-folder state. When the
-  item returns, it opens again with the same media kind and folder access.
-- A hidden session does no work for a `FolderChange`. It rescans when it returns, before its file commands
-  are enabled.
+  item returns, it opens again with the same media kind and folder access. A single file renamed elsewhere is
+  followed instead.
+- A hidden session applies a `FolderChange` at once only to its own location, its current item, and the
+  target of an open rename prompt, without reading the disk or loading anything. It rescans its list when
+  it returns, and its file commands stay disabled until the list is current.
 - A `FolderChange` for up to `10,000` items reaches other visible sessions within `1 s` and never blocks controls
   for more than `100 ms`.
 - An injected failure at any item leaves no file lost or displaced, and every tab shows the real folder

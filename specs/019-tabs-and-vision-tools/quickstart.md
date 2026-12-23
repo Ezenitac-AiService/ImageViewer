@@ -26,6 +26,7 @@ Expected: all pass, no skipped test, and unchanged entitlements for the app and 
 - Folders `A` and `B` with 12 images each, equal file names, different pictures.
 - Folder `Many` with 6,000 small files.
 - One `.zip` with images and one encrypted `.zip`.
+- `clip.mp4`, a short playable video with sound.
 - `text-ko-en.png` (Korean and English), `blank.png`.
 - `qr-web.png`, `qr-text.png`, `qr-unsafe.png` (`javascript:`), `qr-four.png`, `qr-small.png`.
 
@@ -45,8 +46,10 @@ Expected: all pass, no skipped test, and unchanged entitlements for the app and 
 | 10 | Fullscreen in window 1 | Window 2 is not affected |
 | 11 | Show `A` in both, ask to Trash three images in window 1, Trash one of them in window 2, then confirm in window 1 | The app asks again with two images |
 | 12 | Show `A` in both, open Rename for an image in window 1, Trash that image in window 2 | The prompt closes with a message; no other file is renamed |
-| 13 | Open one image and one video in their own windows, Trash each from a window showing the folder, then `⌘Z` there | Both windows show the missing state, then the same image and the playable video |
+| 13 | Show the folder in window 1, and open one image and `clip.mp4` in their own windows. In window 1 Trash the image, then `⌘Z`. Do the same with the clip | Each window shows the missing state, then the same image or the playable video |
 | 14 | Show a folder with one playing video in both, Trash the video in window 2 | Picture and sound stop in window 1 |
+| 15 | In window 1 make a new folder from two images, open that folder in window 2, then `⌘Z` in window 1 | Window 2 shows the missing state; both images are back in window 1 |
+| 16 | Open the encrypted `.zip` in window 2 so that it asks for the password, Trash it in window 1, then `⌘Z` | The prompt closes and the missing state shows, then the app asks for the password again |
 
 ## PR ② Tabs, restoring, Always on Top (packaged app)
 
