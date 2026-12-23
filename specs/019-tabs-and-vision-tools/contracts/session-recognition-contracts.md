@@ -1,0 +1,105 @@
+# Contracts: `019` Sessions, Tabs, Restoring, Recognition
+
+Behavioral contracts that tests MUST assert. Types are defined in [data-model.md](../data-model.md).
+
+## C1. Isolation (FR-001, SC-001)
+
+- Any action in session A leaves these of session B equal: location, item, mode, transform, locks,
+  scroll, sort, layout, card size, filter, selection, sidebar, history, Undo.
+- A Settings change is visible in every session. A per-tab change is visible only in its session and in
+  sessions created afterwards.
+
+## C2. Routing (FR-002)
+
+| Input | Goes to |
+|-------|---------|
+| Menu command, shortcut | `FrontSession` |
+| Key, mouse button, wheel click | session of the event's window; none for Settings and panels |
+| Fullscreen notification | session of that window |
+| No viewer window open | only Open…, New Tab, Reopen Closed Tab, Settings, and Quit are enabled |
+
+## C3. Opening (FR-003)
+
+| Request | Result |
+|---------|--------|
+| 1 folder, archive, or image from Finder | 1 new window, or 1 new front tab by `finderOpenTarget` |
+| Several folders or archives | one window or tab each, at most `10`; one notice gives the number not opened |
+| Several images from one folder | one window or tab |
+| A location that is already open | opens again; no jump to the existing one |
+| App not running | exactly the requested windows, no empty one |
+| `Open…`, drop into a window | replaces the front tab's content |
+
+## C4. File operations (FR-004, FR-005)
+
+- While the lock is held, `canPerform` of every file-changing command is `false` in other sessions, and a
+  localized reason is available. Browsing commands stay enabled.
+- The lock is free again after success, failure, cancel, failed rollback, and closing the tab.
+- `⌘Z` changes only the front session's last operation, or nothing.
+- A `FolderChange` for up to `10,000` items reaches other sessions within `1 s` and never blocks controls
+  for more than `100 ms`.
+- An injected failure at any item leaves no file lost or displaced, and every tab shows the real folder
+  (SC-010).
+
+## C5. Tabs (FR-006–FR-011)
+
+- `addBackgroundTab` puts the tab directly after the current one and keeps the current one in front.
+- Wheel click and `⌥⌘`-click open only the clicked card and do not change the selection. The wheel's
+  rotation never opens a tab.
+- Reopening follows closing order and restores location and item every time the location still exists (SC-004). An unavailable location shows a message and creates no tab.
+- Title: `folder` or `folder — file`. Never contains `/`-separated parent folders.
+- A hidden tab has no player, no running task, no full-size image, and empty thumbnail caches.
+
+## C6. Restoring (FR-008a)
+
+- Setting off: the file does not exist or holds an empty list, before and after a quit.
+- Setting on, normal quit: windows, order, front tabs, items, and modes return (SC-004a).
+- After start the stored list is empty until the next normal quit, so a crash restores nothing.
+- Hostile files (over `256 KB`, wrong version, bad JSON, symlink, `..` paths, absolute paths, index out of
+  range, `10,000` tabs) never crash, never open anything outside a granted root, and never block start.
+
+## C7. Helper interface (FR-019–FR-021)
+
+Added to the decoder protocol:
+
+- `recognizeText(generationID, fileHandle, source, frameIndex, reply)`
+- `readQRCodes(generationID, fileHandle, source, frameIndex, reply)`
+
+`source` is a plain file or an existing archive entry descriptor with its password, as for decoding.
+
+Rules:
+
+- Input is a read-only file handle, as for every existing helper call (Constitution VII): no path, no
+  picture data. Format, byte, and pixel limits are those of `decodeFrame`.
+- A file whose size or modification time differs from the displayed image gives "the image has
+  changed", never a result.
+- The reply is size-limited JSON (`data-model.md` §4). The app checks generation, counts, lengths, and
+  that boxes are finite and inside `0…1`, and drops an invalid reply as a whole.
+- Time limit `60 s`, no automatic retry. Cancel and timeout do not disturb decoding in any tab.
+- The helper's entitlements do not change, and no connection is made during recognition (SC-009).
+
+## C8. Results on screen (FR-012–FR-016)
+
+- After `500 ms` progress is visible, after `3 s` it says the feature is being prepared, and `Esc`
+  cancels at any time.
+- For every zoom, pan, and quarter turn, a box covers the same pixels of the image.
+- `⌘C` copies the selection, or everything, while a text result is shown. A focused text field keeps
+  `⌘C`.
+- Recognized content never appears in logs, error messages, settings, or `windows.json`.
+
+## C9. QR actions (FR-016–FR-018, SC-008)
+
+| Content | Copy | Open in Browser |
+|---------|------|-----------------|
+| `https://example.com/a` | yes | yes, after confirmation |
+| `HTTP://EXAMPLE.COM` | yes | yes, after confirmation |
+| `https://user:pw@example.com` | yes | no |
+| `https:///path`, `https://` | yes | no |
+| `javascript:`, `file:`, `data:`, `tel:`, `mailto:`, custom schemes | yes | no |
+| Text with line breaks or direction marks | yes, unchanged | only if the whole content is a valid address |
+
+- The confirmation shows the complete address and the encoded host, and `Return` cancels.
+
+## C10. Always on Top (FR-022)
+
+- Every tab of the window has the same level. Joining, leaving, or fullscreen never leaves a mixed
+  group. A new window and every app start begin with the option off.

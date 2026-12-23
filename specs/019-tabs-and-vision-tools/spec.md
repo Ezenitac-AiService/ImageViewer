@@ -149,6 +149,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 - **Opening several items from Finder**: Selecting several folders or archives opens each one in its own window or tab, following the setting in FR-003. Several images from the same folder open once.
 - **App not running**: Opening a folder starts exactly one window that shows it, with no extra empty window (`PR #25` behavior is kept).
 - **Window tabs preference**: If the system setting "Prefer tabs when opening documents" is "Always", new windows may appear as tabs. Each still has its own session.
+- **First recognition after installation**: The system prepares recognition once, which can take about 15 seconds. After `3 s` the progress says that recognition is being prepared. It can be cancelled, and browsing keeps working.
 - **Animated images and videos**: Recognition uses the frame on screen for animated images and pauses the animation while the result is visible. It is unavailable for videos and in the browser grid.
 - **Very large or unusual images**: Recognition may use a reduced copy of a very large image. It never exceeds the existing image limits and never crashes on extreme sizes or aspect ratios.
 - **Hostile code content**: Control characters, line breaks, and text-direction marks in QR content are shown visibly or removed. Addresses with look-alike characters are shown in their encoded form. Content longer than `4,096` characters is shortened on screen but copied completely.
@@ -163,7 +164,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 - **FR-001**: Every window and tab MUST have its own session: folder or archive, current item, view mode, zoom, pan, rotation, rotation and zoom locks with their locked values, scroll position, sort key and direction, browser layout, card size, filter, selection, sidebar state, and Back/Forward history. An action in one MUST NOT change another.
 - **FR-001a**: The last chosen sort key and direction, browser layout, card size, and rotation and zoom lock state with values MUST be saved as the defaults for new windows and tabs, and MUST NOT change open ones. Options changed in the Settings window MUST apply to every window and tab.
 - **FR-002**: Menu commands and shortcuts MUST act only on the front tab of the front window, and their enabled state and check marks MUST describe that tab.
-- **FR-003**: Opening a folder, archive, or image from Finder, the Dock, or another app MUST show it in a new window or a new tab, as chosen in Settings ("Open items from Finder in": New Window / New Tab, default New Window), and MUST leave existing windows and tabs unchanged. A new tab MUST open in the front window and come to the front. When no window is open, a new window MUST be used. When several folders or archives are opened at once, each MUST get its own window or tab (today only the first one opens). "Open…" and drag and drop into a window MUST replace the content of that window's front tab (existing behavior).
+- **FR-003**: Opening a folder, archive, or image from Finder, the Dock, or another app MUST show it in a new window or a new tab, as chosen in Settings ("Open items from Finder in": New Window / New Tab, default New Window), and MUST leave existing windows and tabs unchanged. A new tab MUST open in the front window and come to the front. When no window is open, a new window MUST be used. When several folders or archives are opened at once, each MUST get its own window or tab, up to `10` at once, and a localized notice MUST give the number not opened (today only the first one opens). A location that is already open MUST open again in the same way. "Open…" and drag and drop into a window MUST replace the content of that window's front tab (existing behavior).
 - **FR-004**: After a file change made in one tab, every other tab that shows the affected folder MUST show the result within `1 s`.
 - **FR-005**: Only one file-changing operation MAY run in the app at a time. Until it ends, file-changing commands in every other tab and window MUST be disabled with a localized reason, and MUST NOT be queued. They MUST become available again within `1 s` after it ends. Each tab MUST have its own single Undo step, and `⌘Z` MUST undo only the last operation of the front tab. When that tab has none, `⌘Z` MUST do nothing, even if another tab has one.
 
@@ -194,7 +195,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 
 - **FR-019**: Recognition MUST run entirely on the device. The app MUST make no network request and MUST NOT gain any new network permission.
 - **FR-020**: Recognized text and code content MUST NOT be saved, written to logs, or included in error messages.
-- **FR-021**: Recognition MUST use only the image that already passed the app's safe decoding, never read the original file a second time by another route.
+- **FR-021**: Recognition MUST read the image only through the app's isolated safe decoder, with the same limits as viewing, and never in the main app. If the file changed after it was displayed, no result MUST be shown.
 
 **Always on Top**
 
@@ -225,7 +226,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 - **SC-003**: With 10 tabs on folders of large photos, memory use is at most `150 MB` above that of a single tab, measured 5 seconds after the last switch.
 - **SC-004**: `⌘⇧T` restores the correct location and item in 100% of cases where the location still exists.
 - **SC-004a**: With restoring on, 100% of the tabs whose location still exists return in the right window and order in a run with 3 windows and 20 tabs, and the first image appears no later than `500 ms` after it would without restoring.
-- **SC-005**: Text recognition on a 12-megapixel screenshot or scan finishes within `3 s`, and controls respond within `100 ms` meanwhile.
+- **SC-005**: Text recognition on a 12-megapixel screenshot or scan finishes within `3 s`, and controls respond within `100 ms` meanwhile. The first recognition after installing the app is excluded, because the system prepares it once (measured at about `16 s`). It MUST finish within `60 s` or end with a message.
 - **SC-006**: On a fixed set of clean Korean and English test images, at least 95% of characters are recognized correctly.
 - **SC-007**: On a fixed set of 20 QR test images (rotated, small, several codes), at least 95% of the codes are read, and 100% of the read contents are correct.
 - **SC-008**: Across all tests with hostile code contents, zero addresses are opened without confirmation, and zero non-web addresses are offered for opening.

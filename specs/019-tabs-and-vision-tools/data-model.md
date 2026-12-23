@@ -1,0 +1,121 @@
+# Data Model: `019`
+
+Types are `Sendable` value types in `ImageViewerCore` unless noted. References: spec FRs and
+[research.md](./research.md) items (R#).
+
+## 1. App-wide state (PR ①)
+
+### `AppSettings` additions
+
+`schemaVersion` stays `1`. Missing, unreadable, or unknown values become the default.
+
+| Field | Type | Default | PR |
+|-------|------|---------|----|
+| `finderOpenTarget` | `newWindow`, `newTab` | `newWindow` | ② (FR-003) |
+| `restoreWindowsAndTabs` | `Bool` | `false` | ② (FR-008a) |
+
+### `AppSettingsHub` (`@MainActor`, app target, R3)
+
+- Owns the stored `AppSettings` and is its only writer.
+- `update(_:from:)` compares old and new. Changed app-wide fields reach every session. Changed per-tab
+  fields are saved as defaults and stay with the calling session.
+- A failed save keeps the values in memory and shows the existing localized message.
+
+### `SessionViewOptions` (FR-001, FR-001a)
+
+| Field | Source in `AppSettings` |
+|-------|--------------------------|
+| `sortKey`, `sortAscending` | `browserSortKey`, `browserSortAscending` |
+| `layoutStyle` | `browserLayoutStyle` |
+| `cardSize` | `thumbnailCardSize` (same clamp) |
+| `locks` | `ViewLockState` from the five `018` lock fields |
+| `isRecursive` | `recursiveSubfoldersEnabled`; an automatic "off" on a folder change stays in the tab |
+
+- `init(defaults: AppSettings)` and `overlay(on: AppSettings) -> AppSettings` are inverse for these
+  fields. A change of the subfolder option in Settings reaches every tab.
+
+### `FileOperationLock` (`@MainActor`, app target, FR-005, R4)
+
+- `owner: SessionID?`. `acquire(by:) -> Bool` succeeds only when free. `release(by:)` ignores
+  anyone but the owner.
+- States: `free → held(owner) → free`. Taken before the first file is touched and released on every
+  end: success, failure, cancel, and failed rollback.
+
+### `FolderChange` (FR-004, R5)
+
+- `directories: Set<path>`, `removed: Set<path>`, `renamed: [old: new]`, `added: Set<path>`,
+  `origin: SessionID`.
+- Applied to a list by the pure function `FolderChange.apply(to:current:)`. The current item stays when
+  it still exists, follows its rename, and otherwise moves to its neighbor (`011` rule).
+- A session whose own root was removed or renamed enters `locationMissing(nearestParent:)`.
+
+### `FolderAccessGrant` (`@MainActor` class, R6)
+
+- One per authorized root. Starts access at creation and stops it when the last holder is gone.
+
+## 2. Session (PR ①)
+
+### `ViewerTab` / window controller (`@MainActor`, app target, R2)
+
+- One `NSWindow`, one `MacViewerModel`, one `SessionID`.
+- Visibility: `visible ↔ hidden`.
+  - `hidden` (FR-011): stop video, slideshow, scan, thumbnails, and recognition; release the image,
+    surface, and thumbnail caches; keep one preview `<= 1,280 px`.
+  - `visible`: show the preview, decode again, reload thumbnails, and resume video or slideshow only
+    if they were running.
+- Closing: `open → ending operation → closed`. Closing waits for the tab's own operation as in `018`.
+
+### `FrontSession` (`@MainActor`, app target, FR-002)
+
+- The session of the key viewer window. When a non-viewer window (Settings, a panel) is key, it keeps
+  the last viewer window. `nil` when no viewer window is open.
+
+## 3. Tabs and restoring (PR ②)
+
+### `ClosedTabRecord` and `ClosedTabStack` (FR-008)
+
+- `location: ContainerLocation`, `currentItemID: String?`, `viewMode`, `grant`, `openedAsSingleFile`.
+- Newest first, at most `10`; adding an eleventh drops the oldest and its grant. Memory only.
+- `popFirstAvailable` skips no record silently: an unavailable record is removed and reported.
+
+### `SavedWindowList` (`windows.json`, FR-008a, R9)
+
+| Field | Rule |
+|-------|------|
+| `version: Int` | must be `1`, otherwise ignored |
+| `grants: [Data]` | each `<= 4 KB` |
+| `windows[].frontTab: Int` | clamped to a valid tab |
+| `windows[].tabs[]` | `grantIndex`, `relativePath`, `kind` (`folder`, `archive`, `file`), `currentItemID?`, `viewMode` |
+
+- Whole file `<= 256 KB`, at most `40` tabs. Larger or malformed files are ignored as a whole.
+- `relativePath` passes the existing root-boundary and symlink checks. An entry that fails is skipped
+  and counted.
+
+## 4. Recognition (PR ③)
+
+### `RecognizedTextLine`
+
+- `text: String`, `box: normalized quad`, `characterBoxes: [quad]`. Lines are kept in reading order: top
+  to bottom, then left to right within a line band.
+- Limits from the helper: at most `2,000` lines, `1,000` characters per line, `256 KB` in total. Anything
+  beyond is cut and reported as shortened.
+
+### `TextSelection`
+
+- `anchor`, `focus` as `(line, character)`. `text(in:)` joins lines with line breaks. An empty
+  selection copies everything (US3/AC2).
+
+### `RecognizedCode` and `CodeAction`
+
+- `content: String` (complete), `displayContent: String` (cleaned, at most `4,096` characters),
+  `box: quad`.
+- `CodeAction.classify(content)` returns `.web(url, host)` only for `http`/`https` with a non-empty
+  host and no user name or password. Everything else is `.textOnly`.
+
+### `RecognitionState`
+
+`idle → running(kind, since) → (preparing after 3 s) → result | empty | failed → idle`
+
+- Tied to one displayed image by its generation number. A result for another generation is dropped
+  (FR-015).
+- `Esc`, an item change, a mode change, hiding the tab, and closing the tab return to `idle`.
