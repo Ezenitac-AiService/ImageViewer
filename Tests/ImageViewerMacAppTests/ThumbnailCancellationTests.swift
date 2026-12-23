@@ -320,6 +320,44 @@ struct ThumbnailCancellationTests {
         #expect(Set(f.transport.paths) == ["D/1.png", "D/2.png"])
     }
 
+    @Test("A recursive listing shows and purges equal file names separately", arguments: [ThumbnailCacheProfile.strip, .browser])
+    func recursiveListingWithEqualNames(profile: ThumbnailCacheProfile) async throws {
+        let f = try Fixture(count: 1)
+        defer { f.cleanUp() }
+        let png = try Data(contentsOf: f.entries[0].url)
+        try FileManager.default.removeItem(at: f.entries[0].url)
+        for folder in ["C", "D"] {
+            let dir = f.dir.appendingPathComponent(folder)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try png.write(to: dir.appendingPathComponent("1.png"))
+        }
+        let entries = try DirectoryEnumerator().enumerateImages(in: f.dir, sortMode: .windowsCompatible, recursive: true)
+        try #require(entries.map(\.id) == ["C/1.png", "D/1.png"])
+        let coordinator = f.coordinator
+        func load(_ entry: ImageEntry) async throws {
+            coordinator.requestThumbnail(for: entry, pixelSize: 160, profile: profile)
+            try await waitUntil("\(entry.id) ready") {
+                try? f.transport.releaseAll()
+                return coordinator.states[entry.id] == .ready && coordinator.activeVisibleCount == 0
+            }
+        }
+
+        // One after the other, so the second request finds the first thumbnail already cached.
+        for entry in entries { try await load(entry) }
+        #expect(f.transport.paths == ["C/1.png", "D/1.png"])
+        let images = entries.map { coordinator.images[$0.id] }
+        #expect(images[0] !== images[1])
+
+        // Purging one entry, alone or in a batch, drops only that entry's cached thumbnail.
+        for purge in [{ coordinator.purgeThumbnail(for: "C/1.png") }, { coordinator.purgeThumbnails(for: ["C/1.png"]) }] {
+            f.transport.forgetPaths()
+            purge()
+            for entry in entries { try await load(entry) }
+            #expect(f.transport.paths == ["C/1.png"])
+            #expect(coordinator.images["D/1.png"] === images[1])
+        }
+    }
+
     @Test("Folders with different file names each decode their own files, through repeated changes", arguments: [true, false])
     func repeatedFolderChanges(browser: Bool) async throws {
         let f = try Fixture(count: 5)
