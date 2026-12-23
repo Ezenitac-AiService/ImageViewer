@@ -217,6 +217,7 @@ extension MacViewerModel {
 
     /// Toolbar Sort menu: key and direction, persisted (`AppSettings.browserSortKey/Ascending`).
     public func setBrowserSort(key: BrowserSortKey, ascending: Bool) {
+        browserSelection.clear()  // `018` C6: a sort change clears the selection.
         updateGallerySettings {
             $0.browserSortKey = key
             $0.browserSortAscending = ascending
@@ -227,6 +228,7 @@ extension MacViewerModel {
 
     /// Toolbar Name sub-choice: shares `naturalSortMode` with Settings (SC-007).
     public func setNameSortMode(_ mode: NaturalSortMode) {
+        browserSelection.clear()  // `018` C6: a sort change clears the selection.
         updateGallerySettings { $0.naturalSortMode = mode }
         if case .folder(let url, _) = session.accessMode {
             scanCoordinator.scan(folder: url, sortMode: mode, previewStyle: settings.folderPreviewStyle)

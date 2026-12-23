@@ -40,6 +40,14 @@ public struct ImageEntry: Identifiable, Equatable, Sendable {
         self.archiveDescriptor = archiveDescriptor
         self.mediaKind = mediaKind
     }
+
+    /// The same file under a new name in the same folder. A recursive listing uses the relative path
+    /// as the ID, so only its last component changes.
+    public func relocated(to newURL: URL) -> ImageEntry {
+        let folder = id.lastIndex(of: "/").map { String(id[...$0]) } ?? ""
+        return ImageEntry(id: folder + newURL.lastPathComponent, url: newURL, detectedFormat: detectedFormat,
+                          fileSizeBytes: fileSizeBytes, archiveDescriptor: archiveDescriptor, mediaKind: mediaKind)
+    }
 }
 
 /// Observable value-type state for an active viewer session.
@@ -197,6 +205,49 @@ public struct ViewerSession: Equatable, Sendable {
         let clamped = max(0, min(index, entries.count))
         entries.insert(entry, at: clamped)
         currentIndex = clamped
+        transform.reset()
+        generation &+= 1
+    }
+
+    /// Removes every entry in `ids` in one pass (`018` T081) and returns the removed entries with
+    /// their index before the removal. The current entry stays current when it survives; otherwise
+    /// the next surviving entry (or the last one) becomes current.
+    @discardableResult
+    public mutating func removeEntries(ids: Set<String>) -> [(entry: ImageEntry, index: Int)] {
+        var removed: [(entry: ImageEntry, index: Int)] = []
+        var kept: [ImageEntry] = []
+        kept.reserveCapacity(entries.count)
+        var newCurrent: Int?
+        for (index, entry) in entries.enumerated() {
+            if index == currentIndex { newCurrent = kept.count }
+            if ids.contains(entry.id) { removed.append((entry, index)) } else { kept.append(entry) }
+        }
+        guard !removed.isEmpty else { return [] }
+        entries = kept
+        currentIndex = kept.isEmpty ? nil : min(newCurrent ?? 0, kept.count - 1)
+        transform.reset()
+        generation &+= 1
+        return removed
+    }
+
+    /// Puts entries back at their original indexes in one pass and selects the first of them.
+    /// Entries already listed are skipped.
+    public mutating func insertRestoredEntries(_ restored: [(entry: ImageEntry, index: Int)]) {
+        var known = Set(entries.map(\.id))
+        let pending = restored.filter { known.insert($0.entry.id).inserted }.sorted { $0.index < $1.index }
+        guard !pending.isEmpty else { return }
+        var merged: [ImageEntry] = []
+        merged.reserveCapacity(entries.count + pending.count)
+        var rest = entries[...]
+        var firstRestored: Int?
+        for item in pending {
+            while merged.count < item.index, let next = rest.popFirst() { merged.append(next) }
+            if firstRestored == nil { firstRestored = merged.count }
+            merged.append(item.entry)
+        }
+        merged.append(contentsOf: rest)
+        entries = merged
+        currentIndex = firstRestored
         transform.reset()
         generation &+= 1
     }

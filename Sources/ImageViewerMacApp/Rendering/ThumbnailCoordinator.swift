@@ -185,6 +185,20 @@ public final class ThumbnailCoordinator: ObservableObject {
         drainPendingQueue()
     }
 
+    /// Purges many entries and publishes `images` and `states` once (`018` T081).
+    func purgeThumbnails(for entryIDs: Set<String>) {
+        guard !entryIDs.isEmpty else { return }
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        pendingQueue.removeAll { entryIDs.contains($0.entry.id) }
+        for id in inFlightTasks.keys where entryIDs.contains(id) { inFlightTasks.removeValue(forKey: id)?.cancel() }
+        cache.removeValues(forEntryIDs: entryIDs)
+        browserCache.removeValues(forEntryIDs: entryIDs)
+        if images.keys.contains(where: entryIDs.contains) { images = images.filter { !entryIDs.contains($0.key) } }
+        if states.keys.contains(where: entryIDs.contains) { states = states.filter { !entryIDs.contains($0.key) } }
+        drainPendingQueue()
+    }
+
     public func purgeThumbnail(for entryID: String) {
         // Cancel any in-flight idle prefetch so a trashed item cannot re-populate cache (`F2`).
         prefetchTask?.cancel()

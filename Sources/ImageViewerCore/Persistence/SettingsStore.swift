@@ -49,6 +49,38 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var browserSortAscending: Bool
     public var autoHideCursorInFullscreen: Bool
     public var mouseSideButtonAction: MouseSideButtonAction
+    // `018` input and view-lock fields (data-model §1; all `decodeIfPresent ?? default`).
+    public var rotationLockEnabled: Bool
+    public var zoomLockEnabled: Bool
+    public var lockedQuarterTurns: Int
+    public var lockedZoomScale: Double
+    /// Zoom mode kept by the zoom lock; `lockedZoomScale` applies only to `.manual`
+    /// (data-model §1 `AppSettings.lockedFitMode`).
+    public var lockedFitMode: FitMode
+    public var rightDragGesturesEnabled: Bool
+    public var wheelMode: WheelMode
+    public var wheelSensitivity: Int
+    public var edgeClickNavigationEnabled: Bool
+    public var hoverTooltipsEnabled: Bool
+
+    public static let minWheelSensitivity = 1
+    public static let maxWheelSensitivity = 5
+    public static let defaultWheelSensitivity = 3
+
+    /// `0…3`, the same rule as `ViewTransform.quarterTurns` (data-model §1 `AppSettings.lockedQuarterTurns`).
+    public static func normalizeQuarterTurns(_ value: Int) -> Int { ((value % 4) + 4) % 4 }
+
+    /// Finite and clamped to `ViewTransform.minZoom…maxZoom`; non-finite → `1.0`
+    /// (data-model §1 `AppSettings.lockedZoomScale`).
+    public static func normalizeLockedZoom(_ value: Double) -> Double {
+        guard value.isFinite else { return 1.0 }
+        return min(max(value, ViewTransform.minZoom), ViewTransform.maxZoom)
+    }
+
+    /// Clamped to the nearest limit of `1…5` (data-model §1 `AppSettings.wheelSensitivity`).
+    public static func normalizeWheelSensitivity(_ value: Int) -> Int {
+        min(max(value, minWheelSensitivity), maxWheelSensitivity)
+    }
 
     public static func clampCardSize(_ value: Double) -> Double {
         guard value.isFinite else { return defaultThumbnailCardSize }
@@ -101,7 +133,17 @@ public struct AppSettings: Codable, Equatable, Sendable {
         browserSortKey: BrowserSortKey = .name,
         browserSortAscending: Bool = true,
         autoHideCursorInFullscreen: Bool = false,
-        mouseSideButtonAction: MouseSideButtonAction = .containerJump
+        mouseSideButtonAction: MouseSideButtonAction = .containerJump,
+        rotationLockEnabled: Bool = false,
+        zoomLockEnabled: Bool = false,
+        lockedQuarterTurns: Int = 0,
+        lockedZoomScale: Double = 1.0,
+        lockedFitMode: FitMode = .manual,
+        rightDragGesturesEnabled: Bool = false,
+        wheelMode: WheelMode = .navigate,
+        wheelSensitivity: Int = AppSettings.defaultWheelSensitivity,
+        edgeClickNavigationEnabled: Bool = false,
+        hoverTooltipsEnabled: Bool = true
     ) {
         self.schemaVersion = schemaVersion
         self.locale = locale
@@ -141,6 +183,16 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.browserSortAscending = browserSortAscending
         self.autoHideCursorInFullscreen = autoHideCursorInFullscreen
         self.mouseSideButtonAction = mouseSideButtonAction
+        self.rotationLockEnabled = rotationLockEnabled
+        self.zoomLockEnabled = zoomLockEnabled
+        self.lockedQuarterTurns = Self.normalizeQuarterTurns(lockedQuarterTurns)
+        self.lockedZoomScale = Self.normalizeLockedZoom(lockedZoomScale)
+        self.lockedFitMode = lockedFitMode
+        self.rightDragGesturesEnabled = rightDragGesturesEnabled
+        self.wheelMode = wheelMode
+        self.wheelSensitivity = Self.normalizeWheelSensitivity(wheelSensitivity)
+        self.edgeClickNavigationEnabled = edgeClickNavigationEnabled
+        self.hoverTooltipsEnabled = hoverTooltipsEnabled
     }
 
     /// Copy re-validated through the clamping initializer (used by `SettingsStore.save`).
@@ -172,7 +224,17 @@ public struct AppSettings: Codable, Equatable, Sendable {
             browserSortKey: browserSortKey,
             browserSortAscending: browserSortAscending,
             autoHideCursorInFullscreen: autoHideCursorInFullscreen,
-            mouseSideButtonAction: mouseSideButtonAction
+            mouseSideButtonAction: mouseSideButtonAction,
+            rotationLockEnabled: rotationLockEnabled,
+            zoomLockEnabled: zoomLockEnabled,
+            lockedQuarterTurns: lockedQuarterTurns,
+            lockedZoomScale: lockedZoomScale,
+            lockedFitMode: lockedFitMode,
+            rightDragGesturesEnabled: rightDragGesturesEnabled,
+            wheelMode: wheelMode,
+            wheelSensitivity: wheelSensitivity,
+            edgeClickNavigationEnabled: edgeClickNavigationEnabled,
+            hoverTooltipsEnabled: hoverTooltipsEnabled
         )
     }
 
@@ -222,6 +284,19 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let hideCursor = try container.decodeIfPresent(Bool.self, forKey: .autoHideCursorInFullscreen) ?? false
         let sideButton = (try container.decodeIfPresent(String.self, forKey: .mouseSideButtonAction))
             .flatMap { MouseSideButtonAction(rawValue: $0) } ?? .containerJump
+        // `018` fields: missing keys, wrong types, and unknown raw values fall back to defaults.
+        let rotationLock = (try? container.decodeIfPresent(Bool.self, forKey: .rotationLockEnabled)) ?? nil
+        let zoomLock = (try? container.decodeIfPresent(Bool.self, forKey: .zoomLockEnabled)) ?? nil
+        let lockedTurns = (try? container.decodeIfPresent(Int.self, forKey: .lockedQuarterTurns)) ?? nil
+        let lockedZoom = (try? container.decodeIfPresent(Double.self, forKey: .lockedZoomScale)) ?? nil
+        let lockedMode = ((try? container.decodeIfPresent(String.self, forKey: .lockedFitMode)) ?? nil)
+            .flatMap { FitMode(rawValue: $0) } ?? .manual
+        let gestures = (try? container.decodeIfPresent(Bool.self, forKey: .rightDragGesturesEnabled)) ?? nil
+        let wheelMode = ((try? container.decodeIfPresent(String.self, forKey: .wheelMode)) ?? nil)
+            .flatMap { WheelMode(rawValue: $0) } ?? .navigate
+        let sensitivity = (try? container.decodeIfPresent(Int.self, forKey: .wheelSensitivity)) ?? nil
+        let edgeClick = (try? container.decodeIfPresent(Bool.self, forKey: .edgeClickNavigationEnabled)) ?? nil
+        let tooltips = (try? container.decodeIfPresent(Bool.self, forKey: .hoverTooltipsEnabled)) ?? nil
         self.init(
             schemaVersion: version,
             locale: locale,
@@ -249,9 +324,25 @@ public struct AppSettings: Codable, Equatable, Sendable {
             browserSortKey: sortKey,
             browserSortAscending: sortAscending,
             autoHideCursorInFullscreen: hideCursor,
-            mouseSideButtonAction: sideButton
+            mouseSideButtonAction: sideButton,
+            rotationLockEnabled: rotationLock ?? false,
+            zoomLockEnabled: zoomLock ?? false,
+            lockedQuarterTurns: lockedTurns ?? 0,
+            lockedZoomScale: lockedZoom ?? 1.0,
+            lockedFitMode: lockedMode,
+            rightDragGesturesEnabled: gestures ?? false,
+            wheelMode: wheelMode,
+            wheelSensitivity: sensitivity ?? AppSettings.defaultWheelSensitivity,
+            edgeClickNavigationEnabled: edgeClick ?? false,
+            hoverTooltipsEnabled: tooltips ?? true
         )
     }
+}
+
+/// Mouse-wheel behavior outside trackpad gestures (`018`, FR-011; data-model §1 `AppSettings.wheelMode`).
+public enum WheelMode: String, Codable, CaseIterable, Equatable, Sendable {
+    case navigate
+    case zoom
 }
 
 /// Subfolder card preview (`017`, Q2/Q12; data-model §6 `AppSettings.folderPreviewStyle`).
@@ -293,6 +384,10 @@ public final class SettingsStore: SettingsPersisting {
             .appendingPathComponent("settings.json", isDirectory: false)
     }
 
+    private struct RawLockedZoom: Decodable {
+        let lockedZoomScale: Double?
+    }
+
     public func load() -> SettingsLoadResult {
         let fm = FileManager.default
         guard fm.fileExists(atPath: fileURL.path) else {
@@ -319,7 +414,13 @@ public final class SettingsStore: SettingsPersisting {
             guard decoded.schemaVersion == AppSettings.currentSchemaVersion else {
                 return SettingsLoadResult(settings: .default, recoveredFromError: .settingsCorruptedOrOversized)
             }
-            return SettingsLoadResult(settings: decoded, recoveredFromError: nil)
+            // `AppSettings` clamps while decoding, so compare with the raw value to report it.
+            let rawZoom = (try? JSONDecoder().decode(RawLockedZoom.self, from: data))?.lockedZoomScale
+            return SettingsLoadResult(
+                settings: decoded,
+                recoveredFromError: nil,
+                didClampLockedZoom: rawZoom.map { $0 != decoded.lockedZoomScale } ?? false
+            )
         } catch {
             return SettingsLoadResult(settings: .default, recoveredFromError: .settingsCorruptedOrOversized)
         }

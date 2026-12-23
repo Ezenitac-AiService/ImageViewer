@@ -48,7 +48,7 @@ public struct BrowserItem: Identifiable, Equatable, Sendable {
     public let searchKey: String
     public let fileSize: Int64?
     public let modifiedAt: Date?
-    public let tags: Set<FinderColorTag>
+    public var tags: Set<FinderColorTag>
     /// `nil` until known; containers are always `1.0`.
     public var aspectRatio: Double?
     /// Filled asynchronously from XPC metadata (R7).

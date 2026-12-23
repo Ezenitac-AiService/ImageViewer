@@ -27,7 +27,7 @@ struct FavoritesToolbarMenu: View {
         }
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(model.localized("favorites.title"))
+        .tooltip(model.localized("favorites.title"))
         .accessibilityLabel(model.localized("favorites.title"))
     }
 }

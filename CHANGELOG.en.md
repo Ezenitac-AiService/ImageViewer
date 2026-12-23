@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file.
 
 ## [2.0.0-alpha.1] - Unreleased (Apple Silicon macOS-native Swift 6 cutover & features `008`–`016`)
 
-Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026-12-21 under Constitution `v4.1.0`–`v5.0.0`.
+Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026-12-22 under Constitution `v4.1.0`–`v5.1.0`.
 
 ### Added
 - **Isolated XPC decoder (`009`)**: Standalone minimal-sandbox `DecoderService.xpc` (`app-sandbox` only) with zero-CPU-copy `IOSurface` handoff, kernel-property cross-check, `15s` timeout, and `0` same-file retries.
@@ -17,7 +17,28 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - **HDR/EDR & extended formats (`014`)**: `JXL`, `EXR`, `PSD`, `DDS`, `HDR/Radiance` support and Metal HDR/EDR toggle (default ON).
 - **Finder integration & color tags (`015`, Constitution `v4.4.0`)**: Reveal in Finder, Copy File/Image (PNG), extension-preserving Rename (2-step APFS case-only rollback), atomic same-volume Move/Copy, unified single-slot `⌘Z` Undo, and 7-color Finder tags (custom preserved, OR filter).
 - **Native video media (`016`)**: Async `.mp4`/`.mov`/`.m4v` thumbnails (`image(at:)`) and inline playback (muted autoplay + loop default), context-sensitive `Space` (play/pause vs slideshow), and `⌘O` archive routing fix.
+- **Gestures, view locks & multi-select (`018`)**: Hold-to-zoom (`100%` / fit), rotation and zoom locks (`⌥⌘R`/`⌥⌘Z`), optional right-drag gestures and `W`/`S`, wheel mode, sensitivity, edge-click, and tooltip settings, browser multi-select with batch Trash, Move, Copy, and tags (one `⌘Z` restores all), New Folder from Selection, and a Show Info popover. Batches show progress and Cancel after `1 s` and roll back fully on cancel or failure. Batches include folders and archives, and Show Info lists camera EXIF fields (model, lens, exposure, aperture, ISO), also for images inside an archive. The menu-bar file commands (Trash, Reveal, Copy File, Rename, Move, Copy, Tags) act on the browser selection. Right-drag gestures also work on videos.
 - **App icon & repository visual assets**: Transparent `ImageViewer.png` (`1024×1024` RGBA), `packaging/macos/AppIcon.icns` (wired into `Info.plist.in` and `package-macos.sh`), `docs/assets/github-banner.png`, and `docs/assets/web-hero.png`.
+
+### Fixed
+- Rotation (`⌘R`/`⇧⌘R` and the rotation lock) did not appear on screen for images from the isolated decoder. It now runs on the GPU.
+- `A`/`D`/`W`/`S`/`F` and the browser `⌘A` did not work while a Korean input source was active.
+- The app crashed when many items disappeared from the thumbnail browser at once.
+- The app froze while undoing or tagging many items. It now shows progress after `1 s` and blocks other file actions until it is done.
+- Some file commands still ran while a confirmation or prompt was open.
+- A folder copy that failed midway left a partial folder behind. The partial copy now goes to the Trash.
+- `⌘F` did not focus the filter field, and `⌘Z` did nothing in text fields.
+- Quitting during a batch (`⌘Q` or closing the last window) left some files moved. Trash, Move, Copy, and New Folder now roll back fully, and Undo and tagging finish, before the app quits. If a rollback fails, the app stays open and says so. A window opened during the operation is also kept open when it is the last one.
+- Rolling back a batch showed no progress, and the rollback-failure message showed untranslated error names and left out the file name.
+- The app paused while copying many files with Copy File. Copying again before it ends leaves only the newest copy on the clipboard.
+- With two or more windows open, `⌘F` could focus the filter field of another window.
+- A change of the recursive-subfolders setting during a file operation did not reach the list. It now applies when the operation ends.
+- The sidebar (`⌘L`) closed every time another folder or archive was opened.
+- Choosing a folder by name in the sidebar did not show its subfolders, and expanding a subfolder folded the whole tree.
+- The folder tree in the sidebar did not change when a folder or archive was created, moved, sent to the Trash, or restored.
+- Renaming a video turned it into an image entry.
+- Wheel zoom from Actual Size (`⌘1`) made the image jump, and the zoom lock did not remember Actual Size or fit.
+- The Info HUD (`⌘I`) covered the lock indicator.
 
 ### Changed
 - **Native macOS Swift 6 cutover**: Archived the prior Rust workspace under immutable tag `legacy-rust-v1.1.0-alpha.2`, removed it from `main`, and cut over to a zero-external-dependency `SwiftPM` architecture (`ImageViewerCore` + `ImageViewerMacApp` + `ImageViewerDecoderService`).

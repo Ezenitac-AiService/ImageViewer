@@ -43,7 +43,8 @@
 ## 3. Planned / Deferred Milestones
 
 1. **`018-gestures-and-view-locks` (P2)** — Phase 3 split from `017` (`017` `US5` / `FR-009` deferral)
-   - **In progress**: minimum OS raised to `macOS 26` (US1, Constitution `v5.0.0`); `macOS 15` support and the `macos-15` CI runner dropped
+   - **Done**: minimum OS `macOS 26` (US1, Constitution `v5.0.0`, PR #23)
+   - **Implemented (PR ②, branch `018-interactions`)**: all US2–US4 items below; manual checks M1–M5 pending
    - Hold-to-zoom (`100%` / fit), optional right-drag gestures & `W/A/S/D`
    - Rotation/zoom locks, wheel mode (navigate vs zoom) & sensitivity, edge-click navigation, tooltip toggle
    - Browser multi-select (`Shift`/`⌘`), expanded context menu (New Folder from Selection, Show Info popover; zero `Shift+Delete` permanent delete)

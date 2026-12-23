@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageViewerCore
+import os
 
 /// Narrow OS boundary for explicit user-initiated file organization (`Constitution IV`, `v4.4.0`).
 public protocol FileOrganizing: Sendable {
@@ -20,9 +21,18 @@ public protocol FinderTagging: Sendable {
 @MainActor
 public protocol ClipboardAndFinderPresenting {
     func revealInFinder(url: URL)
-    func copyFileReference(url: URL) -> Bool
-    func copyImage(_ image: CGImage) -> Bool
+    /// Selects every URL with one Finder call (`018` T075).
+    func revealInFinder(urls: [URL])
+    /// Puts every file on the clipboard with one write (`018` T082).
+    func copyFileReferences(urls: [URL]) async -> Bool
+    func copyImage(_ image: CGImage) async -> Bool
     func chooseDestinationFolder(suggestedURL: URL?) -> URL?
+}
+
+extension ClipboardAndFinderPresenting {
+    public func revealInFinder(urls: [URL]) {
+        for url in urls { revealInFinder(url: url) }
+    }
 }
 
 /// Production file organizer enforcing symlink rejection, collision fail-closed,
@@ -83,6 +93,7 @@ public struct SystemFileOrganizer: FileOrganizing {
         guard !fm.fileExists(atPath: destinationURL.path) else {
             throw FileOrganizationError.nameCollision
         }
+        try Self.rejectDestinationInsideSource(sourceURL, destinationURL)
 
         // Reject cross-volume moves where `FileManager.moveItem` degrades to non-atomic copy+remove (`F2`).
         let srcVol = try? sourceURL.deletingLastPathComponent().resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
@@ -109,10 +120,20 @@ public struct SystemFileOrganizer: FileOrganizing {
         guard !fm.fileExists(atPath: destinationURL.path) else {
             throw FileOrganizationError.nameCollision
         }
+        try Self.rejectDestinationInsideSource(sourceURL, destinationURL)
         do {
             try fm.copyItem(at: sourceURL, to: destinationURL)
         } catch let err as NSError {
             throw Self.mapError(err)
+        }
+    }
+
+    /// A folder can never be moved or copied into itself (`018` T069).
+    private static func rejectDestinationInsideSource(_ sourceURL: URL, _ destinationURL: URL) throws {
+        let source = sourceURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let parent = destinationURL.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+        if parent == source || parent.hasPrefix(source + "/") {
+            throw FileOrganizationError.destinationInsideSource
         }
     }
 
@@ -138,7 +159,10 @@ public struct SystemFinderTagOperator: FinderTagging {
     public func readTagNames(at url: URL) throws -> [String] {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let values = try url.resourceValues(forKeys: [.tagNamesKey])
+        // Tags cached by the folder listing may be stale; writing them back would drop newer tags (T097).
+        var current = url
+        current.removeAllCachedResourceValues()
+        let values = try current.resourceValues(forKeys: [.tagNamesKey])
         return values.tagNames ?? []
     }
 
@@ -154,7 +178,16 @@ public struct SystemFinderTagOperator: FinderTagging {
 /// Production Reveal in Finder & NSPasteboard adapter (`R1`, `F3`).
 @MainActor
 public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenting {
-    public init() {}
+    private let pasteboardName: NSPasteboard.Name
+    /// Every write runs here, one after another, so two copies never mix (`018` T111).
+    private let writeQueue = DispatchQueue(label: "com.ezenitac.imageviewer.clipboard", qos: .userInitiated)
+    /// The number of the newest copy; a waiting write that a newer copy has replaced is skipped.
+    private let newestCopy = OSAllocatedUnfairLock(initialState: 0)
+
+    /// Tests pass a private pasteboard name, so they never touch the user's clipboard.
+    public init(pasteboardName: NSPasteboard.Name = .general) {
+        self.pasteboardName = pasteboardName
+    }
 
     public func revealInFinder(url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
@@ -162,22 +195,42 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
-    public func copyFileReference(url: URL) -> Bool {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        return pb.writeObjects([url as NSURL])
+    public func revealInFinder(urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
     }
 
-    public func copyImage(_ image: CGImage) -> Bool {
-        let rep = NSBitmapImageRep(cgImage: image)
-        guard let pngData = rep.representation(using: .png, properties: [:]) else {
-            return false
+    /// Off the main actor: 10,000 files take more than half a second (`018` T100).
+    public func copyFileReferences(urls: [URL]) async -> Bool {
+        await write { pasteboard in
+            pasteboard.clearContents()
+            return pasteboard.writeObjects(urls.map { $0 as NSURL })
         }
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        let item = NSPasteboardItem()
-        item.setData(pngData, forType: .png)
-        return pb.writeObjects([item])
+    }
+
+    public func copyImage(_ image: CGImage) async -> Bool {
+        await write { pasteboard in
+            guard let pngData = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                return false
+            }
+            pasteboard.clearContents()
+            let item = NSPasteboardItem()
+            item.setData(pngData, forType: .png)
+            return pasteboard.writeObjects([item])
+        }
+    }
+
+    /// A skipped write reports success: the newer copy is what the user asked for last.
+    private func write(_ body: @escaping @Sendable (NSPasteboard) -> Bool) async -> Bool {
+        let name = pasteboardName
+        let newest = newestCopy
+        let copy = newest.withLock { $0 += 1; return $0 }
+        return await withCheckedContinuation { continuation in
+            writeQueue.async {
+                guard newest.withLock({ $0 }) == copy else { return continuation.resume(returning: true) }
+                continuation.resume(returning: autoreleasepool { body(NSPasteboard(name: name)) })
+            }
+        }
     }
 
     public func chooseDestinationFolder(suggestedURL: URL?) -> URL? {
@@ -188,5 +241,150 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
         panel.canCreateDirectories = true
         panel.directoryURL = suggestedURL
         return panel.runModal() == .OK ? panel.url : nil
+    }
+}
+
+// MARK: - 018 New Folder from Selection (FR-016, contract C8, research R11)
+
+/// A copy failed, and the partial copy it left could not be moved to the Trash (`018` T084).
+struct PartialCopyError: Error {
+    let copy: Error
+    let cleanup: Error
+
+    func failures(itemName: String) -> [BatchFailure] {
+        [copy, cleanup].map { BatchFailure(itemName: itemName, error: $0) }
+    }
+}
+
+extension FileOrganizing {
+    /// Copies one item; a failed copy leaves nothing behind. Only an item this copy created goes to
+    /// the Trash: a destination that already existed is never touched (Constitution VII).
+    func copyItem(at sourceURL: URL, to destinationURL: URL, cleaningUpWith trash: TrashFileOperator) throws {
+        guard !FileManager.default.fileExists(atPath: destinationURL.path) else { throw FileOrganizationError.nameCollision }
+        do {
+            try copyItem(at: sourceURL, to: destinationURL)
+        } catch let error {
+            // `.nameCollision` means another program created the destination first.
+            if (error as? FileOrganizationError) == .nameCollision { throw error }
+            guard FileManager.default.fileExists(atPath: destinationURL.path) else { throw error }
+            do {
+                _ = try trash.moveToTrash(at: destinationURL)
+            } catch let cleanup {
+                throw PartialCopyError(copy: error, cleanup: cleanup)
+            }
+            throw error
+        }
+    }
+
+    /// Creates `name` inside `parent`. Never overwrites: an existing item fails with `.nameCollision`.
+    public func createFolder(named name: String, in parent: URL) throws -> URL {
+        guard GroupIntoFolderPlan.isValidFolderName(name) else { throw FileOrganizationError.invalidFileName }
+        let url = parent.appendingPathComponent(name.trimmingCharacters(in: .whitespacesAndNewlines), isDirectory: true)
+        guard !FileManager.default.fileExists(atPath: url.path) else { throw FileOrganizationError.nameCollision }
+        do {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        } catch let error as NSError {
+            if error.domain == NSCocoaErrorDomain, error.code == NSFileWriteFileExistsError { throw FileOrganizationError.nameCollision }
+            if error.domain == NSCocoaErrorDomain,
+               [NSFileWriteNoPermissionError, NSFileWriteVolumeReadOnlyError].contains(error.code) {
+                throw FileOrganizationError.permissionDenied
+            }
+            throw FileOrganizationError.failed
+        }
+        return url
+    }
+
+    /// Moves `folder` to the Trash only when it is empty; a non-empty folder stays in place.
+    /// Uses `FileManager.trashItem` through `trash`, never `removeItem` (Constitution VII).
+    @discardableResult
+    public func trashFolderIfEmpty(_ folder: URL, trash: TrashFileOperator) throws -> Bool {
+        guard (try? PathGuard.rejectSymlink(at: folder)) != nil else { throw FileOrganizationError.symlinkRejected }
+        let contents = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? ["?"]
+        guard contents.isEmpty else { return false }
+        do {
+            _ = try trash.moveToTrash(at: folder)
+        } catch {
+            throw FileOrganizationError.failed
+        }
+        return true
+    }
+}
+
+/// Group executor state (data-model.md §7).
+public enum GroupExecutorState: Equatable, Sendable {
+    case validating
+    case creatingFolder
+    case moving(done: Int, total: Int)
+    case done
+    case rollingBack
+    case failed(itemName: String, error: FileOrganizationError)
+}
+
+/// Outcome of New Folder from Selection.
+public enum GroupIntoFolderOutcome: Equatable, Sendable {
+    case completed(folderURL: URL, moves: [GroupedMove])
+    /// Failed or cancelled at `failedItemName` (nil when cancelled); every moved file went back.
+    case rolledBack(failedItemName: String?, error: FileOrganizationError?)
+    /// Rollback itself failed: nothing more was touched (no deletes, no overwrites).
+    case rollbackFailed(errors: [BatchFailure])
+}
+
+/// Creates the folder, moves each file into it, and rolls back on failure or cancel
+/// (research R11, contract C8). Runs through `BatchOperationRunner` (FR-015a).
+@MainActor
+public struct GroupIntoFolderExecutor {
+    public let organizer: FileOrganizing
+    public let trash: TrashFileOperator
+
+    public init(organizer: FileOrganizing, trash: TrashFileOperator) {
+        self.organizer = organizer
+        self.trash = trash
+    }
+
+    public func execute(
+        entries: [(entry: ImageEntry, index: Int)],
+        folderName: String,
+        in parent: URL,
+        runner: BatchOperationRunner,
+        onState: (GroupExecutorState) -> Void = { _ in }
+    ) async -> GroupIntoFolderOutcome {
+        onState(.validating)
+        guard !entries.isEmpty else { return .rolledBack(failedItemName: nil, error: .failed) }
+        onState(.creatingFolder)
+        let folderURL: URL
+        do {
+            folderURL = try organizer.createFolder(named: folderName, in: parent)
+        } catch {
+            let err = (error as? FileOrganizationError) ?? .failed
+            onState(.failed(itemName: folderName, error: err))
+            return .rolledBack(failedItemName: LogRedactor.sanitize(folderName), error: err)
+        }
+        let organizer = self.organizer
+        let trash = self.trash
+        let outcome = await runner.run(
+            kind: .group,
+            items: entries,
+            name: { $0.entry.url.lastPathComponent },
+            perform: { item -> GroupedMove in
+                let destination = folderURL.appendingPathComponent(item.entry.url.lastPathComponent, isDirectory: false)
+                try organizer.moveItem(at: item.entry.url, to: destination)
+                return GroupedMove(entry: item.entry, originalIndex: item.index, originalURL: item.entry.url, movedURL: destination)
+            },
+            rollback: { move in try organizer.moveItem(at: move.movedURL, to: move.originalURL) },
+            finalRollback: { _ = try organizer.trashFolderIfEmpty(folderURL, trash: trash) },
+            finalRollbackName: folderURL.lastPathComponent
+        )
+        switch outcome {
+        case .completed(let moves):
+            onState(.done)
+            return .completed(folderURL: folderURL, moves: moves)
+        case .rolledBack(let name, let error):
+            onState(.rollingBack)
+            let err = (error as? FileOrganizationError) ?? (error == nil ? nil : .failed)
+            if let name, let err { onState(.failed(itemName: name, error: err)) }
+            return .rolledBack(failedItemName: name, error: err)
+        case .rollbackFailed(let errors):
+            return .rollbackFailed(errors: errors)
+        }
     }
 }

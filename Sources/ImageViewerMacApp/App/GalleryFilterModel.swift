@@ -43,7 +43,7 @@ extension MacViewerModel {
     /// Recursive listing never applies inside an archive (FR-008).
     public var isRecursiveEffective: Bool {
         if case .archive = session.accessMode { return false }
-        return settings.recursiveSubfoldersEnabled
+        return deferredRecursiveListing ?? settings.recursiveSubfoldersEnabled
     }
 
     /// Q15 carry-over on every container change: filters and recursive mode either stay or reset.

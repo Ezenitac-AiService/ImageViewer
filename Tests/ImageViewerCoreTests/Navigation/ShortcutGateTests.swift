@@ -56,3 +56,38 @@ struct ShortcutGateTests {
         }
     }
 }
+
+@Suite("018 ShortcutGate additions (T017, contract C3)")
+struct ShortcutGate018Tests {
+    private func ctx(
+        mode: GateAccessMode = .folder, view: GalleryViewMode = .single, atRoot: Bool = false
+    ) -> ShortcutContext {
+        ShortcutContext(accessMode: mode, viewMode: view, isAtAuthorizedRoot: atRoot)
+    }
+
+    @Test("W and S mirror the enable rules of Go Up and History Back")
+    func keyTwinsMirrorCommands() {
+        let contexts = [
+            ctx(), ctx(atRoot: true), ctx(mode: .archive), ctx(mode: .singleFile), ctx(view: .browser),
+            ctx(view: .browser, atRoot: true),
+        ]
+        for context in contexts {
+            #expect(ShortcutGate.decide(.goUpKey, context: context) == ShortcutGate.decide(.goUp, context: context))
+            #expect(ShortcutGate.decide(.historyBackKey, context: context) == ShortcutGate.decide(.historyBack, context: context))
+        }
+    }
+
+    @Test("The New Folder prompt, batch progress, and text focus deny every command", arguments: GalleryCommand.allCases)
+    func newOverlaysDeny(command: GalleryCommand) {
+        var prompt = ctx()
+        prompt.isNewFolderPromptOverlay = true
+        var progress = ctx()
+        progress.isBatchProgressOverlay = true
+        var text = ctx()
+        text.isTextInputFocused = true
+        for blocked in [prompt, progress, text] {
+            #expect(blocked.hasBlockingFocus)
+            #expect(ShortcutGate.decide(command, context: blocked) == .deny)
+        }
+    }
+}

@@ -371,7 +371,11 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
             frameDurationSeconds: duration,
             colorSpace: ColorSpacePayload(canonicalName: profileName, iccProfileData: nil),
             declaredPixelFormat: surfaceFormat,
-            captureDate: ExifCaptureDate.parse((props[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal])
+            captureDate: ExifCaptureDate.parse((props[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal]),
+            camera: CameraMetadata.parse(
+                tiff: props[kCGImagePropertyTIFFDictionary] as? [CFString: Any],
+                exif: props[kCGImagePropertyExifDictionary] as? [CFString: Any]
+            )
         )
     }
 
@@ -423,7 +427,9 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
             exifOrientation: baseEnvelope.exifOrientation,
             frameDurationSeconds: baseEnvelope.frameDurationSeconds,
             colorSpace: ColorSpacePayload(canonicalName: canonicalName, iccProfileData: iccData),
-            declaredPixelFormat: surfaceFormat
+            declaredPixelFormat: surfaceFormat,
+            captureDate: baseEnvelope.captureDate,
+            camera: baseEnvelope.camera
         )
         return (oriented, finalEnvelope)
     }
