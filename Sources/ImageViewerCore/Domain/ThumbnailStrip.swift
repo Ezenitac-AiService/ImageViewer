@@ -16,8 +16,11 @@ public enum ThumbnailStripMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
-/// Sanitized cache key for a decoded thumbnail (`data-model.md` §2).
-public struct ThumbnailCacheKey: Hashable, Sendable {
+/// Cache key for a decoded thumbnail (`data-model.md` §2).
+///
+/// `entryID` is kept exactly as listed: a recursive listing tells equal file names apart only by
+/// their folder. Printing the key gives a sanitized basename, so it is safe to log.
+public struct ThumbnailCacheKey: Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     public static let minPixelSize = 32
     /// Raised from `256` for browser cards up to `360 pt × 2×` (`017`, research R4).
     public static let maxPixelSizeAllowed = 768
@@ -27,10 +30,15 @@ public struct ThumbnailCacheKey: Hashable, Sendable {
     public let maxPixelSize: Int
 
     public init(entryID: String, maxPixelSize: Int = ThumbnailCacheKey.defaultPixelSize) {
-        let base = URL(fileURLWithPath: entryID).lastPathComponent
-        self.entryID = LogRedactor.sanitize(base)
+        self.entryID = entryID
         self.maxPixelSize = min(max(maxPixelSize, Self.minPixelSize), Self.maxPixelSizeAllowed)
     }
+
+    public var description: String {
+        "\(LogRedactor.sanitize((entryID as NSString).lastPathComponent))@\(maxPixelSize)"
+    }
+
+    public var debugDescription: String { description }
 }
 
 /// Finite browser thumbnail sizes so cache keys stay bounded while the slider moves (`017`, R4).
