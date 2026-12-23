@@ -48,12 +48,18 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 ### `FolderChange` (FR-004, R5)
 
 - `directories: Set<path>`, `removed: Set<path>`, `renamed: [old: new]`, `added: Set<path>`,
-  `origin: SessionID`.
-- Applied to a list by the pure function `FolderChange.apply(to:current:)`. The current item stays when
+  `tags: [path: colors]`, `changesContainers: Bool`, `origin: SessionID`. All paths are canonical.
+- Applied to a list by the pure function `FolderChange.apply(to:currentIndex:root:)`. The current item stays when
   it still exists, follows its rename, and otherwise moves to its neighbor (`011` rule).
 - A hidden session only records that its folder changed. It rescans when it returns, and its file commands
   stay disabled until the list is current.
-- A session whose own root was removed or renamed enters `locationMissing(nearestParent:)`.
+- A session whose own folder, archive, or single file goes away enters the missing-folder state
+  (`MissingLocation`). It opens again when the item returns.
+
+### `MissingLocation` (app target, FR-004)
+
+- `name: String` (cleaned for display), `path: String` (canonical), `nearestParent: URL?` (`nil` when no
+  parent folder exists below `/`).
 
 ### `FolderAccessGrant` (`@MainActor` class, R6)
 

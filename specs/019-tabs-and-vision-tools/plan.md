@@ -103,6 +103,7 @@ Sources/ImageViewerMacApp/
 ├── App/WindowCoordinator.swift                # new ① opening; ② tabs, reopen, restore, Always on Top
 ├── App/AppSettingsHub.swift                   # new ①
 ├── App/FrontSession.swift                     # new ①
+├── App/SharedFileChanges.swift                # new ① lock use, change notices, missing-folder view
 ├── App/LastWindowGuard.swift                  # ① replaced by the window controller
 ├── App/ViewLockController.swift, GalleryFilterModel.swift, SelectionController.swift   # ① per-tab options
 ├── App/RecognitionController.swift, RecognitionOverlay.swift, QRConfirmationOverlay.swift  # new ③
@@ -142,7 +143,7 @@ selection overlay, QR codes, and the confirmation. Depends only on PR ①.
 
 | Risk | Handling |
 |------|----------|
-| PR ① touches the start, quit, and file-operation paths | Step 1 moves code only. Quickstart PR ① steps 1–11 in the packaged app before merging |
+| PR ① touches the start, quit, and file-operation paths | Step 1 moves code only. Quickstart PR ① steps 1–14 in the packaged app before merging |
 | Tab switching and `⌘W` were not observed in the probe (R2) | First task of PR ② |
 | Recognition inside the real helper is not proven (R12) | First task of PR ③. If it fails, return to planning |
 | One-time preparation of about 16 s (R10) | Own message, Cancel, `60 s` limit. May repeat after system updates |

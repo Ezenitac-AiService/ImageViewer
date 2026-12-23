@@ -40,6 +40,10 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 - `⌘Z` changes only the front session's last operation, or nothing.
 - Confirming a Trash checks the lock and the items again. A held lock moves nothing and shows the reason;
   changed items lead to a new confirmation.
+- A rename prompt keeps its file. If the file goes away elsewhere, the prompt closes with a message; if it
+  is renamed elsewhere, the prompt follows it. No other file is ever renamed.
+- A session whose own folder, archive, or single file goes away shows the missing-folder state. When the
+  item returns, it opens again with the same media kind and folder access.
 - A hidden session does no work for a `FolderChange`. It rescans when it returns, before its file commands
   are enabled.
 - A `FolderChange` for up to `10,000` items reaches other visible sessions within `1 s` and never blocks controls

@@ -10,9 +10,9 @@
 
 | Pull request | Phases | Stories |
 |--------------|--------|---------|
-| ① Independent windows | 1–3 | US1 |
+| ① Independent windows | 1–3, 9 | US1 |
 | ② Tabs, restoring, Always on Top | 4–5 | US2, US5 |
-| ③ Recognition | 6–7 | US3, US4 |
+| ③ Recognition | 6–8 | US3, US4 |
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -31,8 +31,8 @@
 
 **Purpose**: A known starting point and shared test fixtures
 
-- [ ] T001 Run the automated block of `specs/019-tabs-and-vision-tools/quickstart.md` on the unchanged branch and record test counts and any failure in the "Verification log" at the end of `specs/019-tabs-and-vision-tools/tasks.md`
-- [ ] T002 [P] Add `Tests/ImageViewerMacAppTests/Support/SessionFixtureBuilder.swift`: temporary folders `A` and `B` with equal file names and different pictures, a `.zip`, and a helper that makes several `MacViewerModel`s with one temporary settings file
+- [X] T001 Run the automated block of `specs/019-tabs-and-vision-tools/quickstart.md` on the unchanged branch and record test counts and any failure in the "Verification log" at the end of `specs/019-tabs-and-vision-tools/tasks.md`
+- [X] T002 [P] Add `Tests/ImageViewerMacAppTests/Support/SessionFixtureBuilder.swift`: temporary folders `A` and `B` with equal file names and different pictures, a `.zip`, and a helper that makes several `MacViewerModel`s with one temporary settings file
 
 ---
 
@@ -44,24 +44,24 @@
 
 ### Move only (no behavior change)
 
-- [ ] T003 Move `ImageViewerAppDelegate` out of `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` into `Sources/ImageViewerMacApp/App/ImageViewerAppDelegate.swift`. No other change; all tests pass unchanged
-- [ ] T004 Move the menu commands out of `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` into `Sources/ImageViewerMacApp/App/ViewerCommands.swift`. No other change; `Tests/ImageViewerMacAppTests/MenuShortcutUniquenessTests.swift` still finds every shortcut (depends on T003)
+- [X] T003 Move `ImageViewerAppDelegate` out of `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` into `Sources/ImageViewerMacApp/App/ImageViewerAppDelegate.swift`. No other change; all tests pass unchanged
+- [X] T004 Move the menu commands out of `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` into `Sources/ImageViewerMacApp/App/ViewerCommands.swift`. No other change; `Tests/ImageViewerMacAppTests/MenuShortcutUniquenessTests.swift` still finds every shortcut (depends on T003)
 
 ### Tests first
 
-- [ ] T005 [P] Write failing tests in `Tests/ImageViewerCoreTests/Session/SessionViewOptionsTests.swift`: `init(defaults:)` and `overlay(on:)` are inverse for every field of data-model.md §1 `SessionViewOptions`, card size and lock values are clamped as in settings, and no app-wide field is touched
-- [ ] T006 [P] Write failing tests in `Tests/ImageViewerMacAppTests/AppSettingsHubTests.swift`: an app-wide change reaches every session, a per-tab change stays in its session and becomes the default for a new one, the thumbnail strip mode, HDR display, and filename sort order changed from a session reach every session, the last folder is the one opened most recently in any tab, interleaved changes from two sessions lose nothing, and a failed save keeps the values and reports the error (C1, FR-001a)
-- [ ] T007 [P] Write failing tests in `Tests/ImageViewerMacAppTests/FolderAccessGrantTests.swift`: access starts once per root, stays while any holder remains, stops exactly once after the last, and a root without scope is safe (R6)
+- [X] T005 [P] Write failing tests in `Tests/ImageViewerCoreTests/Session/SessionViewOptionsTests.swift`: `init(defaults:)` and `overlay(on:)` are inverse for every field of data-model.md §1 `SessionViewOptions`, card size and lock values are clamped as in settings, and no app-wide field is touched
+- [X] T006 [P] Write failing tests in `Tests/ImageViewerMacAppTests/AppSettingsHubTests.swift`: an app-wide change reaches every session, a per-tab change stays in its session and becomes the default for a new one, the thumbnail strip mode, HDR display, and filename sort order changed from a session reach every session, the last folder is the one opened most recently in any tab, interleaved changes from two sessions lose nothing, and a failed save keeps the values and reports the error (C1, FR-001a)
+- [X] T007 [P] Write failing tests in `Tests/ImageViewerMacAppTests/FolderAccessGrantTests.swift`: access starts once per root, stays while any holder remains, stops exactly once after the last, and a root without scope is safe (R6)
 
 ### Implementation
 
-- [ ] T008 [P] Implement `Sources/ImageViewerCore/Session/SessionViewOptions.swift` with data-model.md `SessionViewOptions.sortKey`, `SessionViewOptions.sortAscending`, `SessionViewOptions.layoutStyle`, `SessionViewOptions.cardSize`, `SessionViewOptions.locks`, and `SessionViewOptions.isRecursive`. T005 passes
-- [ ] T009 [P] Implement `Sources/ImageViewerMacApp/Platform/FolderAccessGrant.swift` (data-model.md §1 `FolderAccessGrant`). T007 passes
-- [ ] T010 Implement `Sources/ImageViewerMacApp/App/AppSettingsHub.swift` as the only writer of settings (data-model.md §1 `AppSettingsHub`). The hub tests of T006 pass (depends on T008)
-- [ ] T011 Make `MacViewerModel` in `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` take the hub and its own `SessionViewOptions`; `settings` returns the hub's settings with the options laid over them. Route every write in `ViewLockController.swift`, `GalleryFilterModel.swift`, `GalleryBrowserModel.swift`, and `updateSettings` through the hub, so an automatic "subfolders off" stays in the tab (depends on T010). The session tests of T006 pass, including the last opened folder
-- [ ] T012 Replace the direct start/stop of folder access in `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` and `Sources/ImageViewerMacApp/App/SelectionController.swift` with `FolderAccessGrant`, including the Undo destination (depends on T009, T011)
-- [ ] T013 Bind `SettingsView` and `Sources/ImageViewerMacApp/App/GallerySettingsSection.swift` to `AppSettingsHub`, so Settings works with no viewer window open. Extend the existing layout-bounds tests in `Tests/ImageViewerMacAppTests/SidebarLayoutBoundsTests.swift` for Settings without a session (depends on T011)
-- [ ] T014 Run the full test suite. Every existing test passes without a weakened check (FR-024, SC-011); record it in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T004, T012, T013)
+- [X] T008 [P] Implement `Sources/ImageViewerCore/Session/SessionViewOptions.swift` with data-model.md `SessionViewOptions.sortKey`, `SessionViewOptions.sortAscending`, `SessionViewOptions.layoutStyle`, `SessionViewOptions.cardSize`, `SessionViewOptions.locks`, and `SessionViewOptions.isRecursive`. T005 passes
+- [X] T009 [P] Implement `Sources/ImageViewerMacApp/Platform/FolderAccessGrant.swift` (data-model.md §1 `FolderAccessGrant`). T007 passes
+- [X] T010 Implement `Sources/ImageViewerMacApp/App/AppSettingsHub.swift` as the only writer of settings (data-model.md §1 `AppSettingsHub`). The hub tests of T006 pass (depends on T008)
+- [X] T011 Make `MacViewerModel` in `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` take the hub and its own `SessionViewOptions`; `settings` returns the hub's settings with the options laid over them. Route every write in `ViewLockController.swift`, `GalleryFilterModel.swift`, `GalleryBrowserModel.swift`, and `updateSettings` through the hub, so an automatic "subfolders off" stays in the tab (depends on T010). The session tests of T006 pass, including the last opened folder
+- [X] T012 Replace the direct start/stop of folder access in `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` and `Sources/ImageViewerMacApp/App/SelectionController.swift` with `FolderAccessGrant`, including the Undo destination (depends on T009, T011)
+- [X] T013 Bind `SettingsView` and `Sources/ImageViewerMacApp/App/GallerySettingsSection.swift` to `AppSettingsHub`, so Settings works with no viewer window open. Extend the existing layout-bounds tests in `Tests/ImageViewerMacAppTests/SidebarLayoutBoundsTests.swift` for Settings without a session (depends on T011)
+- [X] T014 Run the full test suite. Every existing test passes without a weakened check (FR-024, SC-011); record it in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T004, T012, T013)
 
 **Checkpoint**: One window behaves exactly as before, and the model holds no app-wide state
 
@@ -75,35 +75,35 @@
 
 ### Tests for User Story 1 (write first, must fail) ⚠️
 
-- [ ] T015 [P] [US1] Write failing tests in `Tests/ImageViewerCoreTests/Session/FolderChangeTests.swift` for data-model.md §1 `FolderChange`: removals, renames, additions, the current item staying, following its rename, or moving to its neighbor, equal names in other folders untouched, and `locationMissing` for a removed root
-- [ ] T016 [P] [US1] Write failing tests in `Tests/ImageViewerMacAppTests/FileOperationLockTests.swift` for C4: one owner, release only by the owner, and release after success, failure, cancel, and failed rollback. Confirming a single or batch Trash while another session holds the lock moves nothing
-- [ ] T017 [P] [US1] Write failing tests in `Tests/ImageViewerMacAppTests/SessionIsolationTests.swift` for C1, FR-001, and SC-001: 3 sessions, 100 mixed actions in one (navigate, zoom, rotate, lock, sort, layout, card size, filter, select, history), and every compared value of the other two is equal
-- [ ] T018 [P] [US1] Write failing tests in `Tests/ImageViewerMacAppTests/SessionFileChangeTests.swift` for C4: two sessions on one folder see Trash, Rename, Move, and Undo of each other; `⌘Z` affects only the front session; other sessions' commands are disabled with a reason during an operation; an injected failure at each item leaves all lists equal to the disk (SC-010). Also: a Trash confirmation whose items changed asks again, for one and for several items; a session whose folder was trashed, moved, or renamed elsewhere shows the missing-folder state and offers the nearest existing parent, and that view fits in `ko` and `en`
-- [ ] T019 [P] [US1] Write failing tests in `Tests/ImageViewerMacAppTests/WindowRoutingTests.swift` for C2 and C3 with real windows: front session, Settings or a panel as key window, fullscreen of one window, several folders in one request with the limit of 10 and its notice, several images from one folder, and a location that is already open. Also: one image file starts in single-file mode and its neighbors are not read. Windows cannot be joined as tabs yet, whatever the system "Prefer tabs" setting is
-- [ ] T020 [P] [US1] Rewrite the two `LastWindowGuard` tests of `Tests/ImageViewerMacAppTests/BatchOperationRunnerFlowTests.swift` as `Tests/ImageViewerMacAppTests/ViewerWindowCloseTests.swift` against the window controller. Keep every assertion, and add: closing the window that owns the operation ends it safely while other windows stay open
-- [ ] T021 [P] [US1] Write a failing budget test in `Tests/ImageViewerMacAppTests/FolderChangePerfTests.swift`: a change of 10,000 items reaches a second session within `PerfBudget.scaled(1 s)` and never blocks the main actor longer than `PerfBudget.scaled(100 ms)`
+- [X] T015 [P] [US1] Write failing tests in `Tests/ImageViewerCoreTests/Session/FolderChangeTests.swift` for data-model.md §1 `FolderChange`: removals, renames, additions, the current item staying, following its rename, or moving to its neighbor, equal names in other folders untouched, and `locationMissing` for a removed root
+- [X] T016 [P] [US1] Write failing tests in `Tests/ImageViewerMacAppTests/FileOperationLockTests.swift` for C4: one owner, release only by the owner, and release after success, failure, cancel, and failed rollback. Confirming a single or batch Trash while another session holds the lock moves nothing
+- [X] T017 [P] [US1] Write failing tests in `Tests/ImageViewerMacAppTests/SessionIsolationTests.swift` for C1, FR-001, and SC-001: 3 sessions, 100 mixed actions in one (navigate, zoom, rotate, lock, sort, layout, card size, filter, select, history), and every compared value of the other two is equal
+- [X] T018 [P] [US1] Write failing tests in `Tests/ImageViewerMacAppTests/SessionFileChangeTests.swift` for C4: two sessions on one folder see Trash, Rename, Move, and Undo of each other; `⌘Z` affects only the front session; other sessions' commands are disabled with a reason during an operation; an injected failure at each item leaves all lists equal to the disk (SC-010). Also: a Trash confirmation whose items changed asks again, for one and for several items; a session whose folder was trashed, moved, or renamed elsewhere shows the missing-folder state and offers the nearest existing parent, and that view fits in `ko` and `en`
+- [X] T019 [P] [US1] Write failing tests in `Tests/ImageViewerMacAppTests/WindowRoutingTests.swift` for C2 and C3 with real windows: front session, Settings or a panel as key window, fullscreen of one window, several folders in one request with the limit of 10 and its notice, several images from one folder, and a location that is already open. Also: one image file starts in single-file mode and its neighbors are not read. Windows cannot be joined as tabs yet, whatever the system "Prefer tabs" setting is
+- [X] T020 [P] [US1] Rewrite the two `LastWindowGuard` tests of `Tests/ImageViewerMacAppTests/BatchOperationRunnerFlowTests.swift` as `Tests/ImageViewerMacAppTests/ViewerWindowCloseTests.swift` against the window controller. Keep every assertion, and add: closing the window that owns the operation ends it safely while other windows stay open
+- [X] T021 [P] [US1] Write a failing budget test in `Tests/ImageViewerMacAppTests/FolderChangePerfTests.swift`: a change of 10,000 items reaches a second session within `PerfBudget.scaled(1 s)` and never blocks the main actor longer than `PerfBudget.scaled(100 ms)`
 
 ### Implementation for User Story 1
 
-- [ ] T022 [P] [US1] Implement `Sources/ImageViewerCore/Session/FolderChange.swift` with data-model.md `FolderChange.directories`, `FolderChange.removed`, `FolderChange.renamed`, `FolderChange.added`, and `FolderChange.origin`. T015 passes
-- [ ] T023 [P] [US1] Implement `Sources/ImageViewerMacApp/Platform/FileOperationLock.swift` with data-model.md `FileOperationLock.owner`. The lock tests of T016 pass
-- [ ] T024 [US1] Take the lock in every file-changing command of `Sources/ImageViewerMacApp/App/FileCommandController.swift` and `Sources/ImageViewerMacApp/App/SelectionController.swift` (Trash, Undo, Rename, Move, Copy, group, tags), and show the localized reason in menus, card menus, and the canvas menu (FR-005; depends on T023). Check the lock and the items again when a Trash is confirmed. The Trash confirmation tests of T016 and T018 pass
-- [ ] T025 [US1] Publish a `FolderChange` after each operation, and apply it in every other session: removals and renames directly, additions through a scan off the main actor. Refresh thumbnails and the sidebar tree. Files: `Sources/ImageViewerMacApp/App/SelectionController.swift`, `Sources/ImageViewerMacApp/App/GalleryBrowserModel.swift`. T021 and the list tests of T018 pass (FR-004; depends on T022, T024)
-- [ ] T026 [US1] Show the missing-folder state with "Open parent folder" when a session's own folder is trashed, moved, or renamed elsewhere, in `Sources/ImageViewerMacApp/App/GalleryNavigationModel.swift` and `MainViewerView` (spec Edge Case "Deleted current folder"; depends on T025). The missing-folder tests of T018 pass
-- [ ] T027 [US1] Implement `Sources/ImageViewerMacApp/App/ViewerWindowController.swift` (data-model.md §2 `ViewerTab`): one window, one model, title without the full path, and `windowShouldClose` that ends the window's own operation safely first. Remove `Sources/ImageViewerMacApp/App/LastWindowGuard.swift`. Turn window tabbing off until T049, because the rules for hidden tabs come with PR ②. T020 passes (R2)
-- [ ] T028 [US1] Implement `Sources/ImageViewerMacApp/App/FrontSession.swift` (data-model.md §2 `FrontSession`) and make `Sources/ImageViewerMacApp/App/ViewerCommands.swift` act on it, with only Open…, Settings, and Quit available when no window is open (New Tab and Reopen Closed Tab follow in T053) (FR-002; depends on T027)
-- [ ] T029 [US1] Implement opening in `Sources/ImageViewerMacApp/App/WindowCoordinator.swift`: one new window per requested item, limit of 10 with a notice, images of one folder together, one image file in single-file mode, and no empty window at start (C3, FR-003; depends on T027)
-- [ ] T030 [US1] Change `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` to a single `Settings` scene, and make `Sources/ImageViewerMacApp/App/ImageViewerAppDelegate.swift` open windows through the coordinator, route keys, mouse buttons, and cursor hiding to the event's window, keep fullscreen state per window, and end the owning session's operation before quitting. T017 and T019 pass (depends on T028, T029)
-- [ ] T031 [US1] Add a test to `Tests/ImageViewerMacAppTests/IsolatedDecoderClientTests.swift` that records R8: after the helper is lost, a second session shows its file as failed once, does not retry by itself, and works again on the next selection
-- [ ] T032 [P] [US1] Add the new `ko` and `en` strings with VoiceOver text to `Sources/ImageViewerMacApp/Resources/ko.lproj/Localizable.strings` and `Sources/ImageViewerMacApp/Resources/en.lproj/Localizable.strings`. `LocalizationParityTests` passes (FR-023)
+- [X] T022 [P] [US1] Implement `Sources/ImageViewerCore/Session/FolderChange.swift` with data-model.md `FolderChange.directories`, `FolderChange.removed`, `FolderChange.renamed`, `FolderChange.added`, `FolderChange.tags`, `FolderChange.changesContainers`, and `FolderChange.origin`. T015 passes
+- [X] T023 [P] [US1] Implement `Sources/ImageViewerMacApp/Platform/FileOperationLock.swift` with data-model.md `FileOperationLock.owner`. The lock tests of T016 pass
+- [X] T024 [US1] Take the lock in every file-changing command of `Sources/ImageViewerMacApp/App/FileCommandController.swift` and `Sources/ImageViewerMacApp/App/SelectionController.swift` (Trash, Undo, Rename, Move, Copy, group, tags), and show the localized reason in menus, card menus, and the canvas menu (FR-005; depends on T023). Check the lock and the items again when a Trash is confirmed. The Trash confirmation tests of T016 and T018 pass
+- [X] T025 [US1] Publish a `FolderChange` after each operation, and apply it in every other session: removals and renames directly, additions through a scan off the main actor. Refresh thumbnails and the sidebar tree. Color tags are passed on as well. Files: `Sources/ImageViewerMacApp/App/SelectionController.swift`, `Sources/ImageViewerMacApp/App/GalleryBrowserModel.swift`. T021 and the list tests of T018 pass (FR-004; depends on T022, T024)
+- [X] T026 [US1] Show the missing-folder state with "Open parent folder" when a session's own folder is trashed, moved, or renamed elsewhere, in `Sources/ImageViewerMacApp/App/GalleryNavigationModel.swift` and `MainViewerView` (data-model.md `MissingLocation.name`, `MissingLocation.path`, and `MissingLocation.nearestParent`; spec Edge Case "Deleted current folder"; depends on T025). The missing-folder tests of T018 pass
+- [X] T027 [US1] Implement `Sources/ImageViewerMacApp/App/ViewerWindowController.swift` (data-model.md §2 `ViewerTab`): one window, one model, title without the full path, and `windowShouldClose` that ends the window's own operation safely first. Remove `Sources/ImageViewerMacApp/App/LastWindowGuard.swift`. Turn window tabbing off until T049, because the rules for hidden tabs come with PR ②. T020 passes (R2)
+- [X] T028 [US1] Implement `Sources/ImageViewerMacApp/App/FrontSession.swift` (data-model.md §2 `FrontSession`) and make `Sources/ImageViewerMacApp/App/ViewerCommands.swift` act on it, with only Open…, Settings, and Quit available when no window is open (New Tab and Reopen Closed Tab follow in T053) (FR-002; depends on T027)
+- [X] T029 [US1] Implement opening in `Sources/ImageViewerMacApp/App/WindowCoordinator.swift`: one new window per requested item, limit of 10 with a notice, images of one folder together, one image file in single-file mode, and no empty window at start (C3, FR-003; depends on T027)
+- [X] T030 [US1] Change `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` to a single `Settings` scene, and make `Sources/ImageViewerMacApp/App/ImageViewerAppDelegate.swift` open windows through the coordinator, route keys, mouse buttons, and cursor hiding to the event's window, keep fullscreen state per window, and end the owning session's operation before quitting. T017 and T019 pass (depends on T028, T029)
+- [X] T031 [US1] Add a test to `Tests/ImageViewerMacAppTests/IsolatedDecoderClientTests.swift` that records R8: after the helper is lost, a second session shows its file as failed once, does not retry by itself, and works again on the next selection
+- [X] T032 [P] [US1] Add the new `ko` and `en` strings with VoiceOver text to `Sources/ImageViewerMacApp/Resources/ko.lproj/Localizable.strings` and `Sources/ImageViewerMacApp/Resources/en.lproj/Localizable.strings`. `LocalizationParityTests` passes (FR-023)
 
 ### Finish pull request ①
 
-- [ ] T033 [US1] Update `CHANGELOG.md`, `CHANGELOG.en.md`, `docs/ROADMAP.md`, `docs/ROADMAP.en.md`, `docs/CAPABILITIES.md`, and `docs/CAPABILITIES.en.md`: `018` with PR #24–#26 as merged, and independent windows (FR-025)
-- [ ] T034 [US1] Check steps 1–11 of "PR ①" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app on disposable files. Record results and what was not checked in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T026, T030, T032)
-- [ ] T035 [US1] After the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md`: tests, TSan, ASan, governance, packaging. No test skipped or weakened. Record it in the Verification log (depends on T031, T033, T034)
+- [X] T033 [US1] Update `CHANGELOG.md`, `CHANGELOG.en.md`, `docs/ROADMAP.md`, `docs/ROADMAP.en.md`, `docs/CAPABILITIES.md`, and `docs/CAPABILITIES.en.md`: `018` with PR #24–#26 as merged, and independent windows (FR-025)
+- [X] T034 [US1] Check steps 1–11 of "PR ①" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app on disposable files. Record results and what was not checked in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T026, T030, T032)
+- [X] T035 [US1] After the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md`: tests, TSan, ASan, governance, packaging. No test skipped or weakened. Record it in the Verification log (depends on T031, T033, T034)
 
-**Checkpoint**: PR ① can be merged and released alone
+**Checkpoint**: PR ① can be merged and released alone after Phase 9 (T084–T089)
 
 ---
 
@@ -124,13 +124,13 @@
 - [ ] T039 [P] [US2] Extend `Tests/ImageViewerCoreTests/Persistence/SettingsStoreTests.swift` with failing tests for the defaults and unknown values of data-model.md `AppSettings.finderOpenTarget` and `AppSettings.restoreWindowsAndTabs`
 - [ ] T040 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/TabFlowTests.swift` for C5 with real windows: background tab order, `⌘T`, closing and reopening, an unavailable location, titles, state after 100 rounds over 10 tabs, detaching, and merging (SC-002 state part, SC-004). Also: with the system "Prefer tabs" setting on "Always", joined windows keep their own sessions
 - [ ] T041 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/TabInputTests.swift`: wheel click, `⌥⌘`-click, card menu, sidebar menu, favorite menu, up to 10 selected cards, no selection change, no tab from turning the wheel, and `⌘`-click and `Shift`-click as in `018` (FR-006). Also: tab commands do nothing while a prompt is open in the front tab, and are available with no window open as in C2
-- [ ] T042 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/HiddenTabTests.swift` for FR-011: no player, browsing or loading task, full-size image, or cached thumbnail while hidden; a preview within its limit; video and slideshow resume only if they were running; an unanswered prompt survives; a folder changed while hidden is current on return before file commands are enabled. A running file operation finishes while its tab is hidden
+- [ ] T042 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/HiddenTabTests.swift` for FR-011: no player, browsing or loading task, full-size image, or cached thumbnail while hidden; a preview within its limit; video and slideshow resume only if they were running; an unanswered prompt survives, except a rename prompt whose file is gone; a folder changed while hidden is current on return before file commands are enabled. A running file operation finishes while its tab is hidden
 - [ ] T043 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/WindowRestoreTests.swift` for C6 and SC-004a: 3 windows with 20 tabs return in order, only front tabs load, missing locations are skipped with one notice, turning the setting off empties the file, and a run without a normal quit restores nothing. Also: 41 tabs with the notice for the one not saved, items opened from Finder during restoring, and the first image at most `PerfBudget.scaled(500 ms)` later than without restoring
 - [ ] T044 [P] [US2] Write failing budget tests in `Tests/ImageViewerMacAppTests/TabPerfTests.swift`: a tab switch shows a picture within `PerfBudget.scaled(200 ms)`, and 10 tabs on large images stay within `150 MB` above one tab (SC-002, SC-003)
 
 ### Implementation for User Story 2
 
-- [ ] T045 [P] [US2] Implement `Sources/ImageViewerCore/Session/ClosedTabStack.swift` (data-model.md §3 `ClosedTabRecord`, `ClosedTabStack`). T037 passes
+- [ ] T045 [P] [US2] Implement `Sources/ImageViewerCore/Session/ClosedTabStack.swift` (data-model.md §3 `ClosedTabStack`, `ClosedTabRecord.location`, `ClosedTabRecord.currentItemID`, `ClosedTabRecord.viewMode`, `ClosedTabRecord.grant`, and `ClosedTabRecord.openedAsSingleFile`). T037 passes
 - [ ] T046 [P] [US2] Implement `Sources/ImageViewerCore/Persistence/SavedWindowList.swift` with data-model.md `SavedWindowList.version`, `SavedWindowList.omittedCount`, `SavedWindowList.grants`, `SavedWindowList.windows[].frontTab`, and `SavedWindowList.windows[].tabs[]`, including their file limits. T038 passes
 - [ ] T047 [P] [US2] Add data-model.md `AppSettings.finderOpenTarget` and `AppSettings.restoreWindowsAndTabs` to `Sources/ImageViewerCore/Persistence/SettingsStore.swift`. T039 passes
 - [ ] T048 [US2] Add background and front tabs, `⌘T`, the "+" button, `⌘⇧T`, and closing records to `Sources/ImageViewerMacApp/App/WindowCoordinator.swift` and `Sources/ImageViewerMacApp/App/ViewerWindowController.swift`. T040 passes with window tabbing turned on for tests only (FR-007–FR-010; depends on T036, T045)
@@ -238,8 +238,8 @@
 ### Phase dependencies
 
 ```text
-Phase 1 → Phase 2 → Phase 3 (US1, PR ①) ─┬→ Phase 4 (US2) → Phase 5 (US5)   PR ②
-                                         └→ Phase 6 (US3) → Phase 7 (US4) → Phase 8   PR ③
+Phase 1 → Phase 2 → Phase 3 → Phase 9 (US1, PR ①) ─┬→ Phase 4 (US2) → Phase 5 (US5)   PR ②
+                                                   └→ Phase 6 (US3) → Phase 7 (US4) → Phase 8   PR ③
 ```
 
 - **US1** blocks every other story.
@@ -254,7 +254,7 @@ Phase 1 → Phase 2 → Phase 3 (US1, PR ①) ─┬→ Phase 4 (US2) → Phase 
 
 ### Tasks that share files
 
-These never run at the same time: T003, T004, T011, T012, T013, T026, T030, T049 (`ImageViewerApp.swift`); T048, T051, T052, T055 (`WindowCoordinator.swift`); T028, T053, T055, T071, T079 (`ViewerCommands.swift`).
+These never run at the same time: T003, T004, T011, T012, T013, T026, T030, T049, T084 (`ImageViewerApp.swift`); T048, T051, T052, T055 (`WindowCoordinator.swift`); T028, T053, T055, T071, T079 (`ViewerCommands.swift`); T084, T085, T086, T088 (`SessionFileChangeTests.swift`).
 
 ## Parallel Opportunities
 
@@ -282,7 +282,7 @@ Task: "FileOperationLock in Sources/ImageViewerMacApp/Platform/FileOperationLock
 
 ### MVP first
 
-1. Phases 1–3 (T001–T035): independent windows. This fixes a defect users can see today.
+1. Phases 1–3 and 9 (T001–T035, T084–T089): independent windows. This fixes a defect users can see today.
 2. Stop, check the packaged app, and open PR ①.
 
 ### Incremental delivery
@@ -293,4 +293,53 @@ Task: "FileOperationLock in Sources/ImageViewerMacApp/Platform/FileOperationLock
 
 ## Verification log
 
-Filled in by T001, T014, T034, T035, T057, T058, T082, and T083.
+Filled in by T001, T014, T034, T035, T057, T058, T082, T083, and T089.
+
+### PR ① Independent windows (2026-12-23, Apple Silicon, macOS 27.3)
+
+- **T001 baseline** (`6e9eb14`, before any change): `swift test` 413 tests passed (5 + 203 + 205); governance
+  unit tests and audit passed. TSan, ASan, and packaging were not run again on the baseline.
+- **T014 foundation**: 427 tests passed after the settings hub, per-tab options, and shared folder access.
+- **Deviations from the task text**: the shared-change code and the missing-folder view are in
+  `Sources/ImageViewerMacApp/App/SharedFileChanges.swift`, not in `GalleryBrowserModel.swift` and
+  `GalleryNavigationModel.swift`. The canvas menu has no file-changing command, so it shows no lock reason.
+  `FolderChange` also carries `tags` and `changesContainers` (data-model.md updated).
+- **T021 budget** (debug build, 10,000 items): removal 0.04 s, new listing 0.60 s, longest main-actor block
+  0.03 s. The test waits until other suites leave the main actor and takes the best of up to 3 attempts; the
+  budgets are unchanged.
+- **T034 packaged app** (release build with its own bundle ID, sandboxed, disposable files):
+
+| Step | Result |
+|------|--------|
+| 1 | Pass: one window with `A`, picture visible |
+| 2 | Pass: second window; the first unchanged |
+| 3 | Pass for zoom, rotation, zoom lock, browser mode, and selection. Sort, layout, and filter were not changed by hand; `SessionIsolationTests` covers them |
+| 4, 5 | Pass: the other window updated; its Undo was disabled; Undo in the first window restored the image |
+| 6 | Pass with 9,000 files: commands disabled with the reason; browsing worked |
+| 7 | Pass: closed after about 3,300 of 9,000 files; all 9,000 were back before the window closed; the others stayed |
+| 8 | Pass: quit after about 5,400 of 9,000 files; all were back before the app ended |
+| 9 | Pass with "subfolders" and "card metadata line". Language and wheel mode were not changed by hand; `AppSettingsHubTests` covers them |
+| 10 | Pass: one window entered and left fullscreen; the others kept their place |
+| 11 | Pass: three items, one trashed elsewhere, asked again with two |
+
+  Also checked: 12 folders in one request opened 10 windows and the notice "2" was shown; a folder trashed
+  elsewhere showed the missing-folder view and came back after Undo.
+  **Found and fixed**: windows past the edge of the screen all opened on the same spot.
+  **Not checked by hand**: VoiceOver, English in the packaged app, mouse side buttons, a second display, and
+  "Open parent folder" in the sandbox.
+- **T035 final run**: `swift test` 461 tests passed (5 + 241 + 215); TSan and ASan 461 each, no data race or
+  memory error; governance unit tests and audit passed; packaging passed with unchanged entitlements. A first
+  TSan run failed one new test, which did not wait for the undoing window to finish. The test was corrected,
+  not the budget or the expectation, and all three test runs were repeated. Packaging ran before that test-only edit.
+
+## Phase 9: Convergence
+
+**Purpose**: Gaps found in pull request ①. Complete this phase before pull request ① merges and before T036.
+For T084–T086, write each test first and see it fail. T087 and T088 confirm behavior that already works.
+
+- [ ] T084 [US1] CRITICAL: Keep the Rename prompt on the file it was opened for. Today `renameEntry` in `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` falls back to the current entry, so when another window trashes or moves that file, confirming renames its neighbor. Fix the target when the prompt opens; when the file goes away elsewhere, close the prompt with the existing "missing" message, and when it is renamed elsewhere, keep the prompt and its text and follow the same file. Test first in `Tests/ImageViewerMacAppTests/SessionFileChangeTests.swift` for single view and a browser card, per Constitution VII "Clear intent", FR-001, and spec Edge Case "Change while a rename prompt is open" (contradicts)
+- [ ] T085 [US1] Reopen a single image or video as it was when its file returns after Undo in another window. Today `reopenLocation()` in `Sources/ImageViewerMacApp/App/SharedFileChanges.swift` opens a video as an image and gives up the `FolderAccessGrant` of both. Test first in `Tests/ImageViewerMacAppTests/SessionFileChangeTests.swift` with a recording access registry: media kind and access are the same as before, per FR-004 and spec Edge Case "Deleted current folder" (partial)
+- [ ] T086 [US1] Stop the player when a change made elsewhere empties the list. Today `showCurrentEntry()` in `Sources/ImageViewerMacApp/App/SelectionController.swift` leaves a video loaded after its file, the last item of the folder, was trashed in another window. Test first in `Tests/ImageViewerMacAppTests/SessionFileChangeTests.swift` with a playable clip made at run time, per FR-004 (partial)
+- [ ] T087 [US1] Map the window position fix found during T034 to its requirement: `WindowCoordinator.cascadedFrame(after:on:)` in `Sources/ImageViewerMacApp/App/WindowCoordinator.swift`, so that up to 10 windows opened at once never cover each other exactly. Confirm that the `cascade` test in `Tests/ImageViewerMacAppTests/WindowRoutingTests.swift` covers it; no code change expected, per FR-003 and Constitution "Traceability & Convergence Gate" (partial)
+- [ ] T088 [US1] Add the missing cases of T018 to `Tests/ImageViewerMacAppTests/SessionFileChangeTests.swift`: a folder moved elsewhere, and an archive and a single file trashed elsewhere, each show the missing-folder state. They work today, so these tests pass at once, per T018 and FR-004 (partial)
+- [ ] T089 [US1] After the last edit of T084–T088, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md` (tests, TSan, ASan, governance, packaging) and check steps 12–14 of "PR ①" in the packaged app on disposable files. Record the results in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md`, per Constitution "Traceability & Convergence Gate" (missing)
