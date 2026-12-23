@@ -11,6 +11,7 @@ public final class FolderTreeModel: ObservableObject {
     @Published public private(set) var children: [String: [BrowserItem]] = [:]
     @Published public var expanded: Set<String> = []
     private let scanner = ContainerScanner()
+    private var refreshCount = 0
 
     public init() {}
 
@@ -20,7 +21,7 @@ public final class FolderTreeModel: ObservableObject {
         root = canonical
         children = [:]
         expanded = []
-        if let canonical { load(canonical, sortMode: sortMode) }
+        if let canonical { expand(canonical, sortMode: sortMode) }
     }
 
     /// Direct container children of `folder`; never anything outside the root.
@@ -35,13 +36,40 @@ public final class FolderTreeModel: ObservableObject {
         return items
     }
 
+    /// Lists every loaded folder again, off the main actor, after a file action (`018` T113). Open
+    /// folders stay open; a folder that is gone is forgotten. A newer refresh or root wins.
+    func refresh(sortMode: NaturalSortMode) async {
+        refreshCount += 1
+        let (count, startedFor, scanner) = (refreshCount, root, self.scanner)
+        let paths = Array(children.keys)
+        let listings = await Task.detached(priority: .userInitiated) {
+            paths.map { path in
+                let items = try? scanner.scanFolder(URL(fileURLWithPath: path, isDirectory: true), recursive: false, sortMode: sortMode)
+                return (path: path, items: items?.filter { $0.kind.isContainer })
+            }
+        }.value
+        guard count == refreshCount, startedFor == root else { return }
+        var updated = children
+        for listing in listings { updated[listing.path] = listing.items }
+        expanded.subtract(listings.filter { $0.items == nil }.map(\.path))
+        children = updated
+    }
+
+    public func isExpanded(_ folder: URL) -> Bool {
+        expanded.contains(ContainerLocation.canonicalize(folder).path)
+    }
+
+    /// Shows the subfolders of `folder`; it stays open when it already is.
+    public func expand(_ folder: URL, sortMode: NaturalSortMode) {
+        load(folder, sortMode: sortMode)
+        expanded.insert(ContainerLocation.canonicalize(folder).path)
+    }
+
     public func toggle(_ folder: URL, sortMode: NaturalSortMode) {
-        let key = ContainerLocation.canonicalize(folder).path
-        if expanded.contains(key) {
-            expanded.remove(key)
+        if isExpanded(folder) {
+            expanded.remove(ContainerLocation.canonicalize(folder).path)
         } else {
-            load(folder, sortMode: sortMode)
-            expanded.insert(key)
+            expand(folder, sortMode: sortMode)
         }
     }
 }
@@ -78,6 +106,9 @@ public struct GallerySidebarView: View {
         .onChange(of: model.authorizedParentRootURL) { _, root in
             tree.setRoot(root, sortMode: model.settings.naturalSortMode)
         }
+        .onChange(of: model.folderTreeRevision) {
+            Task { await tree.refresh(sortMode: model.settings.naturalSortMode) }
+        }
     }
 
     private var foldersPane: some View {
@@ -107,7 +138,7 @@ public struct GallerySidebarView: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(model.currentFolderURL == nil || model.isFavoritesLimitReached)
-                .help(model.localized("favorites.addCurrent"))
+                .tooltip(model.localized("favorites.addCurrent"))
                 .accessibilityLabel(model.localized("favorites.addCurrent"))
             }
             if let notice = model.favoritesLimitNotice {
@@ -172,7 +203,7 @@ public struct GallerySidebarView: View {
         if let root = tree.root {
             VStack(alignment: .leading, spacing: 1) {
                 treeRow(name: root.lastPathComponent, url: root, isArchive: false, depth: 0)
-                if tree.expanded.contains(root.path) || tree.expanded.isEmpty {
+                if tree.isExpanded(root) {
                     AnyView(treeChildren(of: root, depth: 1))
                 }
             }
@@ -188,7 +219,7 @@ public struct GallerySidebarView: View {
         return ForEach(items) { item in
             VStack(alignment: .leading, spacing: 1) {
                 treeRow(name: item.name, url: item.url, isArchive: item.kind != .folder, depth: depth)
-                if item.kind == .folder, tree.expanded.contains(ContainerLocation.canonicalize(item.url).path) {
+                if item.kind == .folder, tree.isExpanded(item.url) {
                     AnyView(treeChildren(of: item.url, depth: depth + 1))
                 }
             }
@@ -213,12 +244,14 @@ public struct GallerySidebarView: View {
                 .accessibilityLabel(model.localized(tree.expanded.contains(key) ? "sidebar.collapse" : "sidebar.expand"))
             }
             Button {
+                if !isArchive { tree.expand(url, sortMode: model.settings.naturalSortMode) }
                 Task { await model.openTreeNode(url: url, isArchive: isArchive) }
             } label: {
                 Label(LogRedactor.sanitize(name), systemImage: isArchive ? "doc.zipper" : "folder")
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())  // the whole row takes the click, not only the text
             }
             .buttonStyle(.plain)
         }

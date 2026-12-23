@@ -37,7 +37,7 @@ public struct UnifiedToolbarView: View {
                 .layoutPriority(1)
             Spacer(minLength: 4)
             if controls.contains(.fullSummary) || controls.contains(.shortSummary) {
-                Text(model.summaryText(model.mediaSummary, short: controls.contains(.shortSummary)))
+                Text(model.browserSelectionLabel ?? model.summaryText(model.mediaSummary, short: controls.contains(.shortSummary)))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -45,7 +45,7 @@ public struct UnifiedToolbarView: View {
                     .accessibilityIdentifier("toolbar.summary")
                 if scan.isReadingCaptureDates {
                     ProgressView().controlSize(.mini)
-                        .help(model.localized("sort.readingDates"))
+                        .tooltip(model.localized("sort.readingDates"))
                 }
             }
             if controls.contains(.rightControls) {
@@ -82,7 +82,7 @@ public struct UnifiedToolbarView: View {
             Image(systemName: symbol).frame(width: 22, height: 22)
         }
         .buttonStyle(.borderless)
-        .help(model.localized(key))
+        .tooltip(model.localized(key))
         .accessibilityLabel(model.localized(key))
     }
 
@@ -102,7 +102,7 @@ public struct UnifiedToolbarView: View {
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .help(model.localized("breadcrumb.locked"))
+                        .tooltip(model.localized("breadcrumb.locked"))
                 } else {
                     Button(LogRedactor.sanitize(segment.name)) {
                         Task { await model.openBreadcrumb(segment) }
@@ -150,7 +150,7 @@ public struct UnifiedToolbarView: View {
         }
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(model.localized("toolbar.sort"))
+        .tooltip(model.localized("toolbar.sort"))
         .accessibilityLabel(model.localized("toolbar.sort"))
     }
 
@@ -166,7 +166,7 @@ public struct UnifiedToolbarView: View {
         }
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(model.localized("toolbar.layout"))
+        .tooltip(model.localized("toolbar.layout"))
         .accessibilityLabel(model.localized("toolbar.layout"))
     }
 
@@ -185,7 +185,7 @@ public struct UnifiedToolbarView: View {
         }
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(model.localized("toolbar.tags"))
+        .tooltip(model.localized("toolbar.tags"))
         .accessibilityLabel(model.localized("toolbar.tags"))
     }
 
@@ -223,7 +223,7 @@ public struct UnifiedToolbarView: View {
         }
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(model.localized("toolbar.more"))
+        .tooltip(model.localized("toolbar.more"))
         .accessibilityLabel(model.localized("toolbar.more"))
     }
 

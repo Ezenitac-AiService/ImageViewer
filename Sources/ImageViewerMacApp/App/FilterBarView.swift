@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import ImageViewerCore
 import SwiftUI
@@ -6,6 +7,8 @@ import SwiftUI
 @MainActor
 final class FilterTextBox: ObservableObject {
     @Published var text: String = ""
+    /// The window showing this bar.
+    weak var window: NSWindow?
     private var cancellable: AnyCancellable?
 
     func bind(to model: MacViewerModel) {
@@ -25,8 +28,17 @@ public struct FilterBarView: View {
     @StateObject private var box = FilterTextBox()
     @FocusState private var isFocused: Bool
 
+    /// Whether a window has the keyboard; tests replace it, because a real key window with a focused
+    /// field starts the system input method, which the test runner cannot host.
+    private let isKeyWindow: @MainActor (NSWindow) -> Bool
+
     public init(model: MacViewerModel) {
+        self.init(model: model, isKeyWindow: { $0.isKeyWindow })
+    }
+
+    init(model: MacViewerModel, isKeyWindow: @escaping @MainActor (NSWindow) -> Bool) {
         self.model = model
+        self.isKeyWindow = isKeyWindow
     }
 
     public var body: some View {
@@ -75,15 +87,23 @@ public struct FilterBarView: View {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
-            .help(model.localized("filter.close"))
+            .tooltip(model.localized("filter.close"))
             .accessibilityLabel(model.localized("filter.close"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(.bar)
+        .background(WindowReader { box.window = $0 })
         .onAppear {
             box.bind(to: model)
-            isFocused = true
+        }
+        .task {
+            // Focus set in `onAppear` was lost in the packaged app, so typing and `⌘⌫` went to the
+            // browser instead of the field (`018` T098). Wait until the field is in the window.
+            try? await Task.sleep(for: .milliseconds(50))
+            // Every window shows the bar, because they share one model; only the key one gets the
+            // focus (`018` T103).
+            if let window = box.window, isKeyWindow(window) { isFocused = true }
         }
         .onChange(of: isFocused) { _, focused in model.isTextInputFocused = focused }
         .onChange(of: model.filterText) { _, value in
@@ -97,4 +117,26 @@ public struct FilterBarView: View {
         }
         model.escapeFilterBar()
     }
+}
+
+/// Reports the window that hosts it.
+private struct WindowReader: NSViewRepresentable {
+    let onWindow: @MainActor (NSWindow?) -> Void
+
+    final class ReaderView: NSView {
+        var onWindow: (@MainActor (NSWindow?) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindow?(window)
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.onWindow = onWindow
+        return view
+    }
+
+    func updateNSView(_ nsView: ReaderView, context: Context) {}
 }

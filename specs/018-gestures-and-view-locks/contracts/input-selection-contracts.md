@@ -27,6 +27,8 @@ guarantees that tests MUST assert. Types are defined in [data-model.md](../data-
   no context menu.
 - A right click with no drag still opens the context menu, even when gestures are on.
 - Gestures disarm the `017` boundary confirmation (`noteNonBoundaryInput`).
+- Gestures also work while a video is shown. The player keeps its own clicks, scrolling, and context
+  menu, and with gestures off nothing changes.
 
 ## C3. Keys `W` / `S` (FR-010)
 
@@ -40,7 +42,8 @@ guarantees that tests MUST assert. Types are defined in [data-model.md](../data-
 ## C4. View locks (FR-007, FR-008, Q4: A)
 
 - Menu: View › Rotation Lock (`⌥⌘R`), View › Zoom Lock (`⌥⌘Z`). Both are checkmark toggles.
-- When a lock is turned on, it captures the current rotation or zoom.
+- When a lock is turned on, it captures the current rotation or zoom, including the zoom mode
+  (fit, Actual Size, or a percentage relative to fit).
 - While a lock is on, every user rotation or zoom updates the locked value. Hold-to-zoom never
   updates it.
 - Every image change applies `ViewLockPolicy.initialTransform`: next/previous, wheel, edge click,
@@ -88,9 +91,18 @@ guarantees that tests MUST assert. Types are defined in [data-model.md](../data-
   - Group → files back and the empty folder to the Trash.
 
   A cancelled or rolled-back batch leaves no Undo record (FR-015a).
+- While rolling back, progress (`n` of total) shows without Cancel. Errors are localized and name the
+  item.
+- Quitting while an operation runs waits: a batch is cancelled and rolled back, Undo and tagging
+  finish, then the app quits. A failed rollback keeps the app open with the message. The last viewer
+  window does not close while an operation runs.
 - Undo is one slot. After batch Trash or batch Move, one `⌘Z` restores every item of that batch. Batch
   Copy is not undoable, as in `015`.
 - Color tags apply to every selected item. Tags are outside Undo, as in `015`.
+- Menu-bar file commands act on the selection when there is one. Rename needs exactly one selected
+  image or video; otherwise it is disabled with a localized reason.
+- File commands are refused while any modal overlay or the batch progress overlay is open (FR-019).
+- Undo of a batch and multi-item tagging show progress after `1 s` without Cancel (FR-015b).
 - Partial Undo: when some items can no longer be restored, every other item is restored, a notice
   gives the failed count and the first three names, and the Undo slot is cleared (follow-up Q3:
   A).
@@ -119,7 +131,7 @@ guarantees that tests MUST assert. Types are defined in [data-model.md](../data-
 - With folders in the selection, a "Calculating…" row updates once the background sum finishes.
   Closing the popover or changing the selection cancels it (no further UI updates).
 - For one image, the popover also shows dimensions, capture date, and camera fields from the XPC
-  `inspectMetadata`. Missing fields are omitted, not shown as empty strings.
+  `inspectMetadata`, or from the existing archive-entry decode reply inside a `.zip`/`.cbz`. Missing fields are omitted, not shown as empty strings.
 - Inside a `.zip`/`.cbz`, the total is the uncompressed size, with the compressed size as
   secondary text, both read from the existing archive index (follow-up Q4: B).
 - Paths shown are redacted basenames only.

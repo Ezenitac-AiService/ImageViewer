@@ -15,10 +15,13 @@ public struct ResolvedFolderBookmark: Equatable, Sendable {
 public struct SettingsLoadResult: Equatable, Sendable {
     public let settings: AppSettings
     public let recoveredFromError: ViewerError?
+    /// The file held an out-of-range `lockedZoomScale`; `settings` has the clamped value (`018` T076).
+    public let didClampLockedZoom: Bool
 
-    public init(settings: AppSettings, recoveredFromError: ViewerError? = nil) {
+    public init(settings: AppSettings, recoveredFromError: ViewerError? = nil, didClampLockedZoom: Bool = false) {
         self.settings = settings
         self.recoveredFromError = recoveredFromError
+        self.didClampLockedZoom = didClampLockedZoom
     }
 }
 

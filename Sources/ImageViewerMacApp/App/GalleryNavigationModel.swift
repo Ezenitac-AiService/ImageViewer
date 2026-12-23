@@ -21,6 +21,8 @@ public struct GalleryNotice: Equatable, Sendable {
         case noMoreItems
         case jumped
         case needsFolderAccess
+        /// The saved locked zoom was out of range (`018` contract C4).
+        case zoomClamped
     }
 
     public let kind: Kind
@@ -73,10 +75,44 @@ public enum GalleryKeyMap {
         !hasModifiers && (keyCode == 123 || keyCode == 124)
     }
 
+    /// The Latin letter of a key press whatever the input source: a Korean layout reports `ㅈ` for
+    /// the `W` key, so its `⌘` layer (`w`) is used instead, then the ANSI key position.
+    public static func shortcutLetter(for event: NSEvent) -> String? {
+        shortcutLetter(
+            characters: event.charactersIgnoringModifiers,
+            commandCharacters: event.characters(byApplyingModifiers: .command),
+            keyCode: event.keyCode
+        )
+    }
+
+    static func shortcutLetter(characters: String?, commandCharacters: String?, keyCode: UInt16) -> String? {
+        if let characters, !characters.isEmpty, characters.allSatisfy(\.isASCII) { return characters.lowercased() }
+        if let commandCharacters, !commandCharacters.isEmpty, commandCharacters.allSatisfy(\.isASCII) {
+            return commandCharacters.lowercased()
+        }
+        switch keyCode {
+        case 0: return "a"
+        case 1: return "s"
+        case 2: return "d"
+        case 3: return "f"
+        case 13: return "w"
+        default: return nil
+        }
+    }
+
     public static func containerJumpDirection(for characters: String?) -> FolderNavigationDirection? {
         switch characters?.lowercased() {
         case "a": return .previous
         case "d": return .next
+        default: return nil
+        }
+    }
+
+    /// `W` / `S` (`018`, FR-010, contract C3): unmodified keys only (the caller checks modifiers).
+    public static func keyCommand(for characters: String?) -> GalleryCommand? {
+        switch characters?.lowercased() {
+        case "w": return .goUpKey
+        case "s": return .historyBackKey
         default: return nil
         }
     }
@@ -114,6 +150,8 @@ extension MacViewerModel {
             isPasswordOverlay: isArchivePasswordPresented,
             isRenameOverlay: isRenamePresented,
             isTextInputFocused: isTextInputFocused,
+            isNewFolderPromptOverlay: newFolderPrompt != nil,
+            isBatchProgressOverlay: batchRunner.isRunning,
             accessMode: access,
             viewMode: viewMode == .browser ? .browser : .single,
             isAtAuthorizedRoot: atRoot,
@@ -135,7 +173,8 @@ extension MacViewerModel {
         selectedItemID: String? = nil,
         restoreTo explicitRestore: HistoryEntry? = nil
     ) async {
-        guard let root = authorizedParentRootURL, location.isInside(root: root) else { return }
+        guard let root = authorizedParentRootURL, location.isInside(root: root),
+              !refuseWhileBatchRuns() else { return }
         gallery.arbiter.disarm()
         if origin != .restore, location != currentContainer { applyCarryOverPolicy() }
 
@@ -344,6 +383,25 @@ extension MacViewerModel {
 }
 
 extension MacViewerModel {
+    /// `018` US3: runs a gesture or `W`/`S` command through the same gate as its keyboard twin
+    /// (`⌘←`/`⌘→`-free container jump, `⌘↑`, `⌘[`). These count as non-boundary input (contract C2/C3).
+    public func runInputCommand(_ command: GalleryCommand) async {
+        noteNonBoundaryInput()
+        guard ShortcutGate.decide(command, context: shortcutContext) != .deny else { return }
+        switch command {
+        case .containerJumpPrevious: await jumpContainer(.previous)
+        case .containerJumpNext: await jumpContainer(.next)
+        case .goUp, .goUpKey: await goUp()
+        case .historyBack, .historyBackKey: await navigateBack()
+        default: break
+        }
+    }
+
+    /// Edge click (FR-012): boundary input like `←`/`→`, so it keeps the `017` hint armed.
+    public func runEdgeClick(_ action: EdgeClickAction) async {
+        await navigateItem(action == .next ? .next : .previous)
+    }
+
     /// FR-005 / Q17: any input other than the confirming `←`/`→` disarms a pending boundary hint.
     public func noteNonBoundaryInput() {
         guard gallery.arbiter.isArmed else { return }

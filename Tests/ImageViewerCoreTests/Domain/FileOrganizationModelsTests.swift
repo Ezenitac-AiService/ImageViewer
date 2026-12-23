@@ -95,3 +95,47 @@ struct FileOrganizationModelsTests {
         #expect(rename == .rename(entryID: "a.jpg", originalURL: urlA, renamedURL: urlB))
     }
 }
+
+@Suite("018 UndoableActionRecord batch and group (T042)")
+struct UndoableBatchRecordTests {
+    private func entry(_ name: String) -> ImageEntry {
+        ImageEntry(id: name, url: URL(fileURLWithPath: "/tmp/\(name)"), detectedFormat: .png, fileSizeBytes: 1)
+    }
+
+    @Test("A batch replays in reverse order")
+    func batchReverse() {
+        let records: [UndoableActionRecord] = (0..<3).map { i in
+            .move(entry: entry("f\(i)"), originalIndex: i, originalURL: URL(fileURLWithPath: "/a/f\(i)"), movedURL: URL(fileURLWithPath: "/b/f\(i)"))
+        }
+        let batch = UndoableActionRecord.batch(records)
+        #expect(batch.undoReplayOrder == Array(records.reversed()))
+        #expect(batch.itemCount == 3)
+    }
+
+    @Test("A group record keeps every original and moved URL")
+    func groupKeepsURLs() {
+        let moves = (0..<4).map { i in
+            GroupedMove(entry: entry("g\(i)"), originalIndex: i,
+                        originalURL: URL(fileURLWithPath: "/w/g\(i)"), movedURL: URL(fileURLWithPath: "/w/New/g\(i)"))
+        }
+        let record = UndoableActionRecord.groupIntoFolder(folderURL: URL(fileURLWithPath: "/w/New"), moves: moves)
+        guard case .groupIntoFolder(let folder, let kept) = record else {
+            Issue.record("wrong case")
+            return
+        }
+        #expect(folder.lastPathComponent == "New")
+        #expect(kept.map(\.originalURL) == moves.map(\.originalURL))
+        #expect(kept.map(\.movedURL) == moves.map(\.movedURL))
+        #expect(record.itemCount == 4)
+    }
+
+    @Test("Existing single-item cases are unchanged")
+    func existingCases() {
+        let trash = UndoableActionRecord.trash(entry: entry("t"), originalIndex: 0, originalURL: URL(fileURLWithPath: "/t"),
+                                               trashedURL: URL(fileURLWithPath: "/T/t"), isSingleFileMode: false)
+        #expect(trash.undoReplayOrder == [trash])
+        #expect(trash.itemCount == 1)
+        #expect(trash.originalURL == URL(fileURLWithPath: "/t"))
+    }
+}
+

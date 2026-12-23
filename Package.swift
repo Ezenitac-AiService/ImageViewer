@@ -47,7 +47,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ImageViewerMacAppTests",
-            dependencies: ["ImageViewerCore", "ImageViewerMacApp"],
+            dependencies: ["ImageViewerCore", "ImageViewerMacApp", "ImageViewerDecoderService"],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
             ]
