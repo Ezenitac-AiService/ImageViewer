@@ -10,14 +10,15 @@ final class WindowFixture {
     let coordinator: WindowCoordinator
     let delegate = ImageViewerAppDelegate()
 
-    init(organizer: FileOrganizing = SystemFileOrganizer(), trash: TrashFileOperator? = nil) throws {
+    init(organizer: FileOrganizing = SystemFileOrganizer(), trash: TrashFileOperator? = nil, allowsTabs: Bool = true) throws {
         let files = try SessionFixture.build()
         self.files = files
         coordinator = WindowCoordinator(
             context: files.context,
             makeModel: { files.session(organizer: organizer, trash: trash) },
             makeWindow: { OffscreenWindow() },
-            frameName: nil
+            frameName: nil,
+            allowsTabs: allowsTabs
         )
         delegate.coordinator = coordinator
     }

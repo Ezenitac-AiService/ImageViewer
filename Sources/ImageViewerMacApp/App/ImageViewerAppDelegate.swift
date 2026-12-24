@@ -113,6 +113,9 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         coordinator.open(urls)
     }
 
+    /// The "+" button of the tab bar; AppKit shows it because this method exists (`019` FR-007).
+    @objc public func newWindowForTab(_ sender: Any?) { coordinator.newTab() }
+
     /// Clicking the Dock icon while only Settings is open.
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard coordinator.controllers.isEmpty else { return true }

@@ -575,7 +575,7 @@ public final class CanvasHostNSView: NSView {
     /// Safely copies pixels from a validated `IOSurface` under `.readOnly` lock into an
     /// owned `CGImage` for non-Metal `CALayer` fallback (`T024`, prevents Use-After-Unlock)
     /// and clipboard Copy Image (`015`).
-    static func copyCGImage(from frame: IsolatedDecodedFrame) -> CGImage? {
+    nonisolated static func copyCGImage(from frame: IsolatedDecodedFrame) -> CGImage? {
         let surface = frame.surface
         let width = IOSurfaceGetWidth(surface)
         let height = IOSurfaceGetHeight(surface)

@@ -25,6 +25,8 @@ public struct GalleryNotice: Equatable, Sendable {
         case zoomClamped
         /// More items were opened at once than the limit (`019` FR-003).
         case openLimit
+        /// The location of a closed tab is gone (`019` FR-008).
+        case closedTabUnavailable
     }
 
     public let kind: Kind

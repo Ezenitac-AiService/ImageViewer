@@ -1,0 +1,104 @@
+import AVFoundation
+import CoreGraphics
+import Foundation
+import ImageViewerCore
+
+/// What a tab was doing when it was hidden, and one small still picture (`019` FR-011, R7).
+struct HiddenTabState {
+    static let maxPreviewSide = 1_280
+
+    var preview: CGImage?
+    var video: (position: CMTime, isPlaying: Bool)?
+    var hadSlideshow = false
+    var wasReadingCaptureDates = false
+    var previewTask: Task<Void, Never>?
+
+    /// Another item is current now: neither the picture nor the position belongs to it.
+    mutating func forgetItem() {
+        previewTask?.cancel()
+        previewTask = nil
+        preview = nil
+        video = nil
+    }
+}
+
+extension MacViewerModel {
+    /// Stops everything that only a visible tab needs, and lets go of its pictures. A file operation of this
+    /// tab goes on, and open prompts stay.
+    func hideTab() {
+        guard !isTabHidden else { return }
+        var state = HiddenTabState()
+        state.hadSlideshow = session.isSlideshowActive
+        stopSlideshow()
+        if videoController.player != nil {
+            state.video = videoController.position.map { ($0, videoController.isPlaying) }
+            videoController.teardown()
+        }
+        decodeTask?.cancel()
+        closeSelectionInfo()
+        state.wasReadingCaptureDates = scanCoordinator.isReadingCaptureDates
+        whileHidden = state
+        isTabHidden = true
+        makePreview(image: currentImage, frame: currentSurface)
+        currentImage = nil
+        currentSurface = nil
+        thumbnailCoordinator.suspend()
+        scanCoordinator.suspend()
+        if relistTask != nil { isListStale = true }
+    }
+
+    /// Shows the tab as it was: first the small picture, then everything again.
+    func showTab() {
+        guard isTabHidden else { return }
+        isTabHidden = false
+        let state = whileHidden
+        state.previewTask?.cancel()
+        whileHidden = HiddenTabState()
+        thumbnailCoordinator.resume()
+        scanCoordinator.resume()
+        guard madeFor == nil else { return openMadeForPlace() }
+        if missingLocation != nil { return reopenReturnedLocation() }
+        catchUpWithFolder()
+        guard let entry = session.currentEntry else { return }
+        // Actual size counts pixels, and the small picture has fewer.
+        if session.transform.fitMode != .actualSize { currentImage = state.preview }
+        scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true, isNewImage: false)
+        if let video = state.video { videoController.resume(at: video.position, playing: video.isPlaying) }
+        if state.hadSlideshow, !session.isSlideshowActive { toggleSlideshow() }
+        if state.wasReadingCaptureDates { startCaptureDateLoadingIfNeeded() }
+    }
+
+    /// Reads the folder again when it changed meanwhile, and only its cards otherwise.
+    private func catchUpWithFolder() {
+        guard case .folder(let url, _) = session.accessMode, url.path != "/" else { return isListStale = false }
+        if isListStale {
+            isListStale = false
+            isCatchingUp = true
+            relistCurrentFolder()
+        } else {
+            Task { await rescanCards() }
+        }
+    }
+
+    private func makePreview(image: CGImage?, frame: IsolatedDecodedFrame?) {
+        guard image != nil || frame != nil else { return }
+        whileHidden.previewTask = Task { [weak self] in
+            let preview = await Task.detached(priority: .userInitiated) {
+                (image ?? frame.flatMap(CanvasHostNSView.copyCGImage)).flatMap(Self.reduced)
+            }.value
+            guard let self, isTabHidden, !Task.isCancelled else { return }
+            whileHidden.preview = preview
+        }
+    }
+
+    nonisolated static func reduced(_ image: CGImage) -> CGImage? {
+        let scale = min(1, Double(HiddenTabState.maxPreviewSide) / Double(max(image.width, image.height)))
+        let size = (width: max(1, Int(Double(image.width) * scale)), height: max(1, Int(Double(image.height) * scale)))
+        guard let context = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: size.width, height: size.height))
+        return context.makeImage()
+    }
+}

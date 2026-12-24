@@ -14,18 +14,23 @@ final class WindowCoordinator {
     private let makeModel: @MainActor () -> MacViewerModel
     private let makeWindow: @MainActor () -> NSWindow
     private let frameName: String?
+    let allowsTabs: Bool
+    /// The tabs closed in this run (FR-008).
+    private(set) var closedTabs = ClosedTabStack()
 
     init(
         context: ViewerAppContext,
         makeModel: (@MainActor () -> MacViewerModel)? = nil,
         makeWindow: @escaping @MainActor () -> NSWindow = WindowCoordinator.standardWindow,
-        frameName: String? = "ViewerWindow"
+        frameName: String? = "ViewerWindow",
+        allowsTabs: Bool = true
     ) {
         self.context = context
         self.makeModel = makeModel ?? { MacViewerModel(context: context, filePanel: MacFilePanel()) }
         self.makeWindow = makeWindow
         self.frameName = frameName
-        NSWindow.allowsAutomaticWindowTabbing = false  // until `019` T049
+        self.allowsTabs = allowsTabs
+        NSWindow.allowsAutomaticWindowTabbing = allowsTabs
     }
 
     var sessions: [MacViewerModel] { controllers.map(\.model) }
@@ -80,16 +85,95 @@ final class WindowCoordinator {
 
     @discardableResult
     private func openWindow() -> MacViewerModel {
-        let window = makeWindow()
-        let controller = ViewerWindowController(model: makeModel(), window: window)
-        controller.onBecomeKey = { [weak self] in self?.setFront($0.model) }
-        controller.onFullscreenChange = { [weak self] _ in self?.onFullscreenChange() }
-        controller.onClose = { [weak self] in self?.didClose($0) }
-        place(window)
+        let controller = makeController()
+        place(controller.window)
         controllers.append(controller)
         setFront(controller.model)
-        window.makeKeyAndOrderFront(nil)
+        controller.window.makeKeyAndOrderFront(nil)
         return controller.model
+    }
+
+    private func makeController() -> ViewerWindowController {
+        let controller = ViewerWindowController(model: makeModel(), window: makeWindow(), allowsTabs: allowsTabs)
+        controller.onBecomeKey = { [weak self] controller in
+            self?.setFront(controller.model)
+            self?.updateVisibility()
+        }
+        controller.onTabsChange = { [weak self] in self?.updateVisibility() }
+        controller.onFullscreenChange = { [weak self] _ in self?.onFullscreenChange() }
+        controller.onClose = { [weak self] in self?.didClose($0, record: $1) }
+        return controller
+    }
+
+    /// The selected tab of every window is shown, the others are hidden (FR-011).
+    func updateVisibility() {
+        func isFront(_ controller: ViewerWindowController) -> Bool {
+            controller.window.tabGroup?.selectedWindow.map { $0 === controller.window } ?? true
+        }
+        // What is hidden lets go of its memory first.
+        for controller in controllers where !isFront(controller) { controller.model.hideTab() }
+        for controller in controllers where isFront(controller) { controller.model.showTab() }
+    }
+
+    // MARK: Tabs (FR-007, FR-008, contract C5)
+
+    var frontController: ViewerWindowController? { controllers.first { $0.model === front.model } }
+
+    /// A tab for `place` right behind the front one, which stays in front. It loads when it is first shown.
+    @discardableResult
+    func openBackgroundTab(_ place: ClosedTabRecord) -> ViewerWindowController? {
+        guard let host = frontController else { return openTab(place) }
+        return addTab(place, behind: host)
+    }
+
+    /// A tab right behind the front one that comes to the front, or a window when there is none.
+    @discardableResult
+    func openTab(_ place: ClosedTabRecord?) -> ViewerWindowController? {
+        guard allowsTabs, let host = frontController else {
+            let model = openWindow()
+            model.madeFor = place
+            model.openMadeForPlace()
+            return frontController
+        }
+        let controller = addTab(place, behind: host)
+        setFront(controller.model)
+        controller.window.makeKeyAndOrderFront(nil)
+        updateVisibility()
+        return controller
+    }
+
+    private func addTab(_ place: ClosedTabRecord?, behind host: ViewerWindowController) -> ViewerWindowController {
+        let controller = makeController()
+        controller.model.madeFor = place
+        controller.model.isTabHidden = true
+        controllers.append(controller)
+        host.window.addTabbedWindow(controller.window, ordered: .above)
+        return controller
+    }
+
+    /// `⌘T`: the place of the front tab again, or an empty start view.
+    func newTab() { openTab(front.model?.place) }
+
+    /// `⌘⇧T`: the tab that was closed last. One whose location is gone is reported and opens nothing.
+    func reopenClosedTab() {
+        switch closedTabs.popFirstAvailable() {
+        case .available(let record): openTab(record)
+        case .unavailable(let record):
+            let model = front.model ?? openWindow()
+            model.gallery.post(.closedTabUnavailable, String(format: model.localized("tab.unavailable"), LogRedactor.sanitize(record.url.lastPathComponent)))
+        case nil: break
+        }
+    }
+
+    /// The tabs of each window in their order, the front window first.
+    var tabGroups: [[ViewerWindowController]] {
+        var groups: [[ViewerWindowController]] = []
+        for controller in [frontController].compactMap({ $0 }) + controllers where !groups.joined().contains(where: { $0 === controller }) {
+            let windows = controller.window.tabGroup?.windows ?? [controller.window]
+            let group = windows.compactMap { window in controllers.first { $0.window === window } }
+            groups.append(group.isEmpty ? [controller] : group)
+        }
+        return groups
     }
 
     /// The first window appears where the last one was, and each further one a step beside it.
@@ -139,9 +223,11 @@ final class WindowCoordinator {
         context.settings.messageTarget = model
     }
 
-    private func didClose(_ controller: ViewerWindowController) {
+    private func didClose(_ controller: ViewerWindowController, record: ClosedTabRecord?) {
+        if let record { closedTabs.push(record) }
         saveFrame(of: controller)
         controllers.removeAll { $0 === controller }
+        defer { updateVisibility() }
         guard front.model === controller.model else { return }
         // AppKit makes the next window key a moment later; menus must not describe a closed one.
         let next = NSApp?.orderedWindows.lazy.compactMap { window in self.controllers.first { $0.window === window } }.first

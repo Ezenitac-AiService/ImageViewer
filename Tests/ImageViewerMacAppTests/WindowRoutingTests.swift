@@ -27,8 +27,7 @@ struct WindowRoutingTests {
         #expect(c.controllers.count == 3)
         c.open([f.files.archive, f.files.nested])
         #expect(c.controllers.count == 5)
-        #expect(c.controllers.allSatisfy { $0.window.isVisible && $0.window.tabbingMode == .disallowed })
-        #expect(NSWindow.allowsAutomaticWindowTabbing == false)
+        #expect(c.controllers.allSatisfy(\.window.isVisible) && c.tabGroups.count == 5)
         for controller in c.controllers {
             #expect(!controller.window.title.contains("/"))
         }

@@ -234,7 +234,17 @@ public final class MacViewerModel: ObservableObject {
     private var fileDetailsForwarder: AnyCancellable?
     var decodeTask: Task<Void, Never>?
     private var slideshowTask: Task<Void, Never>?
-    private var activeAccess: FolderAccessGrant?
+    private(set) var activeAccess: FolderAccessGrant?
+    /// The location that a new tab is going to show when it is first seen (`019` T048).
+    @Published var madeFor: ClosedTabRecord?
+    /// Another tab of the window is in front (`019` FR-011).
+    @Published var isTabHidden = false
+    /// What a hidden tab goes on with when it is shown.
+    var whileHidden = HiddenTabState()
+    /// The folder may have changed while the tab was hidden.
+    var isListStale = false
+    /// The tab is shown, but its list is not current yet: file commands wait (FR-004).
+    @Published var isCatchingUp = false
     public var activeSecurityScopedURL: URL? { activeAccess?.url }
     private var lastRandomTransition: SlideshowTransitionEffect?
     private var galleryChangeForwarder: AnyCancellable?
@@ -1377,10 +1387,11 @@ public final class MacViewerModel: ObservableObject {
 
     /// `keepsMessage`: a file action just posted its result (for example a rollback), so decoding the
     /// current image must not clear or replace that message (`018` T097).
-    func scheduleDecode(url: URL, isSlideshowAdvance: Bool, keepsMessage: Bool = false) {
+    func scheduleDecode(url: URL, isSlideshowAdvance: Bool, keepsMessage: Bool = false, isNewImage: Bool = true) {
         let keepsMessage = keepsMessage && diagnosticMessage != nil
         decodeTask?.cancel()
-        applyViewLocksForNewImage()
+        if isNewImage { applyViewLocksForNewImage() }
+        guard !isTabHidden else { return whileHidden.forgetItem() }  // decoded when the tab is shown
         if session.currentEntry?.mediaKind == .video {
             currentImage = nil
             currentSurface = nil

@@ -317,3 +317,5 @@
 "missing.message" = "“%@” was moved or put in the Trash from another window.";
 "missing.openParent" = "Open Parent Folder";
 "open.limit" = "Up to %1$d items open at once. %2$d were not opened.";
+"tab.unavailable" = "The tab was not reopened because “%@” cannot be found.";
+"tab.updating" = "The list is being updated. Try again in a moment.";

@@ -75,7 +75,8 @@ extension MacViewerModel {
 
     /// Why file commands are off here while another window works, or `nil`.
     public var fileCommandBlockedReason: String? {
-        context.fileLock.isHeld(byOtherThan: id) ? localized("batch.busyElsewhere") : nil
+        if isCatchingUp { return localized("tab.updating") }
+        return context.fileLock.isHeld(byOtherThan: id) ? localized("batch.busyElsewhere") : nil
     }
 
     /// Explains a refused file command. Returns `true` while another window changes files.
@@ -201,7 +202,7 @@ extension MacViewerModel {
             if change.needsRelisting(root: rootPath, recursive: isRecursiveEffective) {
                 relistCurrentFolder()
             } else if change.changesContainers, change.removed.contains(where: { FolderChange.isDirectChild($0, of: rootPath) }) {
-                Task { await rescanCards() }
+                if isTabHidden { isListStale = true } else { Task { await rescanCards() } }
             }
         case .archive(let url, _):
             let path = FolderChange.path(of: url)
@@ -350,11 +351,13 @@ extension MacViewerModel {
     /// that arrives meanwhile, also one of the window itself, starts it over, so an older listing
     /// never brings a removed file back.
     func relistCurrentFolder() {
+        guard !isTabHidden else { return isListStale = true }
         relistRequests += 1
         guard relistTask == nil else { return }
         relistTask = Task { [weak self] in
             await self?.runRelisting()
             self?.relistTask = nil
+            self?.isCatchingUp = false
         }
     }
 
@@ -413,7 +416,7 @@ extension MacViewerModel {
     }
 
     @discardableResult
-    private func rescanCards() async -> [ImageEntry]? {
+    func rescanCards() async -> [ImageEntry]? {
         guard case .folder(let root, _) = session.accessMode else { return nil }
         return await scanCoordinator.rescan(folder: root, sortMode: settings.naturalSortMode, previewStyle: settings.folderPreviewStyle)
     }
@@ -466,11 +469,12 @@ extension MacViewerModel {
         let missing = MissingLocation(name: LogRedactor.sanitize(url.lastPathComponent), watch: watch,
                                       nearestParent: parent.path == "/" ? nil : parent, currentItemID: currentItemID)
         missingLocation = missing
-        AccessibilityAnnouncer.announce(String(format: localized("missing.message"), missing.name))
+        if !isTabHidden { AccessibilityAnnouncer.announce(String(format: localized("missing.message"), missing.name)) }
     }
 
     /// Opens a missing location again once the item itself is back.
     func reopenReturnedLocation() {
+        guard !isTabHidden else { return }  // when the tab is shown
         if let missing = missingLocation, missing.watch.isPresent { reopenLocation(at: missing.currentItemID) }
     }
 
