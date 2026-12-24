@@ -8,8 +8,8 @@
 - **지원 타깃**: Apple Silicon `arm64` **`macOS 26+`** 전용 (CI: `macos-26`). `macOS 15 Sequoia` 이하는 지원하지 않습니다(헌장 `v5.0.0`). `Linux`, `Android`, Intel `x86_64`, `Windows` 지원은 은퇴했습니다.
 - PR 전 실행 항목:
   ```bash
-  swift test -Xswiftc -swift-version -Xswiftc 6
-  swift test --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
-  swift test --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
+  swift test --no-parallel -Xswiftc -swift-version -Xswiftc 6
+  swift test --no-parallel --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
+  swift test --no-parallel --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
   python3 packaging/verify/verify-repo-governance.py
   ```

@@ -11,9 +11,9 @@ Data: [data-model.md](./data-model.md).
 ## Automated checks (every pull request)
 
 ```bash
-swift test -Xswiftc -swift-version -Xswiftc 6
-swift test --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
-swift test --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
+swift test --no-parallel -Xswiftc -swift-version -Xswiftc 6
+swift test --no-parallel --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
+swift test --no-parallel --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
 python3 -m unittest packaging/verify/test_verify_repo_governance.py
 python3 packaging/verify/verify-repo-governance.py
 bash packaging/macos/package-macos.sh

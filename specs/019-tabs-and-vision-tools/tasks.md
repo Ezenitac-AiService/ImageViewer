@@ -533,6 +533,11 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   not changed. Alone it needs 0.17 s under TSan, twice. The functional suites were still running, and waiting 45 s for quiet was too
   short. An attempt over its limit does not count any more when other tests keep the main actor busy right after it, for at most 5
   minutes. In a quiet process three slow attempts still fail. A test covers this rule and fails without it.
+- **Fourth CI run of pull request #33** (`1ebe24a`): all timing tests passed. Under ASan an older test got its first thumbnail not
+  within 60 s, and simple tests beside it took 50 s and more. About 390 app tests start at once and mostly wait for the one main actor.
+  By the user's decision CI, README, CONTRIBUTING, and quickstart.md now run one test at a time (`--no-parallel`). No test was
+  removed and no limit changed. On this Mac: 167 s instead of 147 s, and the slowest test takes 10 s instead of 42 s. All 633 tests
+  pass this way in the normal, TSan, and ASan steps.
 - **Packaged app** after this change: 700 files were moved to the Trash with three tabs on their folder. The other tabs were empty at once, and
   after `⌘Z` all 700 files were back in the folder and in every tab.
 - **Timing and memory tests**: `TabPerfTests` counted the memory of the whole test process and failed once (264 MB) while other
