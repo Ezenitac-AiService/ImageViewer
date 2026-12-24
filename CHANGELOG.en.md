@@ -25,6 +25,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - **App icon & repository visual assets**: Transparent `ImageViewer.png` (`1024×1024` RGBA), `packaging/macos/AppIcon.icns` (wired into `Info.plist.in` and `package-macos.sh`), `docs/assets/github-banner.png`, and `docs/assets/web-hero.png`.
 
 ### Fixed
+- Photos taken upright (EXIF orientation `6` and `8`) were shown upside down, and photos with orientation `7` as an empty picture.
 - Rotation (`⌘R`/`⇧⌘R` and the rotation lock) did not appear on screen for images from the isolated decoder. It now runs on the GPU.
 - `A`/`D`/`W`/`S`/`F` and the browser `⌘A` did not work while a Korean input source was active.
 - Some thumbnails kept the failure icon (⚠︎) or the previous folder's picture after a folder change or Undo.

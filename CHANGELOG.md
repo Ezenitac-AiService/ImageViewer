@@ -25,6 +25,7 @@ GPLv3 §5(a)에 따른 수정 고지: 2026-12-23 `Ezenitac-AiService`가 Constit
 - **앱 아이콘 및 저장소 시각 자산**: 투명 배경 `ImageViewer.png`(`1024×1024` RGBA), `packaging/macos/AppIcon.icns`(`Info.plist.in`·`package-macos.sh` 연동), `docs/assets/github-banner.png`, `docs/assets/web-hero.png` 반영.
 
 ### 수정됨 (Fixed)
+- 세로로 찍은 사진(EXIF 방향 `6`, `8`)이 위아래가 뒤집혀 보이고, 방향 `7`인 사진은 빈 화면으로 보이던 문제.
 - 격리 디코더로 연 이미지에서 회전(`⌘R`/`⇧⌘R`, 회전 잠금)이 화면에 나타나지 않던 문제. 이제 GPU에서 회전합니다.
 - 한글 입력 상태에서 `A`/`D`/`W`/`S`/`F`와 브라우저의 `⌘A`가 동작하지 않던 문제.
 - 폴더를 옮기거나 되돌리기를 한 뒤 일부 썸네일이 실패 표시(⚠︎)나 이전 폴더의 그림으로 남던 문제.
