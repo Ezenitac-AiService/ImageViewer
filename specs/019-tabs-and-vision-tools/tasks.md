@@ -176,7 +176,7 @@
 
 ### Prove the open point first
 
-- [ ] T059 [US3] Prove in a packaged build that text recognition runs inside the real `DecoderService.xpc` with unchanged entitlements, and measure first and later runs (open point of R12). Record the result in `specs/019-tabs-and-vision-tools/research.md` R12. If it fails, stop and return to planning
+- [X] T059 [US3] Prove in a packaged build that text recognition runs inside the real `DecoderService.xpc` with unchanged entitlements, and measure first and later runs (open point of R12). Record the result in `specs/019-tabs-and-vision-tools/research.md` R12. If it fails, stop and return to planning
 
 ### Tests for User Story 3 (write first, must fail) ⚠️
 
@@ -543,6 +543,11 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
 - **Timing and memory tests**: `TabPerfTests` counted the memory of the whole test process and failed once (264 MB) while other
   suites ran in it. It now counts the pictures that the tabs hold, and SC-003 is measured in the app (step 9). One boundary hint
   test used the real clock with a 2 s limit and failed once on a busy machine. It now uses the test clock.
+
+### PR ③ Recognition (branch `019-text-qr-recognition`)
+
+- **T059** (disposable packaged copy, own bundle IDs, entitlements unchanged): pass. Text recognition runs inside the real helper.
+  First run 16.7 s, later runs 0.20–0.48 s, every line correct. Numbers in research.md R12.
 
 ## Phase 9: Convergence
 

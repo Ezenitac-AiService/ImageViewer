@@ -178,9 +178,19 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
   helper's entitlements.
 - The connection has its own time limit of `60 s`, because the existing `15 s` limit is shorter than
   the first preparation. A cancel or timeout closes only this connection.
-- **Not verified**: The probe ran as an app with the helper's entitlements, not inside a real XPC
-  service. The first PR ③ task proves it in the packaged app. If it fails, this decision returns to
-  planning and is not worked around.
+- **Evidence [MEASURED]** (T059, packaged app, recognition inside the real `DecoderService.xpc`, unchanged entitlements, new bundle
+  IDs for the app and the helper, in a disposable copy of the code):
+
+| Run | Result |
+|-----|--------|
+| First recognition after installing | `16.7 s`, 5 of 5 lines correct |
+| Later ones, Korean and English page, 1.4 MP | `0.20–0.24 s`, 5 of 5 lines |
+| 38 lines, 12 MP | `0.43–0.48 s`, 38 of 38 lines |
+| First recognition after starting the app again | `0.28 s` |
+| Memory of the helper with 12 MP | `190 MB` at most |
+
+  The helper could neither read a file of the user nor open a connection ("Operation not permitted"), and neither process had a
+  socket.
 - **Rejected**: Recognition in the main process. It is simpler, but puts the parsing of untrusted
   content in the process that can write user files.
 
