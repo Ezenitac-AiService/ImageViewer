@@ -98,7 +98,7 @@ struct RecognitionOverlayTests {
         defer { window.close() }
         let children = view.accessibilityChildren() as? [NSAccessibilityElement] ?? []
         #expect(children.map { $0.accessibilityValue() as? String } == ["첫 줄", "second"])
-        #expect(children.allSatisfy { $0.accessibilityRole() == .staticText })
+        #expect(children.allSatisfy { $0.accessibilityRole() == .staticText && $0.isAccessibilityEnabled() })
         #expect(children.count == 2 && children[0].accessibilityFrame().minY > children[1].accessibilityFrame().minY)
         #expect(children[0].accessibilityFrame().width == 800 && children[0].accessibilityFrame().height.rounded() == 25)
     }

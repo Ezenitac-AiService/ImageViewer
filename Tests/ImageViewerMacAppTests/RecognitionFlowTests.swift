@@ -134,6 +134,16 @@ struct RecognitionFlowTests {
         #expect(model.canvasContextMenu()?.items.contains { $0.title == title } == false)
     }
 
+    @Test("Copying replaces the clipboard with exactly this text")
+    func systemClipboard() async {
+        let name = NSPasteboard.Name("iv-text-\(UUID().uuidString)")
+        defer { NSPasteboard(name: name).releaseGlobally() }
+        let presenter = SystemClipboardAndFinderPresenter(pasteboardName: name)
+        #expect(await presenter.copyText("earlier"))
+        #expect(await presenter.copyText("한글 one\ntwo\u{202E}"))
+        #expect(NSPasteboard(name: name).string(forType: .string) == "한글 one\ntwo\u{202E}" && NSPasteboard(name: name).pasteboardItems?.count == 1)
+    }
+
     // MARK: Ending
 
     enum Ending: CaseIterable, Sendable { case escape, nextImage, browser, hidden, closed, otherFolder, emptiedFolder }

@@ -107,6 +107,7 @@ class ImageMarksView: NSView {
             if let label { setAccessibilityLabel(label) }
             setAccessibilityValue(value)
             setAccessibilityParent(view)
+            setAccessibilityEnabled(true)  // otherwise VoiceOver calls it dimmed
         }
 
         override func accessibilityFrame() -> NSRect {

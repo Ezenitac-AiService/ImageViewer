@@ -158,7 +158,7 @@ struct QRCodeFlowTests {
         #expect(view.hitTest(CGPoint(x: 450, y: 250)) === view && view.hitTest(CGPoint(x: 700, y: 250)) == nil)
         let children = try #require(view.accessibilityChildren() as? [NSAccessibilityElement])
         #expect(children.map { $0.accessibilityLabel() } == ["Code 1", "Code 2"] && children.map { $0.accessibilityValue() as? String } == ["one", "two↵"])
-        #expect(children.allSatisfy { $0.accessibilityRole() == .button } && children[0].accessibilityPerformPress())
+        #expect(children.allSatisfy { $0.accessibilityRole() == .button && $0.isAccessibilityEnabled() } && children[0].accessibilityPerformPress())
         #expect(chosen == [1, 0])
     }
 
