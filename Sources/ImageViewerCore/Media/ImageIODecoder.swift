@@ -161,15 +161,15 @@ public struct ImageIODecoder: ImageDecoding {
         case .right:
             targetWidth = height
             targetHeight = width
-            transform = transform.translatedBy(x: height, y: 0).rotated(by: .pi / 2)
+            transform = transform.translatedBy(x: 0, y: width).rotated(by: -.pi / 2)  // a quarter turn to the right
         case .rightMirrored:
             targetWidth = height
             targetHeight = width
-            transform = transform.scaledBy(x: -1, y: 1).rotated(by: -.pi / 2)
+            transform = transform.scaledBy(x: 1, y: -1).rotated(by: -.pi / 2)
         case .left:
             targetWidth = height
             targetHeight = width
-            transform = transform.translatedBy(x: 0, y: width).rotated(by: 3 * .pi / 2)
+            transform = transform.translatedBy(x: height, y: 0).rotated(by: .pi / 2)  // a quarter turn to the left
         }
 
         let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
