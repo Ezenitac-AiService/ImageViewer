@@ -371,3 +371,12 @@
 "settings.019.finderOpen.newTab" = "새 탭";
 "settings.019.restore" = "윈도우와 탭 복원";
 "settings.019.restore.detail" = "앱을 정상적으로 종료하면 열려 있던 위치를 저장하고 다음에 다시 엽니다. 최대 40개까지 저장합니다.";
+"menu.recognizeText" = "텍스트 인식";
+"recognition.running" = "텍스트를 인식하는 중…";
+"recognition.preparing" = "텍스트 인식을 준비하는 중… 처음에는 시간이 걸립니다.";
+"recognition.noText" = "텍스트를 찾지 못했습니다.";
+"recognition.failed" = "텍스트를 인식하지 못했습니다.";
+"recognition.timedOut" = "텍스트 인식이 60초 안에 끝나지 않아 중단했습니다.";
+"recognition.imageChanged" = "이미지를 연 뒤 파일이 바뀌어 결과를 표시하지 않았습니다.";
+"recognition.found" = "텍스트 %d줄을 찾았습니다.";
+"recognition.copied" = "텍스트를 복사했습니다.";

@@ -371,3 +371,12 @@
 "settings.019.finderOpen.newTab" = "New Tab";
 "settings.019.restore" = "Restore windows and tabs";
 "settings.019.restore.detail" = "Saves the open locations when you quit the app and opens them again next time. Up to 40 tabs are saved.";
+"menu.recognizeText" = "Recognize Text";
+"recognition.running" = "Recognizing text…";
+"recognition.preparing" = "Preparing text recognition… The first time takes a while.";
+"recognition.noText" = "No text was found.";
+"recognition.failed" = "The text could not be recognized.";
+"recognition.timedOut" = "Text recognition did not finish within 60 seconds and was stopped.";
+"recognition.imageChanged" = "The file changed after the image was opened, so no result is shown.";
+"recognition.found" = "Lines of text found: %d";
+"recognition.copied" = "The text was copied.";

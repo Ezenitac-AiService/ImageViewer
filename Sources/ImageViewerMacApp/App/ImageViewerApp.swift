@@ -28,7 +28,16 @@ public final class MacViewerModel: ObservableObject {
         set { context.settings.assign(newValue, from: self) }
     }
     @Published public var currentImage: CGImage?
-    @Published public var currentSurface: IsolatedDecodedFrame?
+    @Published public var currentSurface: IsolatedDecodedFrame? {
+        // A recognition belongs to one displayed picture (`019` FR-015).
+        didSet { if currentSurface?.metadata.generationID != oldValue?.metadata.generationID { endRecognition() } }
+    }
+    /// Recognizing text in the displayed picture (`019` data-model §4).
+    @Published var recognition: RecognitionState = .idle
+    /// What is selected in the recognized text.
+    @Published var recognitionSelection: ImageViewerCore.TextSelection?
+    var recognitionTask: Task<Void, Never>?
+    var recognitionDelays = RecognitionDelays()
     @Published public var currentInfo: ImageInfoSnapshot?
     @Published var diagnostic: LocalizedMessage?
     /// `diagnostic` in the current language. The app itself sets `diagnostic`.
@@ -40,7 +49,9 @@ public final class MacViewerModel: ObservableObject {
     @Published public var isTopHovering: Bool = false
     @Published public var isBottomHovering: Bool = false
     @Published public var isDropTargeted: Bool = false
-    @Published public var viewMode: BrowserViewMode = .singleImage
+    @Published public var viewMode: BrowserViewMode = .singleImage {
+        didSet { if viewMode != .singleImage { endRecognition() } }
+    }
     @Published public var authorizedParentRootURL: URL?
     @Published public var trashConfirmation: TrashConfirmationState? {
         didSet { if trashConfirmation != nil { noteNonBoundaryInput() } }
@@ -1377,6 +1388,7 @@ public final class MacViewerModel: ObservableObject {
     /// current image must not clear or replace that message (`018` T097).
     func scheduleDecode(url: URL, isSlideshowAdvance: Bool, keepsMessage: Bool = false, isNewImage: Bool = true) {
         let keepsMessage = keepsMessage && diagnostic != nil
+        endRecognition()
         decodeTask?.cancel()
         if isNewImage { applyViewLocksForNewImage() }
         guard !isTabHidden else { return whileHidden.forgetItem() }  // decoded when the tab is shown
@@ -1458,6 +1470,8 @@ public final class MacViewerModel: ObservableObject {
                     var delaySeconds = AnimationTiming.normalizedDuration(frame.metadata.frameDurationSeconds, fallback: 0.1)
                     while !Task.isCancelled {
                         try await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                        // The frame stays while its text is read and shown.
+                        await self?.waitForRecognitionToEnd()
                         guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                         let nextFrame = try await decoderClient.decodeFrame(
                             url: url,
@@ -1465,6 +1479,7 @@ public final class MacViewerModel: ObservableObject {
                             frameIndex: nextIndex,
                             limits: limits
                         )
+                        await self?.waitForRecognitionToEnd()
                         guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                         self?.currentSurface = nextFrame
                         delaySeconds = AnimationTiming.normalizedDuration(nextFrame.metadata.frameDurationSeconds, fallback: 0.1)
@@ -1496,6 +1511,7 @@ public final class MacViewerModel: ObservableObject {
 
     /// Ends everything this window runs or holds when it closes, and when the app quits (`019`).
     func endSession() {
+        endRecognition()
         archiveOpening = nil
         stopSlideshow()
         videoController.teardown()

@@ -29,6 +29,8 @@ public struct GalleryNotice: Equatable, Sendable {
         case closedTabUnavailable
         /// Tabs of the last run that were not saved or not found (`019` FR-008a).
         case tabsNotRestored
+        /// How a recognition ended without a result (`019` FR-012).
+        case recognition
     }
 
     public let kind: Kind

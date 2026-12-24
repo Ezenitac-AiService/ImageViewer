@@ -70,6 +70,10 @@ extension DecoderXPCTransport {
 public struct IsolatedDecodedFrame: @unchecked Sendable {
     public let surface: IOSurfaceRef
     public let metadata: DecodedFrameMetadata
+    /// The file as it was when this frame was read, to recognize text only in the picture that is seen (`019` C7).
+    public internal(set) var file: FileSnapshot?
+    /// Which frame of an animated image this is.
+    public internal(set) var frameIndex = 0
 
     public init(surface: IOSurfaceRef, metadata: DecodedFrameMetadata) {
         self.surface = surface
@@ -530,6 +534,7 @@ public actor IsolatedDecoderClient {
             throw ViewerError.sandboxAccessDenied
         }
         defer { try? handle.close() }
+        let read = FileSnapshot(of: handle)
 
         let transport = getOrSpawnTransport()
         healthState = .decoding(generationID: generationID)
@@ -537,7 +542,7 @@ public actor IsolatedDecoderClient {
         let start = clock.now
 
         do {
-            let frame = try await withTimeout(timeoutDuration) {
+            var frame = try await withTimeout(timeoutDuration) {
                 try await transport.decodeFrame(
                     generationID: generationID,
                     fileHandle: handle,
@@ -563,6 +568,8 @@ public actor IsolatedDecoderClient {
             metrics.surfaceAllocBytes = Int64(IOSurfaceGetAllocSize(frame.surface))
             healthState = .idle
             lastFailedFile = nil
+            frame.file = read
+            frame.frameIndex = frameIndex
             return frame
         } catch let err as ViewerError {
             await handleFault(error: err, file: file, transport: transport)
@@ -701,10 +708,11 @@ public actor IsolatedDecoderClient {
             throw ViewerError.sandboxAccessDenied
         }
         defer { try? handle.close() }
+        let read = FileSnapshot(of: handle)
 
         let transport = getOrSpawnTransport()
         do {
-            return try await withTimeout(timeoutDuration) {
+            var frame = try await withTimeout(timeoutDuration) {
                 try await transport.decodeArchiveEntry(
                     generationID: generationID,
                     fileHandle: handle,
@@ -713,6 +721,8 @@ public actor IsolatedDecoderClient {
                     limits: limits
                 )
             }
+            frame.file = read
+            return frame
         } catch let err as ViewerError {
             if err == .helperCrashed || err == .helperTimedOut {
                 activeTransport = nil

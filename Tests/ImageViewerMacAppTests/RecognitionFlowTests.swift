@@ -1,0 +1,330 @@
+import AppKit
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import ImageViewerCore
+@testable import ImageViewerMacApp
+
+/// `019` T064 (contract C8, data-model §4 `RecognitionState`; FR-012, FR-014, FR-015, FR-020).
+@Suite("019 Recognizing text in a window (T064)", .serialized)
+@MainActor
+struct RecognitionFlowTests {
+    private let desk = RecognitionFlowTransport.Desk()
+    private let clipboard = RevealRecorder()
+
+    private func model(_ f: SessionFixture) -> MacViewerModel {
+        MacViewerModel(context: f.context, isolatedDecoderClient: desk.client(), trashOperator: f.trash, clipboardPresenter: clipboard)
+    }
+
+    /// A window that shows the first image of folder A.
+    private func showing(_ f: SessionFixture) async -> MacViewerModel {
+        let model = model(f)
+        model.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: false)
+        #expect(await waitUntil { model.currentSurface != nil })
+        return model
+    }
+
+    private func start(_ model: MacViewerModel) async {
+        let before = desk.questions.count
+        model.recognizeText()
+        #expect(await waitUntil { desk.questions.count == before + 1 })
+    }
+
+    private func result(_ model: MacViewerModel, _ lines: String...) async {
+        await start(model)
+        let text = RecognizedText(lines: lines.enumerated().flatMap { RecognizedText.sample(contentsOf: [$0.element], from: $0.offset) })
+        desk.questions.last?.answer(.success(text))
+        #expect(await waitUntil { model.recognizedText != nil })
+    }
+
+    // MARK: Result and copying
+
+    @Test("The text appears after the user asked for it, and only then; nothing is copied by itself")
+    func result() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(desk.questions.isEmpty && model.recognition == .idle && model.canRecognize)
+        await result(model, "안녕 하세요", "Hello")
+        #expect(desk.questions[0].source == .frame(0))
+        #expect(model.recognizedText?.fullText == "안녕 하세요\nHello" && clipboard.copiedTexts.isEmpty)
+        await model.copyRecognizedText()
+        model.recognitionSelection = TextSelection(anchor: TextPosition(line: 0, character: 3), focus: TextPosition(line: 1, character: 2))
+        await model.copyRecognizedText()
+        model.selectAllRecognizedText()
+        await model.copyRecognizedText()
+        #expect(clipboard.copiedTexts == ["안녕 하세요\nHello", "하세요\nHe", "안녕 하세요\nHello"])
+        // Asking again starts over.
+        await start(model)
+        #expect(model.recognizedText == nil && model.recognitionSelection == nil)
+    }
+
+    @Test("Without text a short notice says so, and errors have their own messages")
+    func otherEndings() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        for (answer, key) in [(.success(RecognizedText(lines: [])), "recognition.noText"), (.failure(ViewerError.helperCrashed), "recognition.failed"),
+                              (.failure(ViewerError.helperTimedOut), "recognition.timedOut")] as [(Result<RecognizedText, any Error>, String)] {
+            await start(model)
+            desk.questions.last?.answer(answer)
+            #expect(await waitUntil { model.recognition == .idle })
+            #expect(model.gallery.notice?.kind == .recognition && model.gallery.notice?.text == model.localized(key))
+        }
+        // The file was written again after it was displayed.
+        try Data(contentsOf: f.a.appendingPathComponent("img002.png")).write(to: f.a.appendingPathComponent("img001.png"))
+        model.recognizeText()
+        #expect(await waitUntil { model.recognition == .idle })
+        #expect(model.gallery.notice?.text == model.localized("recognition.imageChanged") && desk.questions.count == 3)
+        #expect(model.currentSurface != nil && model.diagnosticMessage == nil)
+    }
+
+    // MARK: Progress
+
+    @Test("Progress is seen after 500 ms, and after 3 s it says that recognition is being prepared")
+    func progress() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        #expect(model.recognitionDelays == .init(progress: .milliseconds(500), preparing: .seconds(3)))
+        model.recognitionDelays = .init(progress: .milliseconds(60), preparing: .milliseconds(200))
+        await start(model)
+        #expect(model.recognition == .running(.quiet) && model.recognitionNotice == nil)
+        #expect(await waitUntil { model.recognition == .running(.visible) })
+        #expect(model.recognitionNotice == model.localized("recognition.running"))
+        #expect(await waitUntil { model.recognition == .running(.preparing) })
+        #expect(model.recognitionNotice == model.localized("recognition.preparing"))
+        desk.questions.last?.answer(.success(.sample("done")))
+        #expect(await waitUntil { model.recognizedText != nil })
+        #expect(model.recognitionNotice == nil)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(model.recognizedText != nil, "an old timer changes nothing")
+    }
+
+    @Test("The time of an earlier recognition does not count for the next one")
+    func earlierTimer() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        model.recognitionDelays = .init(progress: .milliseconds(400), preparing: .seconds(3))
+        await start(model)
+        try await Task.sleep(for: .milliseconds(250))
+        model.endRecognition()
+        let again = ContinuousClock.now
+        await start(model)
+        try await Task.sleep(for: .milliseconds(220))
+        // On a machine that stalled here the new one may be due as well.
+        if again.duration(to: .now) < .milliseconds(390) { #expect(model.recognition == .running(.quiet)) }
+        #expect(await waitUntil { model.recognition == .running(.visible) })
+    }
+
+    // MARK: Ending
+
+    enum Ending: CaseIterable, Sendable { case escape, nextImage, browser, hidden, closed, otherFolder, emptiedFolder }
+
+    private func end(_ model: MacViewerModel, _ ending: Ending, _ f: SessionFixture) async throws {
+        switch ending {
+        case .escape: #expect(model.endRecognition())
+        case .nextImage: model.nextImage()
+        case .browser: model.viewMode = .browser
+        case .hidden: model.hideTab()
+        case .closed: model.endSession()
+        case .otherFolder: model.openFolder(url: f.b, persistBookmark: false, acquireSecurityScope: false)
+        case .emptiedFolder:
+            try FileManager.default.removeItem(at: f.a)
+            f.session().publishChange(removed: [f.a], changesContainers: true)
+        }
+    }
+
+    @Test("A running recognition stops when the image is left, and its late answer never appears", arguments: Ending.allCases)
+    func leavingWhileRunning(ending: Ending) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        await start(model)
+        let late = desk.questions[0]
+        try await end(model, ending, f)
+        #expect(model.recognition == .idle && model.recognitionNotice == nil)
+        #expect(await waitUntil { desk.closed == 1 }, "its connection is closed")
+        late.answer(.success(.sample("too late")))
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(model.recognition == .idle && model.gallery.notice?.kind != .recognition)
+        #expect(!model.endRecognition(), "Esc has nothing to end any more")
+    }
+
+    @Test("A visible result disappears when the image is left", arguments: Ending.allCases)
+    func leavingWithResult(ending: Ending) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        await result(model, "text")
+        try await end(model, ending, f)
+        #expect(model.recognition == .idle && model.recognizedText == nil && model.recognitionSelection == nil)
+    }
+
+    @Test("Zoom, pan, and rotation keep the result")
+    func viewChanges() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        await result(model, "text")
+        model.zoomBy(factor: 2)
+        model.panBy(delta: CGPoint(x: 5, y: 5))
+        model.rotateClockwise()
+        #expect(model.recognizedText?.fullText == "text")
+    }
+
+    // MARK: When it is available
+
+    @Test("It is not available in the browser, for videos, without an image, in a hidden tab, and under a prompt")
+    func availability() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let empty = model(f)
+        #expect(!empty.canRecognize)
+        let model = await showing(f)
+        #expect(model.canRecognize)
+        model.viewMode = .browser
+        #expect(!model.canRecognize)
+        model.viewMode = .singleImage
+        model.requestRename(model.session.currentEntry)
+        #expect(model.isRenamePresented && !model.canRecognize)
+        model.recognizeText()
+        #expect(model.recognition == .idle)
+        model.cancelRename()
+        #expect(model.canRecognize)
+        model.hideTab()
+        #expect(!model.canRecognize)
+        try Data([0]).write(to: f.b.appendingPathComponent("a.mp4"))
+        let video = self.model(f)
+        video.openSingleVideo(url: f.b.appendingPathComponent("a.mp4"))
+        #expect(!video.canRecognize)
+        video.recognizeText()
+        #expect(video.recognition == .idle && desk.questions.isEmpty)
+    }
+
+    // MARK: Animated images and archives
+
+    @Test("An animated image stands still while its frame is read and the result is seen, and goes on afterwards")
+    func animation() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let url = f.b.appendingPathComponent("moving.gif")
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, 4, nil))
+        for index in 0..<4 {
+            CGImageDestinationAddImage(destination, RecognitionFixtureBuilder.page(["Frame \(index)"], size: CGSize(width: 300, height: 100), fontSize: 30),
+                                       [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.1]] as CFDictionary)
+        }
+        #expect(CGImageDestinationFinalize(destination))
+        let model = model(f)
+        model.openSingleFile(url: url)
+        #expect(await waitUntil { (model.currentSurface?.frameIndex ?? 0) > 0 })
+        await start(model)
+        let index = try #require(model.currentSurface?.frameIndex)
+        #expect(desk.questions[0].source == .frame(index))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(model.currentSurface?.frameIndex == index && model.recognition != .idle)
+        desk.questions[0].answer(.success(.sample("Frame")))
+        #expect(await waitUntil { model.recognizedText != nil })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.currentSurface?.frameIndex == index && model.recognizedText != nil)
+        model.endRecognition()
+        #expect(await waitUntil { model.currentSurface?.frameIndex != index })
+    }
+
+    @Test("An image in an archive is read from the archive, with the password that opened it", arguments: [nil, "pass 1"] as [String?])
+    func archive(password: String?) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let archive = f.b.appendingPathComponent("book.zip")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        process.currentDirectoryURL = f.a
+        process.arguments = ["-q"] + (password.map { ["-P", $0] } ?? []) + [archive.path, "img001.png"]
+        try process.run()
+        process.waitUntilExit()
+        let model = model(f)
+        model.openArchive(url: archive)
+        if let password {
+            #expect(await waitUntil { model.isArchivePasswordPresented })
+            #expect(!model.canRecognize)
+            model.submitArchivePassword(password)
+        }
+        #expect(await waitUntil { model.currentSurface != nil && model.canRecognize })
+        await start(model)
+        guard case .archiveEntry(let entry, let data) = desk.questions[0].source else { return #expect(Bool(false), "not read from the archive") }
+        #expect(entry.id == "img001.png" && data == password.map { Data($0.utf8) })
+        desk.questions[0].answer(.success(.sample("in the archive")))
+        #expect(await waitUntil { model.recognizedText?.fullText == "in the archive" })
+    }
+
+    // MARK: Keys
+
+    private func key(_ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                      characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+    }
+
+    @Test("⌘C, ⌘A, and Esc belong to a result while it is seen, and to a focused text field before that")
+    func keys() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let delegate = ImageViewerAppDelegate()
+        delegate.coordinator = WindowCoordinator(context: f.context, makeModel: { model(f) }, makeWindow: { OffscreenWindow() }, frameName: nil)
+        delegate.coordinator.open([f.a])
+        let controller = try #require(delegate.coordinator.controllers.first)
+        defer { controller.window.close() }
+        let (model, window) = (controller.model, controller.window)
+        #expect(await waitUntil { model.currentSurface != nil })
+        let (copy, all, escape) = (try key("c", code: 8, .command, in: window), try key("a", code: 0, .command, in: window), try key("\u{1b}", code: 53, in: window))
+        #expect(delegate.handleKeyDown(copy) === copy && delegate.handleKeyDown(all) === all && clipboard.copiedTexts.isEmpty)
+        await result(model, "one", "two")
+        #expect(delegate.handleKeyDown(all) == nil)
+        let shown = try #require(model.recognizedText)
+        #expect(model.recognitionSelection == ImageViewerCore.TextSelection.all(of: shown))
+        #expect(delegate.handleKeyDown(copy) == nil)
+        #expect(await waitUntil { clipboard.copiedTexts == ["one\ntwo"] })
+
+        let field = NSTextView(frame: CGRect(x: 0, y: 0, width: 50, height: 20))
+        window.contentView?.addSubview(field)
+        #expect(window.makeFirstResponder(field))
+        #expect(delegate.handleKeyDown(copy) === copy && clipboard.copiedTexts.count == 1)
+        window.makeFirstResponder(nil)
+        field.removeFromSuperview()
+
+        #expect(delegate.handleKeyDown(escape) == nil && model.recognition == .idle)
+        #expect(delegate.handleKeyDown(escape) === escape)
+        await start(model)
+        #expect(delegate.handleKeyDown(copy) === copy, "there is nothing to copy yet")
+        #expect(delegate.handleKeyDown(escape) == nil && model.recognition == .idle)
+    }
+
+    // MARK: Privacy
+
+    @Test("Recognized text is in no message, notice, title, or setting")
+    func content() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        await result(model, "SECRET-4711")
+        await model.copyRecognizedText()
+        try model.context.settings.save()
+        let texts = [model.gallery.notice?.text, model.diagnosticMessage, model.recognitionNotice,
+                     ViewerWindowController.title(for: model.session, viewMode: model.viewMode), try String(contentsOf: f.store.fileURL, encoding: .utf8)]
+        #expect(texts.allSatisfy { $0?.contains("SECRET") != true })
+        #expect(!"\(String(describing: RecognitionError.failed))".contains("SECRET"))
+    }
+}
+
+private extension RecognizedText {
+    /// One line at the place with this number.
+    static func sample(contentsOf lines: [String], from number: Int) -> [RecognizedTextLine] {
+        lines.enumerated().map { offset, text in
+            let (y, width) = (0.1 + 0.1 * Double(number + offset), 0.8 / Double(max(text.count, 1)))
+            return RecognizedTextLine(text: text, box: NormalizedQuad(x: 0.1, y: y, width: 0.8, height: 0.05),
+                                      characterBoxes: (0..<text.count).map { NormalizedQuad(x: 0.1 + width * Double($0), y: y, width: width, height: 0.05) })
+        }
+    }
+}

@@ -1,0 +1,89 @@
+import Foundation
+import IOSurface
+@testable import ImageViewerCore
+@testable import ImageViewerDecoderService
+@testable import ImageViewerMacApp
+
+/// Decodes with the real code of the helper in this process. A recognition waits until the test answers it.
+final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
+    /// What all transports of one client share.
+    final class Desk: @unchecked Sendable {
+        struct Question { let source: RecognitionSource; let answer: (Result<RecognizedText, any Error>) -> Void }
+        private let lock = NSLock()
+        private var _questions: [Question] = []
+        private var _closed = 0
+        var questions: [Question] { lock.withLock { _questions } }
+        /// How many recognitions were given up by closing their connection.
+        var closed: Int { lock.withLock { _closed } }
+        fileprivate func ask(_ question: Question) { lock.withLock { _questions.append(question) } }
+        fileprivate func close() { lock.withLock { _closed += 1 } }
+
+        func client() -> IsolatedDecoderClient { IsolatedDecoderClient { RecognitionFlowTransport(desk: self) } }
+    }
+
+    private let desk: Desk
+    private let decoder = IsolatedImageDecoder()
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<RecognitionReply, any Error>?
+
+    init(desk: Desk) { self.desk = desk }
+
+    private func finish(_ result: Result<RecognitionReply, any Error>) -> Bool {
+        let continuation = lock.withLock { () -> CheckedContinuation<RecognitionReply, any Error>? in
+            defer { waiting = nil }
+            return waiting
+        }
+        continuation?.resume(with: result)
+        return continuation != nil
+    }
+
+    func recognizeText(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognitionReply {
+        try await withCheckedThrowingContinuation { continuation in
+            lock.withLock { waiting = continuation }
+            desk.ask(.init(source: source) { [weak self] result in
+                _ = self?.finish(result.map { RecognitionReply(generationID: generationID, text: $0) })
+            })
+        }
+    }
+
+    func invalidate() async { if finish(.failure(ViewerError.helperCrashed)) { desk.close() } }
+
+    // MARK: Decoding
+
+    private static func frame(_ surface: IOSurface?, _ data: Data?, _ code: NSNumber?) -> Result<IsolatedDecodedFrame, any Error> {
+        guard let surface, let data, let metadata = try? JSONDecoder().decode(DecodedFrameMetadata.self, from: data) else {
+            return .failure(code.flatMap { ViewerError(rawValue: $0.intValue) } ?? .decodeFailed)
+        }
+        return .success(IsolatedDecodedFrame(surface: surface, metadata: metadata))
+    }
+    func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        try await withCheckedThrowingContinuation { continuation in
+            decoder.decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, maxPixelCount: limits.maxPixelCount,
+                                maxCompressedBytes: limits.maxCompressedFileBytes, maxOutputBytes: limits.maxAnimationStreamBytes) { continuation.resume(with: Self.frame($0, $1, $2)) }
+        }
+    }
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        let data = try JSONEncoder().encode(descriptor)
+        return try await withCheckedThrowingContinuation { continuation in
+            decoder.decodeArchiveEntry(generationID: generationID, fileHandle: fileHandle, descriptorData: data, passwordData: passwordData,
+                                       maxPixelCount: limits.maxPixelCount, maxOutputBytes: limits.maxAnimationStreamBytes) { continuation.resume(with: Self.frame($0, $1, $2)) }
+        }
+    }
+    func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.helperUnavailable }
+    func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.helperUnavailable }
+    func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata { throw ViewerError.helperUnavailable }
+    func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult {
+        do { return try ZipArchiveReader.indexArchive(fileHandle: fileHandle, maxEntries: maxEntries, sortMode: sortMode) } catch { throw ViewerError.decodeFailed }
+    }
+}
+
+extension RecognizedText {
+    /// Lines below each other, for tests that do not look at places.
+    static func sample(_ lines: String...) -> RecognizedText {
+        RecognizedText(lines: lines.enumerated().map { index, text in
+            let (y, width) = (0.1 + 0.1 * Double(index), 0.8 / Double(max(text.count, 1)))
+            return RecognizedTextLine(text: text, box: NormalizedQuad(x: 0.1, y: y, width: 0.8, height: 0.05),
+                                      characterBoxes: (0..<text.count).map { NormalizedQuad(x: 0.1 + width * Double($0), y: y, width: width, height: 0.05) })
+        })
+    }
+}
