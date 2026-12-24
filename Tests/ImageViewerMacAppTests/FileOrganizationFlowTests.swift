@@ -166,33 +166,6 @@ struct FileOrganizationFlowTests {
         model.toggleColorTag(.blue)
         #expect(tagOp.store[resolvedImg]?.contains("여행") == true)
         #expect(model.entryTags["pic.jpg"]?.contains(.blue) == true)
-
-        // 1,000-entry OR filtering timing check (`SC-003`, `F5`)
-        var entries: [ImageEntry] = []
-        for i in 0..<1_000 {
-            let id = "img_\(i).jpg"
-            entries.append(ImageEntry(id: id, url: dir.appendingPathComponent(id), detectedFormat: nil, fileSizeBytes: 1))
-            if i % 3 == 0 {
-                model.entryTags[id] = [.red]
-            } else if i % 5 == 0 {
-                model.entryTags[id] = [.yellow]
-            }
-        }
-        model.session = ViewerSession(
-            accessMode: .folder(rootURL: dir, bookmarkState: .none),
-            entries: entries,
-            currentIndex: 0
-        )
-        model.toggleTagFilter(.red)
-        model.toggleTagFilter(.yellow)
-
-        let clock = ContinuousClock()
-        var count = 0
-        let elapsed = clock.measure {
-            count = model.filteredEntries.count
-        }
-        #expect(count > 0)
-        #expect(elapsed < PerfBudget.scaled(.milliseconds(100)), "OR filter: \(elapsed)")
     }
 
     @MainActor

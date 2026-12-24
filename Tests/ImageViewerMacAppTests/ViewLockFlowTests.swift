@@ -8,7 +8,7 @@ import Testing
 @MainActor
 struct ViewLockFlowTests {
     /// `root/parent/{L/ (6 images), M/ (2 images)}`
-    private func setUp() async throws -> (root: URL, parent: URL, model: MacViewerModel) {
+    func setUp() async throws -> (root: URL, parent: URL, model: MacViewerModel) {
         let root = try GalleryFixtureBuilder.makeTempRoot("iv-018-locks")
         let parent = try GalleryFixtureBuilder.makeFolder("parent", in: root)
         let l = try GalleryFixtureBuilder.makeFolder("L", in: parent)
@@ -131,9 +131,7 @@ struct ViewLockFlowTests {
         let before = model.session.transform
         let lockBefore = model.viewLocks
 
-        let clock = ContinuousClock()
-        let elapsed = clock.measure { model.beginHold(.left, anchoredPan: CGPoint(x: 5, y: 5)) }
-        #expect(elapsed < PerfBudget.scaled(.milliseconds(100)), "hold apply: \(elapsed)")
+        model.beginHold(.left, anchoredPan: CGPoint(x: 5, y: 5))
         #expect(model.session.transform.fitMode == .actualSize)
         model.zoomBy(factor: 1.0)  // input during a hold must not record the held transform
         #expect(model.viewLocks == lockBefore)

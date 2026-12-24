@@ -62,7 +62,9 @@ struct TabPerfTests {
                 slowest = max(slowest, start.duration(to: .now))
             }
         }
-        #expect(slowest <= PerfBudget.scaled(.milliseconds(200)), "\(slowest)")
+        let limit = PerfBudget.scaled(.milliseconds(200))
+        PerfBudget.report("slowest switch between 10 tabs", slowest, limit: limit)
+        #expect(slowest <= limit, "\(slowest)")
         #expect(await waitUntil { tabs[9].currentSurface != nil })
         #expect(tabs.dropLast().allSatisfy { $0.isTabHidden && $0.currentSurface == nil })
         // Counts the pictures of these tabs only. The footprint of the process also contains what other tests
@@ -71,8 +73,10 @@ struct TabPerfTests {
             let previews = tabs.compactMap(\.whileHidden.preview).reduce(0) { $0 + $1.bytesPerRow * $1.height }
             return transport.livePictureBytes + previews - onePicture
         }
-        #expect(await waitUntil { extra() <= 150_000_000 }, "\(extra()) bytes")
-        print("PERF tabs: slowest switch \(slowest), the pictures of 10 tabs need \(extra() / 1_000_000) MB more than one, the process \((footprint() - one) / 1_000_000) MB")
+        let fits = await waitUntil { extra() <= 150_000_000 }
+        PerfBudget.report("pictures of 10 tabs, more than of one", Double(extra()) / 1_000_000, limit: 150, unit: "MB")
+        print("10 tabs: the process needs \((footprint() - one) / 1_000_000) MB more than with one")
+        #expect(fits, "\(extra()) bytes")
     }
 
     @Test("Five hidden tabs with 10,000 selected items take a change, and one returns to its folder, without blocking")

@@ -14,6 +14,7 @@ struct ViewerPerformanceTests {
                 _ = await cache.get("img-\(i)")
             }
         }
+        PerfBudget.report("10,000 cache operations", elapsed, limit: .seconds(1))
         #expect(elapsed < .seconds(1))
     }
 
@@ -26,6 +27,7 @@ struct ViewerPerformanceTests {
                 _ = try? MagicByteSniffer.detect(leadingBytes: pngHeader)
             }
         }
+        PerfBudget.report("10,000 PNG headers", elapsed, limit: .seconds(1))
         #expect(elapsed < .seconds(1))
     }
 }

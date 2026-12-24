@@ -105,17 +105,21 @@ extension Trait where Self == TimingTurn {
 final class BlockTimings {
     private(set) var best: [String: Duration] = [:]
     private(set) var attempts = 0
+    private let limit: Duration
+    private let reports: Bool
+
+    private init(limit: Duration, reports: Bool) { (self.limit, self.reports) = (limit, reports) }
 
     /// Every name must be used once per attempt, otherwise the slower of its values would be lost.
     func measure(_ name: String, _ body: @MainActor () async throws -> Void) async rethrows {
         let blocked = try await MainActorProbe.longestBlock(during: body)
-        print("PERF 10k \(name): main actor blocked \(blocked) (attempt \(attempts))")
+        if reports { PerfBudget.report("main actor blocked, 10,000 items: \(name)", blocked, limit: limit, attempt: attempts) }
         best[name] = min(best[name] ?? blocked, blocked)
     }
 
     /// Runs the whole scenario, with new files, until every name is within `limit`, at most three times.
-    static func run(limit: Duration, _ scenario: @MainActor (BlockTimings) async throws -> Void) async throws -> BlockTimings {
-        let timings = BlockTimings()
+    static func run(limit: Duration, reports: Bool = true, _ scenario: @MainActor (BlockTimings) async throws -> Void) async throws -> BlockTimings {
+        let timings = BlockTimings(limit: limit, reports: reports)
         try await MainActorProbe.attempts { number in
             timings.attempts = number
             try await scenario(timings)
