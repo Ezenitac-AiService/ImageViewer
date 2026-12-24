@@ -296,7 +296,7 @@ struct RecognitionFlowTests {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
         let delegate = ImageViewerAppDelegate()
-        delegate.coordinator = WindowCoordinator(context: f.context, makeModel: { model(f) }, makeWindow: { OffscreenWindow() }, frameName: nil)
+        delegate.coordinator = WindowCoordinator(context: f.context, makeModel: { self.model(f) }, makeWindow: { OffscreenWindow() }, frameName: nil)
         delegate.coordinator.open([f.a])
         let controller = try #require(delegate.coordinator.controllers.first)
         defer { controller.window.close() }
