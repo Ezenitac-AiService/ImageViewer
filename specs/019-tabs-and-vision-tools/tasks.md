@@ -180,8 +180,8 @@
 
 ### Tests for User Story 3 (write first, must fail) ⚠️
 
-- [ ] T060 [US3] Add `Tests/ImageViewerMacAppTests/Support/RecognitionFixtureBuilder.swift`, which draws Korean, English, mixed, blank, and QR test images at run time, so no binary files are added
-- [ ] T061 [P] [US3] Write failing tests in `Tests/ImageViewerCoreTests/Domain/RecognitionModelsTests.swift` for data-model.md §4 `RecognizedTextLine` and `TextSelection`: reading order, selection across lines, copy of everything, limits, and boxes that are not finite or outside `0…1`
+- [X] T060 [US3] Add `Tests/ImageViewerMacAppTests/Support/RecognitionFixtureBuilder.swift`, which draws Korean, English, mixed, blank, and QR test images at run time, so no binary files are added
+- [X] T061 [P] [US3] Write failing tests in `Tests/ImageViewerCoreTests/Domain/RecognitionModelsTests.swift` for data-model.md §4 `RecognizedTextLine` and `TextSelection`: reading order, selection across lines, copy of everything, limits, and boxes that are not finite or outside `0…1`
 - [ ] T062 [P] [US3] Write failing tests in `Tests/ImageViewerMacAppTests/ImageRecognizerTests.swift`: Korean, English, and mixed text without a language choice (FR-013, SC-006), the fixed language order, blank and extreme images, rotated photos, and the size limits of the reply (depends on T060)
 - [ ] T063 [P] [US3] Extend `Tests/ImageViewerMacAppTests/IsolatedDecoderClientTests.swift` with failing tests for C7: wrong generation, oversized and broken replies, cancel and timeout without effect on decoding, and a file that changed after it was shown
 - [ ] T064 [P] [US3] Write failing tests in `Tests/ImageViewerMacAppTests/RecognitionFlowTests.swift` for C8 and data-model.md §4 `RecognitionState`: progress after `500 ms`, "preparing" after `3 s`, `Esc`, item change, hidden tab, animated image paused, unavailable for videos and in the browser, plain and encrypted archives, `⌘C` routing, and no recognized content in logs or messages
@@ -190,7 +190,7 @@
 
 ### Implementation for User Story 3
 
-- [ ] T066 [P] [US3] Implement `Sources/ImageViewerCore/Domain/RecognitionModels.swift` with data-model.md `RecognizedTextLine.text`, `RecognizedTextLine.box`, `RecognizedTextLine.characterBoxes`, `TextSelection.anchor`, and `TextSelection.focus`, including the limits of §4. T061 passes
+- [X] T066 [P] [US3] Implement `Sources/ImageViewerCore/Domain/RecognitionModels.swift` with data-model.md `RecognizedTextLine.text`, `RecognizedTextLine.box`, `RecognizedTextLine.characterBoxes`, `TextSelection.anchor`, and `TextSelection.focus`, including the limits of §4. T061 passes
 - [ ] T067 [US3] Implement text recognition in `Sources/ImageViewerDecoderService/ImageRecognizer.swift`, Korean before English, on the frame decoded from the file handle. T062 passes (FR-013, R10; depends on T059, T066)
 - [ ] T068 [US3] Add the text call of C7 to `Sources/ImageViewerCore/IPC/DecoderXPCProtocol.swift`, the helper's service object in `Sources/ImageViewerDecoderService/`, and `Sources/ImageViewerMacApp/IPC/IsolatedDecoderClient.swift`, on its own connection with a `60 s` limit and a check for a changed file. T063 passes (FR-019, FR-021; depends on T067)
 - [ ] T069 [US3] Implement `Sources/ImageViewerMacApp/App/RecognitionController.swift` (data-model.md §4 `RecognitionState`). T064 and T072 pass (FR-012, FR-015, FR-020; depends on T068)
