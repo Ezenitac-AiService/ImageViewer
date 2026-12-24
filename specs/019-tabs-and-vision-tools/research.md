@@ -34,9 +34,10 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
   - `windowShouldClose` and `windowWillClose` reach the app's own delegate for each tab.
 - **Evidence [SDK]** (`NSWindow.h`): `addTabbedWindow` covers `tabGroup.addWindow`; automatic tabbing
   follows `userTabbingPreference` and `tabbingIdentifier`.
-- **Not verified by the probe**: the probe app was not the active app, so switching tabs by key window
-  and closing the front tab with `⌘W` were not observed. The first PR ② task checks both in the
-  packaged app before other tab work starts.
+- **Evidence [MEASURED]** (T036, packaged app as the active app, window tabbing on in a disposable copy): selecting a tab
+  with the mouse or with `⌃⇥` makes its window key, and `FrontSession` follows; `→` changed only that tab. `⌘W` closed only
+  the front tab, and the tab beside it came to the front. While a tab closes, the next one becomes key *before*
+  `windowWillClose` arrives, so the record of a closed tab (FR-008) must come from the closing window, never from `FrontSession`.
 - **Benefit**: `LastWindowGuard` and its delegate proxy (`018` T099, T112) exist only because SwiftUI
   owns the window delegate. The window controller replaces them with a normal `windowShouldClose`.
 - **Rejected**: `WindowGroup(for:)` with `openWindow`. It has no way to open a window without

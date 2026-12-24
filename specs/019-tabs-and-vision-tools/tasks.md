@@ -115,7 +115,7 @@
 
 ### Prove the open point first
 
-- [ ] T036 [US2] In a packaged build with window tabbing turned on and a temporary menu item, check that selecting a tab makes its window key, `FrontSession` follows, and `⌘W` closes only the front tab (open point of R2). Record the result in `specs/019-tabs-and-vision-tools/research.md` R2 and remove the temporary changes. If it fails, stop and return to planning
+- [X] T036 [US2] In a packaged build with window tabbing turned on and a temporary menu item, check that selecting a tab makes its window key, `FrontSession` follows, and `⌘W` closes only the front tab (open point of R2). Record the result in `specs/019-tabs-and-vision-tools/research.md` R2 and remove the temporary changes. If it fails, stop and return to planning
 
 ### Tests for User Story 2 (write first, must fail) ⚠️
 
@@ -477,6 +477,8 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   idle Mac measures 51–58 ms, so the machine had stalled. `SelectionPerfTests` measured only once. It now repeats the whole
   scenario with new files, up to three times, and judges the shortest block, as `FolderChangePerfTests` does. The limits and the
   other checks are unchanged, and a test proves that code that blocks every time still fails.
+- **T036** (packaged app, own bundle ID, disposable copy of the code with tabbing on and a temporary menu item): pass, see
+  research.md R2. The branch itself has no temporary change.
 
 ## Phase 9: Convergence
 
