@@ -8,8 +8,8 @@
 - **Active target**: Apple Silicon `arm64` **`macOS 26+`** (CI: `macos-26`). `macOS 15 Sequoia` and earlier are not supported (Constitution `v5.0.0`). `Linux`, `Android`, Intel `x86_64`, and `Windows` are retired.
 - Pre-PR checks:
   ```bash
-  swift test -Xswiftc -swift-version -Xswiftc 6
-  swift test --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
-  swift test --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
+  swift test --no-parallel -Xswiftc -swift-version -Xswiftc 6
+  swift test --no-parallel --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
+  swift test --no-parallel --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
   python3 packaging/verify/verify-repo-governance.py
   ```

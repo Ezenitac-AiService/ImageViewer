@@ -95,7 +95,8 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   it returns, and its file commands stay disabled until the list is current. The same holds when an app-wide option
   that needs a new listing changes: subfolders, filename sort order, or folder preview.
 - A `FolderChange` for up to `10,000` items reaches other visible sessions within `1 s` and never blocks controls
-  for more than `100 ms`.
+  for more than `100 ms`, however many tabs show the folder. The result of a batch with more than `500` files reaches one session after
+  the other, visible ones first, and the main actor is free in between. The operation holds the lock until all of them have it.
 - An injected failure at any item leaves no file lost or displaced, and every tab shows the real folder
   (SC-010).
 

@@ -55,7 +55,8 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
   All paths are canonical.
 - `touchedFolders: Set<path>`: every folder whose own items came, left, or got another name, made once with the change. A
   session that shows the folder above reads the first images of such a folder again for its card, and nothing else.
-- Applied to a list by the pure function `FolderChange.apply(to:currentIndex:root:)`. The current item stays when
+- Applied to a list by the pure function `FolderChange.apply(to:currentIndex:gone:)`. `gone` holds the removed
+  items as IDs of that list and is made once per session. The current item stays when
   it still exists, follows its rename, and otherwise moves to its neighbor (`011` rule).
 - `removed` and `renamed` are applied to the selection and to the highlighted card directly, for files, folders, and archives, not
   through a new listing. This holds for the changes of the session itself as well.
@@ -95,7 +96,7 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 - One `NSWindow`, one `MacViewerModel`, one `SessionID`.
 - Visibility: `visible ↔ hidden`.
   - `hidden` (FR-011): stop video, slideshow, scan, thumbnails, and recognition; release the image,
-    surface, and thumbnail caches; keep one preview `<= 1,280 px`.
+    surface, canvas, and thumbnail caches; keep one preview `<= 1,280 px`.
   - `visible`: show the preview, decode again, reload thumbnails, and resume video or slideshow only
     if they were running.
 - Closing: `open → ending operation → closed`. Closing waits for the tab's own operation as in `018`.

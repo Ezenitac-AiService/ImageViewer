@@ -241,7 +241,19 @@ public final class MacViewerModel: ObservableObject {
     private var fileDetailsForwarder: AnyCancellable?
     var decodeTask: Task<Void, Never>?
     private var slideshowTask: Task<Void, Never>?
-    private var activeAccess: FolderAccessGrant?
+    private(set) var activeAccess: FolderAccessGrant?
+    /// The location that a new tab is going to show when it is first seen (`019` T048).
+    @Published var madeFor: ClosedTabRecord?
+    /// Opens tabs behind this one, in the given order; the window coordinator sets it (`019` FR-006).
+    var openTabs: ([ClosedTabRecord]) -> Void = { _ in }
+    /// Another tab of the window is in front (`019` FR-011).
+    @Published var isTabHidden = false
+    /// What a hidden tab goes on with when it is shown.
+    var whileHidden = HiddenTabState()
+    /// The folder may have changed while the tab was hidden.
+    var isListStale = false
+    /// The tab is shown, but its list is not current yet: file commands wait (FR-004).
+    @Published var isCatchingUp = false
     public var activeSecurityScopedURL: URL? { activeAccess?.url }
     private var lastRandomTransition: SlideshowTransitionEffect?
     private var galleryChangeForwarder: AnyCancellable?
@@ -829,7 +841,7 @@ public final class MacViewerModel: ObservableObject {
         session.insertRestoredEntries(restored.filter { covers($0.entry.url, &canonical) })
         startCaptureDateLoadingIfNeeded()
         undoFiles = WatchedFiles()  // the step is used up
-        publish(change)
+        applyOwnChange(change)
         if action.affectsContainers { await refreshBrowserAfterFileChange() }
         relistIfUndoneInAnotherMode()
         setUndoableAction(nil)
@@ -838,6 +850,7 @@ public final class MacViewerModel: ObservableObject {
         } else {
             diagnostic = .undoPartial(failures)
         }
+        await tellOthers(change)
         batchRunner.finish()
         endFileOperation()
         if let url = session.currentEntry?.url {
@@ -1362,10 +1375,11 @@ public final class MacViewerModel: ObservableObject {
 
     /// `keepsMessage`: a file action just posted its result (for example a rollback), so decoding the
     /// current image must not clear or replace that message (`018` T097).
-    func scheduleDecode(url: URL, isSlideshowAdvance: Bool, keepsMessage: Bool = false) {
+    func scheduleDecode(url: URL, isSlideshowAdvance: Bool, keepsMessage: Bool = false, isNewImage: Bool = true) {
         let keepsMessage = keepsMessage && diagnostic != nil
         decodeTask?.cancel()
-        applyViewLocksForNewImage()
+        if isNewImage { applyViewLocksForNewImage() }
+        guard !isTabHidden else { return whileHidden.forgetItem() }  // decoded when the tab is shown
         if session.currentEntry?.mediaKind == .video {
             currentImage = nil
             currentSurface = nil
@@ -1583,6 +1597,8 @@ public struct MainViewerView: View {
                         MissingLocationView(model: model, location: missing)
                     } else if model.viewMode == .browser {
                         ThumbnailBrowserView(model: model, coordinator: model.thumbnailCoordinator)
+                    } else if model.isTabHidden {
+                        Color.clear  // the canvas would keep its screen buffers (`019` SC-003)
                     } else if model.session.currentEntry?.mediaKind == .video {
                         VideoCanvasView(
                             player: model.videoController.player,
@@ -1981,6 +1997,8 @@ public struct SettingsView: View {
 
                 Divider()
                 GallerySettingsSection(hub: hub)
+                Divider()
+                TabSettingsSection(hub: hub)
                 Divider()
                 MouseSettingsSection(hub: hub)
                 Divider()

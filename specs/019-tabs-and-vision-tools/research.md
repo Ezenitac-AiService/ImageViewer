@@ -34,9 +34,10 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
   - `windowShouldClose` and `windowWillClose` reach the app's own delegate for each tab.
 - **Evidence [SDK]** (`NSWindow.h`): `addTabbedWindow` covers `tabGroup.addWindow`; automatic tabbing
   follows `userTabbingPreference` and `tabbingIdentifier`.
-- **Not verified by the probe**: the probe app was not the active app, so switching tabs by key window
-  and closing the front tab with `⌘W` were not observed. The first PR ② task checks both in the
-  packaged app before other tab work starts.
+- **Evidence [MEASURED]** (T036, packaged app as the active app, window tabbing on in a disposable copy): selecting a tab
+  with the mouse or with `⌃⇥` makes its window key, and `FrontSession` follows; `→` changed only that tab. `⌘W` closed only
+  the front tab, and the tab beside it came to the front. While a tab closes, the next one becomes key *before*
+  `windowWillClose` arrives, so the record of a closed tab (FR-008) must come from the closing window, never from `FrontSession`.
 - **Benefit**: `LastWindowGuard` and its delegate proxy (`018` T099, T112) exist only because SwiftUI
   owns the window delegate. The window controller replaces them with a normal `windowShouldClose`.
 - **Rejected**: `WindowGroup(for:)` with `openWindow`. It has no way to open a window without
@@ -73,6 +74,8 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
   Every change carries the number of its operation, and an Undo names the operation that it reverses. A file
   that went away counts as back only when that operation is undone, because its path alone does not tell it
   from another file.
+- **Evidence [MEASURED]** (pull request ②): applying the removal of 10,000 selected items takes about `30 ms` per session. Told all
+  at once, five hidden tabs held the main actor for `170 ms`. Told one after the other, the longest block is `50 ms`.
 - **Evidence**: `017` measured the first screen of a 10,000-item folder at `0.7 s` (roadmap), and the
   budget test passes at `<= 1 s`. A direct change needs no scan, so it leaves room inside `1 s`.
 - **Rejected**: Telling files apart by their file number. It survives a rename but not the safe save of an
@@ -98,8 +101,9 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
   existing `sessionEpoch` mechanism (PR #26).
 - **Rejected**: One shared thumbnail cache. Its keys are relative file names, so equal names in two
   folders would show each other's pictures. PR #26 fixed that same kind of mix-up.
-- **To measure**: SC-002 and SC-003 get budgeted tests in PR ②. The numbers above are estimates
-  [INFERRED].
+- **Evidence [MEASURED]** (T057, packaged app, ten tabs with photos of 6,000 × 4,000 pixels): 347 MB more than one tab, because
+  each hidden canvas kept about 15 MB of screen buffers and the preview went through a full copy of 92 MB. A hidden tab therefore
+  also takes its canvas out of the window, and the preview is drawn straight from the surface. After that: 112 MB more.
 
 ## R8. Decoder connection per tab
 

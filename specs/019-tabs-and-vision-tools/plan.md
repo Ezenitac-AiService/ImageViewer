@@ -149,7 +149,7 @@ selection overlay, QR codes, and the confirmation. Depends only on PR ①.
 | Risk | Handling |
 |------|----------|
 | PR ① touches the start, quit, and file-operation paths | Step 1 moves code only. Quickstart PR ① steps 1–29 in the packaged app before merging |
-| Tab switching and `⌘W` were not observed in the probe (R2) | First task of PR ② |
+| Tab switching and `⌘W` were not observed in the probe (R2) | Proven by T036 |
 | Recognition inside the real helper is not proven (R12) | First task of PR ③. If it fails, return to planning |
 | One-time preparation of about 16 s (R10) | Own message, Cancel, `60 s` limit. May repeat after system updates |
 | A crash of the helper affects decoding in other tabs (R8) | Existing behavior, recorded by a test and disclosed |

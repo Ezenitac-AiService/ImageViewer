@@ -575,7 +575,37 @@ public final class CanvasHostNSView: NSView {
     /// Safely copies pixels from a validated `IOSurface` under `.readOnly` lock into an
     /// owned `CGImage` for non-Metal `CALayer` fallback (`T024`, prevents Use-After-Unlock)
     /// and clipboard Copy Image (`015`).
-    static func copyCGImage(from frame: IsolatedDecodedFrame) -> CGImage? {
+    nonisolated static func copyCGImage(from frame: IsolatedDecodedFrame) -> CGImage? {
+        withLockedPixels(of: frame) { pixels in
+            CGDataProvider(data: Data(bytes: pixels.baseAddress!, count: pixels.count) as CFData)
+                .flatMap { cgImage(of: frame, provider: $0) }
+        }
+    }
+
+    /// Draws a frame without copying its pixels first. The image that `body` gets is only valid inside it.
+    nonisolated static func withCGImage<Result>(of frame: IsolatedDecodedFrame, _ body: (CGImage) -> Result?) -> Result? {
+        withLockedPixels(of: frame) { pixels in
+            let surface = Unmanaged.passRetained(frame.surface)
+            guard let provider = CGDataProvider(dataInfo: surface.toOpaque(), data: pixels.baseAddress!, size: pixels.count, releaseData: { info, _, _ in
+                if let info { Unmanaged<IOSurfaceRef>.fromOpaque(info).release() }
+            }) else {
+                surface.release()
+                return nil
+            }
+            return cgImage(of: frame, provider: provider).flatMap(body)
+        }
+    }
+
+    private nonisolated static func withLockedPixels<Result>(of frame: IsolatedDecodedFrame, _ body: (UnsafeRawBufferPointer) -> Result?) -> Result? {
+        let surface = frame.surface
+        IOSurfaceLock(surface, .readOnly, nil)
+        defer { IOSurfaceUnlock(surface, .readOnly, nil) }
+        let byteCount = IOSurfaceGetBytesPerRow(surface) * IOSurfaceGetHeight(surface)
+        guard byteCount > 0, Int64(byteCount) <= ResourceLimits.defaultMaxAnimationStreamBytes else { return nil }
+        return body(UnsafeRawBufferPointer(start: IOSurfaceGetBaseAddress(surface), count: byteCount))
+    }
+
+    private nonisolated static func cgImage(of frame: IsolatedDecodedFrame, provider: CGDataProvider) -> CGImage? {
         let surface = frame.surface
         let width = IOSurfaceGetWidth(surface)
         let height = IOSurfaceGetHeight(surface)
@@ -602,24 +632,12 @@ public final class CanvasHostNSView: NSView {
                 | CGBitmapInfo.byteOrder32Little.rawValue
         }
 
-        IOSurfaceLock(surface, .readOnly, nil)
-        defer { IOSurfaceUnlock(surface, .readOnly, nil) }
-
-        let bytesPerRow = IOSurfaceGetBytesPerRow(surface)
-        let byteCount = bytesPerRow * height
-        guard byteCount > 0, Int64(byteCount) <= ResourceLimits.defaultMaxAnimationStreamBytes else {
-            return nil
-        }
-        let copiedBytes = Data(bytes: IOSurfaceGetBaseAddress(surface), count: byteCount)
-        guard let provider = CGDataProvider(data: copiedBytes as CFData) else {
-            return nil
-        }
         return CGImage(
             width: width,
             height: height,
             bitsPerComponent: bpc,
             bitsPerPixel: Int(frame.metadata.declaredPixelFormat.bytesPerPixel) * 8,
-            bytesPerRow: bytesPerRow,
+            bytesPerRow: IOSurfaceGetBytesPerRow(surface),
             space: colorSpace,
             bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
             provider: provider,

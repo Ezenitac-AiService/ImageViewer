@@ -12,6 +12,7 @@ public final class VideoPlayerController: ObservableObject {
     @Published public private(set) var activeURL: URL?
 
     private var playerLooper: AVPlayerLooper?
+    private var resumeTask: Task<Void, Never>?
 
     public init() {}
 
@@ -48,6 +49,22 @@ public final class VideoPlayerController: ObservableObject {
         return true
     }
 
+    /// Where the video stands now, to go on there later.
+    var position: CMTime? { player?.currentItem.map { $0.currentTime() } }
+
+    /// Goes to `position` as soon as the video can be played, and then plays if it did before.
+    func resume(at position: CMTime, playing: Bool) {
+        guard let player else { return }
+        player.pause()
+        isPlaying = playing
+        resumeTask = Task { [weak self] in
+            for _ in 0..<200 where player.currentItem?.status != .readyToPlay { try? await Task.sleep(for: .milliseconds(10)) }
+            guard !Task.isCancelled, let self, self.player === player else { return }
+            await player.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero)
+            if !Task.isCancelled, self.player === player, isPlaying { player.play() }
+        }
+    }
+
     public func togglePlayPause() {
         guard let player else { return }
         if player.rate > 0 {
@@ -62,6 +79,8 @@ public final class VideoPlayerController: ObservableObject {
     /// Strict teardown sequence preventing `AVPlayerLooper` / `AVQueuePlayer` retain cycles
     /// and lingering audio (`V2`, `FR-005`).
     public func teardown() {
+        resumeTask?.cancel()
+        resumeTask = nil
         player?.pause()
         playerLooper?.disableLooping()
         playerLooper = nil

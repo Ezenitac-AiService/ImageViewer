@@ -282,3 +282,36 @@ struct InputLockSettingsFieldsTests {
         #expect(size <= 64 * 1024)
     }
 }
+
+@Suite("019 AppSettings window and tab fields (T039)")
+struct WindowTabSettingsFieldsTests {
+    private func load(_ json: String) throws -> AppSettings {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("iv-019-settings-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SettingsStore(fileURL: dir.appendingPathComponent("settings.json"))
+        try Data(json.utf8).write(to: store.fileURL)
+        return store.load().settings
+    }
+
+    @Test("Older, unknown, and unreadable values keep today's behavior, and the other settings stay", arguments: [
+        #"{"schemaVersion":1,"wheelSensitivity":5}"#,
+        #"{"schemaVersion":1,"wheelSensitivity":5,"finderOpenTarget":"elsewhere","restoreWindowsAndTabs":"yes"}"#,
+        #"{"schemaVersion":1,"wheelSensitivity":5,"finderOpenTarget":7,"restoreWindowsAndTabs":null}"#,
+    ])
+    func defaults(json: String) throws {
+        let settings = try load(json)
+        #expect(settings.finderOpenTarget == .newWindow)
+        #expect(settings.restoreWindowsAndTabs == false)
+        #expect(settings.wheelSensitivity == 5)
+    }
+
+    @Test("Chosen values survive saving and loading")
+    func roundTrip() throws {
+        var settings = AppSettings.default
+        settings.finderOpenTarget = .newTab
+        settings.restoreWindowsAndTabs = true
+        let text = try String(decoding: JSONEncoder().encode(settings.normalized()), as: UTF8.self)
+        #expect(try load(text) == settings)
+    }
+}

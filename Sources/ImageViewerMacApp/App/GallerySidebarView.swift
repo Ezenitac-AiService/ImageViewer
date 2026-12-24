@@ -191,6 +191,7 @@ public struct GallerySidebarView: View {
             }
             .buttonStyle(.plain)
             .contextMenu {
+                Button(model.localized("tab.openInNewTab")) { model.openFavoriteInNewTab(id: favorite.id) }
                 Button(model.localized("favorites.remove")) { model.removeFavorite(id: favorite.id) }
             }
         }
@@ -256,6 +257,7 @@ public struct GallerySidebarView: View {
             .buttonStyle(.plain)
         }
         .contextMenu {
+            Button(model.localized("tab.openInNewTab")) { model.openTreeNodeInNewTab(url, isArchive: isArchive) }
             if !isArchive {
                 Button(model.localized("favorites.addToFavorites")) { model.addFolderToFavorites(url) }
                     .disabled(model.isFavoritesLimitReached)

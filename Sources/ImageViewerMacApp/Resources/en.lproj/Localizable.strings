@@ -359,3 +359,15 @@
 "missing.message" = "“%@” was moved or put in the Trash from another window.";
 "missing.openParent" = "Open Parent Folder";
 "open.limit" = "Up to %1$d items open at once. %2$d were not opened.";
+"tab.unavailable" = "The tab was not reopened because “%@” cannot be found.";
+"tab.updating" = "The list is being updated. Try again in a moment.";
+"menu.newTab" = "New Tab";
+"menu.reopenTab" = "Reopen Closed Tab";
+"tab.openInNewTab" = "Open in New Tab";
+"tabs.notRestored" = "Tabs from last time that were not restored: %d";
+"menu.alwaysOnTop" = "Always on Top";
+"settings.019.finderOpen" = "Open from Finder in";
+"settings.019.finderOpen.newWindow" = "New Window";
+"settings.019.finderOpen.newTab" = "New Tab";
+"settings.019.restore" = "Restore windows and tabs";
+"settings.019.restore.detail" = "Saves the open locations when you quit the app and opens them again next time. Up to 40 tabs are saved.";

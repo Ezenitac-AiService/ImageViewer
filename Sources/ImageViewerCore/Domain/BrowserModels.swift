@@ -1,7 +1,7 @@
 import Foundation
 
 /// Top-level presentation mode switching between single-image canvas and thumbnail browser (`013`).
-public enum BrowserViewMode: String, Equatable, Sendable {
+public enum BrowserViewMode: String, Codable, Equatable, Sendable {
     case singleImage
     case browser
 }

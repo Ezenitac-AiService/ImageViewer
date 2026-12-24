@@ -51,6 +51,39 @@ struct GallerySettingsSection: View {
     }
 }
 
+/// `019` Windows and tabs (FR-003, FR-008a, T052).
+struct TabSettingsSection: View {
+    @ObservedObject var hub: AppSettingsHub
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(hub.text("settings.019.finderOpen"))
+                Spacer()
+                Picker("", selection: binding(\.finderOpenTarget)) {
+                    ForEach(FinderOpenTarget.allCases, id: \.self) { value in
+                        Text(hub.text("settings.019.finderOpen.\(value.rawValue)")).tag(value)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 220)
+            }
+            Toggle(hub.text("settings.019.restore"), isOn: binding(\.restoreWindowsAndTabs))
+            Text(hub.text("settings.019.restore.detail"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func binding<Value>(_ keyPath: WritableKeyPath<AppSettings, Value>) -> Binding<Value> {
+        Binding(
+            get: { hub.settings[keyPath: keyPath] },
+            set: { value in hub.update { $0[keyPath: keyPath] = value } }
+        )
+    }
+}
+
 /// `018` Mouse settings (FR-009–FR-013, T038). Every option is off or unchanged by default.
 struct MouseSettingsSection: View {
     @ObservedObject var hub: AppSettingsHub

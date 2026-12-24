@@ -115,30 +115,30 @@
 
 ### Prove the open point first
 
-- [ ] T036 [US2] In a packaged build with window tabbing turned on and a temporary menu item, check that selecting a tab makes its window key, `FrontSession` follows, and `⌘W` closes only the front tab (open point of R2). Record the result in `specs/019-tabs-and-vision-tools/research.md` R2 and remove the temporary changes. If it fails, stop and return to planning
+- [X] T036 [US2] In a packaged build with window tabbing turned on and a temporary menu item, check that selecting a tab makes its window key, `FrontSession` follows, and `⌘W` closes only the front tab (open point of R2). Record the result in `specs/019-tabs-and-vision-tools/research.md` R2 and remove the temporary changes. If it fails, stop and return to planning
 
 ### Tests for User Story 2 (write first, must fail) ⚠️
 
-- [ ] T037 [P] [US2] Write failing tests in `Tests/ImageViewerCoreTests/Session/ClosedTabStackTests.swift`: newest first, the limit, the dropped record releasing its grant, unavailable records reported one by one, and no password in a record (data-model.md §3 `ClosedTabStack`)
-- [ ] T038 [P] [US2] Write failing tests in `Tests/ImageViewerCoreTests/Persistence/SavedWindowListTests.swift`: round trip, shared grants, the writer with 41 tabs and with a file that would be too large, and every hostile file of C6
-- [ ] T039 [P] [US2] Extend `Tests/ImageViewerCoreTests/Persistence/SettingsStoreTests.swift` with failing tests for the defaults and unknown values of data-model.md `AppSettings.finderOpenTarget` and `AppSettings.restoreWindowsAndTabs`
-- [ ] T040 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/TabFlowTests.swift` for C5 with real windows: background tab order, `⌘T`, closing and reopening, an unavailable location, titles, state after 100 rounds over 10 tabs, detaching, and merging (SC-002 state part, SC-004). Also: with the system "Prefer tabs" setting on "Always", joined windows keep their own sessions. Also: a reopened tab and a `⌘T` tab open directly after the current tab and in front, or in a new window when none is open, and closing a window with several tabs records each of them (FR-008). A tab that is closed, or whose `⌘T` is pressed, while it opens an archive counts with the location that it shows, and a tab that has shown nothing yet with the location that it was made for
-- [ ] T041 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/TabInputTests.swift`: wheel click, `⌥⌘`-click, card menu, sidebar menu, favorite menu, up to 10 selected cards, no selection change, no tab from turning the wheel, and `⌘`-click and `Shift`-click as in `018` (FR-006). Also: tab commands do nothing while a prompt is open in the front tab, and are available with no window open as in C2
-- [ ] T042 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/HiddenTabTests.swift` for FR-011: no player, browsing or loading task, full-size image, or cached thumbnail while hidden; a preview within its limit; video and slideshow resume only if they were running; an unanswered prompt survives, unless its file (rename) or the tab's own folder, archive, or file is gone, or the tab opens another location; a folder changed while hidden is current on return before file commands are enabled. A file renamed or a folder trashed while hidden is followed or reported on return. A Trash confirmation, a New Folder prompt, and an Undo step of a hidden tab never act on another file that got the name of theirs meanwhile (`FileWatch`). A selected file that was trashed or moved while the tab was hidden is not selected on return, even if another file has its name now, and a renamed one stays selected. The same holds for the highlighted card, and no file shows the tags, size, or dates of another one on return. A change of the subfolder option, filename sort order, or folder preview while hidden reads nothing until the tab returns, and then follows the spec Edge Cases "Subfolder listing" and "Unanswered prompt". A running file operation finishes while its tab is hidden. An archive that is still being read when its tab is hidden is not read further; the tab opens it when it returns, or shows the missing-folder state if it went away meanwhile. The reading of capture dates stops while the tab is hidden and goes on when it returns, and the dates already read are kept
-- [ ] T043 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/WindowRestoreTests.swift` for C6 and SC-004a: 3 windows with 20 tabs return in order, only front tabs load, missing locations are skipped with one notice, turning the setting off empties the file, and a run without a normal quit restores nothing. Also: 41 tabs with the notice for the one not saved, items opened from Finder during restoring, and the first image at most `PerfBudget.scaled(500 ms)` later than without restoring. Also: a restored tab whose folder goes away before it is first shown gives the missing-folder state
-- [ ] T044 [P] [US2] Write failing budget tests in `Tests/ImageViewerMacAppTests/TabPerfTests.swift`: a tab switch shows a picture within `PerfBudget.scaled(200 ms)`, and 10 tabs on large images stay within `150 MB` above one tab (SC-002, SC-003). Also: returning to a tab whose folder of 10,000 items changed while it was hidden never blocks the main actor longer than `PerfBudget.scaled(100 ms)`, and neither does the change itself when it reaches the hidden tab with all 10,000 items selected (FR-004, Constitution "Responsiveness at scale")
+- [X] T037 [P] [US2] Write failing tests in `Tests/ImageViewerCoreTests/Session/ClosedTabStackTests.swift`: newest first, the limit, the dropped record releasing its grant, unavailable records reported one by one, and no password in a record (data-model.md §3 `ClosedTabStack`)
+- [X] T038 [P] [US2] Write failing tests in `Tests/ImageViewerCoreTests/Persistence/SavedWindowListTests.swift`: round trip, shared grants, the writer with 41 tabs and with a file that would be too large, and every hostile file of C6
+- [X] T039 [P] [US2] Extend `Tests/ImageViewerCoreTests/Persistence/SettingsStoreTests.swift` with failing tests for the defaults and unknown values of data-model.md `AppSettings.finderOpenTarget` and `AppSettings.restoreWindowsAndTabs`
+- [X] T040 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/TabFlowTests.swift` for C5 with real windows: background tab order, `⌘T`, closing and reopening, an unavailable location, titles, state after 100 rounds over 10 tabs, detaching, and merging (SC-002 state part, SC-004). Also: with the system "Prefer tabs" setting on "Always", joined windows keep their own sessions. Also: a reopened tab and a `⌘T` tab open directly after the current tab and in front, or in a new window when none is open, and closing a window with several tabs records each of them (FR-008). A tab that is closed, or whose `⌘T` is pressed, while it opens an archive counts with the location that it shows, and a tab that has shown nothing yet with the location that it was made for
+- [X] T041 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/TabInputTests.swift`: wheel click, `⌥⌘`-click, card menu, sidebar menu, favorite menu, up to 10 selected cards, no selection change, no tab from turning the wheel, and `⌘`-click and `Shift`-click as in `018` (FR-006). Also: tab commands do nothing while a prompt is open in the front tab, and are available with no window open as in C2
+- [X] T042 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/HiddenTabTests.swift` for FR-011: no player, browsing or loading task, full-size image, or cached thumbnail while hidden; a preview within its limit; video and slideshow resume only if they were running; an unanswered prompt survives, unless its file (rename) or the tab's own folder, archive, or file is gone, or the tab opens another location; a folder changed while hidden is current on return before file commands are enabled. A file renamed or a folder trashed while hidden is followed or reported on return. A Trash confirmation, a New Folder prompt, and an Undo step of a hidden tab never act on another file that got the name of theirs meanwhile (`FileWatch`). A selected file that was trashed or moved while the tab was hidden is not selected on return, even if another file has its name now, and a renamed one stays selected. The same holds for the highlighted card, and no file shows the tags, size, or dates of another one on return. A change of the subfolder option, filename sort order, or folder preview while hidden reads nothing until the tab returns, and then follows the spec Edge Cases "Subfolder listing" and "Unanswered prompt". A running file operation finishes while its tab is hidden. An archive that is still being read when its tab is hidden is not read further; the tab opens it when it returns, or shows the missing-folder state if it went away meanwhile. The reading of capture dates stops while the tab is hidden and goes on when it returns, and the dates already read are kept
+- [X] T043 [P] [US2] Write failing tests in `Tests/ImageViewerMacAppTests/WindowRestoreTests.swift` for C6 and SC-004a: 3 windows with 20 tabs return in order, only front tabs load, missing locations are skipped with one notice, turning the setting off empties the file, and a run without a normal quit restores nothing. Also: 41 tabs with the notice for the one not saved, items opened from Finder during restoring, and the first image at most `PerfBudget.scaled(500 ms)` later than without restoring. Also: a restored tab whose folder goes away before it is first shown gives the missing-folder state
+- [X] T044 [P] [US2] Write failing budget tests in `Tests/ImageViewerMacAppTests/TabPerfTests.swift`: a tab switch shows a picture within `PerfBudget.scaled(200 ms)`, and 10 tabs on large images stay within `150 MB` above one tab (SC-002, SC-003). Also: returning to a tab whose folder of 10,000 items changed while it was hidden never blocks the main actor longer than `PerfBudget.scaled(100 ms)`, and neither does the change itself when it reaches the hidden tab with all 10,000 items selected (FR-004, Constitution "Responsiveness at scale")
 
 ### Implementation for User Story 2
 
-- [ ] T045 [P] [US2] Implement `Sources/ImageViewerCore/Session/ClosedTabStack.swift` (data-model.md §3 `ClosedTabStack`, `ClosedTabRecord.location`, `ClosedTabRecord.currentItemID`, `ClosedTabRecord.viewMode`, `ClosedTabRecord.grant`, and `ClosedTabRecord.openedAsSingleFile`). The record holds the location that the tab shows, not one that is still being opened, or the one that it was made for when it has shown nothing yet. T037 passes
-- [ ] T046 [P] [US2] Implement `Sources/ImageViewerCore/Persistence/SavedWindowList.swift` with data-model.md `SavedWindowList.version`, `SavedWindowList.omittedCount`, `SavedWindowList.grants`, `SavedWindowList.windows[].frontTab`, and `SavedWindowList.windows[].tabs[]`, including their file limits. T038 passes
-- [ ] T047 [P] [US2] Add data-model.md `AppSettings.finderOpenTarget` and `AppSettings.restoreWindowsAndTabs` to `Sources/ImageViewerCore/Persistence/SettingsStore.swift`. T039 passes
-- [ ] T048 [US2] Add background and front tabs, `⌘T`, the "+" button, `⌘⇧T`, and closing records to `Sources/ImageViewerMacApp/App/WindowCoordinator.swift` and `Sources/ImageViewerMacApp/App/ViewerWindowController.swift`. T040 passes with window tabbing turned on for tests only (FR-007–FR-010; depends on T036, T045)
-- [ ] T049 [US2] Implement the hidden and visible rules of data-model.md §2 `ViewerTab` in `Sources/ImageViewerMacApp/App/ViewerWindowController.swift`, `Sources/ImageViewerMacApp/App/ImageViewerApp.swift`, and `Sources/ImageViewerMacApp/Rendering/ThumbnailCoordinator.swift`. Apply a `FolderChange` to a hidden session as in data-model.md §1 `FolderChange` (`Sources/ImageViewerMacApp/App/SharedFileChanges.swift`), and rescan a changed folder on return, also after an app-wide option that needs a new listing changed. Then turn window tabbing on for the app with one tabbing identifier. T040, T042, and T044 pass (R7; depends on T048)
-- [ ] T050 [US2] Add "Open in New Tab", wheel click, and `⌥⌘`-click in `Sources/ImageViewerMacApp/App/ThumbnailBrowserView.swift`, `Sources/ImageViewerMacApp/App/SelectionController.swift`, and `Sources/ImageViewerMacApp/App/GallerySidebarView.swift`. A new tab holds the same `FolderAccessGrant`. The opening tests of T041 pass (depends on T048)
-- [ ] T051 [US2] Restore windows and tabs in `Sources/ImageViewerMacApp/App/WindowCoordinator.swift` and `Sources/ImageViewerMacApp/App/ImageViewerAppDelegate.swift`: write on a normal quit, read once, empty the file at once, give skipped and unsaved tabs in one notice, and check every entry with the existing path guard. T043 passes (FR-008a, R9; depends on T046, T047, T049)
-- [ ] T052 [US2] Write the routing and layout-bounds tests first and see them fail. Follow the Finder setting when opening, and add both settings to `Sources/ImageViewerMacApp/App/GallerySettingsSection.swift` with layout-bounds tests in `Tests/ImageViewerMacAppTests/SidebarLayoutBoundsTests.swift`. Extend `Tests/ImageViewerMacAppTests/WindowRoutingTests.swift` for the New Tab choice (FR-003; depends on T047, T048)
-- [ ] T053 [US2] Add the tab commands to `Sources/ImageViewerMacApp/App/ViewerCommands.swift`, disabled while a prompt is open in the front tab, with `ko` and `en` strings and VoiceOver text in `Sources/ImageViewerMacApp/Resources/`. T041, `MenuShortcutUniquenessTests`, and `LocalizationParityTests` pass (FR-023; depends on T048)
+- [X] T045 [P] [US2] Implement `Sources/ImageViewerCore/Session/ClosedTabStack.swift` (data-model.md §3 `ClosedTabStack`, `ClosedTabRecord.location`, `ClosedTabRecord.currentItemID`, `ClosedTabRecord.viewMode`, `ClosedTabRecord.grant`, and `ClosedTabRecord.openedAsSingleFile`). The record holds the location that the tab shows, not one that is still being opened, or the one that it was made for when it has shown nothing yet. T037 passes
+- [X] T046 [P] [US2] Implement `Sources/ImageViewerCore/Persistence/SavedWindowList.swift` with data-model.md `SavedWindowList.version`, `SavedWindowList.omittedCount`, `SavedWindowList.grants`, `SavedWindowList.windows[].frontTab`, and `SavedWindowList.windows[].tabs[]`, including their file limits. T038 passes
+- [X] T047 [P] [US2] Add data-model.md `AppSettings.finderOpenTarget` and `AppSettings.restoreWindowsAndTabs` to `Sources/ImageViewerCore/Persistence/SettingsStore.swift`. T039 passes
+- [X] T048 [US2] Add background and front tabs, `⌘T`, the "+" button, `⌘⇧T`, and closing records to `Sources/ImageViewerMacApp/App/WindowCoordinator.swift` and `Sources/ImageViewerMacApp/App/ViewerWindowController.swift`. T040 passes with window tabbing turned on for tests only (FR-007–FR-010; depends on T036, T045)
+- [X] T049 [US2] Implement the hidden and visible rules of data-model.md §2 `ViewerTab` in `Sources/ImageViewerMacApp/App/ViewerWindowController.swift`, `Sources/ImageViewerMacApp/App/ImageViewerApp.swift`, and `Sources/ImageViewerMacApp/Rendering/ThumbnailCoordinator.swift`. Apply a `FolderChange` to a hidden session as in data-model.md §1 `FolderChange` (`Sources/ImageViewerMacApp/App/SharedFileChanges.swift`), and rescan a changed folder on return, also after an app-wide option that needs a new listing changed. Then turn window tabbing on for the app with one tabbing identifier. T040, T042, and T044 pass (R7; depends on T048)
+- [X] T050 [US2] Add "Open in New Tab", wheel click, and `⌥⌘`-click in `Sources/ImageViewerMacApp/App/ThumbnailBrowserView.swift`, `Sources/ImageViewerMacApp/App/SelectionController.swift`, and `Sources/ImageViewerMacApp/App/GallerySidebarView.swift`. A new tab holds the same `FolderAccessGrant`. The opening tests of T041 pass (depends on T048)
+- [X] T051 [US2] Restore windows and tabs in `Sources/ImageViewerMacApp/App/WindowCoordinator.swift` and `Sources/ImageViewerMacApp/App/ImageViewerAppDelegate.swift`: write on a normal quit, read once, empty the file at once, give skipped and unsaved tabs in one notice, and check every entry with the existing path guard. T043 passes (FR-008a, R9; depends on T046, T047, T049)
+- [X] T052 [US2] Write the routing and layout-bounds tests first and see them fail. Follow the Finder setting when opening, and add both settings to `Sources/ImageViewerMacApp/App/GallerySettingsSection.swift` with layout-bounds tests in `Tests/ImageViewerMacAppTests/SidebarLayoutBoundsTests.swift`. Extend `Tests/ImageViewerMacAppTests/WindowRoutingTests.swift` for the New Tab choice (FR-003; depends on T047, T048)
+- [X] T053 [US2] Add the tab commands to `Sources/ImageViewerMacApp/App/ViewerCommands.swift`, disabled while a prompt is open in the front tab, with `ko` and `en` strings and VoiceOver text in `Sources/ImageViewerMacApp/Resources/`. T041, `MenuShortcutUniquenessTests`, and `LocalizationParityTests` pass (FR-023; depends on T048)
 
 **Checkpoint**: Tabs work. US5 can be added before the pull request is opened
 
@@ -152,17 +152,17 @@
 
 ### Tests for User Story 5 (write first, must fail) ⚠️
 
-- [ ] T054 [P] [US5] Write failing tests in `Tests/ImageViewerMacAppTests/AlwaysOnTopTests.swift` for C10: per window, the same level for every tab, a tab dragged out keeps the state, and a tab joining a window takes that window's state, for on and off, after fullscreen, and off for new windows
+- [X] T054 [P] [US5] Write failing tests in `Tests/ImageViewerMacAppTests/AlwaysOnTopTests.swift` for C10: per window, the same level for every tab, a tab dragged out keeps the state, and a tab joining a window takes that window's state, for on and off, after fullscreen, and off for new windows
 
 ### Implementation for User Story 5
 
-- [ ] T055 [US5] Implement the option in `Sources/ImageViewerMacApp/App/ViewerWindowController.swift` and `Sources/ImageViewerMacApp/App/WindowCoordinator.swift`, with a checked menu item in `Sources/ImageViewerMacApp/App/ViewerCommands.swift` and its strings. T054 passes (FR-022, R14; depends on T053)
+- [X] T055 [US5] Implement the option in `Sources/ImageViewerMacApp/App/ViewerWindowController.swift` and `Sources/ImageViewerMacApp/App/WindowCoordinator.swift`, with a checked menu item in `Sources/ImageViewerMacApp/App/ViewerCommands.swift` and its strings. T054 passes (FR-022, R14; depends on T053)
 
 ### Finish pull request ②
 
-- [ ] T056 [US2] Update `CHANGELOG.md`, `CHANGELOG.en.md`, `docs/ROADMAP.md`, `docs/ROADMAP.en.md`, `docs/CAPABILITIES.md`, and `docs/CAPABILITIES.en.md` for tabs, restoring, and Always on Top (FR-025)
-- [ ] T057 [US2] Check steps 1–14 of "PR ②" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app, and record results, measured memory, and what was not checked in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T050, T051, T052, T055)
-- [ ] T058 [US2] After the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md` and record it in the Verification log (depends on T056, T057)
+- [X] T056 [US2] Update `CHANGELOG.md`, `CHANGELOG.en.md`, `docs/ROADMAP.md`, `docs/ROADMAP.en.md`, `docs/CAPABILITIES.md`, and `docs/CAPABILITIES.en.md` for tabs, restoring, and Always on Top (FR-025)
+- [X] T057 [US2] Check steps 1–14 of "PR ②" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app, and record results, measured memory, and what was not checked in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T050, T051, T052, T055)
+- [X] T058 [US2] After the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md` and record it in the Verification log (depends on T056, T057)
 
 **Checkpoint**: PR ② can be merged and released alone
 
@@ -469,6 +469,80 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   The run before it failed one test under TSan: "An older listing does not bring the details of another file back" (T109) set
   the file dates after its windows had opened and gave the listing 150 ms. It now sets them before, still fails with the
   defect put back, and passed two more TSan runs of the app tests. No source or test file changed after this run.
+
+### PR ② Tabs, restoring, Always on Top (branch `019-tabs-restore-ontop`)
+
+- **Timing tests** (before T036, by the user's decision): one CI run of pull request ① failed because Undo of New Folder with
+  10,000 items blocked the main actor for 343 ms (CI limit 300 ms). Another run of the same commit passed with 88 ms, and an
+  idle Mac measures 51–58 ms, so the machine had stalled. `SelectionPerfTests` measured only once. It now repeats the whole
+  scenario with new files, up to three times, and judges the shortest block, as `FolderChangePerfTests` does. The limits and the
+  other checks are unchanged, and a test proves that code that blocks every time still fails.
+- **T036** (packaged app, own bundle ID, disposable copy of the code with tabbing on and a temporary menu item): pass, see
+  research.md R2. The branch itself has no temporary change.
+- **Tests and code together** (T040–T056): the interfaces did not exist before, so most tests were written with the code instead
+  of failing first. Each rule was then broken on purpose in a copy of the code, and the tests failed: hidden tabs (6 changes),
+  restoring (4), Always on Top (2), and order, record, loading, title, and place of tabs (5). One change to Always on Top was not noticed at first, and a test
+  for a tab that joins from the left was added. The canvas test of the memory fix below failed before the fix.
+- **T057** (packaged app, own bundle ID, disposable files; steps 1–14 of "PR ②"): pass, with these remarks.
+  - Step 9 failed first: ten tabs with photos of 6,000 × 4,000 pixels needed 347 MB more than one (179 MB to 526 MB). Hidden tabs
+    kept the screen buffers of their canvas, about 15 MB each, and the small picture was made through a full copy of 92 MB. After
+    the fix: 180 MB to 292 MB, that is 112 MB more (SC-003 allows 150 MB). Steps 9, 11, and 13 were done with the fixed app, the
+    others before the fix.
+  - Step 3: the clip had no sound. A hidden video stood still for more than 8 s and went on from the same position.
+  - Steps 4 and 14: tabs were moved with the Window menu commands of macOS (Move Tab to New Window, Merge All Windows). Dragging a
+    tab with the mouse was not possible with the test tool and is **not checked**. Merge All Windows left one hidden tab in its
+    own window. Plain AppKit windows without any code of this app do the same.
+  - Step 8: read from the window list of the system: level 3 (floating) for every tab, also after fullscreen, and 0 when off.
+  - Step 10: 41 tabs with a location and 2 empty ones were open. 40 returned, with the notice "복원하지 못한 이전 탭: 1개".
+  - Steps 10 and 11 opened folders with the `open` command, which sends the same request as Finder.
+  - The Settings window is 1,122 pt high and does not fit a small screen. Pull request #32 fixes that (merged into this branch, see below).
+- **T058, first run** (at `a275c85`): 238 core, 351 app, and 25 timing tests, governance, and packaging pass. TSan and ASan
+  report no race and no memory error, but one test fails in both: `FolderPreviewTests` "The pictures keep the order of the files",
+  whose held decoding runs into the 15 s limit of the app on a slow run. Pull request #32 corrects that test. T058 stayed open
+  until `main` with #32 was merged into this branch.
+- **Merge of `main` with #32** (`bdd63d7`): four conflicts. The new menu items, notices, and tab settings follow the language
+  setting at once, as #32 requires, with tests in `LanguageSettingTests`.
+- **T058** (at `8728bd6`; only this document changed afterwards): pass. 238 core, 367 app, and 25 timing tests, no skipped test;
+  the same tests under TSan and ASan without a report; governance; packaging. One earlier run failed because another boundary hint
+  test missed the 2 s limit of the real clock. A slow test clock gave the same failure. All tests that share this model helper
+  now use the test clock.
+- **Merged app** (packaged, own bundle ID): changing the language to English changed the Settings window, the File, View, and
+  Window menus, and the new items at once. The Settings window fits the screen and scrolls. Always on Top covered every tab (level
+  3) and was off after a restart. Restoring returned three of four tabs, and the notice named the one whose folder was gone. Ten
+  tabs needed 113 MB more than one (179 MB to 292 MB).
+- **First CI run of pull request #33**: `TabPerfTests` failed in the normal test step: 0.93 s, 5.1 s, and 6.2 s for a change of 10,000
+  items with a hidden tab (CI limit 0.3 s). The code is not that slow (0.07–0.08 s alone). Swift Testing runs suites side by side in
+  one process, and the measurement also contained the files that the two other timing suites prepared on the main actor. T058 had
+  missed it, because it ran the timing suites in a process of their own, unlike CI and the commands of quickstart.md. One run of
+  everything in one process failed on this Mac too (0.27–2.6 s). The three timing suites now take turns (`TimingTurn`) and wait for
+  quiet before each measurement. No limit changed. Two such runs passed afterwards, with 0.076–0.078 s. TSan and ASan passed
+  in the same way, each with all 630 tests in one process.
+- **Second CI run of pull request #33** (`7a14a14`): the timing suites passed. The T108 test about overlapping card listings failed
+  at one of its 32 steps, because it waited only 3 s instead of the usual 60 s. The cards are listed on a background thread, and
+  other tests can keep all of them busy on a small runner. Holding every background thread for 3.5 s at a time gave the same
+  failure, and the usual wait passed with the right cards. The code always starts a later listing after an Undo, so nothing in the
+  app changed. All waits of 3 to 20 s use the usual limit now. With six busy loops beside the tests, every functional test
+  passed, and only timing tests missed their limits.
+- **Third CI run of pull request #33** (`d778689`): one of two equal runs passed completely. The other failed under ASan: a change of
+  10,000 items with a hidden tab held the main actor for 1.04–1.3 s in all three attempts (limit 1 s with a sanitizer). This was the
+  app: every tab on the folder was told in one go. With five hidden tabs an idle Mac needed 170 ms (limit 100 ms). The result
+  of a large batch now reaches the sessions one by one, visible ones first, while the operation still holds the lock, and each session works out the removed
+  items once instead of three times. The test covers five hidden tabs now and measures 50 ms. Two tests failed before the change:
+  this one, and one that watches the windows while they are told. `FolderChange` is compared with the plain rule in 2,000 random cases.
+- **Local TSan run after this change**: the test of the subfolder option (T097) failed with 1.1–3.1 s (limit 1 s), although that code had
+  not changed. Alone it needs 0.17 s under TSan, twice. The functional suites were still running, and waiting 45 s for quiet was too
+  short. An attempt over its limit does not count any more when other tests keep the main actor busy right after it, for at most 5
+  minutes. In a quiet process three slow attempts still fail. A test covers this rule and fails without it.
+- **Fourth CI run of pull request #33** (`1ebe24a`): all timing tests passed. Under ASan an older test got its first thumbnail not
+  within 60 s, and simple tests beside it took 50 s and more. About 390 app tests start at once and mostly wait for the one main actor.
+  By the user's decision CI, README, CONTRIBUTING, and quickstart.md now run one test at a time (`--no-parallel`). No test was
+  removed and no limit changed. On this Mac: 167 s instead of 147 s, and the slowest test takes 10 s instead of 42 s. All 633 tests
+  pass this way in the normal, TSan, and ASan steps.
+- **Packaged app** after this change: 700 files were moved to the Trash with three tabs on their folder. The other tabs were empty at once, and
+  after `⌘Z` all 700 files were back in the folder and in every tab.
+- **Timing and memory tests**: `TabPerfTests` counted the memory of the whole test process and failed once (264 MB) while other
+  suites ran in it. It now counts the pictures that the tabs hold, and SC-003 is measured in the app (step 9). One boundary hint
+  test used the real clock with a 2 s limit and failed once on a busy machine. It now uses the test clock.
 
 ## Phase 9: Convergence
 

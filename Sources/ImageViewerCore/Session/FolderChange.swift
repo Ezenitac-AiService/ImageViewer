@@ -40,6 +40,9 @@ public struct FolderChange: Equatable, Sendable {
 
     public var isEmpty: Bool { directories.isEmpty && removed.isEmpty && renamed.isEmpty && tags.isEmpty }
 
+    /// So many files that telling several windows at once would hold the main actor.
+    public var isLarge: Bool { removed.count + renamed.count + tags.count + added.count > 500 }
+
     /// The canonical path of an item that may be gone already: only its folder is resolved.
     public static func path(of url: URL) -> String {
         join(ContainerLocation.canonicalize(url.deletingLastPathComponent()).path, url.lastPathComponent)
@@ -92,17 +95,55 @@ public struct FolderChange: Equatable, Sendable {
 
     // MARK: Lists
 
-    /// The IDs that items of `root` have after this change: the same, a new one, or `nil` when gone.
-    public func updatedIDs(_ ids: [String], root: String) -> [String?] {
-        var goneFolders: [String: Bool] = [:]
+    /// What is gone, as IDs of a list of one folder. A window makes it once for its list, selection, and
+    /// details: making 10,000 paths again for each of them held the main actor three times as long.
+    public struct GoneItems: Sendable {
+        public let root: String
+        public let ids: Set<String>
+        /// The folder of the list itself, or one above it, is gone.
+        let isAll: Bool
+
+        /// `id` itself or a folder above it is gone. `folders` remembers the answers for folders.
+        func contains(_ id: String, folders: inout [String: Bool]) -> Bool {
+            if isAll || ids.contains(id) { return true }
+            guard !ids.isEmpty, let slash = id.utf8.lastIndex(of: UInt8(ascii: "/")) else { return false }
+            let folder = String(id[..<slash])
+            if let known = folders[folder] { return known }
+            let isGone = contains(folder, folders: &folders)
+            folders[folder] = isGone
+            return isGone
+        }
+    }
+
+    public func goneItems(in root: String) -> GoneItems {
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        var ids: Set<String> = []
+        ids.reserveCapacity(removed.count)
+        ContiguousArray(prefix.utf8).withUnsafeBytes { start in
+            for path in removed {
+                // Compares and cuts the bytes at once: one by one, 10,000 paths take too long.
+                let id = path.utf8.withContiguousStorageIfAvailable { bytes -> String? in
+                    let bytes = UnsafeRawBufferPointer(bytes)
+                    guard bytes.count >= start.count, memcmp(bytes.baseAddress!, start.baseAddress!, start.count) == 0 else { return nil }
+                    return String(decoding: UnsafeRawBufferPointer(rebasing: bytes[start.count...]), as: UTF8.self)
+                } ?? nil
+                if let id {
+                    ids.insert(id)
+                } else if path.hasPrefix(prefix) {
+                    ids.insert(String(path.dropFirst(prefix.count)))  // equal text in another Unicode form
+                }
+            }
+        }
+        return GoneItems(root: root, ids: ids, isAll: removes(root))
+    }
+
+    /// The IDs that items of the list have after this change: the same, a new one, or `nil` when gone.
+    public func updatedIDs(_ ids: [String], gone: GoneItems) -> [String?] {
+        var folders: [String: Bool] = [:]
         return ids.map { id in
-            let path = Self.join(root, id)
-            if removed.contains(path) { return nil }
-            let folder = Self.parent(of: path)
-            let isGone = goneFolders[folder] ?? Self.covers(removed, folder)
-            goneFolders[folder] = isGone
-            if isGone { return nil }
-            return renamed[path].map { Self.relative($0, to: root) } ?? id
+            if gone.contains(id, folders: &folders) { return nil }
+            guard !renamed.isEmpty else { return id }
+            return renamed[Self.join(gone.root, id)].map { Self.relative($0, to: gone.root) } ?? id
         }
     }
 
@@ -120,32 +161,27 @@ public struct FolderChange: Equatable, Sendable {
 
     /// Applies removals and renames to the list of `root`, whose entry IDs are paths relative to it.
     /// The current item stays, follows its rename, or gives way to its neighbor (`011` rule).
-    public func apply(to entries: [ImageEntry], currentIndex: Int?, root: String) -> Result {
+    public func apply(to entries: [ImageEntry], currentIndex: Int?, gone: GoneItems) -> Result {
         var result = Result(entries: [], currentIndex: nil, current: .unchanged, removedIDs: [], renamedIDs: [:])
-        result.entries.reserveCapacity(entries.count)
-        var goneFolders: [String: Bool] = [:]
-        for (index, entry) in entries.enumerated() {
-            let path = Self.join(root, entry.id)
-            let folder = Self.parent(of: path)
-            let folderIsGone: Bool
-            if let known = goneFolders[folder] {
-                folderIsGone = known
-            } else {
-                folderIsGone = Self.covers(removed, folder)
-                goneFolders[folder] = folderIsGone
-            }
+        result.entries.reserveCapacity(max(0, entries.count - gone.ids.count))
+        result.removedIDs.reserveCapacity(min(entries.count, gone.ids.count))
+        var folders: [String: Bool] = [:]
+        for index in entries.indices {
+            // Only the ID is read first: copying 10,000 whole entries that leave the list takes too long.
+            let id = entries[index].id
             if index == currentIndex { result.currentIndex = result.entries.count }
-            if folderIsGone || removed.contains(path) {
-                result.removedIDs.insert(entry.id)
+            if gone.contains(id, folders: &folders) {
+                result.removedIDs.insert(id)
                 if index == currentIndex { result.current = .replaced }
-            } else if let newPath = renamed[path] {
+            } else if !renamed.isEmpty, let newPath = renamed[Self.join(gone.root, id)] {
+                let entry = entries[index]
                 let name = String(newPath[newPath.index(after: newPath.lastIndex(of: "/") ?? newPath.startIndex)...])
                 let updated = entry.relocated(to: entry.url.deletingLastPathComponent().appendingPathComponent(name, isDirectory: false))
                 result.renamedIDs[entry.id] = updated.id
                 if index == currentIndex { result.current = .renamed }
                 result.entries.append(updated)
             } else {
-                result.entries.append(entry)
+                result.entries.append(entries[index])
             }
         }
         if let index = result.currentIndex {

@@ -316,7 +316,9 @@ extension MacViewerModel {
         entryTags = mediaTags
         scanCoordinator.updateContainerTags(containerTags)
         diagnostic = failed ? .key("error.tagFailed") : nil
-        publishChange(tags: written)
+        let change = Self.makeChange(directories: [], removed: [], added: [], tags: written, changesContainers: false, origin: id, undoes: nil)
+        applyOwnChange(change)
+        await tellOthers(change)
         batchRunner.finish()
         endFileOperation()
         applyDeferredRecursiveListing()
@@ -428,9 +430,10 @@ extension MacViewerModel {
             thumbnailCoordinator.purgeThumbnails(for: movedIDs)
             session.removeEntries(ids: movedIDs)
             browserSelection.clear()
-            publish(change)
+            applyOwnChange(change)
             setUndoableAction(.groupIntoFolder(folderURL: folderURL, moves: moves.sorted { $0.originalIndex < $1.originalIndex }),
                               operation: change.operation, files: files)
+            await tellOthers(change)
             await refreshBrowserAfterFileChange()
             // The ID of its card. With subfolders listed there are no folder cards (`018` C8, `019` T104).
             browserSelectedID = isRecursiveEffective ? nil : folderURL.lastPathComponent
@@ -487,10 +490,11 @@ extension MacViewerModel {
             }
             thumbnailCoordinator.purgeThumbnails(for: removedIDs)
             session.removeEntries(ids: removedIDs)
-            publish(change)
+            applyOwnChange(change)
             if !records.isEmpty {
                 setUndoableAction(records.count == 1 ? records[0] : .batch(records), operation: change.operation, files: files, retaining: access)
             }
+            await tellOthers(change)
         case .rolledBack:
             break
         case .rollbackFailed:

@@ -131,16 +131,22 @@ extension MacViewerModel {
         }
     }
 
-    public func openFavorite(id: UUID) {
+    /// The folder of a favorite, or `nil` with a notice when it cannot be found.
+    func resolvedFavorite(id: UUID) -> URL? {
         var updated = settings
         guard let url = favoritesStore.resolve(id: id, in: &updated) else {
             settings.favoriteFolders = updated.favoriteFolders  // marks `.unresolvable`, keeps it
             gallery.post(.needsFolderAccess, .key("favorites.unresolvable"))
-            return
+            return nil
         }
         if updated.favoriteFolders.map(\.bookmark) != settings.favoriteFolders.map(\.bookmark) {
             updateGallerySettings { $0 = updated }
         }
+        return url
+    }
+
+    public func openFavorite(id: UUID) {
+        guard let url = resolvedFavorite(id: id) else { return }
         let kept = carryOver
         applyCarryOverPolicy()
         guard openFolder(url: url, persistBookmark: false, acquireSecurityScope: true) else {

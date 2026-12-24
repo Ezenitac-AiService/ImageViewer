@@ -27,8 +27,7 @@ struct WindowRoutingTests {
         #expect(c.controllers.count == 3)
         c.open([f.files.archive, f.files.nested])
         #expect(c.controllers.count == 5)
-        #expect(c.controllers.allSatisfy { $0.window.isVisible && $0.window.tabbingMode == .disallowed })
-        #expect(NSWindow.allowsAutomaticWindowTabbing == false)
+        #expect(c.controllers.allSatisfy(\.window.isVisible) && c.tabGroups.count == 5)
         for controller in c.controllers {
             #expect(!controller.window.title.contains("/"))
         }
@@ -49,6 +48,28 @@ struct WindowRoutingTests {
         #expect(notices.first?.kind == .openLimit)
         #expect(notices.first?.text.contains("3") == true)
         #expect(f.coordinator.front.model?.gallery.notice?.kind == .openLimit)
+    }
+
+    @Test("With \"New Tab\" each item from Finder opens a tab in front, at most 10, and a window when there is none (T052)")
+    func opensTabs() throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let c = f.coordinator
+        f.files.context.settings.update { $0.finderOpenTarget = .newTab }
+        c.open([f.files.a])
+        #expect(c.controllers.count == 1)
+        c.open([f.files.b, f.files.nested])
+        #expect(c.tabGroups.map { $0.map(\.model.currentFolderURL?.lastPathComponent) } == [["A", "B", "nested"]])
+        #expect(c.front.model?.currentFolderURL == f.files.nested && c.front.model?.isTabHidden == false)
+        #expect(c.controllers[0].model.isTabHidden)
+        c.open(try (1...13).map { try GalleryFixtureBuilder.makeFolder("many\($0)", in: f.files.root) })
+        #expect(c.tabGroups.count == 1 && c.controllers.count == 13)
+        #expect(c.front.model?.gallery.notice?.kind == .openLimit)
+        c.openInFrontWindow(f.files.a)
+        #expect(c.controllers.count == 13)
+        f.files.context.settings.update { $0.finderOpenTarget = .newWindow }
+        c.open([f.files.b])
+        #expect(c.tabGroups.count == 2)
     }
 
     @Test("New windows never cover each other exactly, and stay on the screen", arguments: [CGSize(width: 1000, height: 732), CGSize(width: 1400, height: 840)])

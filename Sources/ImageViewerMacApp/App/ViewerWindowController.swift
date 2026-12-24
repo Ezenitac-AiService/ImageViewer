@@ -12,34 +12,54 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     let model: MacViewerModel
     var onBecomeKey: (ViewerWindowController) -> Void = { _ in }
     var onFullscreenChange: (ViewerWindowController) -> Void = { _ in }
-    var onClose: (ViewerWindowController) -> Void = { _ in }
+    /// The record is taken before the session lets go of everything.
+    var onClose: (ViewerWindowController, ClosedTabRecord?) -> Void = { _, _ in }
+    var onTabsChange: () -> Void = {}
+    static let tabbingIdentifier = "viewer"
+    /// "Always on Top" (FR-022). The coordinator keeps all tabs of a window the same.
+    var isAlwaysOnTop = false {
+        didSet { applyLevel() }
+    }
+    /// The tab group at the last look, which tells who joined whom.
+    weak var knownTabGroup: NSWindowTabGroup?
     private var titleUpdates: AnyCancellable?
     private var isEndingOperation = false
 
-    init(model: MacViewerModel, window: NSWindow) {
+    init(model: MacViewerModel, window: NSWindow, allowsTabs: Bool = false) {
         self.model = model
         self.window = window
         super.init()
         model.window = window
         window.isReleasedWhenClosed = false
         window.isRestorable = false
-        // Tabs come with their own rules for hidden sessions (`019` T049); until then the system
-        // setting "Prefer tabs" must not join windows.
-        window.tabbingMode = .disallowed
+        window.tabbingMode = allowsTabs ? .automatic : .disallowed
+        window.tabbingIdentifier = Self.tabbingIdentifier
         window.acceptsMouseMovedEvents = true
+        window.collectionBehavior.insert([.managed, .fullScreenPrimary])  // also at the floating level
+        window.contentMinSize = Self.minContentSize
+        window.delegate = self
+        titleUpdates = model.$session.combineLatest(model.$viewMode, model.$madeFor)
+            .map { Self.title(for: $0, viewMode: $1, madeFor: $2) }
+            .removeDuplicates()
+            .sink { [weak window] in window?.title = $0 }
+    }
+
+    /// Builds the views when the tab is first shown. Many tabs open at once, and each would take a moment
+    /// for something that nobody sees yet (SC-004a).
+    func loadContentIfNeeded() {
+        guard !(window.contentView is NSHostingView<ViewerWindowRoot>) else { return }
         let content = NSHostingView(rootView: ViewerWindowRoot(model: model))
         content.sizingOptions = []  // the user sizes the window, not its content
         window.contentView = content
-        window.contentMinSize = Self.minContentSize
-        window.delegate = self
-        titleUpdates = model.$session.map(Self.title).removeDuplicates().sink { [weak window] in window?.title = $0 }
     }
 
-    /// The folder or archive and the current file, never the full path.
-    static func title(for session: ViewerSession) -> String {
-        let file = session.currentEntry.map { entry in
+    /// The folder or archive, in single view with the current file, never the full path (FR-010).
+    static func title(for session: ViewerSession, viewMode: BrowserViewMode, madeFor place: ClosedTabRecord? = nil) -> String {
+        if let place { return LogRedactor.sanitize(place.url.lastPathComponent) }
+        var file = session.currentEntry.map { entry in
             entry.archiveDescriptor?.displayName ?? entry.url.lastPathComponent
         }
+        if viewMode == .browser, case .singleFile = session.accessMode {} else if viewMode == .browser { file = nil }
         let container: String?
         switch session.accessMode {
         case .folder(let url, _): container = url.path == "/" ? nil : url.lastPathComponent
@@ -48,6 +68,12 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         }
         let parts = [container, file].compactMap { $0 }.map { LogRedactor.sanitize($0) }
         return parts.isEmpty ? "ImageViewer" : parts.joined(separator: " — ")
+    }
+
+    /// Every tab is a window of its own with its own level (R14).
+    func applyLevel() {
+        let level: NSWindow.Level = isAlwaysOnTop ? .floating : .normal
+        if window.level != level { window.level = level }
     }
 
     // MARK: Closing
@@ -68,13 +94,17 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         titleUpdates = nil
+        let record = model.place
         model.endSession()
-        onClose(self)
+        onClose(self, record)
     }
 
     // MARK: Key window and fullscreen
 
     func windowDidBecomeKey(_ notification: Notification) { onBecomeKey(self) }
+
+    /// Joining and separating windows shows or hides tabs without making them key.
+    func windowDidChangeOcclusionState(_ notification: Notification) { onTabsChange() }
 
     /// AppKit applies these while this window's space is in front, and restores them afterwards.
     func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
@@ -93,7 +123,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-private struct ViewerWindowRoot: View {
+struct ViewerWindowRoot: View {
     @ObservedObject var model: MacViewerModel
 
     var body: some View {

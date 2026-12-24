@@ -140,6 +140,11 @@ public struct LocalizedMessage: Equatable, Sendable {
         }
     }
 
+    /// Tabs of the last run that did not come back (`019` FR-008a).
+    static func tabsNotRestored(_ count: Int) -> LocalizedMessage {
+        LocalizedMessage { String(format: AppLanguage.text("tabs.notRestored", in: $0), count) }
+    }
+
     /// More items were opened at once than the app takes (`019`).
     static func openLimit(_ limit: Int, left: Int) -> LocalizedMessage {
         LocalizedMessage { String(format: AppLanguage.text("open.limit", in: $0), limit, left) }
