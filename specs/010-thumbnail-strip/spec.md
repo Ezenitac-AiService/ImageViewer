@@ -91,7 +91,7 @@ As a user opening large local or network (SMB/NAS) folders with hundreds or thou
 ### Key Entities
 
 - **ThumbnailStripMode**: Enum (`alwaysShow` default, `autoHide`, `hidden`) representing the user-selected strip visibility policy.
-- **ThumbnailCacheKey**: Value combining sanitized entry identity and target pixel bucket so thumbnails can be evicted deterministically.
+- **ThumbnailCacheKey**: Value combining the unique entry identity (sanitized whenever printed) and target pixel bucket so thumbnails can be evicted deterministically.
 - **ThumbnailItemState**: Observable state per entry (`idle`, `loading`, `ready`, `failedPlaceholder`).
 
 ## Success Criteria *(mandatory)*

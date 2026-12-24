@@ -189,6 +189,40 @@ struct IsolatedDecoderClientTests {
         #expect(metrics.crashRecoveryCount == 1)
     }
 
+    @Test("A failed file does not block an equally named file in another folder (FR-004)", arguments: [
+        ViewerError.helperCrashed, .helperTimedOut,
+    ])
+    func equalNamesInDifferentFoldersAreDistinct(failure: ViewerError) async throws {
+        let (dirC, badFile) = try makeTempFile(name: "1.png")
+        let (dirD, goodFile) = try makeTempFile(name: "1.png")
+        defer {
+            try? FileManager.default.removeItem(at: dirC)
+            try? FileManager.default.removeItem(at: dirD)
+        }
+
+        let counter = SpawnCounter()
+        let client = IsolatedDecoderClient(timeoutDuration: .milliseconds(250)) {
+            guard counter.count == 0 else { return counter.next(.success(width: 32, height: 32)) }
+            return counter.next(failure == .helperTimedOut ? .hang : .crash)
+        }
+
+        await #expect(throws: failure) {
+            _ = try await client.decodeFrame(url: badFile, generationID: 1)
+        }
+        // The published state names the file without exposing its folder.
+        #expect(await client.healthState == .failed(error: failure, failedFileKey: "1.png"))
+
+        // The same file is still refused without another helper.
+        await #expect(throws: failure) {
+            _ = try await client.decodeFrame(url: badFile, generationID: 2)
+        }
+        #expect(counter.count == 1)
+
+        let frame = try await client.decodeFrame(url: goodFile, generationID: 3)
+        #expect(frame.metadata.pixelWidth == 32)
+        #expect(counter.count == 2)
+    }
+
     @Test("Timed-out request invalidates helper cleanly and increments timeoutCount (A1 / FR-004)")
     func timeoutInvalidatesHelper() async throws {
         let (dir, slowFile) = try makeTempFile(name: "slow.png")

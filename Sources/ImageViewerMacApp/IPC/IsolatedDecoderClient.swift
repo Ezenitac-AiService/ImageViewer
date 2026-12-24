@@ -442,7 +442,9 @@ public actor IsolatedDecoderClient {
     public let timeoutDuration: Duration
     private let transportFactory: @Sendable () -> DecoderXPCTransport
     private var activeTransport: DecoderXPCTransport?
-    private var lastFailedFileKey: String?
+    /// Full identity of the file behind `.failed`. Compared, never printed: `failedFileKey` carries only
+    /// the sanitized name, which files in different folders can share.
+    private var lastFailedFile: URL?
     public private(set) var healthState: HelperHealthState = .idle
     public private(set) var metrics = DecoderBoundaryMetrics()
 
@@ -460,10 +462,10 @@ public actor IsolatedDecoderClient {
         frameIndex: Int = 0,
         limits: ResourceLimits = .default
     ) async throws -> IsolatedDecodedFrame {
-        let fileKey = LogRedactor.sanitize(url.lastPathComponent)
+        let file = url.standardizedFileURL
 
         // Zero automatic retries on the same crashing/timed-out file (`FR-004`).
-        if case .failed(let previousError, let failedKey) = healthState, failedKey == fileKey {
+        if case .failed(let previousError, _) = healthState, lastFailedFile == file {
             throw previousError
         }
 
@@ -506,16 +508,16 @@ public actor IsolatedDecoderClient {
                 + Double(elapsed.components.attoseconds) / 1e15
             metrics.surfaceAllocBytes = Int64(IOSurfaceGetAllocSize(frame.surface))
             healthState = .idle
-            lastFailedFileKey = nil
+            lastFailedFile = nil
             return frame
         } catch let err as ViewerError {
-            await handleFault(error: err, fileKey: fileKey, transport: transport)
+            await handleFault(error: err, file: file, transport: transport)
             throw err
         } catch is CancellationError {
             healthState = .idle
             throw CancellationError()
         } catch {
-            await handleFault(error: .helperCrashed, fileKey: fileKey, transport: transport)
+            await handleFault(error: .helperCrashed, file: file, transport: transport)
             throw ViewerError.helperCrashed
         }
     }
@@ -736,7 +738,7 @@ public actor IsolatedDecoderClient {
 
     private func handleFault(
         error: ViewerError,
-        fileKey: String,
+        file: URL,
         transport: DecoderXPCTransport
     ) async {
         if error == .helperTimedOut {
@@ -747,27 +749,49 @@ public actor IsolatedDecoderClient {
             activeTransport = nil
             await transport.invalidate()
         }
-        lastFailedFileKey = fileKey
-        healthState = .failed(error: error, failedFileKey: fileKey)
+        lastFailedFile = file
+        healthState = .failed(error: error, failedFileKey: LogRedactor.sanitize(file.lastPathComponent))
     }
 
+    /// Runs `operation`, but throws `.helperTimedOut` once `duration` has passed, even if the operation
+    /// is still pending. A live XPC call ignores cancellation and ends only when its transport is
+    /// invalidated, which the caller does after this throws. A task group would wait for that call
+    /// first and never return.
+    ///
+    /// Cancelling the caller does not end the wait early: the request keeps its file handle until the
+    /// helper replies or the timeout passes, and the shared transport is left alone.
     private func withTimeout<T: Sendable>(
         _ duration: Duration,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await operation()
+        let work = Task { try await operation() }
+        let timedOut = ViewerError.helperTimedOut
+        do {
+            let result = try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+                    let guardBox = ReplyGuard()
+                    let timer = Task {
+                        try await Task.sleep(for: duration)
+                        guard guardBox.tryFinish() else { return }
+                        work.cancel()
+                        continuation.resume(throwing: timedOut)
+                    }
+                    Task {
+                        let result = await work.result
+                        timer.cancel()
+                        guard guardBox.tryFinish() else { return }
+                        continuation.resume(with: result)
+                    }
+                }
+            } onCancel: {
+                work.cancel()
             }
-            group.addTask {
-                try await Task.sleep(for: duration)
-                throw ViewerError.helperTimedOut
-            }
-            guard let result = try await group.next() else {
-                throw ViewerError.helperTimedOut
-            }
-            group.cancelAll()
+            try Task.checkCancellation()
             return result
+        } catch {
+            // A reply that arrives after the caller gave up says nothing about the file or the helper.
+            if Task.isCancelled, error as? ViewerError != timedOut { throw CancellationError() }
+            throw error
         }
     }
 }
