@@ -52,7 +52,7 @@ final class WindowCoordinator {
         for url in targets.prefix(Self.maxItemsPerRequest) { openWindow().openSelectedURL(url, acquireSecurityScope: true) }
         let left = targets.count - Self.maxItemsPerRequest
         if left > 0, let model = front.model {
-            model.gallery.post(.openLimit, String(format: model.localized("open.limit"), Self.maxItemsPerRequest, left))
+            model.gallery.post(.openLimit, .openLimit(Self.maxItemsPerRequest, left: left))
         }
     }
 

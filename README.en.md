@@ -14,7 +14,7 @@ A fast, secure native Apple Silicon macOS viewer for images, comic archives, and
 - **Read-Only Archive Viewer**: Stream images directly from `.zip` / `.cbz` archives with no temp extraction (encrypted archive support, Korean/Japanese filename encoding fallback, and natural filename sorting).
 - **Extended Formats, HDR/EDR & Video**: Supports `JXL`, `EXR`, `PSD`, `DDS`, and `HDR/Radiance` with HDR/EDR high-dynamic-range display, plus native `.mp4`/`.mov`/`.m4v` thumbnails and inline playback.
 - **Finder Integration & Color Tags**: Reveal in Finder, copy file/image (PNG), extension-preserving rename, atomic same-volume move/copy, 7-color Finder tags with OR filtering, Move to Trash (`Delete`/`⌘⌫`), and unified undo (`⌘Z`).
-- **Viewing Controls & Localization**: EXIF auto-orientation and view rotation, zoom/pan, slideshow transitions, Info HUD (`⌘I`), immersive fullscreen (`⌃⌘F`), and bilingual `ko`/`en` UI.
+- **Viewing Controls & Localization**: EXIF auto-orientation and view rotation, zoom/pan, slideshow transitions, Info HUD (`⌘I`), immersive fullscreen (`⌃⌘F`), and bilingual `ko`/`en` UI (**Language** in Settings applies without a restart; windows and menu items that macOS itself shows, such as the Open panel, keep the system language).
 
 ![Concept preview of ImageViewer showing translucent glass cards and a waterfall gallery window](docs/assets/web-hero.png)
 <sub>The image above is a design concept preview for this project.</sub>

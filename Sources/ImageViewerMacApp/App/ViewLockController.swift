@@ -50,7 +50,7 @@ extension MacViewerModel {
         // A transient notice, because a successful decode clears `diagnosticMessage`.
         if result.clamped || (hasPendingZoomClampNotice && viewLocks.zoom && viewLocks.fitMode == .manual && !isVideo) {
             hasPendingZoomClampNotice = false
-            gallery.post(.zoomClamped, localized("lock.zoomClamped"))
+            gallery.post(.zoomClamped, .key("lock.zoomClamped"))
         }
     }
 

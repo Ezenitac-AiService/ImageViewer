@@ -80,7 +80,7 @@ private final class HoldingThumbnailTransport: DecoderXPCTransport, Sendable {
 @Suite("019 Folder card previews (T111)", .serialized)
 @MainActor
 struct FolderPreviewTests {
-    private static let limit = Duration.seconds(60)
+    fileprivate static let limit = Duration.seconds(60)
 
     /// `root/top/sub` holds `1.png`…`6.png`, 11 to 16 pixels wide; `root/top/other` holds one image.
     private struct Fixture {
@@ -103,8 +103,10 @@ struct FolderPreviewTests {
         @MainActor
         func session(showing folder: URL, settle: Bool = true) async -> MacViewerModel {
             let transport = self.transport
+            // A held reply must not run into the client's own time limit while a busy runner delays the test.
+            let client = IsolatedDecoderClient(timeoutDuration: FolderPreviewTests.limit * 3, transportFactory: { transport })
             let model = MacViewerModel(
-                context: base.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { transport }),
+                context: base.context, isolatedDecoderClient: client,
                 trashOperator: base.trash, fileOrganizer: SystemFileOrganizer(), clipboardPresenter: RevealRecorder()
             )
             model.openFolder(url: folder, persistBookmark: false, acquireSecurityScope: false)
