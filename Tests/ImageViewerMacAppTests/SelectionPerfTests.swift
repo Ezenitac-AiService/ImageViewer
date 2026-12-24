@@ -116,6 +116,23 @@ struct SelectionPerfTests {
         #expect(try #require(always.best["slow"]) > limit)
     }
 
+    @Test("A slow attempt beside other busy tests does not count, and one in a quiet process does")
+    func attemptsBesideOtherTests() async throws {
+        func hold() { Thread.sleep(forTimeInterval: 0.06) }
+        var numbers: [Int] = []
+        await MainActorProbe.attempts { number in
+            numbers.append(number)
+            if numbers.count == 1 {
+                // Another test starts now, and holds the main actor for 60 ms again and again.
+                let end = ContinuousClock.now + .seconds(2)
+                Task { @MainActor in while .now < end { hold(); try? await Task.sleep(for: .milliseconds(20)) } }
+            }
+            return false
+        }
+        // The suites beside this one can cause more attempts that do not count.
+        #expect(numbers.starts(with: [1, 1]) && numbers.last == 3 && Set(numbers) == [1, 2, 3], "\(numbers)")
+    }
+
     @Test("10,000 items: batch Trash, Undo, and color tags keep the main actor free (T081, T095)")
     func scaleTrashUndoTags() async throws {
         try await expectResponsive { timings in

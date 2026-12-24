@@ -27,8 +27,7 @@ struct FolderChangePerfTests {
         // slower. A budget that the code itself breaks is broken in every attempt.
         let limits = (block: PerfBudget.scaled(.milliseconds(100)), relist: PerfBudget.scaled(.seconds(1)))
         var best: (removal: Duration, relist: Duration, stall: Duration)?
-        for _ in 0..<3 {
-            await MainActorProbe.waitForQuiet()
+        try await MainActorProbe.attempts { _ in
             for url in half { try FileManager.default.moveItem(at: url, to: moved.appendingPathComponent(url.lastPathComponent)) }
             let removal = await MainActorProbe.longestBlock { origin.publishChange(removed: Array(half)) }
             #expect(model.session.entries.count == 5_000)
@@ -43,7 +42,7 @@ struct FolderChangePerfTests {
             }
             print("019 folder change: removal \(removal), relist \(relist), longest stall \(stall)")
             best = (min(best?.removal ?? removal, removal), min(best?.relist ?? relist, relist), min(best?.stall ?? stall, stall))
-            if let best, best.removal <= limits.block, best.stall <= limits.block, best.relist <= limits.relist { break }
+            return best.map { $0.removal <= limits.block && $0.stall <= limits.block && $0.relist <= limits.relist } ?? false
         }
         let measured = try #require(best)
         #expect(measured.removal <= limits.block)
@@ -55,12 +54,11 @@ struct FolderChangePerfTests {
     private func expectBlock(_ name: String, _ run: () async throws -> Duration) async rethrows {
         let limit = PerfBudget.scaled(.milliseconds(100))
         var best: Duration?
-        for _ in 0..<3 {
-            await MainActorProbe.waitForQuiet()
+        try await MainActorProbe.attempts { _ in
             let block = try await run()
             print("019 \(name): longest stall \(block)")
             best = min(best ?? block, block)
-            if let best, best <= limit { break }
+            return best.map { $0 <= limit } ?? false
         }
         #expect(try! #require(best) <= limit, "\(name)")
     }

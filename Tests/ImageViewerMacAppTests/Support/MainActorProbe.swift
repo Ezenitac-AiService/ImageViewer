@@ -39,9 +39,27 @@ enum MainActorProbe {
     /// app's own work. Gives up after `limit`; the measurement then runs anyway.
     static func waitForQuiet(limit: Duration = .seconds(45)) async {
         let end = ContinuousClock.now + limit
-        while .now < end {
-            let noise = await longestBlock { try? await Task.sleep(for: .milliseconds(500)) }
-            if noise < .milliseconds(15) { return }
+        while .now < end { if await isQuiet() { return } }
+    }
+
+    static func isQuiet() async -> Bool {
+        await longestBlock { try? await Task.sleep(for: .milliseconds(500)) } < .milliseconds(15)
+    }
+
+    /// Calls `attempt` with its number until it is within its limits, three times at most. An attempt that is
+    /// too slow while tests of other suites still keep the main actor busy says nothing about the app, so it does
+    /// not count. Code that is too slow by itself is so in a quiet process as well, and fails after three attempts.
+    static func attempts(giveUpAfter limit: Duration = .seconds(300), _ attempt: @MainActor (Int) async throws -> Bool) async rethrows {
+        let end = ContinuousClock.now + limit
+        var number = 1
+        while number <= 3 {
+            await waitForQuiet()
+            if try await attempt(number) { return }
+            if .now < end, await !isQuiet() {
+                print("TIMING attempt \(number) does not count: other tests are running")
+            } else {
+                number += 1
+            }
         }
     }
 }
@@ -98,11 +116,10 @@ final class BlockTimings {
     /// Runs the whole scenario, with new files, until every name is within `limit`, at most three times.
     static func run(limit: Duration, _ scenario: @MainActor (BlockTimings) async throws -> Void) async throws -> BlockTimings {
         let timings = BlockTimings()
-        for attempt in 1...3 {
-            await MainActorProbe.waitForQuiet()
-            timings.attempts = attempt
+        try await MainActorProbe.attempts { number in
+            timings.attempts = number
             try await scenario(timings)
-            if timings.best.values.allSatisfy({ $0 <= limit }) { break }
+            return timings.best.values.allSatisfy { $0 <= limit }
         }
         return timings
     }

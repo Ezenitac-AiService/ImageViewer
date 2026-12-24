@@ -529,6 +529,10 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   of a large batch now reaches the sessions one by one, visible ones first, while the operation still holds the lock, and each session works out the removed
   items once instead of three times. The test covers five hidden tabs now and measures 50 ms. Two tests failed before the change:
   this one, and one that watches the windows while they are told. `FolderChange` is compared with the plain rule in 2,000 random cases.
+- **Local TSan run after this change**: the test of the subfolder option (T097) failed with 1.1–3.1 s (limit 1 s), although that code had
+  not changed. Alone it needs 0.17 s under TSan, twice. The functional suites were still running, and waiting 45 s for quiet was too
+  short. An attempt over its limit does not count any more when other tests keep the main actor busy right after it, for at most 5
+  minutes. In a quiet process three slow attempts still fail. A test covers this rule and fails without it.
 - **Packaged app** after this change: 700 files were moved to the Trash with three tabs on their folder. The other tabs were empty at once, and
   after `⌘Z` all 700 files were back in the folder and in every tab.
 - **Timing and memory tests**: `TabPerfTests` counted the memory of the whole test process and failed once (264 MB) while other
