@@ -42,7 +42,7 @@ struct SelectionInfoLayoutBoundsTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let model = MacViewerModel(settingsStore: SettingsStore(fileURL: dir.appendingPathComponent("s.json")))
         model.settings.locale = locale
-        let controller = NSHostingController(rootView: MouseSettingsSection(model: model))
+        let controller = NSHostingController(rootView: MouseSettingsSection(hub: model.context.settings))
         let full = controller.sizeThatFits(in: CGSize(width: 380, height: 10_000)).height
         let squeezed = controller.sizeThatFits(in: CGSize(width: 380, height: 10)).height
         #expect(full > 0)

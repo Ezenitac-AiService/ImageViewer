@@ -117,8 +117,7 @@ extension MacViewerModel {
             diagnostic = .key("error.archiveReadOnly")
             return
         }
-        guard !isBrowserInputBlocked else { return }
-        guard !items.isEmpty else { return }
+        guard !isBrowserInputBlocked, !items.isEmpty, !refuseWhileOthersWork() else { return }
         if case .singleFile = session.accessMode {
             // The only card is the opened file: the `015` single-file rules apply (T087).
             requestMoveToTrash()
@@ -127,20 +126,41 @@ extension MacViewerModel {
         stopSlideshow()
         videoController.teardown()
         if items.count >= 2 || settings.confirmBeforeTrash {
-            batchTrashConfirmation = BatchTrashConfirmation(
-                itemIDs: items.map(\.id),
-                sampleNames: items.prefix(3).map { LogRedactor.sanitize($0.name) }
-            )
+            askBeforeTrashing(items)
         } else {
             await runBatchTrash(items)
         }
     }
 
+    private func askBeforeTrashing(_ items: [BrowserItem]) {
+        promptFiles = WatchedFiles(items.map(\.url))
+        batchTrashConfirmation = BatchTrashConfirmation(
+            itemIDs: items.map(\.id),
+            sampleNames: items.prefix(3).map { LogRedactor.sanitize($0.name) }
+        )
+    }
+
     public func confirmBatchTrash() async {
         guard let confirmation = batchTrashConfirmation else { return }
         batchTrashConfirmation = nil
-        let ids = Set(confirmation.itemIDs)
-        await runBatchTrash(browserItems.filter { ids.contains($0.id) })
+        guard !refuseWhileOthersWork() else { return }
+        // The items may have changed while the question was open (`019`, Constitution VII). A file
+        // counts only as the very file of the question, not as another one with its name.
+        let asked = promptFiles
+        promptFiles = WatchedFiles()
+        let cards = browserItems
+        var items = asked.presentItems(of: cards, ids: confirmation.itemIDs)
+        if items.count != confirmation.count {
+            // Not in the order of the question any more, or some are gone.
+            let (ids, present) = (Set(confirmation.itemIDs), asked.present)
+            items = cards.filter { ids.contains($0.id) && present.contains($0.url.path) }
+        }
+        guard items.count == confirmation.count else {
+            if !items.isEmpty { askBeforeTrashing(items) }
+            else { diagnostic = .key(asked.present.isEmpty ? "error.trashMissing" : "error.notListed") }
+            return
+        }
+        await runBatchTrash(items)
     }
 
     public func cancelBatchTrash() {
@@ -152,7 +172,8 @@ extension MacViewerModel {
             diagnostic = .key("error.archiveReadOnly")
             return
         }
-        guard !items.isEmpty, !batchRunner.isRunning else { return }
+        guard !items.isEmpty, !batchRunner.isRunning, beginFileOperation() else { return }
+        defer { endFileOperation() }
         decodeTask?.cancel()
         let trash = trashOperator
         let outcome = await batchRunner.run(
@@ -181,13 +202,14 @@ extension MacViewerModel {
             diagnostic = .key("error.archiveReadOnly")
             return
         }
-        guard !items.isEmpty, !isBrowserInputBlocked else { return }
+        guard !items.isEmpty, !isBrowserInputBlocked, !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return }
         stopSlideshow()
         guard let folderURL = destinationFolderURL
             ?? clipboardPresenter.chooseDestinationFolder(suggestedURL: items[0].url.deletingLastPathComponent()),
-            !isBrowserInputBlocked
+            !isBrowserInputBlocked, beginFileOperation()
         else { return }
-        let scoped = folderURL.startAccessingSecurityScopedResource()
+        defer { endFileOperation() }
+        let access = context.access.grant(for: folderURL)
         decodeTask?.cancel()
         let organizer = fileOrganizer
         let outcome = await batchRunner.run(
@@ -201,11 +223,10 @@ extension MacViewerModel {
             },
             rollback: { try organizer.moveItem(at: $0.newURL, to: $0.item.url) }
         )
-        let stored = await finishRelocation(outcome, items: items, retainedScopeURL: scoped ? folderURL : nil) { relocation, entry, index in
+        await finishRelocation(outcome, items: items, movedTo: folderURL, retaining: access) { relocation, entry, index in
             guard let entry else { return .containerMove(originalURL: relocation.item.url, movedURL: relocation.newURL) }
             return .move(entry: entry, originalIndex: index, originalURL: relocation.item.url, movedURL: relocation.newURL)
         }
-        if scoped, !stored { folderURL.stopAccessingSecurityScopedResource() }
     }
 
     /// Batch Copy is not undoable (`015`); a cancelled copy moves its created copies to the Trash.
@@ -214,13 +235,14 @@ extension MacViewerModel {
             diagnostic = .key("error.archiveReadOnly")
             return
         }
-        guard !items.isEmpty, !isBrowserInputBlocked else { return }
+        guard !items.isEmpty, !isBrowserInputBlocked, !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return }
         guard let folderURL = destinationFolderURL
             ?? clipboardPresenter.chooseDestinationFolder(suggestedURL: items[0].url.deletingLastPathComponent()),
-            !isBrowserInputBlocked
+            !isBrowserInputBlocked, beginFileOperation()
         else { return }
-        let scoped = folderURL.startAccessingSecurityScopedResource()
-        defer { if scoped { folderURL.stopAccessingSecurityScopedResource() } }
+        defer { endFileOperation() }
+        let access = context.access.grant(for: folderURL)
+        defer { withExtendedLifetime(access) {} }
         let organizer = fileOrganizer
         let trash = trashOperator
         let outcome = await batchRunner.run(
@@ -236,6 +258,12 @@ extension MacViewerModel {
         )
         // The destination may be a folder the sidebar tree shows (T113).
         if case .rolledBack = outcome {} else if items.contains(where: { $0.kind.isContainer }) { folderTreeRevision += 1 }
+        let hasContainers = items.contains { $0.kind.isContainer }
+        switch outcome {
+        case .completed(let copies): publishChange(added: copies, changesContainers: hasContainers)
+        case .rollbackFailed: publishChange(directories: [folderURL], changesContainers: hasContainers)
+        case .rolledBack: break
+        }
         reportBatch(outcome)
         applyDeferredRecursiveListing()
     }
@@ -248,7 +276,8 @@ extension MacViewerModel {
             diagnostic = .key("error.archiveReadOnly")
             return
         }
-        guard !items.isEmpty, !isBrowserInputBlocked, batchRunner.begin(.tag, total: items.count) else { return }
+        guard !items.isEmpty, !isBrowserInputBlocked, !batchRunner.isRunning, beginFileOperation() else { return }
+        guard batchRunner.begin(.tag, total: items.count) else { return endFileOperation() }
         Task { await applyColorTag(color, to: items) }
     }
 
@@ -274,9 +303,11 @@ extension MacViewerModel {
         var failed = false
         var mediaTags = entryTags
         var containerTags: [String: Set<FinderColorTag>] = [:]
+        var written: [URL: Set<FinderColorTag>] = [:]
         for (item, result) in zip(items, results) {
             switch result {
             case .success(let tags?):
+                written[item.url] = tags
                 if item.kind.isContainer { containerTags[item.id] = tags } else { mediaTags[item.id] = tags }
             case .success(nil): break
             case .failure: failed = true
@@ -285,7 +316,9 @@ extension MacViewerModel {
         entryTags = mediaTags
         scanCoordinator.updateContainerTags(containerTags)
         diagnostic = failed ? .key("error.tagFailed") : nil
+        publishChange(tags: written)
         batchRunner.finish()
+        endFileOperation()
         applyDeferredRecursiveListing()
     }
 
@@ -332,8 +365,9 @@ extension MacViewerModel {
     }
 
     public func requestNewFolderFromSelection(_ items: [BrowserItem]) {
-        guard !isBrowserInputBlocked, groupValidation(for: items) == .ok, let parent = currentFolderURL else { return }
+        guard !isBrowserInputBlocked, !refuseWhileOthersWork(), groupValidation(for: items) == .ok, let parent = currentFolderURL else { return }
         let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [])
+        promptFiles = WatchedFiles(items.map(\.url))
         newFolderPrompt = NewFolderPromptState(
             name: GroupIntoFolderPlan.uniqueFolderName(base: localized("group.defaultName"), existing: existing),
             error: nil,
@@ -361,6 +395,7 @@ extension MacViewerModel {
             return nil
         }
         let ids = Set(prompt.itemIDs)
+        let paths = promptFiles.paths
         let entries = session.entries.enumerated()
             .filter { ids.contains($0.element.id) }
             .map { (entry: $0.element, index: $0.offset) }
@@ -369,8 +404,17 @@ extension MacViewerModel {
             if newFolderPrompt != nil { newFolderPrompt = prompt }
             return nil
         }
-        guard newFolderPrompt != nil, !batchRunner.isRunning else { return nil }
+        // Another prompt may be open by now.
+        guard newFolderPrompt != nil, promptFiles.paths == paths, !batchRunner.isRunning else { return nil }
         newFolderPrompt = nil
+        // Another window may have moved some of the files while the prompt was open (`019`).
+        guard promptFiles.areAllPresent, Set(entries.map(\.entry.url.path)) == Set(paths) else {
+            diagnostic = .key(promptFiles.areAllPresent ? "error.notListed" : "error.trashMissing")
+            return nil
+        }
+        promptFiles = WatchedFiles()
+        guard beginFileOperation() else { return nil }
+        defer { endFileOperation() }
         stopSlideshow()
         decodeTask?.cancel()
         let executor = GroupIntoFolderExecutor(organizer: fileOrganizer, trash: trashOperator)
@@ -378,13 +422,18 @@ extension MacViewerModel {
         let outcome = await executor.execute(entries: entries, folderName: trimmed, in: parent, runner: batchRunner)
         switch outcome {
         case .completed(let folderURL, let moves):
+            let (change, files) = await prepareChange(removed: moves.map(\.originalURL), added: [folderURL] + moves.map(\.movedURL),
+                                                      changesContainers: true, following: moves.map(\.movedURL) + [folderURL])
             let movedIDs = Set(moves.map(\.entry.id))
             thumbnailCoordinator.purgeThumbnails(for: movedIDs)
             session.removeEntries(ids: movedIDs)
-            setUndoableAction(.groupIntoFolder(folderURL: folderURL, moves: moves.sorted { $0.originalIndex < $1.originalIndex }))
             browserSelection.clear()
+            publish(change)
+            setUndoableAction(.groupIntoFolder(folderURL: folderURL, moves: moves.sorted { $0.originalIndex < $1.originalIndex }),
+                              operation: change.operation, files: files)
             await refreshBrowserAfterFileChange()
-            browserSelectedID = folderURL.path
+            // The ID of its card. With subfolders listed there are no folder cards (`018` C8, `019` T104).
+            browserSelectedID = isRecursiveEffective ? nil : folderURL.lastPathComponent
             diagnostic = nil
             if let next = session.currentEntry { scheduleDecode(url: next.url, isSlideshowAdvance: false) }
             return folderURL
@@ -397,7 +446,8 @@ extension MacViewerModel {
             showCurrentEntry()
             return nil
         case .rollbackFailed(let errors):
-            await dropMissingEntries(entries.map(\.entry))
+            let gone = await dropMissing(entries.map(\.entry.url))
+            publishChange(directories: [parent], removed: gone, changesContainers: true)
             await refreshBrowserAfterFileChange()
             showCurrentEntry()
             diagnostic = .failures(errors)
@@ -418,41 +468,36 @@ extension MacViewerModel {
 
     /// Applies a finished batch Trash or Move to the session and stores one Undo record. Files are
     /// already in place (or rolled back), so the session changes once, on the main actor.
-    /// Returns whether an Undo record was stored.
-    @discardableResult
     func finishRelocation(
         _ outcome: BatchOperationRunner.Outcome<BatchRelocation>,
         items: [BrowserItem],
-        retainedScopeURL: URL? = nil,
-        record: (BatchRelocation, ImageEntry?, Int) -> UndoableActionRecord
-    ) async -> Bool {
-        var stored = false
+        movedTo destination: URL? = nil,
+        retaining access: FolderAccessGrant? = nil,
+        record: @escaping @Sendable (BatchRelocation, ImageEntry?, Int) -> UndoableActionRecord
+    ) async {
         switch outcome {
         case .completed(let relocations):
-            // Compare the URL too: a same-named entry of another container must stay.
-            let shown = Dictionary(session.entries.enumerated().map { ($0.element.id, (url: $0.element.url, index: $0.offset)) },
-                                   uniquingKeysWith: { a, _ in a })
-            var removedIDs: Set<String> = []
-            var records: [UndoableActionRecord] = []
-            for relocation in relocations {
-                guard let entry = relocation.item.entry else {
-                    records.append(record(relocation, nil, 0))
-                    continue
-                }
-                let listed = shown[entry.id].flatMap { $0.url == entry.url ? $0 : nil }
-                if listed != nil { removedIDs.insert(entry.id) }
-                records.append(record(relocation, entry, listed?.index ?? 0))
+            let newURLs = destination == nil ? [] : relocations.map(\.newURL)  // none in the Trash
+            let listed = session.entries
+            var (removedIDs, records) = await prepareRecords(relocations, listed: listed, record: record)
+            let (change, files) = await prepareChange(removed: relocations.map(\.item.url), added: newURLs,
+                                                      changesContainers: items.contains { $0.kind.isContainer }, following: newURLs)
+            if !Self.isSameList(listed, session.entries) {
+                (removedIDs, records) = Self.makeRecords(relocations, listed: session.entries, record: record)
             }
             thumbnailCoordinator.purgeThumbnails(for: removedIDs)
             session.removeEntries(ids: removedIDs)
+            publish(change)
             if !records.isEmpty {
-                setUndoableAction(records.count == 1 ? records[0] : .batch(records), retainedScopeURL: retainedScopeURL)
-                stored = true
+                setUndoableAction(records.count == 1 ? records[0] : .batch(records), operation: change.operation, files: files, retaining: access)
             }
         case .rolledBack:
             break
         case .rollbackFailed:
-            await dropMissingEntries(items.compactMap(\.entry))
+            let gone = await dropMissing(items.map(\.url))
+            publishChange(directories: Array(Set(items.map { $0.url.deletingLastPathComponent() })) + (destination.map { [$0] } ?? []),
+                          removed: gone,
+                          changesContainers: items.contains { $0.kind.isContainer })
         }
         if case .rolledBack = outcome {} else if items.contains(where: { $0.kind.isContainer }) {
             await refreshBrowserAfterFileChange()
@@ -461,7 +506,45 @@ extension MacViewerModel {
         browserSelection.retain(only: browserVisibleOrder)
         showCurrentEntry()
         applyDeferredRecursiveListing()
-        return stored
+    }
+
+    /// The Undo records of a batch, made off the main actor: looking 10,000 items up in the list takes
+    /// too long there.
+    private func prepareRecords(
+        _ relocations: [BatchRelocation], listed: [ImageEntry],
+        record: @escaping @Sendable (BatchRelocation, ImageEntry?, Int) -> UndoableActionRecord
+    ) async -> (removedIDs: Set<String>, records: [UndoableActionRecord]) {
+        isFinishingOperation = true
+        defer { isFinishingOperation = false }
+        return await Task.detached(priority: .userInitiated) { Self.makeRecords(relocations, listed: listed, record: record) }.value
+    }
+
+    private nonisolated static func makeRecords(
+        _ relocations: [BatchRelocation], listed: [ImageEntry],
+        record: (BatchRelocation, ImageEntry?, Int) -> UndoableActionRecord
+    ) -> (removedIDs: Set<String>, records: [UndoableActionRecord]) {
+        // Compare the URL too: a same-named entry of another container must stay.
+        let shown = Dictionary(listed.enumerated().map { ($0.element.id, (url: $0.element.url, index: $0.offset)) },
+                               uniquingKeysWith: { a, _ in a })
+        var removedIDs: Set<String> = []
+        var records: [UndoableActionRecord] = []
+        for relocation in relocations {
+            guard let entry = relocation.item.entry else {
+                records.append(record(relocation, nil, 0))
+                continue
+            }
+            let place = shown[entry.id].flatMap { $0.url == entry.url ? $0 : nil }
+            if place != nil { removedIDs.insert(entry.id) }
+            records.append(record(relocation, entry, place?.index ?? 0))
+        }
+        return (removedIDs, records)
+    }
+
+    /// Whether the list is still the very one that was read before: every change of it makes a new copy.
+    private static func isSameList(_ earlier: [ImageEntry], _ now: [ImageEntry]) -> Bool {
+        earlier.count == now.count && earlier.withUnsafeBufferPointer { first in
+            now.withUnsafeBufferPointer { first.baseAddress == $0.baseAddress }
+        }
     }
 
     /// Clears the message after a completed batch, or explains the rollback.
@@ -478,13 +561,15 @@ extension MacViewerModel {
         }
     }
 
-    /// After a failed rollback some files stay displaced; stop listing the ones that are gone.
-    private func dropMissingEntries(_ entries: [ImageEntry]) async {
+    /// After a failed rollback some files stay displaced; stops listing the ones that are gone and
+    /// returns them.
+    private func dropMissing(_ urls: [URL]) async -> [URL] {
         let gone = await Task.detached(priority: .userInitiated) {
-            entries.filter { !FileManager.default.fileExists(atPath: $0.url.path) }
+            urls.filter { !FileManager.default.fileExists(atPath: $0.path) }
         }.value
-        let goneURLs = Dictionary(gone.map { ($0.id, $0.url) }, uniquingKeysWith: { a, _ in a })
-        session.removeEntries(ids: Set(session.entries.filter { goneURLs[$0.id] == $0.url }.map(\.id)))
+        let goneURLs = Set(gone)
+        session.removeEntries(ids: Set(session.entries.filter { goneURLs.contains($0.url) }.map(\.id)))
+        return gone
     }
 
     private nonisolated static func containsSymlink(_ urls: [URL]) async -> Bool {
@@ -496,10 +581,12 @@ extension MacViewerModel {
         }.value
     }
 
-    private func showCurrentEntry() {
+    func showCurrentEntry() {
         if let entry = session.currentEntry {
             scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true)
         } else {
+            decodeTask?.cancel()
+            videoController.teardown()
             currentImage = nil
             currentSurface = nil
             currentInfo = nil

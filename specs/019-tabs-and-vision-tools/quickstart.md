@@ -1,0 +1,104 @@
+# Quickstart: Verifying `019`
+
+Contracts: [contracts/session-recognition-contracts.md](./contracts/session-recognition-contracts.md).
+Data: [data-model.md](./data-model.md).
+
+## Prerequisites
+
+- Apple Silicon Mac with `macOS 26` or later and the Swift 6 toolchain.
+- Use disposable copies of files only. The app checks move files to the Trash.
+
+## Automated checks (every pull request)
+
+```bash
+swift test -Xswiftc -swift-version -Xswiftc 6
+swift test --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
+swift test --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
+python3 -m unittest packaging/verify/test_verify_repo_governance.py
+python3 packaging/verify/verify-repo-governance.py
+bash packaging/macos/package-macos.sh
+```
+
+Expected: all pass, no skipped test, and unchanged entitlements for the app and the helper.
+
+## Fixtures
+
+- Folders `A` and `B` with 12 images each, equal file names, different pictures. `A` also has a subfolder with two images.
+- Folder `Many` with 6,000 small files.
+- A folder with 400 subfolders (step 26 of PR ①).
+- One `.zip` with images and one encrypted `.zip`.
+- `clip.mp4`, a short playable video with sound, and `long.mp4`, a playable video at least `2 s` longer.
+- `text-ko-en.png` (Korean and English), `blank.png`.
+- `qr-web.png`, `qr-text.png`, `qr-unsafe.png` (`javascript:`), `qr-four.png`, `qr-small.png`.
+
+## PR ① Independent windows (packaged app)
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | With the app closed, `open -a <app> A` | One window with `A`, picture visible |
+| 2 | `open -a <app> B` | Second window with `B`; the first still shows `A` |
+| 3 | In window 2 zoom, sort, change layout, select, filter, lock zoom | Window 1 does not change |
+| 4 | Show `A` in both, Trash one image in window 1 | Window 2 updates within `1 s` |
+| 5 | `⌘Z` in window 2, then in window 1 | Nothing happens, then the image returns |
+| 6 | Move all of `Many` in window 1, open the File menu in window 2 | File commands disabled with a reason; browsing works |
+| 7 | Close window 1 during step 6 | Files are rolled back, then the window closes; window 2 stays |
+| 8 | Quit during a move | Files are rolled back, then the app quits |
+| 9 | Settings: change language and wheel mode | Both windows follow |
+| 10 | Fullscreen in window 1 | Window 2 is not affected |
+| 11 | Show `A` in both, ask to Trash three images in window 1, Trash one of them in window 2, then confirm in window 1 | The app asks again with two images |
+| 12 | Show `A` in both, open Rename for an image in window 1, Trash that image in window 2 | The prompt closes with a message; no other file is renamed |
+| 13 | Show the folder in window 1, and open one image and `clip.mp4` in their own windows. In window 1 Trash the image, then `⌘Z`. Do the same with the clip | Each window shows the missing state, then the same image or the playable video |
+| 14 | Show a folder with one playing video in both, Trash the video in window 2 | Picture and sound stop in window 1 |
+| 15 | In window 1 make a new folder from two images with the card's context menu and type a name at once, open that folder in window 2, then `⌘Z` in window 1 | The folder has the typed name; window 2 shows the missing state; both images are back in window 1 |
+| 16 | Open the encrypted `.zip` in window 2 so that it asks for the password, Trash it in window 1, then `⌘Z` | The prompt closes and the missing state shows, then the app asks for the password again |
+| 17 | Show `A`, ask to Trash two images, then drop `B` into the window. Do the same with New Folder from Selection, and with "Open…" | The prompt closes; no file in `A` or `B` moves |
+| 18 | Go to the fourth image of `A`, Trash another image, turn the subfolder option on and off in Settings, then `⌘Z`. Turn the option on, open Rename for an image of the subfolder, and turn the option off | The fourth image stays; the other image returns. The Rename prompt closes with a message |
+| 19 | Show `A` at its fourth image in window 1 and Trash another image there. In window 2 show the folder above `A` and Trash `A`. Press `⌘Z` in window 1, then in window 2, then in window 1 | Window 1 shows the missing state and its `⌘Z` does nothing. Then `A` returns at the fourth image, and at last the other image returns |
+| 20 | Show `A` in both. In window 1 ask to Trash the first and second image. In window 2 Trash the first image and rename the third to its name. Confirm in window 1, then cancel. In window 1 rename the fourth image to `x`, in window 2 Trash `x` and rename the fifth image to `x`, then `⌘Z` in window 1 | Window 1 asks again with one image. `⌘Z` gives a message; the images renamed in window 2 keep their names |
+| 21 | Open the first image of `A` alone in window 2, Trash it in window 1, then copy the image with the same name from `B` to `A` in window 3 | Window 2 keeps the missing state |
+| 22 | Show `A` in three windows. In window 3 Trash the first image, in window 1 rename the second to its name, and in window 2 Trash that one. Then `⌘Z` in window 3, and `⌘Z` in window 1 | The first image returns. Window 1 gives a message, and the first image keeps its name |
+| 23 | Show `A` in two windows and select the card of its subfolder in window 1. In window 2 Trash the subfolder, then make a new folder with the same name from two images | Window 1 shows no selection after the Trash and after the new folder appears |
+| 24 | Turn the Trash confirmation off in Settings and show `A` in both. In window 1 select the card of the first image, show it in single view, and Trash it. In window 2 rename the third image to its name. Show the browser in window 1 and press `⌘⌫`. Then turn the confirmation on again | Nothing is selected in window 1 after the first Trash. `⌘⌫` moves the highlighted current image (the second one); the image renamed in window 2 stays |
+| 25 | Turn the subfolder option on and show `A` in both. In window 1 move the first image into the subfolder of `A`, then `⌘Z`. Then turn the option off again | Both windows show the image in the subfolder, then at its old place, and only once |
+| 26 | Show the folder with 400 subfolders in both. In window 1 Trash one subfolder and at once another one, five times | Window 2 shows none of the trashed subfolders |
+| 27 | Show `A` in both. In window 1 give the first image the red tag, Trash it, and rename the second image to its name. Then open `B` in window 1 and filter by red | The renamed image has no red tag in either window. In `B` no image is found |
+| 28 | Show `A` in window 1 and the folder above it in window 2. In window 1 Trash the first image, rename the last image to its name, then `⌘Z`. Trash the first image again, then `⌘Z` | The card of `A` in window 2 always shows the first four images of `A`, in their order |
+| 29 | Show `A` with copies of both videos in both windows, in the browser. In window 1 Trash `clip.mp4` and rename `long.mp4` to `clip.mp4`, then `⌘Z`. Then Trash the subfolder of `A`, then `⌘Z` | In both windows every video card always shows the duration of its own file, and none stays at `--:--` |
+
+## PR ② Tabs, restoring, Always on Top (packaged app)
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | Menu, `⌥⌘`-click, and wheel click on a folder card | Background tab directly after the current one |
+| 2 | Switch tabs, `⌘W`, `⌘⇧T` | State is kept; only the front tab closes; it reopens |
+| 3 | Play a video, switch tab, and return | Silent while hidden, continues afterwards |
+| 4 | Drag a tab out and merge windows | State is kept |
+| 5 | Restore on: 2 windows × 3 tabs, quit, start | Same windows, order, and items |
+| 6 | Restore on: kill the process, start | Normal start, nothing restored |
+| 7 | Restore off, quit, look at `windows.json` in the container | Missing or an empty list |
+| 8 | Always on Top, switch tabs, fullscreen and back | Stays above other apps |
+| 9 | 10 tabs on large photos | Memory within SC-003 |
+| 10 | Restore on: 41 tabs, quit, start | 40 tabs return, and a notice gives the one not saved |
+| 11 | Set "Open items from Finder in" to New Tab, then open a folder from Finder with a window open, and again with none open | A new front tab in the front window, other tabs unchanged; then a new window |
+| 12 | Press `⌘T` with a folder open, then in a window with nothing open | A front tab at the same folder; then an empty start view |
+| 13 | Show `A` in two tabs, Trash one image in the front tab, then switch to the other tab | The other tab shows the current files before its file commands are enabled |
+| 14 | Always on Top in window 1 only: drag one of its tabs out, then merge that tab into window 2 | The new window stays above other apps; after merging, the tab follows window 2 and does not |
+
+## PR ③ Recognition (packaged app)
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | First recognition after a fresh install | "Preparing…" after `3 s`, `Esc` works, then a result |
+| 2 | `⇧⌘E` on `text-ko-en.png`, select, copy | Korean and English are correct |
+| 3 | Zoom, pan, rotate with a result visible | Marks stay on the text |
+| 4 | Next image while running | No old result appears |
+| 5 | Same inside the plain and the encrypted `.zip` | Works |
+| 6 | `⇧⌘K` on each QR image | Actions as in contract C9 |
+| 7 | Open in Browser, then `Return` | Cancelled, nothing opens |
+| 8 | `nettop -p <pid>` for app and helper during 2 and 6 | No connections |
+
+## Checks that need a person
+
+- **M1**: VoiceOver reads tabs, notices, recognized text, and the QR confirmation.
+- **M2**: Wheel click and tab dragging feel right with a real mouse.
+- **M3**: Text quality on real photos and scans.

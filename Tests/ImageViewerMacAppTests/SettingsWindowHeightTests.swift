@@ -20,7 +20,7 @@ struct SettingsWindowHeightTests {
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let model = GalleryTestModel.make(settingsDir: tree.root)
         model.updateGallerySettings { $0.locale = locale }
-        let hosted = Hosted(SettingsView(model: model, maxHeight: 500), size: CGSize(width: 480, height: 500))
+        let hosted = Hosted(SettingsView(hub: model.context.settings, maxHeight: 500), size: CGSize(width: 480, height: 500))
         await hosted.layout()
         let scroll = try #require(scrollView(in: hosted.host))
         let document = try #require(scroll.documentView)

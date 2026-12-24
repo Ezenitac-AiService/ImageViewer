@@ -136,6 +136,21 @@ struct SidebarLayoutBoundsTests {
         #expect(await !refreshes { await model.copyItems(Array(items(.image).prefix(1)), to: destination) })
     }
 
+    @Test("Settings works and keeps its layout with no viewer window open (019 T013)", arguments: [AppLocale.ko, .en])
+    func settingsWithoutSession(locale: AppLocale) throws {
+        let dir = try GalleryFixtureBuilder.makeTempRoot("iv-019-settings")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SettingsStore(fileURL: dir.appendingPathComponent("s.json"))
+        let hub = AppSettingsHub(store: store)
+        #expect(hub.allSessions.isEmpty)
+        hub.update { $0.locale = locale; $0.wheelSensitivity = 4 }
+        #expect(store.load().settings.wheelSensitivity == 4)
+        let alone = NSHostingView(rootView: SettingsView(hub: hub)).fittingSize
+        let model = MacViewerModel(settingsStore: store)
+        #expect(alone.width > 0 && alone.height > 0)
+        #expect(alone == NSHostingView(rootView: SettingsView(hub: model.context.settings)).fittingSize)
+    }
+
     @Test("No tree in single-file mode (Q25)")
     func noTreeInSingleFile() throws {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()

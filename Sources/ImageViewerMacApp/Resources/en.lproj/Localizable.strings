@@ -64,6 +64,7 @@
 "error.trashUnsupported" = "This volume does not support Trash. Permanent deletion is disabled for safety.";
 "error.trashPermissionDenied" = "Permission denied or read-only volume when moving to Trash.";
 "error.trashMissing" = "The file is missing or was already moved.";
+"error.notListed" = "The file is no longer in the list. Nothing was changed.";
 "error.trashFailed" = "Failed to move the file to Trash.";
 "error.trashUndoCollision" = "Cannot restore because a file with the same name already exists.";
 "error.trashUndoFinder" = "Cannot restore from inside the sandbox. Please restore this file from Trash in Finder.";
@@ -350,3 +351,11 @@
 "menu.standard.hideTabBar" = "Hide Tab Bar";
 "menu.standard.showAllTabs" = "Show All Tabs";
 "menu.standard.exitTabOverview" = "Exit Tab Overview";
+
+/* 019 windows and tabs */
+"batch.busyElsewhere" = "Another window is changing files. Try again when it has finished.";
+"archive.opening.wait" = "Try again when the archive has opened.";
+"archive.opening.notice" = "Opening “%@”…";
+"missing.message" = "“%@” was moved or put in the Trash from another window.";
+"missing.openParent" = "Open Parent Folder";
+"open.limit" = "Up to %1$d items open at once. %2$d were not opened.";

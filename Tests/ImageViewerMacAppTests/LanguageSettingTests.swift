@@ -46,23 +46,66 @@ struct LanguageSettingTests {
         }
     }
 
-    /// Two windows of one app. Each must end up pixel-identical to a window opened in the new language.
-    @Test("A change reaches two open windows and Settings at once, without a restart")
-    func liveChange() async throws {
-        try await withModel { model, _ in
-            model.updateGallerySettings { $0.locale = .ko }
-            let one = Hosted(MainViewerView(model: model), size: CGSize(width: 900, height: 480))
-            let two = Hosted(MainViewerView(model: model), size: CGSize(width: 900, height: 480))
-            let settings = Hosted(SettingsView(model: model), size: CGSize(width: 480, height: 600))
-            let korean = (try await one.pixels(), try await settings.pixels())
-            #expect(try await two.pixels() == korean.0)
+    /// Two windows of one app, each with its own session. The change comes from the Settings window or
+    /// from one of the windows; both must end up pixel-identical to a window opened in the new language.
+    @Test("A change reaches two open windows and Settings at once, without a restart", arguments: [true, false])
+    func liveChange(fromSettings: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let hub = f.context.settings
+        hub.update { $0.locale = .ko }
+        let size = CGSize(width: 900, height: 480)
+        let (a, b) = (f.session(), f.session())
+        let one = Hosted(MainViewerView(model: a), size: size), two = Hosted(MainViewerView(model: b), size: size)
+        let settings = Hosted(SettingsView(hub: hub), size: CGSize(width: 480, height: 600))
+        let korean = (try await one.pixels(), try await settings.pixels())
+        #expect(try await two.pixels() == korean.0)
 
-            model.updateGallerySettings { $0.locale = .en }
-            let english = try await Hosted(MainViewerView(model: model), size: CGSize(width: 900, height: 480)).pixels()
-            #expect(english != korean.0)
-            #expect(try await one.pixels() == english)
-            #expect(try await two.pixels() == english)
-            #expect(try await settings.pixels() != korean.1)
+        if fromSettings { hub.update { $0.locale = .en } } else { a.updateGallerySettings { $0.locale = .en } }
+        let english = try await Hosted(MainViewerView(model: f.session()), size: size).pixels()
+        #expect(english != korean.0)
+        #expect(try await one.pixels() == english)
+        #expect(try await two.pixels() == english)
+        #expect(try await settings.pixels() != korean.1)
+    }
+
+    @Test("Messages and prompts already open in every window change language, whoever changes it", arguments: [true, false])
+    func shownInEveryWindow(fromSettings: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let hub = f.context.settings, en = try table("en"), ko = try table("ko")
+        hub.update { $0.locale = .ko }
+        let windows = [await f.session(showing: f.a), await f.session(showing: f.b)]
+        for (index, model) in windows.enumerated() {
+            #expect(f.context.fileLock.acquire(by: windows[1 - index].id))
+            #expect(model.refuseWhileOthersWork())
+            f.context.fileLock.release(by: windows[1 - index].id)
+            model.gallery.post(.openLimit, .openLimit(10, left: 3))
+            model.newFolderPrompt = NewFolderPromptState(name: "", error: ko["error.organizeInvalidName"], itemIDs: [])
+            await model.confirmNewFolder()
+            #expect(model.diagnosticMessage == ko["batch.busyElsewhere"])
+            #expect(model.gallery.notice?.text == String(format: ko["open.limit"]!, 10, 3))
+        }
+        if fromSettings { hub.update { $0.locale = .en } } else { windows[0].updateGallerySettings { $0.locale = .en } }
+        for model in windows {
+            #expect(model.diagnosticMessage == en["batch.busyElsewhere"])
+            #expect(model.gallery.notice?.text == String(format: en["open.limit"]!, 10, 3))
+            #expect(model.newFolderPrompt?.error == en["error.organizeInvalidName"])
+        }
+        // A window opened now starts in the new language.
+        let new = f.session()
+        new.gallery.post(.openLimit, .openLimit(10, left: 3))
+        #expect(new.gallery.notice?.text == String(format: en["open.limit"]!, 10, 3))
+    }
+
+    @Test("The menu bar follows the setting while no viewer window is open")
+    func menusWithoutWindow() throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        #expect(!f.coordinator.front.hasWindow)
+        for locale in [AppLocale.ko, .en] {
+            f.files.context.settings.update { $0.locale = locale }
+            #expect(ViewerCommands(coordinator: f.coordinator).text("menu.open") == (try table(locale.rawValue))["menu.open"])
         }
     }
 
@@ -185,7 +228,7 @@ struct LanguageSettingTests {
         var found: [String] = []
         for file in try FileManager.default.subpathsOfDirectory(atPath: root.path) where file.hasSuffix(".swift") && !file.hasSuffix("AppLanguage.swift") {
             let text = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
-            for banned in ["diagnosticMessage = ", "NSLocalizedString(", "ByteCountFormatter", "formatted(date:"] where text.contains(banned) {
+            for banned in ["diagnosticMessage = ", "Self.message(for", "localizedText(", "NSLocalizedString(", "ByteCountFormatter", "formatted(date:"] where text.contains(banned) {
                 found.append("\(file): \(banned)")
             }
         }
@@ -194,11 +237,13 @@ struct LanguageSettingTests {
 
     @Test("No menu title is a fixed text")
     func menuTitles() throws {
-        let source = try String(contentsOf: Self.resources.deletingLastPathComponent().appendingPathComponent("App/ImageViewerApp.swift"), encoding: .utf8)
+        let source = try String(contentsOf: Self.resources.deletingLastPathComponent().appendingPathComponent("App/ViewerCommands.swift"), encoding: .utf8)
         #expect(source.contains("CommandMenu("))
         #expect(!source.contains("CommandMenu(\""))
         // macOS always adds its own View menu; a second one with the same title would stand next to it.
         #expect(!source.contains("menu.title.view"))
+        // Without a window `model` is a placeholder that does not know the language setting.
+        #expect(!source.contains("model.localized("))
     }
 }
 

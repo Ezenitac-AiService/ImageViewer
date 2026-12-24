@@ -140,6 +140,11 @@ public struct LocalizedMessage: Equatable, Sendable {
         }
     }
 
+    /// More items were opened at once than the app takes (`019`).
+    static func openLimit(_ limit: Int, left: Int) -> LocalizedMessage {
+        LocalizedMessage { String(format: AppLanguage.text("open.limit", in: $0), limit, left) }
+    }
+
     static func undoPartial(_ failedNames: [String]) -> LocalizedMessage {
         let names = failedNames.prefix(3).joined(separator: ", ")
         return LocalizedMessage { String(format: AppLanguage.text("batch.undoPartial", in: $0), failedNames.count, names) }

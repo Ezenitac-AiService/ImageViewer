@@ -33,6 +33,16 @@ enum MainActorProbe {
         beat.tick()
         return beat.longest
     }
+
+    /// Waits until tests of other suites leave the main actor alone, so that a measurement shows the
+    /// app's own work. Gives up after `limit`; the measurement then runs anyway.
+    static func waitForQuiet(limit: Duration = .seconds(45)) async {
+        let end = ContinuousClock.now + limit
+        while .now < end {
+            let noise = await longestBlock { try? await Task.sleep(for: .milliseconds(500)) }
+            if noise < .milliseconds(15) { return }
+        }
+    }
 }
 
 @MainActor

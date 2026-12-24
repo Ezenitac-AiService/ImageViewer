@@ -93,15 +93,16 @@ extension MacViewerModel {
         locks.write(to: &updated)
         settings = updated
         lockPersistTask?.cancel()
-        let store = settingsStore
+        let hub = context.settings
         if immediately {
-            try? store.save(updated)
+            try? hub.save()
             return
         }
         lockPersistTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled, let self else { return }
-            try? store.save(self.settings)
+            guard !Task.isCancelled else { return }
+            self?.lockPersistTask = nil
+            try? hub.save()
         }
     }
 }

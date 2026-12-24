@@ -67,9 +67,7 @@ public struct RenameOverlay: View {
             .cornerRadius(12)
             .shadow(radius: 16)
             .padding(20)
-            .onAppear {
-                isFieldFocused = true
-            }
+            .promptFocus($isFieldFocused)
             .onKeyPress(.escape, phases: .down) { _ in
                 model.cancelRename()
                 return .handled

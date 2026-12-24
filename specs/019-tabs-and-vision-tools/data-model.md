@@ -1,0 +1,160 @@
+# Data Model: `019`
+
+Types are `Sendable` value types in `ImageViewerCore` unless noted. References: spec FRs and
+[research.md](./research.md) items (R#).
+
+## 1. App-wide state (PR ①)
+
+### `AppSettings` additions
+
+`schemaVersion` stays `1`. Missing, unreadable, or unknown values become the default.
+
+| Field | Type | Default | PR |
+|-------|------|---------|----|
+| `finderOpenTarget` | `newWindow`, `newTab` | `newWindow` | ② (FR-003) |
+| `restoreWindowsAndTabs` | `Bool` | `false` | ② (FR-008a) |
+
+### `AppSettingsHub` (`@MainActor`, app target, R3)
+
+- Owns the stored `AppSettings` and is its only writer.
+- `update(_:from:)` compares old and new. Changed app-wide fields reach every session. Changed per-tab
+  fields are saved as defaults and stay with the calling session.
+- Everything outside `SessionViewOptions` is app-wide, including `thumbnailStripMode`, `hdrDisplayEnabled`, and
+  `naturalSortMode`, also when changed from a toolbar or menu.
+- `lastFolderBookmarkData` is the folder the user opened most recently in any tab. Restoring or switching
+  tabs does not change it.
+- A failed save keeps the values in memory and shows the existing localized message.
+
+### `SessionViewOptions` (FR-001, FR-001a)
+
+| Field | Source in `AppSettings` |
+|-------|--------------------------|
+| `sortKey`, `sortAscending` | `browserSortKey`, `browserSortAscending` |
+| `layoutStyle` | `browserLayoutStyle` |
+| `cardSize` | `thumbnailCardSize` (same clamp) |
+| `locks` | `ViewLockState` from the five `018` lock fields |
+| `isRecursive` | `recursiveSubfoldersEnabled`; an automatic "off" on a folder change stays in the tab |
+
+- `init(defaults: AppSettings)` and `overlay(on: AppSettings) -> AppSettings` are inverse for these
+  fields. A change of the subfolder option in Settings reaches every tab;
+  a hidden tab lists its folder again when it returns.
+
+### `FileOperationLock` (`@MainActor`, app target, FR-005, R4)
+
+- `owner: SessionID?`. `acquire(by:) -> Bool` succeeds only when free. `release(by:)` ignores
+  anyone but the owner.
+- States: `free → held(owner) → free`. Taken before the first file is touched and released on every
+  end: success, failure, cancel, and failed rollback.
+
+### `FolderChange` (FR-004, R5)
+
+- `directories: Set<path>`, `removed: Set<path>`, `renamed: [old: new]`, `added: Set<path>`,
+  `tags: [path: colors]`, `changesContainers: Bool`, `origin: SessionID`,
+  `operation: OperationID` (new for every operation, kept in its Undo step), `undoes: OperationID?` (the operation that
+  this Undo reverses; `nil` for everything else).
+  All paths are canonical.
+- `touchedFolders: Set<path>`: every folder whose own items came, left, or got another name, made once with the change. A
+  session that shows the folder above reads the first images of such a folder again for its card, and nothing else.
+- Applied to a list by the pure function `FolderChange.apply(to:currentIndex:root:)`. The current item stays when
+  it still exists, follows its rename, and otherwise moves to its neighbor (`011` rule).
+- `removed` and `renamed` are applied to the selection and to the highlighted card directly, for files, folders, and archives, not
+  through a new listing. This holds for the changes of the session itself as well.
+- The details that a session keeps for a file (tags, size, dates, video duration) follow `removed` and `renamed` in the same way, and end when the
+  session has opened another location. An opening that fails or is cancelled keeps them.
+- A hidden session applies a `FolderChange` at once only to its own location, its current item, its
+  selection and highlighted card, its file details, the files of every open prompt, the files of its Undo step, and the archive that it was opening, without reading the disk or loading anything. It rescans its list when
+  it returns, and its file commands stay disabled until the list is current.
+- A session whose own folder, archive, or single file goes away enters the missing-folder state
+  (`MissingLocation`). It opens again when the item itself returns, as `FileWatch` decides.
+
+### `FileWatch` (FR-004, FR-005)
+
+- `path: String` (canonical), `state`: `present` or `gone(by: OperationID)`. A pure type that follows one file or folder through
+  `FolderChange`s, so that another item with the same location is never taken for it.
+- `present → gone(by: operation)` when the item or a folder above it is removed or renamed. While it is gone, other changes
+  do not matter. `gone(by: x) → present` only for a change with `undoes == x` whose `added` or new names in `renamed`
+  hold the item or a folder above it, so an item that Undo could not put back stays gone.
+- A session applies its own changes to its watches as well, and its own removals and renames to its selection and its highlighted card, also when it is the only session and nothing is published.
+- Used for the items of a Trash confirmation and a New Folder prompt, for the present locations of the files of an Undo
+  step and of the folder that it created, for a missing location, and for an archive while it is being read. A file already in the Trash needs none, because no other tab can change it.
+
+### `MissingLocation` (app target, FR-004)
+
+- `name: String` (cleaned for display), `path: String` (canonical), `nearestParent: URL?` (`nil` when no
+  parent folder exists below `/`), `currentItemID: String?` (the item shown before; `nil` when there was none, also for an archive that
+  went away while it was read for the first time).
+
+### `FolderAccessGrant` (`Sendable` class, handed out by the `@MainActor` `FolderAccessRegistry`, R6)
+
+- One per authorized root. Starts access at creation and stops it when the last holder is gone.
+
+## 2. Session (PR ①)
+
+### `ViewerTab` / window controller (`@MainActor`, app target, R2)
+
+- One `NSWindow`, one `MacViewerModel`, one `SessionID`.
+- Visibility: `visible ↔ hidden`.
+  - `hidden` (FR-011): stop video, slideshow, scan, thumbnails, and recognition; release the image,
+    surface, and thumbnail caches; keep one preview `<= 1,280 px`.
+  - `visible`: show the preview, decode again, reload thumbnails, and resume video or slideshow only
+    if they were running.
+- Closing: `open → ending operation → closed`. Closing waits for the tab's own operation as in `018`.
+
+### `FrontSession` (`@MainActor`, app target, FR-002)
+
+- The session of the key viewer window. When a non-viewer window (Settings, a panel) is key, it keeps
+  the last viewer window. `nil` when no viewer window is open.
+
+## 3. Tabs and restoring (PR ②)
+
+### `ClosedTabRecord` and `ClosedTabStack` (FR-008)
+
+- `location: ContainerLocation`, `currentItemID: String?`, `viewMode`, `grant`, `openedAsSingleFile`.
+- Newest first, at most `10`; adding an eleventh drops the oldest and its grant. Memory only.
+- `popFirstAvailable` skips no record silently: an unavailable record is removed and reported.
+
+### `SavedWindowList` (`windows.json`, FR-008a, R9)
+
+| Field | Rule |
+|-------|------|
+| `version: Int` | must be `1`, otherwise ignored |
+| `omittedCount: Int` | `>= 0`, otherwise `0`; tabs not saved because of the limit |
+| `grants: [Data]` | each `<= 4 KB` |
+| `windows[].frontTab: Int` | clamped to a valid tab |
+| `windows[].tabs[]` | `grantIndex`, `relativePath`, `kind` (`folder`, `archive`, `file`), `currentItemID?`, `viewMode` |
+
+- Whole file `<= 256 KB`, at most `40` tabs. The writer keeps the front tab of every window first, then the
+  others in order, and counts the rest in `omittedCount`. If more than `40` windows are open, the front `40`
+  windows keep their front tab. If the file would exceed its size, the writer drops tabs from the end of the
+  same order and counts them too. Larger or malformed files are ignored as a whole.
+- `relativePath` passes the existing root-boundary and symlink checks. An entry that fails is skipped
+  and counted.
+
+## 4. Recognition (PR ③)
+
+### `RecognizedTextLine`
+
+- `text: String`, `box: normalized quad`, `characterBoxes: [quad]`. Lines are kept in reading order: top
+  to bottom, then left to right within a line band.
+- Limits from the helper: at most `2,000` lines, `1,000` characters per line, `256 KB` in total. Anything
+  beyond is cut and reported as shortened.
+
+### `TextSelection`
+
+- `anchor`, `focus` as `(line, character)`. `text(in:)` joins lines with line breaks. An empty
+  selection copies everything (US3/AC2).
+
+### `RecognizedCode` and `CodeAction`
+
+- `content: String` (complete), `displayContent: String` (cleaned, at most `4,096` characters),
+  `box: quad`.
+- `CodeAction.classify(content)` returns `.web(url, host)` only for `http`/`https` with a non-empty
+  host and no user name or password. Everything else is `.textOnly`.
+
+### `RecognitionState`
+
+`idle → running(kind, since) → (preparing after 3 s) → result | empty | failed → idle`
+
+- Tied to one displayed image by its generation number. A result for another generation is dropped
+  (FR-015).
+- `Esc`, an item change, a mode change, hiding the tab, and closing the tab return to `idle`.

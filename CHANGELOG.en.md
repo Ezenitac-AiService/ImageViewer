@@ -18,18 +18,33 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - **Finder integration & color tags (`015`, Constitution `v4.4.0`)**: Reveal in Finder, Copy File/Image (PNG), extension-preserving Rename (2-step APFS case-only rollback), atomic same-volume Move/Copy, unified single-slot `⌘Z` Undo, and 7-color Finder tags (custom preserved, OR filter).
 - **Native video media (`016`)**: Async `.mp4`/`.mov`/`.m4v` thumbnails (`image(at:)`) and inline playback (muted autoplay + loop default), context-sensitive `Space` (play/pause vs slideshow), and `⌘O` archive routing fix.
 - **Gestures, view locks & multi-select (`018`)**: Hold-to-zoom (`100%` / fit), rotation and zoom locks (`⌥⌘R`/`⌥⌘Z`), optional right-drag gestures and `W`/`S`, wheel mode, sensitivity, edge-click, and tooltip settings, browser multi-select with batch Trash, Move, Copy, and tags (one `⌘Z` restores all), New Folder from Selection, and a Show Info popover. Batches show progress and Cancel after `1 s` and roll back fully on cancel or failure. Batches include folders and archives, and Show Info lists camera EXIF fields (model, lens, exposure, aperture, ISO), also for images inside an archive. The menu-bar file commands (Trash, Reveal, Copy File, Rename, Move, Copy, Tags) act on the browser selection. Right-drag gestures also work on videos.
+- **Independent windows (`019`)**: Every window keeps its own folder, zoom, rotation, locks, sort, layout, card size, filter, selection, and history. Opening a folder or file from Finder opens a new window and leaves the open ones alone. Several items at once each get a window (up to `10`), and a notice gives the number not opened. A file change made in one window appears at once in other windows on the same folder. While one window changes files, the file commands of the others are off and say why, and `⌘Z` undoes only the last operation of the front window. When the folder on screen was moved or put in the Trash from another window, the window says so and offers the parent folder.
 - **App icon & repository visual assets**: Transparent `ImageViewer.png` (`1024×1024` RGBA), `packaging/macos/AppIcon.icns` (wired into `Info.plist.in` and `package-macos.sh`), `docs/assets/github-banner.png`, and `docs/assets/web-hero.png`.
 
 ### Fixed
 - Rotation (`⌘R`/`⇧⌘R` and the rotation lock) did not appear on screen for images from the isolated decoder. It now runs on the GPU.
 - `A`/`D`/`W`/`S`/`F` and the browser `⌘A` did not work while a Korean input source was active.
 - Some thumbnails kept the failure icon (⚠︎) or the previous folder's picture after a folder change or Undo.
+- With subfolders included, files with equal names showed each other's thumbnail.
 - The app crashed when many items disappeared from the thumbnail browser at once.
 - The app froze while undoing or tagging many items. It now shows progress after `1 s` and blocks other file actions until it is done.
 - Some file commands still ran while a confirmation or prompt was open.
+- Confirming a Trash question or a New Folder prompt after opening another folder moved the files of that folder with the same names. Opening something else now closes the prompt.
+- The New Folder and Rename prompts opened from a context menu sometimes ignored typing.
+- After opening a single video, `⌘Z` put an image of the earlier folder into the video's list.
+- Turning subfolders on or off went back to the first image and dropped the selection and `⌘Z`. The current item, the selection, and `⌘Z` now stay.
+- When a move or New Folder failed and some files could not be put back, `⌘Z` or the selection could later apply to another file that got the same name.
+- A file that was trashed or moved stayed selected, so another file that later got its name could be moved to the Trash.
+- After New Folder from Selection the new folder was not highlighted, and file commands stayed off until another card was chosen.
+- A file operation started, or a folder opened, while an archive was being opened got mixed up with the archive. The last opening now wins, and after `1 s` a notice with Cancel is shown.
+- When a folder or an archive could not be opened, the window lost the access to its present folder, the archive password, and `⌘Z`.
+- With subfolders included, files moved or copied into a subfolder did not appear in the list, and after `⌘Z` files that no longer exist stayed in it.
+- Tags, size, and dates of another file, or of a file with the same name in another folder, were shown. The tag filter now also finds tags that were given in Finder before.
+- The order by capture date was never finished when a folder was trashed while the dates were being read.
+- Turning a filter on for the first time in a folder with many files stopped the app for a moment.
 - A folder copy that failed midway left a partial folder behind. The partial copy now goes to the Trash.
 - `⌘F` did not focus the filter field, and `⌘Z` did nothing in text fields.
-- Quitting during a batch (`⌘Q` or closing the last window) left some files moved. Trash, Move, Copy, and New Folder now roll back fully, and Undo and tagging finish, before the app quits. If a rollback fails, the app stays open and says so. A window opened during the operation is also kept open when it is the last one.
+- Quitting during a batch (`⌘Q` or closing the last window) left some files moved. Trash, Move, Copy, and New Folder now roll back fully, and Undo and tagging finish, before the app quits. If a rollback fails, the app stays open and says so. The window that runs an operation closes after the operation has ended safely.
 - Rolling back a batch showed no progress, and the rollback-failure message showed untranslated error names and left out the file name.
 - The app paused while copying many files with Copy File. Copying again before it ends leaves only the newest copy on the clipboard.
 - With two or more windows open, `⌘F` could focus the filter field of another window.
@@ -44,8 +59,12 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - The menu bar had two View menus. They are now one.
 - The lower part of the Settings window, with the language setting, could not be reached on small screens. The window now fits the screen height and scrolls.
 - The Info HUD (`⌘I`) covered the lock indicator.
+- A Trash confirmation went ahead even when its files had changed while it was open. It now asks again with the items that are left.
+- The pictures on a folder card came in a different order each time, and did not change when an image was moved into that folder or back.
+- A video that got the name of a trashed one showed the duration of the trashed one, and video cards kept showing `--:--` after a folder was moved or trashed.
 
 ### Changed
+- **Sort, layout, card size, and view locks (`019`)**: These now apply only to the window they are changed in, and the last choice is the starting value of a new window. Changes in the Settings window, and the thumbnail strip, HDR, and filename sort order, apply to every window.
 - **Native macOS Swift 6 cutover**: Archived the prior Rust workspace under immutable tag `legacy-rust-v1.1.0-alpha.2`, removed it from `main`, and cut over to a zero-external-dependency `SwiftPM` architecture (`ImageViewerCore` + `ImageViewerMacApp` + `ImageViewerDecoderService`).
 - **Target platform retirement**: Removed `Linux Ubuntu Desktop`, `Android`, and Intel `x86_64` `macOS` from `main` to focus on **Apple Silicon `arm64` `macOS 26+`** (`iOS` remains unsupported).
 - **Minimum OS `macOS 26` (`018`, Constitution `v5.0.0`)**: Dropped `macOS 15 Sequoia`. Raised `LSMinimumSystemVersion` and `Package.swift` to `26.0`, and moved CI and release workflows to the `macos-26` runner only. The release bundle version now comes from the tag.

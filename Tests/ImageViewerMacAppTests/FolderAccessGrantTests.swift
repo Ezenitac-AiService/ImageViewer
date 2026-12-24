@@ -1,0 +1,69 @@
+import Foundation
+import os
+import Testing
+@testable import ImageViewerMacApp
+
+/// `019` T007 (R6): access starts once per folder and ends with its last holder.
+@Suite("019 FolderAccessGrant (T007)")
+@MainActor
+struct FolderAccessGrantTests {
+    private final class Log: Sendable {
+        private let storage = OSAllocatedUnfairLock(initialState: [String]())
+        func add(_ text: String) { storage.withLock { $0.append(text) } }
+        var events: [String] { storage.withLock { $0 } }
+    }
+
+    private func registry(_ log: Log, allows: Bool = true) -> FolderAccessRegistry {
+        FolderAccessRegistry(
+            start: { log.add("start \($0.lastPathComponent)"); return allows },
+            stop: { log.add("stop \($0.lastPathComponent)") }
+        )
+    }
+
+    @Test("Two holders share one access; it stops exactly once after the last")
+    func shared() {
+        let log = Log()
+        let access = registry(log)
+        let url = URL(fileURLWithPath: "/tmp/one")
+        var first = access.grant(for: url)
+        var second = access.grant(for: url)
+        #expect(first === second)
+        #expect(log.events == ["start one"])
+        first = nil
+        #expect(log.events == ["start one"])
+        #expect(second != nil)
+        second = nil
+        #expect(log.events == ["start one", "stop one"])
+        _ = access.grant(for: url)
+        #expect(log.events == ["start one", "stop one", "start one", "stop one"])
+    }
+
+    @Test("Different folders are separate, and a folder without scope is never stopped")
+    func separate() {
+        let log = Log()
+        let access = registry(log)
+        let one = access.grant(for: URL(fileURLWithPath: "/tmp/one"))
+        do { _ = access.grant(for: URL(fileURLWithPath: "/tmp/two")) }
+        #expect(log.events == ["start one", "start two", "stop two"])
+        withExtendedLifetime(one) {}
+        let none = Log()
+        #expect(registry(none, allows: false).grant(for: URL(fileURLWithPath: "/tmp/x")) == nil)
+        #expect(none.events == ["start x"])
+    }
+
+    @Test("Closing one of two sessions keeps the folder accessible to the other")
+    func sessions() throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let log = Log()
+        let context = ViewerAppContext(settingsStore: f.store, access: registry(log))
+        let one = MacViewerModel(context: context)
+        let two = MacViewerModel(context: context)
+        one.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: true)
+        two.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: true)
+        one.releaseActiveSecurityScope()
+        #expect(log.events == ["start A"])
+        two.releaseActiveSecurityScope()
+        #expect(log.events == ["start A", "stop A"])
+    }
+}
