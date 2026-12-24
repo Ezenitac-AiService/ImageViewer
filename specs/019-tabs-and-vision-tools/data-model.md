@@ -53,11 +53,16 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
   `operation: OperationID` (new for every operation, kept in its Undo step), `undoes: OperationID?` (the operation that
   this Undo reverses; `nil` for everything else).
   All paths are canonical.
+- `touchedFolders: Set<path>`: every folder whose own items came, left, or got another name, made once with the change. A
+  session that shows the folder above reads the first images of such a folder again for its card, and nothing else.
 - Applied to a list by the pure function `FolderChange.apply(to:currentIndex:root:)`. The current item stays when
   it still exists, follows its rename, and otherwise moves to its neighbor (`011` rule).
-- `removed` and `renamed` are applied to the selection directly, for files, folders, and archives, not through a new listing.
+- `removed` and `renamed` are applied to the selection and to the highlighted card directly, for files, folders, and archives, not
+  through a new listing. This holds for the changes of the session itself as well.
+- The details that a session keeps for a file (tags, size, dates, video duration) follow `removed` and `renamed` in the same way, and end when the
+  session has opened another location. An opening that fails or is cancelled keeps them.
 - A hidden session applies a `FolderChange` at once only to its own location, its current item, its
-  selection, the files of every open prompt, and the files of its Undo step, without reading the disk or loading anything. It rescans its list when
+  selection and highlighted card, its file details, the files of every open prompt, the files of its Undo step, and the archive that it was opening, without reading the disk or loading anything. It rescans its list when
   it returns, and its file commands stay disabled until the list is current.
 - A session whose own folder, archive, or single file goes away enters the missing-folder state
   (`MissingLocation`). It opens again when the item itself returns, as `FileWatch` decides.
@@ -69,14 +74,15 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 - `present → gone(by: operation)` when the item or a folder above it is removed or renamed. While it is gone, other changes
   do not matter. `gone(by: x) → present` only for a change with `undoes == x` whose `added` or new names in `renamed`
   hold the item or a folder above it, so an item that Undo could not put back stays gone.
-- A session applies its own changes to its watches as well, and its own removals to its selection, also when it is the only session and nothing is published.
+- A session applies its own changes to its watches as well, and its own removals and renames to its selection and its highlighted card, also when it is the only session and nothing is published.
 - Used for the items of a Trash confirmation and a New Folder prompt, for the present locations of the files of an Undo
-  step and of the folder that it created, and for a missing location. A file already in the Trash needs none, because no other tab can change it.
+  step and of the folder that it created, for a missing location, and for an archive while it is being read. A file already in the Trash needs none, because no other tab can change it.
 
 ### `MissingLocation` (app target, FR-004)
 
 - `name: String` (cleaned for display), `path: String` (canonical), `nearestParent: URL?` (`nil` when no
-  parent folder exists below `/`), `currentItemID: String?` (the item shown before; `nil` when there was none).
+  parent folder exists below `/`), `currentItemID: String?` (the item shown before; `nil` when there was none, also for an archive that
+  went away while it was read for the first time).
 
 ### `FolderAccessGrant` (`Sendable` class, handed out by the `@MainActor` `FolderAccessRegistry`, R6)
 

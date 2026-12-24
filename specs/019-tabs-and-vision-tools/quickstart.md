@@ -25,8 +25,9 @@ Expected: all pass, no skipped test, and unchanged entitlements for the app and 
 
 - Folders `A` and `B` with 12 images each, equal file names, different pictures. `A` also has a subfolder with two images.
 - Folder `Many` with 6,000 small files.
+- A folder with 400 subfolders (step 26 of PR ①).
 - One `.zip` with images and one encrypted `.zip`.
-- `clip.mp4`, a short playable video with sound.
+- `clip.mp4`, a short playable video with sound, and `long.mp4`, a playable video at least `2 s` longer.
 - `text-ko-en.png` (Korean and English), `blank.png`.
 - `qr-web.png`, `qr-text.png`, `qr-unsafe.png` (`javascript:`), `qr-four.png`, `qr-small.png`.
 
@@ -57,6 +58,12 @@ Expected: all pass, no skipped test, and unchanged entitlements for the app and 
 | 21 | Open the first image of `A` alone in window 2, Trash it in window 1, then copy the image with the same name from `B` to `A` in window 3 | Window 2 keeps the missing state |
 | 22 | Show `A` in three windows. In window 3 Trash the first image, in window 1 rename the second to its name, and in window 2 Trash that one. Then `⌘Z` in window 3, and `⌘Z` in window 1 | The first image returns. Window 1 gives a message, and the first image keeps its name |
 | 23 | Show `A` in two windows and select the card of its subfolder in window 1. In window 2 Trash the subfolder, then make a new folder with the same name from two images | Window 1 shows no selection after the Trash and after the new folder appears |
+| 24 | Turn the Trash confirmation off in Settings and show `A` in both. In window 1 select the card of the first image, show it in single view, and Trash it. In window 2 rename the third image to its name. Show the browser in window 1 and press `⌘⌫`. Then turn the confirmation on again | Nothing is selected in window 1 after the first Trash. `⌘⌫` moves the highlighted current image (the second one); the image renamed in window 2 stays |
+| 25 | Turn the subfolder option on and show `A` in both. In window 1 move the first image into the subfolder of `A`, then `⌘Z`. Then turn the option off again | Both windows show the image in the subfolder, then at its old place, and only once |
+| 26 | Show the folder with 400 subfolders in both. In window 1 Trash one subfolder and at once another one, five times | Window 2 shows none of the trashed subfolders |
+| 27 | Show `A` in both. In window 1 give the first image the red tag, Trash it, and rename the second image to its name. Then open `B` in window 1 and filter by red | The renamed image has no red tag in either window. In `B` no image is found |
+| 28 | Show `A` in window 1 and the folder above it in window 2. In window 1 Trash the first image, rename the last image to its name, then `⌘Z`. Trash the first image again, then `⌘Z` | The card of `A` in window 2 always shows the first four images of `A`, in their order |
+| 29 | Show `A` with copies of both videos in both windows, in the browser. In window 1 Trash `clip.mp4` and rename `long.mp4` to `clip.mp4`, then `⌘Z`. Then Trash the subfolder of `A`, then `⌘Z` | In both windows every video card always shows the duration of its own file, and none stays at `--:--` |
 
 ## PR ② Tabs, restoring, Always on Top (packaged app)
 

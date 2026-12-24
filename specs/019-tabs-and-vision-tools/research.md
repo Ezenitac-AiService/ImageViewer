@@ -68,7 +68,8 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
 - **Decision**: After an operation, the owning session publishes a `FolderChange` (removed, renamed,
   and added paths, and color tags). Other sessions apply removals and renames directly to their list, and rescan off
   the main actor only for additions. A hidden tab (R7) updates only its
-  location, current item, selection, and the files of its open prompts and its Undo step, and rescans when it returns.
+  location, current item, selection, highlighted card, file details, the files of its open prompts and its Undo step, and the archive
+  that it was opening, and rescans when it returns.
   Every change carries the number of its operation, and an Undo names the operation that it reverses. A file
   that went away counts as back only when that operation is undone, because its path alone does not tell it
   from another file.

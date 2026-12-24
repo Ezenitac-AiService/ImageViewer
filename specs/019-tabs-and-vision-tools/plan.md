@@ -105,8 +105,10 @@ Sources/ImageViewerMacApp/
 ├── App/AppSettingsHub.swift                   # new ①
 ├── App/FrontSession.swift                     # new ①
 ├── App/SharedFileChanges.swift                # new ① lock use, change notices, missing-folder view
+├── App/ArchiveOpeningController.swift         # new ① reading an archive before it is shown
 ├── App/LastWindowGuard.swift                  # ① replaced by the window controller
 ├── App/ViewLockController.swift, GalleryFilterModel.swift, SelectionController.swift   # ① per-tab options
+├── App/ContainerScanCoordinator.swift, GalleryBrowserModel.swift, GalleryNavigationModel.swift   # ① listings, file details, opening
 ├── App/RecognitionController.swift, RecognitionOverlay.swift, QRConfirmationOverlay.swift  # new ③
 ├── Platform/FileOperationLock.swift           # new ①
 ├── Platform/FolderAccessGrant.swift           # new ①
@@ -129,8 +131,8 @@ handling to `ImageViewerMacApp`, and recognition to `ImageViewerDecoderService`.
 4. Replace `LastWindowGuard`. Its `018` tests are rewritten against the window controller and keep every
    assertion.
 5. Documents: `018` as merged, `019` part ①.
-6. Gaps found after step 5 (tasks, Phases 9–11). `FileWatch` ties prompts, Undo steps, and missing locations to their own
-   files, the selection drops items that went away, and a new listing keeps the state of each window. The packaged-app check and the full automated run come last.
+6. Gaps found after step 5 (tasks, Phases 9–15). `FileWatch` ties prompts, Undo steps, and missing locations to their own
+   files, the selection drops items that went away, a new listing keeps the state of each window, an archive is checked again after it was read, and cards, their pictures, and file details never come from an older listing or another file. The packaged-app check and the full automated run come last.
 
 ### PR ② Tabs, restoring, Always on Top (US2, US5, FR-006–FR-011, FR-022, setting of FR-003)
 
@@ -146,7 +148,7 @@ selection overlay, QR codes, and the confirmation. Depends only on PR ①.
 
 | Risk | Handling |
 |------|----------|
-| PR ① touches the start, quit, and file-operation paths | Step 1 moves code only. Quickstart PR ① steps 1–23 in the packaged app before merging |
+| PR ① touches the start, quit, and file-operation paths | Step 1 moves code only. Quickstart PR ① steps 1–29 in the packaged app before merging |
 | Tab switching and `⌘W` were not observed in the probe (R2) | First task of PR ② |
 | Recognition inside the real helper is not proven (R12) | First task of PR ③. If it fails, return to planning |
 | One-time preparation of about 16 s (R10) | Own message, Cancel, `60 s` limit. May repeat after system updates |
