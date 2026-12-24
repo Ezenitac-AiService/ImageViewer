@@ -75,7 +75,7 @@ struct TabPerfTests {
         print("PERF tabs: slowest switch \(slowest), the pictures of 10 tabs need \(extra() / 1_000_000) MB more than one, the process \((footprint() - one) / 1_000_000) MB")
     }
 
-    @Test("A hidden tab with 10,000 selected items takes a change, and returns to its folder, without blocking")
+    @Test("Five hidden tabs with 10,000 selected items take a change, and one returns to its folder, without blocking")
     func tenThousandItems() async throws {
         let limit = PerfBudget.scaled(.milliseconds(100))
         let timings = try await BlockTimings.run(limit: limit) { timings in
@@ -90,11 +90,15 @@ struct TabPerfTests {
                 return model
             }
             let (front, hidden) = (session(), session())
-            #expect(hidden.selectAllBrowserItems())
-            hidden.hideTab()
+            // Every further tab on the folder has the same work to do (SC-010).
+            let others = (0..<4).map { _ in session() }
+            for tab in [hidden] + others {
+                #expect(tab.selectAllBrowserItems())
+                tab.hideTab()
+            }
             await front.requestBatchTrash(front.browserItems)
-            await timings.measure("change with a hidden tab") { await front.confirmBatchTrash() }
-            #expect(hidden.session.entries.isEmpty && hidden.browserSelection.isEmpty)
+            await timings.measure("change with 5 hidden tabs") { await front.confirmBatchTrash() }
+            #expect(([hidden] + others).allSatisfy { $0.session.entries.isEmpty && $0.browserSelection.isEmpty })
             await front.undoAndWait()
             #expect(hidden.session.entries.isEmpty && hidden.isListStale)
             await timings.measure("return of a hidden tab") {

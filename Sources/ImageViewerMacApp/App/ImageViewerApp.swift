@@ -841,7 +841,7 @@ public final class MacViewerModel: ObservableObject {
         session.insertRestoredEntries(restored.filter { covers($0.entry.url, &canonical) })
         startCaptureDateLoadingIfNeeded()
         undoFiles = WatchedFiles()  // the step is used up
-        publish(change)
+        applyOwnChange(change)
         if action.affectsContainers { await refreshBrowserAfterFileChange() }
         relistIfUndoneInAnotherMode()
         setUndoableAction(nil)
@@ -850,6 +850,7 @@ public final class MacViewerModel: ObservableObject {
         } else {
             diagnostic = .undoPartial(failures)
         }
+        await tellOthers(change)
         batchRunner.finish()
         endFileOperation()
         if let url = session.currentEntry?.url {

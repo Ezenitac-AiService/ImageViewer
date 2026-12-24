@@ -74,6 +74,8 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
   Every change carries the number of its operation, and an Undo names the operation that it reverses. A file
   that went away counts as back only when that operation is undone, because its path alone does not tell it
   from another file.
+- **Evidence [MEASURED]** (pull request ②): applying the removal of 10,000 selected items takes about `30 ms` per session. Told all
+  at once, five hidden tabs held the main actor for `170 ms`. Told one after the other, the longest block is `50 ms`.
 - **Evidence**: `017` measured the first screen of a 10,000-item folder at `0.7 s` (roadmap), and the
   budget test passes at `<= 1 s`. A direct change needs no scan, so it leaves room inside `1 s`.
 - **Rejected**: Telling files apart by their file number. It survives a rename but not the safe save of an

@@ -55,7 +55,8 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
   All paths are canonical.
 - `touchedFolders: Set<path>`: every folder whose own items came, left, or got another name, made once with the change. A
   session that shows the folder above reads the first images of such a folder again for its card, and nothing else.
-- Applied to a list by the pure function `FolderChange.apply(to:currentIndex:root:)`. The current item stays when
+- Applied to a list by the pure function `FolderChange.apply(to:currentIndex:gone:)`. `gone` holds the removed
+  items as IDs of that list and is made once per session. The current item stays when
   it still exists, follows its rename, and otherwise moves to its neighbor (`011` rule).
 - `removed` and `renamed` are applied to the selection and to the highlighted card directly, for files, folders, and archives, not
   through a new listing. This holds for the changes of the session itself as well.

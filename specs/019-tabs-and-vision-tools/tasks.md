@@ -523,6 +523,14 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   failure, and the usual wait passed with the right cards. The code always starts a later listing after an Undo, so nothing in the
   app changed. All waits of 3 to 20 s use the usual limit now. With six busy loops beside the tests, every functional test
   passed, and only timing tests missed their limits.
+- **Third CI run of pull request #33** (`d778689`): one of two equal runs passed completely. The other failed under ASan: a change of
+  10,000 items with a hidden tab held the main actor for 1.04–1.3 s in all three attempts (limit 1 s with a sanitizer). This was the
+  app: every tab on the folder was told in one go. With five hidden tabs an idle Mac needed 170 ms (limit 100 ms). The result
+  of a large batch now reaches the sessions one by one, visible ones first, while the operation still holds the lock, and each session works out the removed
+  items once instead of three times. The test covers five hidden tabs now and measures 50 ms. Two tests failed before the change:
+  this one, and one that watches the windows while they are told. `FolderChange` is compared with the plain rule in 2,000 random cases.
+- **Packaged app** after this change: 700 files were moved to the Trash with three tabs on their folder. The other tabs were empty at once, and
+  after `⌘Z` all 700 files were back in the folder and in every tab.
 - **Timing and memory tests**: `TabPerfTests` counted the memory of the whole test process and failed once (264 MB) while other
   suites ran in it. It now counts the pictures that the tabs hold, and SC-003 is measured in the app (step 9). One boundary hint
   test used the real clock with a 2 s limit and failed once on a busy machine. It now uses the test clock.

@@ -1519,6 +1519,50 @@ struct SessionFileChangeTests {
         #expect(host.fittingSize.width <= 480 && host.fittingSize.height <= 60)
     }
 
+    // MARK: Large changes reach the windows one by one
+
+    @Test("While a large change reaches one window after the other, no window can change files, and all of them end right")
+    func largeChangeInTurns() async throws {
+        let tree = try SelectionFixtureBuilder.buildFlat(count: 1_200)
+        defer { tree.cleanUp() }
+        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")))
+        let client = IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() })
+        let windows = (0..<4).map { _ in
+            let model = MacViewerModel(context: context, isolatedDecoderClient: client, trashOperator: FolderTrashOperator(trash: tree.trash))
+            model.openFolder(url: tree.folder, persistBookmark: false, acquireSecurityScope: false)
+            model.viewMode = .browser
+            return model
+        }
+        let (front, others) = (windows[0], windows.dropFirst())
+        let (hidden, visible) = (others.prefix(2), others.suffix(1))
+        hidden.forEach { $0.hideTab() }
+        var partly = 0
+        /// Looks at every turn of the main actor whether the windows still differ.
+        func watch(_ count: Int, while work: Task<Void, Never>) async {
+            let done = Task { await work.value; return true }
+            var ended = false
+            Task { ended = await done.value }
+            while !ended {
+                let told = others.filter { $0.session.entries.count == count }.count
+                if (1..<others.count).contains(told) {
+                    partly += 1
+                    #expect(context.fileLock.owner == front.id && others.allSatisfy { $0.fileCommandBlockedReason != nil })
+                    #expect(front.isFinishingOperation || front.batchRunner.isRunning)
+                    #expect(visible.allSatisfy { $0.session.entries.count == count }, "a window that is seen comes before hidden tabs")
+                }
+                await Task.yield()
+            }
+        }
+        await front.requestBatchTrash(Array(front.browserItems.prefix(800)))
+        await watch(400, while: Task { await front.confirmBatchTrash() })
+        #expect(windows.allSatisfy { $0.session.entries.count == 400 } && context.fileLock.owner == nil)
+        #expect(partly > 0, "the windows are told one by one")
+        await front.undoAndWait()
+        hidden.forEach { $0.showTab() }
+        #expect(await waitUntil { windows.allSatisfy { $0.session.entries.count == 1_200 && !$0.isCatchingUp } })
+        #expect(context.fileLock.owner == nil && front.lastUndoableAction == nil)
+    }
+
     // MARK: Overlapping listings of the cards (T108)
 
     enum CardChange: CaseIterable, Sendable { case trashTwo, trashAndMake, trashAndUndo, tag }

@@ -113,12 +113,25 @@ extension MacViewerModel {
     }
 
     func publish(_ change: FolderChange) {
+        applyOwnChange(change)
+        context.publish(change)
+    }
+
+    /// Tells the other windows about a batch, whose own window has applied it already. Call it before the
+    /// operation gives the file lock back.
+    func tellOthers(_ change: FolderChange) async {
+        isFinishingOperation = true  // this window keeps its location until then
+        defer { isFinishingOperation = false }
+        await context.publishInTurns(change)
+    }
+
+    /// The part of this window: its prompts, selection, details, and Undo step.
+    func applyOwnChange(_ change: FolderChange) {
         updateWatches(for: change)
         updateSelection(for: change)
         updateDetails(for: change)
         updateFolderPreviews(for: change)
         context.fileLock.settle()
-        context.publish(change)
         // Files that this window put into a subfolder it lists (`019` T106). Without subfolders its own
         // operations never add a file that the list does not have already.
         if case .folder = session.accessMode, let root = listedRootPath, isRecursiveEffective,
@@ -156,7 +169,7 @@ extension MacViewerModel {
         }.value
     }
 
-    private nonisolated static func makeChange(
+    nonisolated static func makeChange(
         directories: [URL], removed: [URL], renamed: [URL: URL] = [:], added: [URL], tags: [URL: Set<FinderColorTag>] = [:],
         changesContainers: Bool, origin: UUID, undoes: OperationID?
     ) -> FolderChange {
@@ -196,8 +209,9 @@ extension MacViewerModel {
         case .folder(let root, _):
             let rootPath = listedRootPath ?? ContainerLocation.canonicalize(root).path
             guard !change.removes(rootPath) else { return loseLocation(root, path: rootPath, by: change) }
-            updateDetails(for: change)
-            applyToList(change, root: rootPath)
+            let gone = change.goneItems(in: rootPath)
+            updateDetails(for: change, gone: gone)
+            applyToList(change, gone: gone)
             updateFolderPreviews(for: change)
             if change.needsRelisting(root: rootPath, recursive: isRecursiveEffective) {
                 relistCurrentFolder()
@@ -230,16 +244,17 @@ extension MacViewerModel {
         }
     }
 
-    private func applyToList(_ change: FolderChange, root: String) {
+    private func applyToList(_ change: FolderChange, gone: FolderChange.GoneItems) {
+        let root = gone.root
         for (path, tags) in change.tags where FolderChange.contains(path, in: root) {
             let id = FolderChange.relative(path, to: root)
             entryTags[id] = tags
             scanCoordinator.updateContainerTags([id: tags])
         }
         guard !change.removed.isEmpty || !change.renamed.isEmpty else { return }
-        updateSelection(for: change, root: root)
+        updateSelection(for: change, gone: gone)
         guard !session.entries.isEmpty else { return }
-        let result = change.apply(to: session.entries, currentIndex: session.currentIndex, root: root)
+        let result = change.apply(to: session.entries, currentIndex: session.currentIndex, gone: gone)
         guard !result.removedIDs.isEmpty || !result.renamedIDs.isEmpty else { return }
         thumbnailCoordinator.purgeThumbnails(for: result.removedIDs.union(result.renamedIDs.keys))
         var updated = session
@@ -257,7 +272,7 @@ extension MacViewerModel {
     private func updateSelection(for change: FolderChange) {
         guard !change.removed.isEmpty || !change.renamed.isEmpty, !browserSelection.isEmpty || browserSelectedID != nil,
               let root = canonicalListRoot else { return }
-        updateSelection(for: change, root: root)
+        updateSelection(for: change, gone: change.goneItems(in: root))
     }
 
     /// The folder that the IDs of the list are relative to. An archive has none.
@@ -269,9 +284,9 @@ extension MacViewerModel {
         }
     }
 
-    private func updateSelection(for change: FolderChange, root: String) {
+    private func updateSelection(for change: FolderChange, gone: FolderChange.GoneItems) {
         if !browserSelection.isEmpty {
-            let ids = change.updatedIDs(browserSelection.ids, root: root)
+            let ids = change.updatedIDs(browserSelection.ids, gone: gone)
             var selection = browserSelection
             if ids.allSatisfy({ $0 == nil }) {
                 selection.clear()  // the usual case of a batch, without looking 10,000 items up again
@@ -282,7 +297,7 @@ extension MacViewerModel {
             if selection != browserSelection { browserSelection = selection }
         }
         if let focused = browserSelectedID {
-            let updated = change.updatedIDs([focused], root: root)[0]
+            let updated = change.updatedIDs([focused], gone: gone)[0]
             if updated != focused { browserSelectedID = updated }
         }
     }
@@ -300,10 +315,11 @@ extension MacViewerModel {
 
     /// Tags, size, and dates belong to a file, not to its name: they leave with a removed file, follow a
     /// renamed one, and come back with Undo.
-    private func updateDetails(for change: FolderChange) {
+    private func updateDetails(for change: FolderChange, gone known: FolderChange.GoneItems? = nil) {
         guard !change.removed.isEmpty || !change.renamed.isEmpty || change.undoes != nil, let root = canonicalListRoot else { return }
         func id(_ path: String) -> String? { FolderChange.contains(path, in: root) ? FolderChange.relative(path, to: root) : nil }
-        let removed = Set(change.removed.lazy.compactMap(id))
+        let items = known.flatMap { $0.root == root ? $0 : nil } ?? change.goneItems(in: root)
+        let removed = items.ids
         let renamed = Dictionary(change.renamed.compactMap { old, new in id(old).flatMap { old in id(new).map { (old, $0) } } }, uniquingKeysWith: { a, _ in a })
         let added = change.undoes == nil ? [] : Set(change.added.lazy.compactMap(id))
         var back = LostDetails(operation: change.operation)
@@ -322,7 +338,7 @@ extension MacViewerModel {
             // A removed folder takes the files of its listed subfolder along.
             if isRecursiveEffective, change.changesContainers {
                 let gone = Array(tags.keys)
-                for (id, new) in zip(gone, change.updatedIDs(gone, root: root)) where new == nil { lost.tags[id] = tags.removeValue(forKey: id) }
+                for (id, new) in zip(gone, change.updatedIDs(gone, gone: items)) where new == nil { lost.tags[id] = tags.removeValue(forKey: id) }
             }
             for (new, known) in renamed.compactMap({ old, new in tags.removeValue(forKey: old).map { (new, $0) } }) { tags[new] = known }
             tags.merge(back.tags) { _, new in new }
