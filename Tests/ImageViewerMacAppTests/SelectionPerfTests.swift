@@ -24,10 +24,11 @@ struct SelectionPerfTests {
             summary.updateFolderBytes(.complete(result.bytes))
             return (summary, result, start.duration(to: .now))
         }.value
-        print("PERF Show Info 1,000 files: \(elapsed)")
+        let limit = PerfBudget.scaled(.seconds(1))
+        PerfBudget.report("Show Info of 1,000 files", elapsed, limit: limit)
         #expect(try await FolderSizeCalculator.sum([folder], root: root) == result)
         #expect(summary.totalBytes == 64_000 + result.bytes)
-        #expect(elapsed <= PerfBudget.scaled(.seconds(1)), "Show Info: \(elapsed)")
+        #expect(elapsed <= limit, "Show Info: \(elapsed)")
     }
 
     @Test("New Folder from Selection with 500 files: no loss, one Undo restores all (SC-008)")
@@ -44,11 +45,13 @@ struct SelectionPerfTests {
         let start = ContinuousClock.now
         let folder = try #require(await model.confirmNewFolder())
         let elapsed = start.duration(to: .now)
+        let limit = PerfBudget.scaled(.seconds(5))
+        PerfBudget.report("New Folder from 500 files", elapsed, limit: limit)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 500)
         await model.undoAndWait()
         for url in tree.images { #expect(FileManager.default.fileExists(atPath: url.path)) }
         #expect(!FileManager.default.fileExists(atPath: folder.path))
-        #expect(elapsed <= PerfBudget.scaled(.seconds(5)), "group 500: \(elapsed)")
+        #expect(elapsed <= limit, "group 500: \(elapsed)")
     }
 
     @Test("Range selection and batch lookup over 10,000 items stay within 100 ms each (T080)")
@@ -69,15 +72,18 @@ struct SelectionPerfTests {
         selection.extend(to: order[9_999], in: order)
         selection.extend(to: order[9_998], in: order)
         let extend = start.duration(to: .now) / 2
+        let limit = PerfBudget.scaled(.milliseconds(100))
+        PerfBudget.report("range selection of 10,000 items", extend, limit: limit)
         #expect(selection.count == 10_000)
-        #expect(extend <= PerfBudget.scaled(.milliseconds(100)), "extend: \(extend)")
+        #expect(extend <= limit, "extend: \(extend)")
 
         start = ContinuousClock.now
         let found = model.mediaEntries(items)
         let lookup = start.duration(to: .now)
+        PerfBudget.report("lookup of 10,000 items", lookup, limit: limit)
         #expect(found.count == 10_000)
         #expect(found.last?.index == 9_999)
-        #expect(lookup <= PerfBudget.scaled(.milliseconds(100)), "lookup: \(lookup)")
+        #expect(lookup <= limit, "lookup: \(lookup)")
     }
 
     // MARK: T081, T095 — 10,000 selected items never block the main actor for more than 100 ms
@@ -102,13 +108,14 @@ struct SelectionPerfTests {
 
     @Test("One stall of the machine does not break a budget, a block in every attempt does")
     func timingsOfAttempts() async throws {
+        PerfBudget.reportNothing("checks the measuring itself")
         let limit = Duration.milliseconds(40)
         func hold(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
-        let once = try await BlockTimings.run(limit: limit) { timings in
+        let once = try await BlockTimings.run(limit: limit, reports: false) { timings in
             await timings.measure("one stall") { hold(timings.attempts == 1 ? 0.12 : 0) }
         }
         #expect(once.attempts > 1)
-        let always = try await BlockTimings.run(limit: limit) { timings in
+        let always = try await BlockTimings.run(limit: limit, reports: false) { timings in
             await timings.measure("slow") { hold(0.12) }
             await timings.measure("fast") {}
         }
@@ -118,6 +125,7 @@ struct SelectionPerfTests {
 
     @Test("A slow attempt beside other busy tests does not count, and one in a quiet process does")
     func attemptsBesideOtherTests() async throws {
+        PerfBudget.reportNothing("checks the measuring itself")
         func hold() { Thread.sleep(forTimeInterval: 0.06) }
         var numbers: [Int] = []
         await MainActorProbe.attempts { number in

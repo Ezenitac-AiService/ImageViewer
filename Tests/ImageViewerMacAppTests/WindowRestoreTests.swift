@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct WindowRestoreTests {
     /// The next start of the app on the files and settings of `f`.
-    private func nextRun(_ f: WindowFixture) -> WindowCoordinator {
+    func nextRun(_ f: WindowFixture) -> WindowCoordinator {
         let context = ViewerAppContext(settingsStore: f.files.store)
         return WindowCoordinator(
             context: context,
@@ -21,9 +21,9 @@ struct WindowRestoreTests {
         )
     }
 
-    private func close(_ c: WindowCoordinator) { for controller in c.controllers { controller.window.close() } }
+    func close(_ c: WindowCoordinator) { for controller in c.controllers { controller.window.close() } }
 
-    private func place(_ folder: URL, item: String? = nil, mode: BrowserViewMode = .browser) -> ClosedTabRecord {
+    func place(_ folder: URL, item: String? = nil, mode: BrowserViewMode = .browser) -> ClosedTabRecord {
         ClosedTabRecord(location: .folder(ContainerLocation.canonicalize(folder)), currentItemID: item, viewMode: mode,
                         grant: TabAccess(grant: nil, root: folder))
     }
@@ -36,7 +36,7 @@ struct WindowRestoreTests {
         controller.window.tabGroup?.selectedWindow.map { $0 === controller.window } ?? true
     }
 
-    private func savedList(_ f: WindowFixture) throws -> SavedWindowList { try #require(f.files.context.savedWindows).load() }
+    func savedList(_ f: WindowFixture) throws -> SavedWindowList { try #require(f.files.context.savedWindows).load() }
 
     @Test("3 windows with 20 tabs return in order, with items, modes, and front tabs, and only the front tabs load")
     func returns() async throws {
@@ -239,36 +239,5 @@ struct WindowRestoreTests {
         defer { close(locked) }
         locked.finishLaunching()
         #expect(names(locked) == [["-"]])
-    }
-
-    @Test("Restoring 3 windows with 20 tabs delays the first image by at most 500 ms")
-    func budget() async throws {
-        let f = try WindowFixture()
-        defer { f.cleanUp() }
-        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
-        for count in [7, 7, 6] {
-            f.coordinator.open([f.files.b])
-            for _ in 1..<count { f.coordinator.openBackgroundTab(place(f.files.nested)) }
-        }
-        f.coordinator.saveWindows()
-        let list = try savedList(f)
-        func firstImage(_ start: (WindowCoordinator) -> Void) async -> Duration {
-            let next = nextRun(f)
-            defer { close(next) }
-            let began = ContinuousClock.now
-            start(next)
-            #expect(await waitUntil { next.front.model?.currentSurface != nil })
-            return ContinuousClock.now - began
-        }
-        var best = Duration.seconds(60)
-        for attempt in 1...3 where best > PerfBudget.scaled(.milliseconds(500)) {
-            try f.files.context.savedWindows?.erase()
-            let plain = await firstImage { $0.open([f.files.b]) }
-            try f.files.context.savedWindows?.save(list)
-            let restored = await firstImage { $0.finishLaunching() }
-            best = min(best, restored - plain)
-            print("PERF restore 20 tabs: first image after \(restored), without \(plain) (attempt \(attempt))")
-        }
-        #expect(best <= PerfBudget.scaled(.milliseconds(500)))
     }
 }

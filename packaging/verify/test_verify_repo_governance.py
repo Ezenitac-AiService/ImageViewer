@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
+import shutil
 import tempfile
 import unittest
 
@@ -157,6 +158,95 @@ class PlatformBaselineTests(unittest.TestCase):
             _write(root, "Sources/App/Old.swift", "if #available(macOS 15.0, *) { a() }\nguard #available(macOS 26, *) else { return }\n")
             errors = self.verifier.check_platform_baseline(root)
             self.assertEqual(sum("Old.swift" in e for e in errors), 2, errors)
+
+
+class DivisionOfChecksTests(unittest.TestCase):
+    """019 T124: which checks GitHub runs, and when. Each test breaks one rule in a copy of the real workflows."""
+
+    CI, AUDIT, RELEASE = "ci.yml", "dependency-audit.yml", "release.yml"
+
+    def setUp(self) -> None:
+        self.verifier = load_verifier()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name)
+        self.workflows = self.root / ".github/workflows"
+        shutil.copytree(pathlib.Path(__file__).resolve().parents[2] / ".github/workflows", self.workflows)
+
+    def errors_after(self, name: str, old: str, new: str) -> list[str]:
+        path = self.workflows / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+        return self.verifier.check_division_of_checks(self.root)
+
+    def assert_error(self, errors: list[str], *words: str) -> None:
+        self.assertTrue(any(all(word in error for word in words) for error in errors), errors)
+
+    def test_accepts_the_workflows(self) -> None:
+        self.assertEqual(self.verifier.check_division_of_checks(self.root), [])
+
+    def test_detects_a_missing_workflow(self) -> None:
+        (self.workflows / self.CI).unlink()
+        self.assert_error(self.verifier.check_division_of_checks(self.root), self.CI, "missing")
+
+    def test_detects_a_required_name_that_is_gone(self) -> None:
+        """The ruleset of `main` waits forever for a check that nothing reports."""
+        self.assert_error(self.errors_after(self.CI, "name: Build, Test & Sanitizers", "name: Build & Test"), self.CI, "Build, Test & Sanitizers (macos-26)")
+        self.assert_error(self.errors_after(self.AUDIT, "name: Governance Audit (macos-26)", "name: Audit"), self.AUDIT, "Governance Audit (macos-26)")
+
+    def test_a_name_in_a_comment_does_not_count(self) -> None:
+        self.assert_error(self.errors_after(self.CI, "name: Build, Test & Sanitizers", "# name: Build, Test & Sanitizers"), "Build, Test & Sanitizers (macos-26)")
+
+    def test_detects_a_required_job_that_can_be_skipped(self) -> None:
+        """GitHub counts a skipped job as passed."""
+        errors = self.errors_after(self.AUDIT, "    runs-on: macos-26", "    if: github.event_name == 'push'\n    runs-on: macos-26")
+        self.assert_error(errors, self.AUDIT, "skipped")
+
+    def test_detects_a_missing_sanitizer_on_main(self) -> None:
+        self.assert_error(self.errors_after(self.CI, "[thread, address]", "[thread]"), self.CI, "address")
+
+    def test_detects_sanitizers_that_do_not_run_on_main(self) -> None:
+        self.assert_error(self.errors_after(self.CI, "if: github.event_name == 'push'", "if: github.event_name == 'schedule'"), self.CI, "thread")
+
+    def test_detects_a_missing_sanitizer_before_a_release(self) -> None:
+        self.assert_error(self.errors_after(self.RELEASE, "[thread, address]", "[address]"), self.RELEASE, "thread")
+
+    def test_detects_a_release_that_does_not_wait_for_the_sanitizers(self) -> None:
+        self.assert_error(self.errors_after(self.RELEASE, "needs: [verify-macos, governance, sanitizers]", "needs: [verify-macos, governance]"), self.RELEASE, "thread")
+
+    def test_detects_a_release_that_ignores_a_failure(self) -> None:
+        errors = self.errors_after(self.RELEASE, "    needs: [verify-macos, governance, sanitizers]", "    needs: [verify-macos, governance, sanitizers]\n    if: always()")
+        self.assert_error(errors, self.RELEASE, "publish-draft")
+
+    def test_detects_a_trigger_that_checks_a_commit_twice(self) -> None:
+        for name in (self.CI, self.AUDIT):
+            errors = self.errors_after(name, "  push:\n    branches: [ main ]", "  push:\n    branches: [ main, '[0-9][0-9][0-9]-*' ]")
+            self.assert_error(errors, name, "twice")
+
+    def test_detects_a_push_trigger_for_every_branch(self) -> None:
+        self.assert_error(self.errors_after(self.CI, "  push:\n    branches: [ main ]", "  push:"), self.CI, "twice")
+
+    def test_detects_a_check_on_main_that_a_later_push_cancels(self) -> None:
+        errors = self.errors_after(self.CI, "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "cancel-in-progress: true")
+        self.assert_error(errors, self.CI, "cancel")
+
+    def test_detects_commits_on_main_that_share_a_group(self) -> None:
+        """GitHub keeps one waiting run in a group and cancels the others, also without `cancel-in-progress`."""
+        self.assert_error(self.errors_after(self.CI, "github.event.pull_request.number || github.sha", "github.ref"), self.CI, "group")
+
+    def test_detects_a_release_job_without_the_commit_of_the_tag(self) -> None:
+        path = self.workflows / self.RELEASE
+        ref = "ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}"
+        parts = path.read_text(encoding="utf-8").split(ref)
+        self.assertEqual(len(parts), 6)  # Five jobs check out the project.
+        for gone in range(1, len(parts)):
+            path.write_text(ref.join(parts[:gone]) + "fetch-depth: 1" + ref.join(parts[gone:]), encoding="utf-8")
+            self.assertEqual(sum("tag" in error for error in self.verifier.check_division_of_checks(self.root)), 1)
+
+    def test_detects_timing_tests_on_github(self) -> None:
+        for name in (self.CI, self.RELEASE):
+            self.assert_error(self.errors_after(name, " --skip PerfTests", ""), name, "timing")
 
 
 if __name__ == "__main__":

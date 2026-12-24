@@ -1,13 +1,13 @@
 name: Governance & Zero-Dependency Audit
 
 # Enforces zero external Swift packages, retired-path removal, ko/en string parity,
-# bidirectional bilingual doc links, and the macOS 26 platform baseline (Constitution v5.0.0).
+# bidirectional bilingual doc links, the macOS 26 platform baseline, and the division of the checks (Constitution v6.0.0).
 
 on:
   push:
-    branches: [ main, master, '[0-9][0-9][0-9]-*' ]
+    branches: [ main ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main ]
 
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Run governance verifier unit tests
-        run: python3 -m unittest packaging/verify/test_verify_repo_governance.py -v
+      - name: Run the tests of the checks
+        run: python3 -m unittest discover -s packaging/verify -p 'test_*.py' -v
       - name: Verify repository governance
         run: python3 packaging/verify/verify-repo-governance.py

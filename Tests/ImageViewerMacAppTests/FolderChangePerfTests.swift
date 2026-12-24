@@ -27,7 +27,7 @@ struct FolderChangePerfTests {
         // slower. A budget that the code itself breaks is broken in every attempt.
         let limits = (block: PerfBudget.scaled(.milliseconds(100)), relist: PerfBudget.scaled(.seconds(1)))
         var best: (removal: Duration, relist: Duration, stall: Duration)?
-        try await MainActorProbe.attempts { _ in
+        try await MainActorProbe.attempts { attempt in
             for url in half { try FileManager.default.moveItem(at: url, to: moved.appendingPathComponent(url.lastPathComponent)) }
             let removal = await MainActorProbe.longestBlock { origin.publishChange(removed: Array(half)) }
             #expect(model.session.entries.count == 5_000)
@@ -40,7 +40,9 @@ struct FolderChangePerfTests {
                 #expect(await waitUntil { model.session.entries.count == 10_000 })
                 relist = start.duration(to: .now)
             }
-            print("019 folder change: removal \(removal), relist \(relist), longest stall \(stall)")
+            PerfBudget.report("main actor blocked, removal of 5,000 items", removal, limit: limits.block, attempt: attempt)
+            PerfBudget.report("5,000 items listed again", relist, limit: limits.relist, attempt: attempt)
+            PerfBudget.report("main actor blocked, 5,000 items listed again", stall, limit: limits.block, attempt: attempt)
             best = (min(best?.removal ?? removal, removal), min(best?.relist ?? relist, relist), min(best?.stall ?? stall, stall))
             return best.map { $0.removal <= limits.block && $0.stall <= limits.block && $0.relist <= limits.relist } ?? false
         }
@@ -54,9 +56,9 @@ struct FolderChangePerfTests {
     private func expectBlock(_ name: String, _ run: () async throws -> Duration) async rethrows {
         let limit = PerfBudget.scaled(.milliseconds(100))
         var best: Duration?
-        try await MainActorProbe.attempts { _ in
+        try await MainActorProbe.attempts { attempt in
             let block = try await run()
-            print("019 \(name): longest stall \(block)")
+            PerfBudget.report("main actor blocked, \(name)", block, limit: limit, attempt: attempt)
             best = min(best ?? block, block)
             return best.map { $0 <= limit } ?? false
         }
