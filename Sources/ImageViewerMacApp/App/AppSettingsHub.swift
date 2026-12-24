@@ -95,15 +95,33 @@ public final class ViewerAppContext {
     public let settings: AppSettingsHub
     let access: FolderAccessRegistry
     let fileLock = FileOperationLock()
+    /// `windows.json` beside the settings file (FR-008a).
+    let savedWindows: SavedWindowListStore?
 
     init(settingsStore: SettingsPersisting = SettingsStore(fileURL: SettingsStore.defaultContainerURL()),
          access: FolderAccessRegistry = FolderAccessRegistry()) {
         settings = AppSettingsHub(store: settingsStore)
         self.access = access
+        savedWindows = (settingsStore as? SettingsStore).map {
+            SavedWindowListStore(fileURL: $0.fileURL.deletingLastPathComponent().appendingPathComponent("windows.json"))
+        }
     }
 
     /// Tells every other window and tab what a file operation did (FR-004).
     func publish(_ change: FolderChange) {
         for session in settings.allSessions { session.receive(change) }
+    }
+
+    /// The same for the result of a batch. Each window needs its time for thousands of files, so the main actor
+    /// is free between two of them. The operation still holds the file lock: nobody changes files meanwhile.
+    func publishInTurns(_ change: FolderChange) async {
+        guard change.isLarge else { return publish(change) }
+        let sessions = settings.allSessions
+        // What the user sees is up to date within 1 s, however many hidden tabs there are (FR-004).
+        for session in sessions.filter({ !$0.isTabHidden }) + sessions.filter(\.isTabHidden) {
+            await Task.yield()
+            guard settings.allSessions.contains(where: { $0 === session }) else { continue }  // closed meanwhile
+            session.receive(change)
+        }
     }
 }

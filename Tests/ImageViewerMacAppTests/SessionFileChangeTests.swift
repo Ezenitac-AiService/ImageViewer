@@ -1238,7 +1238,7 @@ struct SessionFileChangeTests {
             folder = "group"
         }
         let moved = items.map { "\(folder)/\($0.name)" }
-        #expect(await waitUntil(timeout: .seconds(10)) { Set(moved).isSubset(of: model.session.entries.map(\.id)) })
+        #expect(await waitUntil { Set(moved).isSubset(of: model.session.entries.map(\.id)) })
         func listsTheDisk() -> Bool {
             let ids = model.session.entries.map(\.id)
             return Set(ids).count == ids.count && model.session.entries.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) }
@@ -1248,7 +1248,7 @@ struct SessionFileChangeTests {
         #expect(model.canPerform(.undo))
         await model.undoAndWait()
         #expect(listsTheDisk())
-        #expect(await waitUntil(timeout: .seconds(10)) { model.relistTask == nil && model.session.entries.map(\.id) == before })
+        #expect(await waitUntil { model.relistTask == nil && model.session.entries.map(\.id) == before })
     }
 
     @Test("Without subfolders a move into one only takes the item out of the list (T106)")
@@ -1491,7 +1491,7 @@ struct SessionFileChangeTests {
         let start = ContinuousClock.now
         model.openSelectedURL(end == .failure ? damaged : f.archive)
         #expect(model.archiveOpeningNotice == nil)
-        #expect(await waitUntil(timeout: .seconds(20)) { model.archiveOpeningNotice != nil })
+        #expect(await waitUntil { model.archiveOpeningNotice != nil })
         #expect(start.duration(to: .now) >= .seconds(1))
         #expect(model.archiveOpeningNotice?.contains(end == .failure ? "damaged.zip" : "book.cbz") == true)
         model.diagnosticMessage = nil
@@ -1517,6 +1517,50 @@ struct SessionFileChangeTests {
         let host = NSHostingView(rootView: ArchiveOpeningNotice(text: String(format: text("archive.opening.notice"), name), cancelTitle: text("batch.cancel")) {})
         host.layoutSubtreeIfNeeded()
         #expect(host.fittingSize.width <= 480 && host.fittingSize.height <= 60)
+    }
+
+    // MARK: Large changes reach the windows one by one
+
+    @Test("While a large change reaches one window after the other, no window can change files, and all of them end right")
+    func largeChangeInTurns() async throws {
+        let tree = try SelectionFixtureBuilder.buildFlat(count: 1_200)
+        defer { tree.cleanUp() }
+        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")))
+        let client = IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() })
+        let windows = (0..<4).map { _ in
+            let model = MacViewerModel(context: context, isolatedDecoderClient: client, trashOperator: FolderTrashOperator(trash: tree.trash))
+            model.openFolder(url: tree.folder, persistBookmark: false, acquireSecurityScope: false)
+            model.viewMode = .browser
+            return model
+        }
+        let (front, others) = (windows[0], windows.dropFirst())
+        let (hidden, visible) = (others.prefix(2), others.suffix(1))
+        hidden.forEach { $0.hideTab() }
+        var partly = 0
+        /// Looks at every turn of the main actor whether the windows still differ.
+        func watch(_ count: Int, while work: Task<Void, Never>) async {
+            let done = Task { await work.value; return true }
+            var ended = false
+            Task { ended = await done.value }
+            while !ended {
+                let told = others.filter { $0.session.entries.count == count }.count
+                if (1..<others.count).contains(told) {
+                    partly += 1
+                    #expect(context.fileLock.owner == front.id && others.allSatisfy { $0.fileCommandBlockedReason != nil })
+                    #expect(front.isFinishingOperation || front.batchRunner.isRunning)
+                    #expect(visible.allSatisfy { $0.session.entries.count == count }, "a window that is seen comes before hidden tabs")
+                }
+                await Task.yield()
+            }
+        }
+        await front.requestBatchTrash(Array(front.browserItems.prefix(800)))
+        await watch(400, while: Task { await front.confirmBatchTrash() })
+        #expect(windows.allSatisfy { $0.session.entries.count == 400 } && context.fileLock.owner == nil)
+        #expect(partly > 0, "the windows are told one by one")
+        await front.undoAndWait()
+        hidden.forEach { $0.showTab() }
+        #expect(await waitUntil { windows.allSatisfy { $0.session.entries.count == 1_200 && !$0.isCatchingUp } })
+        #expect(context.fileLock.owner == nil && front.lastUndoableAction == nil)
     }
 
     // MARK: Overlapping listings of the cards (T108)
@@ -1560,7 +1604,7 @@ struct SessionFileChangeTests {
             try await Task.sleep(for: .milliseconds(150))  // both listings have ended
             let expected = try onDiskFolders()
             for model in models {
-                #expect(await waitUntil(timeout: .seconds(3)) { Set(model.scanCoordinator.containers.map(\.name)) == expected }, "step \(step)")
+                #expect(await waitUntil { Set(model.scanCoordinator.containers.map(\.name)) == expected }, "step \(step)")
                 if change == .tag { #expect(model.items(second.lastPathComponent).first?.tags == [.red], "step \(step)") }
             }
         }
@@ -1643,7 +1687,7 @@ struct SessionFileChangeTests {
     private func seconds(_ id: String, in model: MacViewerModel) async -> Int? {
         guard let entry = model.session.entries.first(where: { $0.id == id }) else { return nil }
         model.scanCoordinator.requestDuration(for: entry)
-        _ = await waitUntil(timeout: .seconds(10)) { model.scanCoordinator.videoDurations[id] != nil }
+        _ = await waitUntil { model.scanCoordinator.videoDurations[id] != nil }
         return model.scanCoordinator.videoDurations[id].map { Int($0.rounded()) }
     }
 
@@ -1762,7 +1806,7 @@ struct SessionFileChangeTests {
         }
         defer { windows.forEach { $0.close() } }
         func shown() async -> Bool {
-            await waitUntil(timeout: .seconds(10)) {
+            await waitUntil {
                 windows.forEach { $0.layoutIfNeeded() }
                 return [one, two].allSatisfy { shownSeconds("one.mp4", in: $0) == 1 }
             }
@@ -1861,7 +1905,7 @@ struct SessionFileChangeTests {
         try await Task.sleep(for: .milliseconds(60))
         #expect(two.scanCoordinator.isReadingCaptureDates && two.captureDateResortCount == 0)
         dates.open()
-        #expect(await waitUntil(timeout: .seconds(5)) { two.captureDateResortCount == 1 })
+        #expect(await waitUntil { two.captureDateResortCount == 1 })
         try await Task.sleep(for: .milliseconds(60))
         #expect(two.captureDateResortCount == 1 && !two.scanCoordinator.isReadingCaptureDates)
         #expect(dates.askedCount == 6)

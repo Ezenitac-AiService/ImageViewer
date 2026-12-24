@@ -30,12 +30,14 @@ jobs:
         run: swift --version
       - name: Build (Swift 6 strict concurrency)
         run: swift build -Xswiftc -swift-version -Xswiftc 6
+      # One test at a time: most app tests share the main actor, so side by side they only wait for each other,
+      # and on a small runner time limits then fail without a defect in the app.
       - name: Unit, Component, Contract, Integration, Security, Fuzz & Perf Tests
-        run: swift test -Xswiftc -swift-version -Xswiftc 6
+        run: swift test --no-parallel -Xswiftc -swift-version -Xswiftc 6
       - name: Thread Sanitizer (isolated scratch path)
-        run: swift test --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
+        run: swift test --no-parallel --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
       - name: Address Sanitizer (isolated scratch path)
-        run: swift test --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
+        run: swift test --no-parallel --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
       - name: Package Apple Silicon bundle & verify entitlements
         run: |
           packaging/macos/package-macos.sh

@@ -111,6 +111,33 @@ public final class ContainerScanCoordinator: ObservableObject {
         isScanning = false
     }
 
+    /// Set while the tab is hidden: nothing is decoded or read for its cards (`019` FR-011).
+    private(set) var isSuspended = false
+
+    /// Stops the background fill and the readings, and lets go of the pictures. The cards and the details that
+    /// are known stay. The next listing after `resume()` fills the cards again.
+    func suspend() {
+        isSuspended = true
+        generation &+= 1
+        for worker in fillWorkers.values { worker.cancel() }
+        fillWorkers = [:]
+        fillQueue = []
+        previewSlots = [:]
+        previewVersions = [:]
+        folderPreviews = [:]
+        archiveCovers = [:]
+        isScanning = false
+        for reading in durationTasks.values { reading.task.cancel() }
+        durationTasks = [:]
+        endCaptureReading()
+    }
+
+    func resume() {
+        guard isSuspended else { return }
+        isSuspended = false
+        durationEpoch += 1
+    }
+
     /// Lists `folder`'s direct containers synchronously, then fills previews in the background.
     public func scan(folder: URL, sortMode: NaturalSortMode, previewStyle: FolderPreviewStyle) {
         if folder != self.folder {
@@ -219,7 +246,7 @@ public final class ContainerScanCoordinator: ObservableObject {
     func refreshPreviews(of ids: Set<String>) {
         guard !ids.isEmpty else { return }
         if openListings > 0 { recentPreviewChanges += ids.map { (listingsStarted, $0) } }
-        guard previewRule.style != .icon else { return }
+        guard previewRule.style != .icon, !isSuspended else { return }
         let limit = previewRule.style == .collage ? Self.collageImageCount : 1
         let folders = containers.filter { $0.kind == .folder && ids.contains($0.id) }
         guard !folders.isEmpty else { return }
@@ -238,6 +265,7 @@ public final class ContainerScanCoordinator: ObservableObject {
     }
 
     private func startFill() {
+        guard !isSuspended else { return isScanning = false }
         let (gen, client) = (generation, self.client)
         for _ in 0..<min(Self.maxConcurrentDecodes - fillWorkers.count, fillQueue.count) {
             workersStarted += 1
@@ -481,6 +509,7 @@ public final class ContainerScanCoordinator: ObservableObject {
     /// `completion` once if the container has not changed meanwhile (Q22). While dates are being read,
     /// a further call only replaces the files that are waited for.
     public func loadCaptureDates(for entries: [ImageEntry], completion: @escaping @MainActor () -> Void) {
+        guard !isSuspended else { return }
         captureReading.completion = completion
         captureReading.queue = entries.filter { $0.archiveDescriptor == nil && $0.mediaKind == .image }.map(\.url).filter { url in
             let key = Self.captureKey(url)
@@ -583,7 +612,7 @@ public final class ContainerScanCoordinator: ObservableObject {
 
     /// Lazily loads a video's duration for the `MM:SS` badge (visible cards only).
     public func requestDuration(for entry: ImageEntry) {
-        guard entry.mediaKind == .video, videoDurations[entry.id] == nil, durationTasks[entry.id] == nil else { return }
+        guard !isSuspended, entry.mediaKind == .video, videoDurations[entry.id] == nil, durationTasks[entry.id] == nil else { return }
         let url = entry.url
         let id = entry.id
         durationsAsked += 1

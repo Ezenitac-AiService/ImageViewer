@@ -105,7 +105,9 @@ struct LanguageSettingTests {
         #expect(!f.coordinator.front.hasWindow)
         for locale in [AppLocale.ko, .en] {
             f.files.context.settings.update { $0.locale = locale }
-            #expect(ViewerCommands(coordinator: f.coordinator).text("menu.open") == (try table(locale.rawValue))["menu.open"])
+            for key in ["menu.open", "menu.newTab", "menu.reopenTab", "menu.alwaysOnTop"] {
+                #expect(ViewerCommands(coordinator: f.coordinator).text(key) == (try table(locale.rawValue))[key])
+            }
         }
     }
 
@@ -130,6 +132,21 @@ struct LanguageSettingTests {
             #expect(model.gallery.notice?.text == ko["favorites.error.duplicate"])
             model.updateGallerySettings { $0.locale = .en }
             #expect(model.gallery.notice?.text == en["favorites.error.duplicate"])
+        }
+    }
+
+    @Test("Tab notices on screen change language (019)")
+    func tabNotices() async throws {
+        let en = try table("en"), ko = try table("ko")
+        try await withModel { model, _ in
+            for (message, key, value) in [(LocalizedMessage.tabsNotRestored(3), "tabs.notRestored", 3 as CVarArg),
+                                          (.key("tab.unavailable", name: "gone"), "tab.unavailable", "gone" as CVarArg)] {
+                model.updateGallerySettings { $0.locale = .ko }
+                model.gallery.post(.tabsNotRestored, message)
+                #expect(model.gallery.notice?.text == String(format: ko[key]!, value))
+                model.updateGallerySettings { $0.locale = .en }
+                #expect(model.gallery.notice?.text == String(format: en[key]!, value))
+            }
         }
     }
 

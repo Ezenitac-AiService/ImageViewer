@@ -54,6 +54,24 @@ public final class ThumbnailCoordinator: ObservableObject {
         self.client = client
     }
 
+    /// Set while the tab is hidden: its cards stay in the view tree and would load again (`019` FR-011).
+    private(set) var isSuspended = false
+
+    /// Stops every request and empties the caches until `resume()`. The archive password stays.
+    func suspend() {
+        let password = activeArchivePasswordData
+        isSuspended = true
+        resetForNewSession()
+        activeArchivePasswordData = password
+    }
+
+    /// Cards that are on screen ask again.
+    func resume() {
+        guard isSuspended else { return }
+        isSuspended = false
+        sessionEpoch &+= 1
+    }
+
     public func resetForNewSession() {
         cancelAll()
         cache.removeAll()
@@ -86,6 +104,7 @@ public final class ThumbnailCoordinator: ObservableObject {
     /// Browser cards request a bucketed size (`ThumbnailSizeBucket`) into the browser cache.
     /// `owner` identifies the on-screen card; pass the same value to `cancelThumbnail(for:owner:)`.
     public func requestThumbnail(for entry: ImageEntry, pixelSize: Int, profile: ThumbnailCacheProfile, owner: UUID? = nil) {
+        guard !isSuspended else { return }
         if let owner { owners[entry.id, default: []].insert(owner) }
         let key = ThumbnailCacheKey(entryID: entry.id, maxPixelSize: pixelSize)
         if let cached = cachedValue(for: key, profile: profile) {
@@ -249,7 +268,7 @@ public final class ThumbnailCoordinator: ObservableObject {
     public func scheduleIdlePrefetch(entries: [ImageEntry], currentIndex: Int?) {
         prefetchTask?.cancel()
         prefetchTask = nil
-        guard let currentIndex,
+        guard !isSuspended, let currentIndex,
               entries.indices.contains(currentIndex) else {
             return
         }

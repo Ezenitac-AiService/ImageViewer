@@ -82,13 +82,13 @@ open dist/ImageViewer.app
 swift build -Xswiftc -swift-version -Xswiftc 6
 
 # 2. 단위·통합 테스트 실행
-swift test -Xswiftc -swift-version -Xswiftc 6
+swift test --no-parallel -Xswiftc -swift-version -Xswiftc 6
 
 # 3. 동시성 안전성 검증 (Thread Sanitizer)
-swift test --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
+swift test --no-parallel --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
 
 # 4. 메모리 안전성 검증 (Address Sanitizer)
-swift test --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
+swift test --no-parallel --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
 
 # 5. 문서·현지화·저장소 거버넌스 검증
 python3 packaging/verify/verify-repo-governance.py

@@ -82,13 +82,13 @@ open dist/ImageViewer.app
 swift build -Xswiftc -swift-version -Xswiftc 6
 
 # 2. Run unit & integration tests
-swift test -Xswiftc -swift-version -Xswiftc 6
+swift test --no-parallel -Xswiftc -swift-version -Xswiftc 6
 
 # 3. Check concurrency safety (Thread Sanitizer)
-swift test --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
+swift test --no-parallel --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
 
 # 4. Check memory safety (Address Sanitizer)
-swift test --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
+swift test --no-parallel --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
 
 # 5. Verify docs, localization & repository governance
 python3 packaging/verify/verify-repo-governance.py

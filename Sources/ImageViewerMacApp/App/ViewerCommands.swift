@@ -27,6 +27,13 @@ struct ViewerCommands: Commands {
                 }
             }
             .keyboardShortcut("o", modifiers: .command)
+            // Without a window they open one (C2).
+            Button(text("menu.newTab")) { coordinator.newTab() }
+                .keyboardShortcut("t", modifiers: .command)
+                .disabled(!front.allowsTabCommands)
+            Button(text("menu.reopenTab")) { coordinator.reopenClosedTab() }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(!front.allowsTabCommands || !front.hasClosedTabs)
             Group {
                 Divider()
                 if let reason = model.fileCommandBlockedReason { Text(reason) }
@@ -138,6 +145,7 @@ struct ViewerCommands: Commands {
                 Divider()
                 Button(text("menu.fullscreen")) { model.toggleFullscreen() }
                     .keyboardShortcut("f", modifiers: [.control, .command])
+                Toggle(text("menu.alwaysOnTop"), isOn: Binding(get: { front.isAlwaysOnTop }, set: { _ in coordinator.toggleAlwaysOnTop() }))
                 Button(text("menu.thumbnailStrip")) { model.cycleThumbnailStripMode() }
                     .keyboardShortcut("t", modifiers: [.option, .command])
                     .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
