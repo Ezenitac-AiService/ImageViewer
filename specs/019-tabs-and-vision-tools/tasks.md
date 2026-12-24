@@ -229,7 +229,7 @@
 - [X] T080 [P] Write the tests first and see them fail. Add checks to `packaging/verify/verify-repo-governance.py` with tests in `packaging/verify/test_verify_repo_governance.py`: no network entitlement in either entitlements file, and `Vision` imported only in `Sources/ImageViewerDecoderService/` (FR-019, FR-021)
 - [X] T081 Update `CHANGELOG.md`, `CHANGELOG.en.md`, `docs/ROADMAP.md`, `docs/ROADMAP.en.md`, `docs/CAPABILITIES.md`, and `docs/CAPABILITIES.en.md`: recognition, and `019` as implemented (FR-025)
 - [X] T082 Check steps 1–8 of "PR ③" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app, including no network connection (SC-009). Record results and the open manual checks M1–M3 in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T071, T072, T079)
-- [ ] T083 After the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md` and record it in the Verification log. No test skipped or weakened (depends on T080, T081, T082)
+- [X] T083 After the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md` and record it in the Verification log. No test skipped or weakened (depends on T080, T081, T082)
 
 ---
 
@@ -571,6 +571,9 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
 
   Found and fixed: VoiceOver read the marks as dimmed. Open for a person: M1 VoiceOver, M2 tab dragging with a real mouse, M3 real
   photos and scans, recognition in an encrypted archive, and opening an address in the real browser.
+- **T083** (2026-12-24, after the last change of the code, one test at a time as in CI): 708 tests passed in a normal run (187 s), with
+  the thread sanitizer (348 s), and with the address sanitizer (276 s), none skipped. Governance tests and checks passed, and
+  packaging succeeded with unchanged entitlements. Only documents changed afterwards.
 
 ## Phase 9: Convergence
 
