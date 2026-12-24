@@ -9,6 +9,8 @@ final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
     /// What all transports of one client share.
     final class Desk: @unchecked Sendable {
         struct Question { let source: RecognitionSource; let answer: (Result<RecognizedText, any Error>) -> Void }
+        /// Reads the image with the code of the helper instead of waiting for an answer.
+        let reads: Bool
         private let lock = NSLock()
         private var _questions: [Question] = []
         private var _closed = 0
@@ -17,6 +19,8 @@ final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
         var closed: Int { lock.withLock { _closed } }
         fileprivate func ask(_ question: Question) { lock.withLock { _questions.append(question) } }
         fileprivate func close() { lock.withLock { _closed += 1 } }
+
+        init(reads: Bool = false) { self.reads = reads }
 
         func client() -> IsolatedDecoderClient { IsolatedDecoderClient { RecognitionFlowTransport(desk: self) } }
     }
@@ -38,7 +42,10 @@ final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
     }
 
     func recognizeText(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognitionReply {
-        try await withCheckedThrowingContinuation { continuation in
+        if desk.reads {
+            return try await InProcessRecognitionTransport().recognizeText(generationID: generationID, fileHandle: fileHandle, source: source, limits: limits)
+        }
+        return try await withCheckedThrowingContinuation { continuation in
             lock.withLock { waiting = continuation }
             desk.ask(.init(source: source) { [weak self] result in
                 _ = self?.finish(result.map { RecognitionReply(generationID: generationID, text: $0) })

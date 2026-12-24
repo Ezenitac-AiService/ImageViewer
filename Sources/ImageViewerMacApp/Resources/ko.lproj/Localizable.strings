@@ -380,3 +380,7 @@
 "recognition.imageChanged" = "이미지를 연 뒤 파일이 바뀌어 결과를 표시하지 않았습니다.";
 "recognition.found" = "텍스트 %d줄을 찾았습니다.";
 "recognition.copied" = "텍스트를 복사했습니다.";
+"recognition.copy" = "모두 복사";
+"recognition.copySelection" = "선택 복사";
+"recognition.close" = "닫기";
+"recognition.shortened" = "텍스트가 너무 길어 일부만 표시합니다.";

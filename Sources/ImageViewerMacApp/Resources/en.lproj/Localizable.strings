@@ -380,3 +380,7 @@
 "recognition.imageChanged" = "The file changed after the image was opened, so no result is shown.";
 "recognition.found" = "Lines of text found: %d";
 "recognition.copied" = "The text was copied.";
+"recognition.copy" = "Copy All";
+"recognition.copySelection" = "Copy Selection";
+"recognition.close" = "Close";
+"recognition.shortened" = "The text is too long, so only a part is shown.";

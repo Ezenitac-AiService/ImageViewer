@@ -1650,6 +1650,8 @@ public struct MainViewerView: View {
                     )
                     }
 
+                    RecognitionLayer(model: model)
+
                     if model.viewMode == .singleImage, let hint = model.gestureHint {
                         Text(model.gestureHintText(hint))
                             .font(.title3.weight(.semibold))

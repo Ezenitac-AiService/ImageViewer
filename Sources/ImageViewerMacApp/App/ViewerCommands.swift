@@ -143,6 +143,10 @@ struct ViewerCommands: Commands {
                 .keyboardShortcut("z", modifiers: [.option, .command])
                 .disabled(model.shortcutContext.hasBlockingFocus)
                 Divider()
+                Button(text("menu.recognizeText")) { model.recognizeText() }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(!model.canRecognize)
+                Divider()
                 Button(text("menu.fullscreen")) { model.toggleFullscreen() }
                     .keyboardShortcut("f", modifiers: [.control, .command])
                 Toggle(text("menu.alwaysOnTop"), isOn: Binding(get: { front.isAlwaysOnTop }, set: { _ in coordinator.toggleAlwaysOnTop() }))

@@ -120,6 +120,20 @@ struct RecognitionFlowTests {
         #expect(await waitUntil { model.recognition == .running(.visible) })
     }
 
+    @Test("The context menu of the image offers it only when there is something to read")
+    func contextMenu() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        let title = model.localized("menu.recognizeText")
+        let item = try #require(model.canvasContextMenu()?.items.first { $0.title == title } as? ClosureMenuItem)
+        _ = item.target?.perform(item.action)
+        #expect(model.recognition == .running(.quiet))
+        model.endRecognition()
+        model.currentSurface = nil
+        #expect(model.canvasContextMenu()?.items.contains { $0.title == title } == false)
+    }
+
     // MARK: Ending
 
     enum Ending: CaseIterable, Sendable { case escape, nextImage, browser, hidden, closed, otherFolder, emptiedFolder }
