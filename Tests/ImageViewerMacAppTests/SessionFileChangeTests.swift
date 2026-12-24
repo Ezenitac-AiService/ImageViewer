@@ -1627,6 +1627,8 @@ struct SessionFileChangeTests {
         #expect(try onDisk(f.a) == ["img003.png", "img004.png", "img006.png"])
         await one.undoAndWait()
         #expect(one.entryNames == SessionFixture.names.reversed())
+        // The other window reads its list again before it can act on the returned files.
+        #expect(await waitUntil { two.items("img002.png").count == 1 && two.relistTask == nil })
 
         await one.requestBatchTrash(one.items("img001.png", "img002.png", "img005.png"))
         await two.runBatchTrash(two.items("img002.png"))
