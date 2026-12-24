@@ -1,0 +1,172 @@
+# Contracts: `019` Sessions, Tabs, Restoring, Recognition
+
+Behavioral contracts that tests MUST assert. Types are defined in [data-model.md](../data-model.md).
+
+## C1. Isolation (FR-001, SC-001)
+
+- Any action in session A leaves these of session B equal: location, item, mode, transform, locks,
+  scroll, sort, layout, card size, filter, selection, sidebar, history, Undo.
+- A Settings change is visible in every session. So is a change of the thumbnail strip mode, HDR display, or
+  filename sort order from a toolbar or menu. A filename sort order changed from a toolbar or menu clears the
+  selection only in its own session; changed in Settings, it clears the selection in every session. A per-tab
+  change is visible only in its session and in sessions created afterwards.
+
+## C2. Routing (FR-002)
+
+| Input | Goes to |
+|-------|---------|
+| Menu command, shortcut | `FrontSession` |
+| Key, mouse button, wheel click | session of the event's window; none for Settings and panels |
+| Fullscreen notification | session of that window |
+| No viewer window open | only Open…, New Tab, Reopen Closed Tab, Settings, and Quit are enabled |
+
+## C3. Opening (FR-003)
+
+| Request | Result |
+|---------|--------|
+| 1 folder, archive, or image from Finder | 1 new window, or 1 new front tab by `finderOpenTarget` |
+| Several folders or archives | one window or tab each, at most `10`; one notice gives the number not opened |
+| Several images from one folder | one window or tab |
+| A location that is already open | opens again; no jump to the existing one |
+| One image file | single-file mode; neighboring files are not read until the user allows the folder |
+| System setting "Prefer tabs" is "Always" | PR ①: separate windows. From PR ②: new windows may join as tabs; each keeps its own session |
+| App not running | exactly the requested windows, no empty one |
+| `Open…`, drop into a window | replaces the front tab's content |
+
+## C4. File operations (FR-004, FR-005)
+
+- While the lock is held, `canPerform` of every file-changing command is `false` in other sessions, and a
+  localized reason is available. Browsing commands stay enabled.
+- The lock is free again after success, failure, cancel, failed rollback, and closing the tab.
+- `⌘Z` changes only the front session's last operation, or nothing. Opening another folder, archive, or file discards
+  the session's Undo step, also when the user opens the location already shown. When the app itself lists the same
+  location again, the step stays, and so do the current item and the selected items that are still listed.
+- Confirming a Trash checks the lock and the items again. A held lock moves nothing and shows the reason;
+  changed items lead to a new confirmation.
+- A rename prompt keeps its file. If the file goes away elsewhere, the prompt closes with a message; if it
+  is renamed elsewhere, the prompt follows it. No other file is ever renamed.
+- Confirming New Folder from Selection checks the files again. If any is gone or renamed, nothing moves and
+  the prompt closes with a message.
+- A Trash confirmation, a New Folder prompt, and an Undo step act only on their own files, never on another file that has the
+  same location by now. A file that was removed or renamed elsewhere, or that a failed
+  rollback of the session itself left in another place, counts as gone. It counts again only when Undo
+  elsewhere reverses the same operation and really puts the file back (`FileWatch`).
+- A selected or highlighted file, folder, or archive that is removed, by the session itself or elsewhere, by an operation or by its Undo, or
+  that is lost in a failed rollback, leaves the selection and the highlight at once, before the list or the cards are read again, and
+  gets neither back when any item gets its location. A renamed file keeps both under its new name. With nothing selected or
+  highlighted, file commands act on the current item, never on the item that took the name.
+- `⌘Z` restores the files of its step that are there and reports the others. A step for one file that is gone changes
+  nothing, gives a message, and stays.
+- A listing that was read before a file change, of the session itself or of another one, never replaces the newer list.
+- The same holds for folder and archive cards. Of several overlapping listings the one that started last is shown, and it is never
+  dropped because an older one ended first.
+- The pictures on a folder card are the first images directly in the folder, in their order. After a change inside the folder
+  they are replaced at once when the new ones are there; pictures read for an older state are dropped.
+- Tags, size, dates, and the duration of a video belong to the file, not to its name. They leave with a removed file, follow a renamed one, and are never
+  shown, filtered, or sorted for another file with that name, also not after another folder was opened. The tag filter finds exactly
+  the files whose cards show the tag. After a new listing, a video card that stayed on screen shows its duration again.
+- A listing after a file change, of the session itself or of another one, does not end the reading of capture dates: the order by
+  capture date is still applied once, when all dates are there, and dates already read are kept.
+- The session's own list shows its operation too: files moved or copied into a listed subfolder appear there, and after Undo every
+  listed file exists and is listed once.
+- While an archive is being read, `beginFileOperation` of that session fails with its own message, also for Undo and for a prompt
+  confirmed meanwhile, and nothing moves; prompts can still be opened. It works again as soon as the reading succeeds, fails, or is
+  given up. Of several openings the last one wins: an earlier one changes neither the content, folder access, password, Undo
+  step, nor history. An archive that goes away while it is read, for the first time or when it returns after Undo, shows the
+  missing-folder state.
+- An archive that is still being read after `1 s` shows a localized notice with a Cancel button, announced by VoiceOver. It covers no
+  control and blocks no browsing. It disappears when the opening ends in any way.
+- An opening that fails or is cancelled leaves content, folder access, password, Undo step, and file details as they were, for a folder
+  and for an archive.
+- When a session's own folder, archive, or single file goes away, every open prompt of that session closes,
+  including the archive password prompt, and a typed password is forgotten.
+- When a session starts to open another folder, archive, or file, every open prompt closes and nothing is done, also
+  if that opening fails. A confirmation acts only on the files it was opened for, compared by their full location and
+  not by name, and still the same files (see above). The location already shown counts too when the user opens it. When the app itself lists the same
+  location again, the prompt stays. If the file of a rename prompt is no longer listed, that prompt closes with a
+  message. A Trash or New Folder confirmation treats an item that is no longer listed as gone, and says that it
+  is no longer in the list, not that the file is missing.
+- A session whose own folder, archive, or single file goes away shows the missing-folder state. When the
+  item itself returns, because Undo elsewhere reverses the operation that took it away, and not when another item gets its location, it opens again with the same media kind, folder access, and Undo step, at the item
+  it showed, or at the first item if that one is gone. Until then `canPerform` of Undo is `false` there. A single
+  file renamed elsewhere is followed instead.
+- A hidden session applies a `FolderChange` at once only to its own location, its current item, its
+  selection and highlighted card, its file details, the files of every open prompt, the files of its Undo step, and the archive that it was opening, without reading the disk or loading anything. It rescans its list when
+  it returns, and its file commands stay disabled until the list is current. The same holds when an app-wide option
+  that needs a new listing changes: subfolders, filename sort order, or folder preview.
+- A `FolderChange` for up to `10,000` items reaches other visible sessions within `1 s` and never blocks controls
+  for more than `100 ms`.
+- An injected failure at any item leaves no file lost or displaced, and every tab shows the real folder
+  (SC-010).
+
+## C5. Tabs (FR-006–FR-011)
+
+- `addBackgroundTab` puts the tab directly after the current one and keeps the current one in front.
+- Wheel click and `⌥⌘`-click open only the clicked card and do not change the selection. The wheel's
+  rotation never opens a tab.
+- Reopening follows closing order and restores location and item every time the location still exists (SC-004). An unavailable location shows a message and creates no tab.
+- A reopened tab and a `⌘T` tab open directly after the current tab of the front window and come to the
+  front, or in a new window when none is open. Closing a window with several tabs records each of them, so
+  repeated `⌘⇧T` reopens them, within the limit of `10`.
+- Title: `folder` or `folder — file`. Never contains `/`-separated parent folders.
+- A hidden tab has no player, no browsing, loading, or recognition task, no full-size image, and empty thumbnail caches. Its
+  own file operation runs to its end.
+
+## C6. Restoring (FR-008a)
+
+- Setting off: the file does not exist or holds an empty list, before and after a quit.
+- Setting on, normal quit: windows, order, front tabs, items, and modes return (SC-004a). With 41 tabs, 40 return, every front tab among them, and one notice gives the number `1`.
+- If the location of a restored tab goes away after the start but before the tab is first shown, the tab
+  stays and shows the missing-folder state when it is shown.
+- Items opened from Finder during restoring open in addition and come to the front.
+- After start the stored list is empty until the next normal quit, so a crash restores nothing.
+- Hostile files (over `256 KB`, wrong version, bad JSON, symlink, `..` paths, absolute paths, index out of
+  range, `10,000` tabs) never crash, never open anything outside a granted root, and never block start.
+
+## C7. Helper interface (FR-019–FR-021)
+
+Added to the decoder protocol:
+
+- `recognizeText(generationID, fileHandle, source, frameIndex, reply)`
+- `readQRCodes(generationID, fileHandle, source, frameIndex, reply)`
+
+`source` is a plain file or an existing archive entry descriptor with its password, as for decoding.
+
+Rules:
+
+- Input is a read-only file handle, as for every existing helper call (Constitution VII): no path, no
+  picture data. Format, byte, and pixel limits are those of `decodeFrame`.
+- A file whose size or modification time differs from the displayed image gives "the image has
+  changed", never a result.
+- The reply is size-limited JSON (`data-model.md` §4). The app checks generation, counts, lengths, and
+  that boxes are finite and inside `0…1`, and drops an invalid reply as a whole.
+- Time limit `60 s`, no automatic retry. Cancel and timeout do not disturb decoding in any tab.
+- The helper's entitlements do not change, and no connection is made during recognition (SC-009).
+
+## C8. Results on screen (FR-012–FR-016)
+
+- After `500 ms` progress is visible, after `3 s` it says the feature is being prepared, and `Esc`
+  cancels at any time.
+- For every zoom, pan, and quarter turn, a box covers the same pixels of the image.
+- `⌘C` copies the selection, or everything, while a text result is shown. A focused text field keeps
+  `⌘C`.
+- Recognized content never appears in logs, error messages, settings, or `windows.json`.
+
+## C9. QR actions (FR-016–FR-018, SC-008)
+
+| Content | Copy | Open in Browser |
+|---------|------|-----------------|
+| `https://example.com/a` | yes | yes, after confirmation |
+| `HTTP://EXAMPLE.COM` | yes | yes, after confirmation |
+| `https://user:pw@example.com` | yes | no |
+| `https:///path`, `https://` | yes | no |
+| `javascript:`, `file:`, `data:`, `tel:`, `mailto:`, custom schemes | yes | no |
+| Text with line breaks or direction marks | yes, unchanged | only if the whole content is a valid address |
+
+- The confirmation shows the complete address and the encoded host, and `Return` cancels.
+
+## C10. Always on Top (FR-022)
+
+- Every tab of the window has the same level. Joining, leaving, or fullscreen never leaves a mixed
+  group. A tab dragged out keeps the state of the window it left, and a tab that joins another window takes
+  the state of that window. Every other new window and every app start begin with the option off.

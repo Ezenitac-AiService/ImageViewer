@@ -6,6 +6,13 @@ import SwiftUI
 /// File commands of the menu bar and the Delete key (`018` T082/T083, FR-015, FR-019, contract C7).
 public enum FileCommand: CaseIterable, Sendable {
     case trash, undo, reveal, copyFile, copyImage, rename, move, copy, tags
+
+    var changesFiles: Bool {
+        switch self {
+        case .reveal, .copyFile, .copyImage: false
+        case .trash, .undo, .rename, .move, .copy, .tags: true
+        }
+    }
 }
 
 /// What a file command acts on: only what the UI shows as selected (Constitution VII).
@@ -30,6 +37,7 @@ extension MacViewerModel {
 
     /// Whether the menu item is enabled. Menus ask on every change, so this only looks at IDs.
     public func canPerform(_ command: FileCommand) -> Bool {
+        if command.changesFiles, fileCommandBlockedReason != nil { return false }
         switch command {
         case .reveal:
             return isArchiveSession || hasFileCommandTarget
@@ -39,7 +47,8 @@ extension MacViewerModel {
             return (viewMode != .browser || browserSelection.isEmpty) && (currentImage != nil || currentSurface != nil)
         case .undo:
             // While a text field has focus, `⌘Z` and `⌘⌫` belong to the field.
-            return !isBrowserInputBlocked && !isTextInputFocused && lastUndoableAction != nil
+            // A step is about files of a location that is missing now, so it waits (`019` T098).
+            return !isBrowserInputBlocked && !isTextInputFocused && lastUndoableAction != nil && missingLocation == nil
         case .trash:
             return !isBrowserInputBlocked && !isTextInputFocused && !isArchiveSession && hasFileCommandTarget
         case .move, .copy, .tags:
@@ -137,29 +146,6 @@ enum TextFieldUndo {
         if let undo = text.undoManager, undo.canUndo { undo.undo() }
         return true
     }
-}
-
-/// Windows showing the viewer, so app-wide key handling skips Settings and system panels.
-@MainActor
-enum ViewerWindows {
-    private static let windows = NSHashTable<NSWindow>.weakObjects()
-    static func register(_ window: NSWindow) { windows.add(window) }
-    static var all: [NSWindow] { windows.allObjects }
-    static func contains(_ window: NSWindow?) -> Bool { window.map(windows.contains) ?? false }
-}
-
-/// Registers the window that hosts the viewer.
-struct ViewerWindowMarker: NSViewRepresentable {
-    final class MarkerView: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let window { ViewerWindows.register(window) }
-        }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
-
-    func makeNSView(context: Context) -> MarkerView { MarkerView() }
-    func updateNSView(_ nsView: MarkerView, context: Context) {}
 }
 
 /// Lock indicator and Info HUD in one trailing column, so neither covers the other (`018` T086).

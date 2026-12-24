@@ -19,7 +19,7 @@ extension MacViewerModel {
             }
         }
         for (_, entry) in filteredEntries {
-            let info = scanCoordinator.mediaInfo[entry.id]
+            let info = scanCoordinator.info(for: entry.id)
             let name = entry.archiveDescriptor != nil ? URL(fileURLWithPath: entry.id).lastPathComponent : (info?.name ?? entry.id)
             items.append(BrowserItem(
                 id: entry.id,
@@ -28,12 +28,18 @@ extension MacViewerModel {
                 url: entry.url,
                 fileSize: info?.fileSize ?? (entry.fileSizeBytes > 0 ? entry.fileSizeBytes : nil),
                 modifiedAt: info?.modifiedAt,
-                tags: entryTags[entry.id] ?? info?.tags ?? [],
+                tags: entryTags[entry.id] ?? info?.tags ?? [],  // `fileTags`, without looking the file up twice
                 aspectRatio: thumbnailAspectRatio(for: entry.id),
                 entry: entry
             ))
         }
         return items
+    }
+
+    /// The color tags of a listed file: those given here or in another window, else those read with the
+    /// folder. Cards, sort order, filter, sidebar, and Info HUD all use them (`019` T109).
+    func fileTags(_ id: String) -> Set<FinderColorTag> {
+        entryTags[id] ?? scanCoordinator.info(for: id)?.tags ?? []
     }
 
     func thumbnailAspectRatio(for id: String) -> Double? {
@@ -148,13 +154,7 @@ extension MacViewerModel {
         updated = updated.normalized()
         let previewChanged = updated.folderPreviewStyle != settings.folderPreviewStyle
         settings = updated
-        do {
-            try settingsStore.save(updated)
-        } catch let err as ViewerError {
-            diagnosticMessage = LocalizedStrings.message(for: err, locale: updated.locale)
-        } catch {
-            diagnosticMessage = LocalizedStrings.message(for: .settingsCorruptedOrOversized, locale: updated.locale)
-        }
+        saveSettings()
         if previewChanged, case .folder(let url, _) = session.accessMode {
             scanCoordinator.scan(folder: url, sortMode: updated.naturalSortMode, previewStyle: updated.folderPreviewStyle)
         }
@@ -168,7 +168,7 @@ extension MacViewerModel {
     func sortedForBrowser(_ entries: [ImageEntry]) -> [ImageEntry] {
         guard !(settings.browserSortKey == .name && settings.browserSortAscending) else { return entries }
         let items = entries.map { entry -> BrowserItem in
-            let info = scanCoordinator.mediaInfo[entry.id]
+            let info = scanCoordinator.info(for: entry.id)
             return BrowserItem(
                 id: entry.id,
                 kind: entry.mediaKind == .video ? .video : .image,
@@ -176,7 +176,7 @@ extension MacViewerModel {
                 url: entry.url,
                 fileSize: info?.fileSize ?? entry.fileSizeBytes,
                 modifiedAt: info?.modifiedAt,
-                tags: entryTags[entry.id] ?? info?.tags ?? [],
+                tags: fileTags(entry.id),
                 captureDate: scanCoordinator.captureDate(for: entry.url),
                 entry: entry
             )

@@ -115,6 +115,36 @@ private final class SpawnCounter: @unchecked Sendable {
     }
 }
 
+/// `019` T031 (R8): all windows share one helper process, so losing it also fails a decode that runs
+/// in another window. This records the behavior; it is not a guarantee we want to keep.
+@Suite("019 Helper loss across windows (T031)")
+struct HelperLossAcrossSessionsTests {
+    @Test("A second session shows its file as failed once, does not retry by itself, and works on the next selection")
+    func secondSessionFailsOnceThenRecovers() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("iv-r8-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.png")
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: file)
+        // Both sessions' first connection reaches the helper that is lost; the next one a new helper.
+        let counters = [SpawnCounter(), SpawnCounter()]
+        let sessions = counters.map { counter in
+            IsolatedDecoderClient(timeoutDuration: .milliseconds(250)) {
+                counter.count == 0 ? counter.next(.crash) : counter.next(.success(width: 32, height: 32))
+            }
+        }
+        for client in sessions {
+            await #expect(throws: ViewerError.self) { _ = try await client.decodeFrame(url: file, generationID: 1) }
+        }
+        #expect(counters.map(\.count) == [1, 1])  // no retry by itself
+        let next = dir.appendingPathComponent("b.png")
+        try FileManager.default.copyItem(at: file, to: next)
+        let frame = try await sessions[1].decodeFrame(url: next, generationID: 2)
+        #expect(frame.metadata.pixelWidth == 32)
+        #expect(counters.map(\.count) == [1, 2])
+    }
+}
+
 @Suite("009 IsolatedDecoderClient Fault-Injection Tests")
 struct IsolatedDecoderClientTests {
     private func makeTempFile(name: String) throws -> (URL, URL) {
