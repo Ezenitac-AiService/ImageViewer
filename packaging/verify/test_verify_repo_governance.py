@@ -158,6 +158,57 @@ class PlatformBaselineTests(unittest.TestCase):
             errors = self.verifier.check_platform_baseline(root)
             self.assertEqual(sum("Old.swift" in e for e in errors), 2, errors)
 
+    def _write_entitlements(self, root: pathlib.Path, app: str = "", helper: str = "") -> None:
+        for name, extra in (("ImageViewer", app), ("DecoderService", helper)):
+            _write(
+                root,
+                f"packaging/macos/{name}.entitlements",
+                '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
+                f"<key>com.apple.security.app-sandbox</key><true/>{extra}</dict></plist>\n",
+            )
+
+    def test_detects_network_entitlements(self) -> None:
+        """019 FR-019: neither the app nor the helper can reach a network."""
+        for target in ("app", "helper"):
+            for right in ("client", "server"):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = pathlib.Path(tmp)
+                    self._write_entitlements(root, **{target: f"<key>com.apple.security.network.{right}</key><true/>"})
+                    errors = self.verifier.check_recognition_boundary(root)
+                    self.assertEqual(len(errors), 1, errors)
+                    self.assertIn(f"com.apple.security.network.{right}", errors[0])
+
+    def test_detects_missing_or_broken_entitlements(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self._write_entitlements(root)
+            (root / "packaging/macos/ImageViewer.entitlements").unlink()
+            _write(root, "packaging/macos/DecoderService.entitlements", "not a plist")
+            errors = self.verifier.check_recognition_boundary(root)
+            self.assertEqual(len(errors), 2, errors)
+
+    def test_detects_vision_outside_the_decoder_service(self) -> None:
+        """019 FR-021: untrusted pictures are read only in the isolated helper."""
+        lines = ("import Vision", "@preconcurrency import Vision", "  internal import Vision", "import struct Vision.RecognizeTextRequest", "import VisionKit", "import Foundation; import Vision")
+        for line in lines:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                self._write_entitlements(root)
+                _write(root, "Sources/ImageViewerMacApp/App/Reader.swift", f"import AppKit\n{line}\n")
+                errors = self.verifier.check_recognition_boundary(root)
+                self.assertTrue(len(errors) == 1 and "Reader.swift:2" in errors[0], (line, errors))
+
+    def test_accepts_vision_in_the_decoder_service(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self._write_entitlements(root)
+            _write(root, "Sources/ImageViewerDecoderService/ImageRecognizer.swift", "import Vision\n")
+            _write(root, "Sources/ImageViewerMacApp/App/Note.swift", "// import Vision only in the helper\nimport VisionaryThing\nlet revision = 1\n")
+            self.assertEqual(self.verifier.check_recognition_boundary(root), [])
+
+    def test_the_repository_itself_passes_the_recognition_boundary(self) -> None:
+        self.assertEqual(self.verifier.check_recognition_boundary(pathlib.Path(__file__).resolve().parents[2]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

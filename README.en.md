@@ -33,6 +33,7 @@ See [Capabilities](docs/CAPABILITIES.en.md) for the complete supported-format ma
 | **View** | `⌥⌘T` | Cycle bottom thumbnail strip mode |
 | **View** | `⌘R` / `⇧⌘R` | Rotate view clockwise / counter-clockwise |
 | **View** | `⌃⌘F` | Toggle immersive fullscreen |
+| **Recognize** | `⇧⌘E` / `⇧⌘K` | Recognize text / read QR codes (on the Mac only) |
 | **Organize** | `Delete` / `⌘⌫` | Move to Trash (confirmation supported) |
 | **Organize** | `⌘Z` | Undo last action (Trash, Rename, or Move) |
 

@@ -43,10 +43,10 @@
 
 ## 3. Planned / Deferred Milestones
 
-1. **`019-tabs-and-vision-tools`** — Phase 4 split from `017` (`specs/019-tabs-and-vision-tools/`, three PRs)
+1. **`019-tabs-and-vision-tools`** — Phase 4 split from `017` (`specs/019-tabs-and-vision-tools/`, three PRs, implemented)
    - **Merged (PR ①)**: independent windows, file changes shared between windows, one file operation at a time
-   - **Implemented (PR ②, branch `019-tabs-restore-ontop`, not merged)**: tabs, restoring windows and tabs, Always on Top
-   - Remaining: PR ③ text and QR recognition
+   - **Merged (PR ②, #33 `62f6b06`)**: tabs, restoring windows and tabs, Always on Top
+   - **Implemented (PR ③, branch `019-text-qr-recognition`, not merged)**: text recognition, reading QR codes
    - Native `NSWindow` tabs (`⌥⌘`-click and wheel-click background tabs, `⌘⇧T` reopen), Always-on-Top
    - On-device Apple `Vision` OCR / QR (zero external deps / network)
 2. **`020-release-hardening` — Signing, Notarization & Manual Acceptance**

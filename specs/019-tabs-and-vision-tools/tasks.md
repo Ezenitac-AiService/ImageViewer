@@ -226,8 +226,8 @@
 
 ## Phase 8: Polish & Finish pull request ③
 
-- [ ] T080 [P] Write the tests first and see them fail. Add checks to `packaging/verify/verify-repo-governance.py` with tests in `packaging/verify/test_verify_repo_governance.py`: no network entitlement in either entitlements file, and `Vision` imported only in `Sources/ImageViewerDecoderService/` (FR-019, FR-021)
-- [ ] T081 Update `CHANGELOG.md`, `CHANGELOG.en.md`, `docs/ROADMAP.md`, `docs/ROADMAP.en.md`, `docs/CAPABILITIES.md`, and `docs/CAPABILITIES.en.md`: recognition, and `019` as implemented (FR-025)
+- [X] T080 [P] Write the tests first and see them fail. Add checks to `packaging/verify/verify-repo-governance.py` with tests in `packaging/verify/test_verify_repo_governance.py`: no network entitlement in either entitlements file, and `Vision` imported only in `Sources/ImageViewerDecoderService/` (FR-019, FR-021)
+- [X] T081 Update `CHANGELOG.md`, `CHANGELOG.en.md`, `docs/ROADMAP.md`, `docs/ROADMAP.en.md`, `docs/CAPABILITIES.md`, and `docs/CAPABILITIES.en.md`: recognition, and `019` as implemented (FR-025)
 - [ ] T082 Check steps 1–8 of "PR ③" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app, including no network connection (SC-009). Record results and the open manual checks M1–M3 in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T071, T072, T079)
 - [ ] T083 After the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md` and record it in the Verification log. No test skipped or weakened (depends on T080, T081, T082)
 

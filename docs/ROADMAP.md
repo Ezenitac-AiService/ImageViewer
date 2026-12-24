@@ -43,10 +43,10 @@
 
 ## 3. 계획된 / 미뤄진 마일스톤
 
-1. **`019-tabs-and-vision-tools`** — `017`에서 분리된 4단계 (`specs/019-tabs-and-vision-tools/`, PR 3개)
+1. **`019-tabs-and-vision-tools`** — `017`에서 분리된 4단계 (`specs/019-tabs-and-vision-tools/`, PR 3개, 구현 완료)
    - **병합 완료 (PR ①)**: 독립된 창, 창 사이의 파일 변경 전달과 파일 작업 잠금
-   - **구현 완료 (PR ②, 브랜치 `019-tabs-restore-ontop`, 병합 전)**: 탭, 윈도우와 탭 복원, 항상 위
-   - 남은 작업: PR ③ 글자·QR 인식
+   - **병합 완료 (PR ②, #33 `62f6b06`)**: 탭, 윈도우와 탭 복원, 항상 위
+   - **구현 완료 (PR ③, 브랜치 `019-text-qr-recognition`, 병합 전)**: 텍스트 인식, QR 코드 읽기
    - 네이티브 `NSWindow` 탭(`⌥⌘` 클릭·휠 클릭 백그라운드 탭, `⌘⇧T` 복구), 항상 위(Floating)
    - 온디바이스 Apple `Vision` OCR / QR 인식 (외부 의존성·네트워크 0)
 2. **`020-release-hardening` — 서명·공증 및 수동 수용 검증**
