@@ -157,7 +157,7 @@ Starts with a packaged-app proof that recognition works inside the real helper (
 selection overlay, QR codes, and the confirmation. Depends on PR ① and, for its checks, on PR ④.
 
 Gaps found afterwards (tasks, Phase 16): results that outlive their location, codes without text, the default browser (R13), and the frames of
-animated images. The check whether the default browser can be named (T125) comes first, because it can change the plan. After PR ④ has
+animated images. The check whether the default browser can be named (T125) came first and passed. After PR ④ has
 merged, the branch takes over the new checks (T128). The packaged-app check and the full automated run come last (T119).
 
 ### PR ④ Checks of a pull request (Constitution `v6.0.0`, R16)
@@ -185,7 +185,7 @@ T114 and its check T127. It starts from `main` after the pull request for `macOS
 | Sanitizer faults that only a slow runner shows appear after the merge | TSan and ASan run on every push to `main`. A failure there is fixed or reverted before the next feature merges |
 | Restoring 20 tabs is close to its limit: `410–489 ms` of `500 ms` on the faster development Mac (R16), and T114 adds a check of every location | All locations are checked side by side on threads of their own, with a common limit of `200 ms`, and no front tab waits for another location (data-model §3). T114 measures before and after and may not make it slower than the limit. T119 records the value on the MacBook Neo before the change and T127 after it. If it is over `500 ms` there, the start is made faster in a task of its own before the merge; the limit stays |
 | A location on a network volume or in iCloud Drive can take any time to answer ([Apple](https://developer.apple.com/documentation/foundation/improving-performance-and-stability-when-accessing-the-file-system)) | It never blocks the start: its tab stays and is checked when it is shown (C6, T114). Its check holds no thread that other tasks need, and the start connects no volume (R9) |
-| The call that names the browser may still open the app of the site (R13) | T125 checks it before all other work. If it fails, the user decides on the fallback of R13 |
+| The call that names the browser may still open the app of the site (R13) | Checked in the packaged app (T125): the address opens in the browser. The app of the site opened only with the call used until T117 |
 | A stuck recognition could block all later ones until the app is started again (R12, reported for an older interface on `macOS 27`) | Accepted as a known limit and named in the pull request. Letting the helper end itself was rejected, because it can delay and break the decoding of healthy images (R12) |
 | PR ④ is not opened before 2026-12-25 | T123 and T124 stay in PR ③, which may merge on `macOS 26` |
 | Accurate recognition is reported to fail on the `macOS 27` image of GitHub (R16) | Not part of `019`. It is tried first in the pull request for `macOS 27`, before the runner changes |

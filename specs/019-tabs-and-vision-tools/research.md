@@ -253,11 +253,19 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
 - **Rejected**: `NSWorkspace.open(_:)`, the first decision and the code until T117. It names no application. Apple describes `NSWorkspace` as a way to open the
   app that belongs to a universal link ([Allowing apps and websites to link to your
   content](https://developer.apple.com/documentation/xcode/allowing-apps-and-websites-to-link-to-your-content)), and `NSWorkspace.h` has
-  `requiresUniversalLinks`, off by default, to allow only that. That the plain call does so too is [INFERRED].
-- **Open point**: The same article also names `open(_:withApplicationAt:configuration:completionHandler:)` for universal links, so it is not proven that naming
-  the browser is enough. T125 checks this before any other work of Phase 16, inside the sandbox, with an address whose site has an installed app. If the app of the site opens, or the
-  sandbox refuses the call, the decision goes back to planning. **Fallback to propose then**: offer only Copy for web
-  addresses. FR-017 allows that (`MAY`), but US4 scenario 2 has to change, so the user decides.
+  `requiresUniversalLinks`, off by default, to allow only that. The plain call does so too (T125, below).
+- **Evidence [MEASURED]** (T125, 2026-12-24, development Mac, `macOS 27.3.1`): packaged copy of the app with its own bundle ID, unchanged entitlements, and
+  a launch argument that made the call. Default browser: Google Chrome. The site apps were not running before.
+
+  | Address | Naming the browser | `NSWorkspace.open(_:)`, the code until T117 |
+  |---------|--------------------|------------------------------|
+  | `https://example.com/` | Chrome, no error | not tried |
+  | `https://numbers.apple.com/…` (Numbers installed) | Chrome, no error, Numbers not started | Numbers started |
+  | `https://chatgpt.com/g/g-p-…/project` (ChatGPT installed) | Chrome, no error, ChatGPT not started | ChatGPT started |
+
+  The sandbox allows the call, and naming the browser is enough, although the article of Apple names this call for universal links as well. In all
+  cases `urlForApplication(toOpen:)` gave Chrome also for the address of the site itself. The fallback, offering only Copy, is not needed.
+  Not checked: another default browser, such as Safari, and the content of the opened pages.
 - **Constitution VII**: The app ships no network client and requests no network entitlement. The
   system passes the address to the browser, only after an explicit user action.
 
@@ -297,7 +305,7 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
 | `ImageRecognizerTests`: normal, TSan, ASan one after another | 58 s | pass |
 | Timing suites and the three suites with a time limit: 92 s, 179 s, 128 s one after another | 399 s | pass |
 | All other tests, three variants side by side | 138 s | pass, except the restore time limit, which passes alone |
-| Sum of the parts, without governance and packaging | about 11 min | not yet run as one command (T123) |
+| Sum of the parts, without governance and packaging | about 11 min | as one command: see below (T123) |
 
   One after another without this order, the tests alone took 881 s in the last recorded run (T083 log), builds not included. That run was on the MacBook Neo, so the
   difference comes from both the faster Mac and the order.
@@ -321,8 +329,13 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
 - **Gaps in the workflows [CODE]**: `ci.yml` cancels a running check when the next push comes, also on `main`. That happened there twice on 2026-12-23.
   GitHub also keeps only one waiting run in a group ([concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)),
   so each commit on `main` needs its own group. `release.yml` checks out no tag, so a start by hand builds the chosen branch and not the tag that was typed in. T124 closes both.
-- **Missing values [CODE]**: 6 of the 10 test files with a time limit print no measured value, and the others print it without its limit or not for every limit. The record that
-  the constitution demands needs all of them (T123, T128).
+- **Missing values [CODE]**, before T123: every test file with a time limit reported in its own way or not at all. `FilterPerfTests`, `ViewerPerformanceTests`, and the
+  limits in `FileOrganizationFlowTests` and `ViewLockFlowTests` printed no value, `SelectionPerfTests` printed some, and the others printed theirs without the limit. An
+  earlier version of this note named 6 files without a value; three of them did print one. Since T123 all of them print one form, except `RecognitionPerfTests`, which follows in pull request ③ (T128).
+- **The local full run as one command [MEASURED]** (T123, commit `7a8ba4f` of pull request ④, development Mac, already built files, 2026-12-25): pass in `9.0 min`,
+  635 tests in each variant. Timing tests `88 s`, `164 s`, and `123 s`, all other tests side by side `126 s`, packaging and launch about `20 s`. Every limit was met at the first
+  attempt. The highest share of its limit had restoring 20 tabs, with `459 ms` of `500 ms`; the run before gave `370 ms`. Text recognition is not in it, because its tests
+  come with pull request ③.
 - **Size of the pull requests**: Pull request ③ has 56 files and 3,880 added lines. Google recommends one self-contained change and calls 1,000 lines usually too large
   ([Small CLs](https://google.github.io/eng-practices/review/developer/small-cls.html)), and DORA recommends [small
   batches](https://dora.dev/capabilities/working-in-small-batches/). So the checks (④) and the correction to US2 (⑤) get their own.

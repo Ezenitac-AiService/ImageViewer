@@ -11,7 +11,7 @@ Data: [data-model.md](./data-model.md).
 
 ## Automated checks (every pull request)
 
-From T123 on, one command does everything below and prints the record for the pull request:
+One command does everything below, in about 9 minutes, and prints the record for the pull request. It needs a tree without uncommitted changes:
 
 ```bash
 python3 packaging/verify/local-check.py
@@ -23,11 +23,11 @@ It works in this order. The separation matters: recognition can fail when severa
 |------|-----|
 | 1. Build: normal, TSan, ASan | side by side, each with its own scratch path |
 | 2. `ImageRecognizerTests` in all three variants | one after another |
-| 3. Timing suites (`*PerfTests`, from T123 on every test with a limit) in all three variants | one after another, nothing else running |
+| 3. Timing suites (`*PerfTests`, every test with a limit) in all three variants | one after another, nothing else running |
 | 4. All other tests in all three variants | side by side |
 | 5. Governance tests and checks, packaging, bundle and launch check | one after another |
 
-Without the command, or to look at a single variant, the same tests run one after another:
+The logs and the record are in `.build/local-check`. The command never repeats a failed test. Without it, or to look at a single variant, the same tests run one after another:
 
 ```bash
 swift test --no-parallel -Xswiftc -swift-version -Xswiftc 6
@@ -56,7 +56,7 @@ Expected: all pass, every test ran once in every variant, no skipped test, and u
 On the MacBook Neo, with the same commit as the full run, other apps closed, and the power adapter connected:
 
 ```bash
-swift test --no-parallel --filter 'PerfTests|WindowRestoreTests' -Xswiftc -swift-version -Xswiftc 6
+swift test --no-parallel --filter 'PerfTests' -Xswiftc -swift-version -Xswiftc 6
 ```
 
 Then in the packaged app: PR ② step 9 (memory, SC-003), PR ③ step 1 (first recognition), and the highest memory of the helper while it reads a 12 MP page
