@@ -149,8 +149,8 @@ Rules:
 - After `500 ms` progress is visible, after `3 s` it says the feature is being prepared, and `Esc`
   cancels at any time.
 - For every zoom, pan, and quarter turn, a box covers the same pixels of the image.
-- `⌘C` copies the selection, or everything, while a text result is shown. A focused text field keeps
-  `⌘C`.
+- `⌘C` copies the selection, or everything, while a text result is shown, and the complete content of the
+  chosen code while QR codes are shown. A focused text field keeps `⌘C`.
 - Recognized content never appears in logs, error messages, settings, or `windows.json`.
 
 ## C9. QR actions (FR-016–FR-018, SC-008)
@@ -162,7 +162,8 @@ Rules:
 | `https://user:pw@example.com` | yes | no |
 | `https:///path`, `https://` | yes | no |
 | `javascript:`, `file:`, `data:`, `tel:`, `mailto:`, custom schemes | yes | no |
-| Text with line breaks or direction marks | yes, unchanged | only if the whole content is a valid address |
+| An address with a space, a control or invisible character, a backslash, or an encoded host (`https://%65vil.com`) | yes, unchanged | no |
+| Text with line breaks or direction marks, also around an address | yes, unchanged | no: the whole content has to be one valid address |
 
 - The confirmation shows the complete address and the encoded host, and `Return` cancels.
 

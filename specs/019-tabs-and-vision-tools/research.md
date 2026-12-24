@@ -207,6 +207,9 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
 | First recognition after starting the app again | `0.28 s` |
 | Memory of the helper with 12 MP | `190 MB` at most |
 
+  These times are from before large pictures were also read in tiles (R10). With tiles, a page of 12 MP with 60 full lines takes
+  `1.9–2.1 s` (T072).
+
   The helper could neither read a file of the user nor open a connection ("Operation not permitted"), and neither process had a
   socket.
 - **Rejected**: Recognition in the main process. It is simpler, but puts the parsing of untrusted

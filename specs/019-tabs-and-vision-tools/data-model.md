@@ -148,13 +148,13 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 ### `RecognizedCode` and `CodeAction`
 
 - `content: String` (complete), `displayContent: String` (cleaned, at most `4,096` characters),
-  `box: quad`.
+  `box: quad`. At most `100` codes with `16 KB` each; the app refuses a reply beyond that as a whole.
 - `CodeAction.classify(content)` returns `.web(url, host)` only for `http`/`https` with a non-empty
   host and no user name or password. Everything else is `.textOnly`.
 
 ### `RecognitionState`
 
-`idle → running(kind, since) → (preparing after 3 s) → result | empty | failed → idle`
+`idle → running (quiet → visible after 500 ms → preparing after 3 s) → text | codes | empty | failed → idle`
 
 - Tied to one displayed image by its generation number. A result for another generation is dropped
   (FR-015).
