@@ -442,6 +442,33 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   Longest main-actor block with 10,000 items (budget 100 ms): Trash and Move 93 ms, menu Trash 88 ms, batch in the window
   itself 82 ms, removal of selected items 77 ms, Undo from a listed subfolder 65 ms, open prompt with Undo step 63 ms.
   No source or test file changed after this run.
+- **T112**: the tests failed first for the expected reasons. The test for a late reply first did not show the defect, because
+  the file was read only after it had changed; it now keeps the main actor until the files are read.
+- **T113 packaged app** (own bundle ID, sandboxed, disposable files), from the code with `main` merged (#27–#29):
+
+| Step | Result |
+|------|--------|
+| 4, 5 | Pass |
+| 11 | Pass: asked again with two images |
+| 13 | Pass for a video opened alone: missing state, and the video returned after Undo |
+| 14 | Pass: the player disappeared in both windows, and the video returned after Undo |
+| 20 | Pass for the first part: asked again with one image, and the image that took the name stayed. Compared by file contents |
+| 23 | Pass: no selection after the Trash and after the new folder appeared |
+| 26 | Pass with five pairs of folders |
+| 28 | Pass; the ninth image was renamed instead of the last one |
+| 29 | Pass: every card had the duration of its own video in both windows, also after a folder was trashed and restored |
+
+  Pictures of equal names in listed subfolders were right as well (#29). Steps 4, 5, 11, 20, and 26 were checked after the last
+  source edit, the others before it; that edit changes only how a batch is prepared.
+  **Not checked by hand**: sound (the clips have none), VoiceOver, and dropping a folder into the window.
+- **T113 budget**: on an idle machine a Trash of 10,000 items held the main actor for 88 ms, and once for 131 ms (budget 100 ms).
+  The Undo records are now made off the main actor, and the confirmed items are compared in one pass: Trash 55 ms, Move 30 ms,
+  menu Trash 72 ms in five runs. `SessionFileChangeTests` covers a question whose list got another order meanwhile.
+- **T113 final run** (with `main` merged): 551 tests passed (5 + 223 + 323); TSan and ASan 551 each, no data race or memory
+  error; governance unit tests and audit, packaging, and the bundle check passed; no file under `packaging/` differs from `main`.
+  The run before it failed one test under TSan: "An older listing does not bring the details of another file back" (T109) set
+  the file dates after its windows had opened and gave the listing 150 ms. It now sets them before, still fails with the
+  defect put back, and passed two more TSan runs of the app tests. No source or test file changed after this run.
 
 ## Phase 9: Convergence
 
@@ -520,4 +547,4 @@ code. Complete this phase before pull request ① merges and before T036. Write 
 **Purpose**: Gaps found in pull request ① after Phase 14. The two main cases of T112 were reproduced with tests in a disposable copy; the late reply and the removed folder were found by reading the code. Complete this phase before pull request ① merges and before T036. T113 comes last and checks this phase as well.
 
 - [X] T112 [US1] Keep the duration on a video card with its file, and show it again after a new listing. Today `videoDurations` in `Sources/ImageViewerMacApp/App/ContainerScanCoordinator.swift` is looked up by the name in the list only. (1) `requestDuration(for:)` reads nothing when the name has a value, so a video that is renamed to the name of a trashed one shows the duration of the trashed video, in this and in every other window. (2) A reply for the trashed video that arrives late does the same. (3) With subfolders listed, the files of a folder below the first level that was trashed or moved elsewhere leave their durations behind for other files with the same path; once durations outlive a new listing, this holds for every folder. (4) Every new listing of the cards empties `videoDurations`, but `Sources/ImageViewerMacApp/App/ThumbnailBrowserView.swift` asks only when a card appears, so after a folder was trashed the video cards on screen show `--:--` until they are scrolled away and back. Let the duration leave with a removed file, also with a folder above it, follow a renamed one, and be there again after Undo, for changes of the window itself and of others (`updateDetails(for:)` in `Sources/ImageViewerMacApp/App/SharedFileChanges.swift` and `updateDetails(removed:renamed:added:operation:undone:)` in `ContainerScanCoordinator.swift`). Drop a reply that was asked for a file that is gone or has another name by now. After a new listing of the same folder, keep the durations of files that are still listed; a file whose duration is not known yet is asked for again while its card is on screen. Another folder starts with none. Test first in `Tests/ImageViewerMacAppTests/SessionFileChangeTests.swift` in both windows, with two playable videos of different length made at run time as in `Tests/ImageViewerMacAppTests/Support/GalleryFixtureBuilder.swift`: Trash followed by Rename, Rename and its Undo, Trash and its Undo, a folder with listed files, on the first level and below it, trashed elsewhere and replaced by another one with equal file names, and another folder with equal names. For the late reply, ask for the duration and trash and rename the files before the test suspends, so that the reply can only arrive afterwards. For (4), host the browser view in a window as in `Tests/ImageViewerMacAppTests/ThumbnailCancellationTests.swift`, trash a folder, once after the duration is shown and once while it is still being read, and see the duration without scrolling. The budgets of `Tests/ImageViewerMacAppTests/FolderChangePerfTests.swift` still hold. Add the fix to `CHANGELOG.md` and `CHANGELOG.en.md`, because `main` has (1), (2), and (4) with one window (FR-025). Per FR-004, C4, data-model.md `FolderChange`, and spec Edge Case "Details of a file" (partial; depends on T109, T111)
-- [ ] T113 [US1] After T112 and the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md`: tests, TSan, ASan, governance, packaging. No test skipped or weakened. Check steps 13, 14, 23, 26, 28, and 29 of "PR ①" in the packaged app on disposable files, and every other step that the change turns out to affect. Record the results and what was not checked in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md`, per Constitution VI "Packaged-App Check Before Merge" and "Traceability & Convergence Gate" (missing; depends on T112)
+- [X] T113 [US1] After T112 and the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md`: tests, TSan, ASan, governance, packaging. No test skipped or weakened. Check steps 13, 14, 23, 26, 28, and 29 of "PR ①" in the packaged app on disposable files, and every other step that the change turns out to affect. Record the results and what was not checked in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md`, per Constitution VI "Packaged-App Check Before Merge" and "Traceability & Convergence Gate" (missing; depends on T112)
