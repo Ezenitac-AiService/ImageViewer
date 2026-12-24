@@ -578,6 +578,9 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   local variable. And its virtual machine recognizes with the CPU only: the 12-megapixel page of T072 took `10.3 s` at best instead of
   `1.1 s`, over the limit of `9 s` for CI. With the approval of the maintainer the time limit of this one test is `30 s` in a virtual machine. On a
   Mac it stays `3 s` (SC-005), and the `100 ms` limit for the main actor is unchanged everywhere, so SC-005 has to be checked on a Mac.
+  The thread sanitizer there also showed a fault of the app: the timer of a cancelled recognition ran until its connection was closed, and
+  could show the progress of the next one too early. It now stops at once, with a test that closes a connection slowly. After this change
+  708 tests passed again on this Mac in a normal run (213 s), with the thread sanitizer (389 s), and with the address sanitizer (279 s).
 
 ## Phase 9: Convergence
 

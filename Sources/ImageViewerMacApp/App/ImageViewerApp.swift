@@ -41,6 +41,7 @@ public final class MacViewerModel: ObservableObject {
     /// The question before an address opens in the browser.
     @Published var addressConfirmation: AddressConfirmation?
     var recognitionTask: Task<Void, Never>?
+    var recognitionProgress: Task<Void, any Error>?
     var recognitionKind = RecognitionKind.text
     var recognitionDelays = RecognitionDelays()
     @Published public var currentInfo: ImageInfoSnapshot?

@@ -89,7 +89,8 @@ struct RecognitionFlowTests {
         defer { f.cleanUp() }
         let model = await showing(f)
         #expect(model.recognitionDelays == .init(progress: .milliseconds(500), preparing: .seconds(3)))
-        model.recognitionDelays = .init(progress: .milliseconds(60), preparing: .milliseconds(200))
+        // Far enough apart for a slow machine to see each of them.
+        model.recognitionDelays = .init(progress: .seconds(1), preparing: .seconds(3))
         await start(model)
         #expect(model.recognition == .running(.quiet) && model.recognitionNotice == nil)
         #expect(await waitUntil { model.recognition == .running(.visible) })
@@ -103,21 +104,21 @@ struct RecognitionFlowTests {
         #expect(model.recognizedText != nil, "an old timer changes nothing")
     }
 
-    @Test("The time of an earlier recognition does not count for the next one")
+    @Test("The time of an earlier recognition does not count for the next one, also when its connection closes slowly")
     func earlierTimer() async throws {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
         let model = await showing(f)
-        model.recognitionDelays = .init(progress: .milliseconds(400), preparing: .seconds(3))
-        await start(model)
-        try await Task.sleep(for: .milliseconds(250))
+        desk.closingTime = .seconds(1)
+        model.recognitionDelays = .init(progress: .milliseconds(100), preparing: .milliseconds(200))
+        model.recognizeText()
+        // Before the first timer can fire. The second one would need a minute.
         model.endRecognition()
-        let again = ContinuousClock.now
-        await start(model)
-        try await Task.sleep(for: .milliseconds(220))
-        // On a machine that stalled here the new one may be due as well.
-        if again.duration(to: .now) < .milliseconds(390) { #expect(model.recognition == .running(.quiet)) }
-        #expect(await waitUntil { model.recognition == .running(.visible) })
+        model.recognitionDelays = .init(progress: .seconds(60), preparing: .seconds(90))
+        model.recognizeText()
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(model.recognition == .running(.quiet))
+        model.endRecognition()
     }
 
     @Test("The context menu of the image offers it only when there is something to read")

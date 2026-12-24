@@ -20,6 +20,9 @@ final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
         private let lock = NSLock()
         private var _questions: [Question] = []
         private var _closed = 0
+        private var _closingTime = Duration.zero
+        /// How long a connection needs until it is closed.
+        var closingTime: Duration { get { lock.withLock { _closingTime } } set { lock.withLock { _closingTime = newValue } } }
         var questions: [Question] { lock.withLock { _questions } }
         /// How many recognitions were given up by closing their connection.
         var closed: Int { lock.withLock { _closed } }
@@ -71,7 +74,12 @@ final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
         }
     }
 
-    func invalidate() async { if finish(.failure(ViewerError.helperCrashed)) { desk.close() } }
+    func invalidate() async {
+        // Not cancelled together with the caller.
+        let time = desk.closingTime
+        await Task.detached { try? await Task.sleep(for: time) }.value
+        if finish(.failure(ViewerError.helperCrashed)) { desk.close() }
+    }
 
     // MARK: Decoding
 

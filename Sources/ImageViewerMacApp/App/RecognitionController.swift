@@ -104,18 +104,17 @@ extension MacViewerModel {
                         limits: ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000))
         let (client, delays) = (isolatedDecoderClient, recognitionDelays)
         recognition = .running(.quiet)
+        recognitionProgress = Task { [weak self] in
+            try await Task.sleep(for: delays.progress)
+            self?.showRecognitionPhase(.visible)
+            try await Task.sleep(for: delays.preparing - delays.progress)
+            self?.showRecognitionPhase(.preparing)
+        }
         recognitionTask = Task { [weak self] in
-            let progress = Task { [weak self] in
-                try await Task.sleep(for: delays.progress)
-                self?.showRecognitionPhase(.visible)
-                try await Task.sleep(for: delays.preparing - delays.progress)
-                self?.showRecognitionPhase(.preparing)
-            }
-            defer { progress.cancel() }
             do {
                 let found = try await read(client, call)
                 guard let self, !Task.isCancelled else { return }
-                recognitionTask = nil
+                recognitionDidEnd()
                 guard let (state, count) = found else {
                     recognition = .idle
                     return gallery.post(.recognition, .key(kind.nothingKey))
@@ -125,7 +124,7 @@ extension MacViewerModel {
                 AccessibilityAnnouncer.announce(String(format: localized(kind.foundKey), count))
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                recognitionTask = nil
+                recognitionDidEnd()
                 recognition = .idle
                 gallery.post(.recognition, .key(kind.key(for: error as? RecognitionError ?? .failed)))
             }
@@ -138,12 +137,20 @@ extension MacViewerModel {
         if let recognitionNotice { AccessibilityAnnouncer.announce(recognitionNotice) }
     }
 
+    /// The timer stops at once. The task itself can still wait until its connection is closed, and a timer that
+    /// ends with it would count for the next recognition.
+    private func recognitionDidEnd() {
+        recognitionTask = nil
+        recognitionProgress?.cancel()
+        recognitionProgress = nil
+    }
+
     /// Stops a recognition or puts its result away. `false` when there was none.
     @discardableResult
     func endRecognition() -> Bool {
         guard recognition != .idle || recognitionTask != nil else { return false }
         recognitionTask?.cancel()
-        recognitionTask = nil
+        recognitionDidEnd()
         recognitionSelection = nil
         addressConfirmation = nil
         recognition = .idle
