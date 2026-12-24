@@ -320,15 +320,15 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   changelog](https://github.blog/changelog/2026-10-16-xcode-27-runner-image-generally-available/)). Then the versions of CI and of both Macs agree.
   **Open risk [REPORTED]**: On that image accurate recognition fails with `e5rtError`, because the model cannot be prepared without a Neural Engine ([clipsody
   #13](https://github.com/tillackt/clipsody/pull/13)). Not checked here. The pull request for `macOS 27` has to try `ImageRecognizerTests` there first.
-- **Widened limits [CODE]**: Two exist only for CI: `PerfBudget.scaled` allows three times every limit when `CI` is set (since `017`), and
-  `RecognitionPerfTests` allows `30 s` in a virtual machine (`440dffa`). The limits on a Mac were never changed. T124 takes the timing tests out of
-  CI and removes the first, T128 the second. The factor `10` for TSan and ASan stays, because these tools slow the app down themselves.
+- **Widened limits [CODE]**: Two existed only for CI: `PerfBudget.scaled` allowed three times every limit when `CI` is set (since `017`), and
+  `RecognitionPerfTests` allows `30 s` in a virtual machine (`440dffa`). The limits on a Mac were never changed. T124 took the timing tests out of
+  CI and removed the first, T128 removes the second. The factor `10` for TSan and ASan stays, because these tools slow the app down themselves.
 - **Original limits on the development Mac [MEASURED]** (2026-12-24, tree of `aea562a`, timing suites alone): all pass at the first attempt.
   12 MP recognition `0.93 s` (limit `3 s`), longest block with 10,000 items `60 ms` (limit `100 ms`), and restoring 20 tabs delays the first image
   by `410–489 ms` in four runs (limit `500 ms`). The last one has almost no reserve, and the value of the MacBook Neo was not recorded.
 - **Gaps in the workflows [CODE]**: `ci.yml` cancels a running check when the next push comes, also on `main`. That happened there twice on 2026-12-23.
   GitHub also keeps only one waiting run in a group ([concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)),
-  so each commit on `main` needs its own group. `release.yml` checks out no tag, so a start by hand builds the chosen branch and not the tag that was typed in. T124 closes both.
+  so each commit on `main` needs its own group. `release.yml` checks out no tag, so a start by hand builds the chosen branch and not the tag that was typed in. T124 closed both.
 - **Missing values [CODE]**, before T123: every test file with a time limit reported in its own way or not at all. `FilterPerfTests`, `ViewerPerformanceTests`, and the
   limits in `FileOrganizationFlowTests` and `ViewLockFlowTests` printed no value, `SelectionPerfTests` printed some, and the others printed theirs without the limit. An
   earlier version of this note named 6 files without a value; three of them did print one. Since T123 all of them print one form, except `RecognitionPerfTests`, which follows in pull request ③ (T128).
@@ -336,6 +336,8 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   635 tests in each variant. Timing tests `88 s`, `164 s`, and `123 s`, all other tests side by side `126 s`, packaging and launch about `20 s`. Every limit was met at the first
   attempt. The highest share of its limit had restoring 20 tabs, with `459 ms` of `500 ms`; the run before gave `370 ms`. Text recognition is not in it, because its tests
   come with pull request ③.
+- **Restoring 20 tabs has no reserve [MEASURED]**: The run of T124 (`47bd392`) needed a second attempt: `593 ms`, then `498 ms`, with a limit of `500 ms`. With the runs before
+  (`410–489 ms` in four, then `370 ms` and `459 ms`), one of seven went over it at the first attempt, on the faster of the two Macs and without a change of the app.
 - **Size of the pull requests**: Pull request ③ has 56 files and 3,880 added lines. Google recommends one self-contained change and calls 1,000 lines usually too large
   ([Small CLs](https://google.github.io/eng-practices/review/developer/small-cls.html)), and DORA recommends [small
   batches](https://dora.dev/capabilities/working-in-small-batches/). So the checks (④) and the correction to US2 (⑤) get their own.
@@ -343,6 +345,6 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   advises against it, because a pull request from a fork can run its code there ([Secure
   use](https://docs.github.com/en/actions/reference/security/secure-use)). iOS simulators: the app has no iOS target.
 - **Evidence [MEASURED]**: The Python 3.9 of Xcode has a module named `packaging`, so `python3 -m unittest packaging/verify/…` finds no test on the
-  development Mac. `python3 -m unittest discover -s packaging/verify -p 'test_*.py'` runs all 18.
+  development Mac. `python3 -m unittest discover -s packaging/verify -p 'test_*.py'` runs all of them, and CI uses it since T124.
 - **Remaining risk**: A missing runner can still delay a merge. GitHub limits macOS jobs that run at the same time ([Actions
   limits](https://docs.github.com/en/actions/reference/limits)), so fewer jobs may help but give no guarantee.
