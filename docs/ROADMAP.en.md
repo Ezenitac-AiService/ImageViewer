@@ -2,7 +2,7 @@
 
 # ImageViewer Roadmap, Analysis & Research Record
 
-> Last updated: `2026-12-23` (`main` @ `54f397b`, Constitution `v5.1.0`)
+> Last updated: `2026-12-24` (`main` @ `62f6b06`, Constitution `v6.0.0`)
 > Durable reference restoring project status, verified research findings, and deferred milestones across sessions.
 
 ---
@@ -43,10 +43,10 @@
 
 ## 3. Planned / Deferred Milestones
 
-1. **`019-tabs-and-vision-tools`** — Phase 4 split from `017` (`specs/019-tabs-and-vision-tools/`, three PRs)
+1. **`019-tabs-and-vision-tools`** — Phase 4 split from `017` (`specs/019-tabs-and-vision-tools/`, three PRs and two follow-up PRs; features implemented, follow-up work open)
    - **Merged (PR ①)**: independent windows, file changes shared between windows, one file operation at a time
-   - **Implemented (PR ②, branch `019-tabs-restore-ontop`, not merged)**: tabs, restoring windows and tabs, Always on Top
-   - Remaining: PR ③ text and QR recognition
+   - **Merged (PR ②, #33 `62f6b06`)**: tabs, restoring windows and tabs, Always on Top
+   - **Implemented (PR ③, branch `019-text-qr-recognition`, not merged)**: text recognition, reading QR codes
    - Native `NSWindow` tabs (`⌥⌘`-click and wheel-click background tabs, `⌘⇧T` reopen), Always-on-Top
    - On-device Apple `Vision` OCR / QR (zero external deps / network)
 2. **`020-release-hardening` — Signing, Notarization & Manual Acceptance**
@@ -72,6 +72,7 @@
 - **`AVFoundation` (`macOS 15+`)**: Synchronous `AVAssetImageGenerator.copyCGImage(at:actualTime:)` is **deprecated** — use async `image(at:)`. Enforce explicit `teardown()` (`pause` → `disableLooping` → `removeAllItems` → `player = nil`) and `dismantleNSView`.
 - **ISO BMFF `ftyp` Disambiguation**: `HEIC`/`HEICS`/`AVIF` share `ftyp` at offset `4`. `VideoMagicByteSniffer` rejects scriptable payloads first and allowlists video brands only (`isom`, `mp42`, `qt  `, `M4V `, etc.), keeping `videoExtensions` separate from `candidateExtensions`.
 - **(Historical, before `macos-15` CI was dropped) Xcode 16.4 SILGen Crash**: `@MainActor` default arguments on `MacViewerModel.init(...)` crash SILGen inside `@StateObject` (`signal 11/10`). Always use optional `= nil` defaults.
-- **CLT-Only `SwiftUIMacros` Limit**: `@State` in SwiftUI views fails on CLT-only hosts; use `@Published` on `ObservableObject`.
+- **CLT-Only `SwiftUIMacros` Limit**: `@State` in SwiftUI views fails on CLT-only hosts; use `@Published` on `ObservableObject`. The current development Mac (MacBook Pro 14-inch, M5, 32 GB) has full Xcode 27.3 and no such limit, but the rule stays for contributors with CLT only.
+- **Division of PR checks (Constitution `v6.0.0`)**: The full checks (normal, TSan, ASan, timing) run on the development Mac, and GitHub CI checks the build, functional tests, and packaging on `macOS 26`. The change of the CI settings is planned as `019` tasks T123 and T124 (PR ④). The correction for locations that cannot be read or do not answer (T114, PR ⑤) follows after the PR for the move to `macOS 27`. Evidence: `specs/019-tabs-and-vision-tools/research.md` R16.
 - **GitHub Ruleset**: Blocks `--admin` bypass; `pull_request` `macos-26` check must report `SUCCESS` before merge.
 - **5-Rule Natural Sort (`012`)**: CP949/CP932 fallback → NFC + pure-Swift ASCII fullwidth mapping (never `.fullwidthToHalfwidth` on Hangul) → path segment split → base-name before extension → numeric tokens with deferred leading-zero tie-break.

@@ -84,6 +84,9 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 - `name: String` (cleaned for display), `path: String` (canonical), `nearestParent: URL?` (`nil` when no
   parent folder exists below `/`), `currentItemID: String?` (the item shown before; `nil` when there was none, also for an archive that
   went away while it was read for the first time).
+- `reason`: `changedInApp` (moved, renamed, or trashed by an operation of the app), `notFound` (does not exist, cause unknown), `unreadable`
+  (exists but cannot be opened for reading), or `noAnswer` (did not answer in time, or its volume is not connected, so the app does not know whether it exists). Each has its own
+  localized text, and none claims more than the app knows.
 
 ### `FolderAccessGrant` (`Sendable` class, handed out by the `@MainActor` `FolderAccessRegistry`, R6)
 
@@ -112,7 +115,22 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 
 - `location: ContainerLocation`, `currentItemID: String?`, `viewMode`, `grant`, `openedAsSingleFile`.
 - Newest first, at most `10`; adding an eleventh drops the oldest and its grant. Memory only.
-- `popFirstAvailable` skips no record silently: an unavailable record is removed and reported.
+- `popFirstAvailable` skips no record silently: an unavailable record is removed and reported. One without an answer is reported and kept (see below).
+- A location is available when it exists with the right kind and can be opened for reading, with the access of the record held. The check opens and
+  closes it once and neither lists nor reads its content, so that many tabs do not delay the start (SC-004a). It holds for `SavedWindowList` as well.
+- The check, together with resolving the bookmark, can take any time on a network volume or a file provider. It therefore runs on threads of its own,
+  neither on the main actor nor in Swift's shared thread pool, where checks that do not answer stop all other tasks of the app (R9). At most one
+  check runs for each location, also when it is asked for again.
+- At the start all saved locations are checked side by side with one common limit of `200 ms`, and no volume is connected for it. A location that has not
+  answered by then, or that lies on a volume that is not connected, is unknown and not unavailable: its tab stays, is not counted, keeps its stored
+  bookmark, and is saved again at the next quit. Resolving fails with the same error for a deleted folder and for a volume that is not connected, so
+  the volume named in the bookmark decides which it is (R9).
+- No front tab waits for the check of another location, so the limit does not add to the time until the first image (SC-004a).
+- A tab that is shown, also the front tab of a window at the start, checks an unknown location again with a limit of `2 s`, and the volume may then
+  be connected. Without an answer, or when the volume is still not connected, it shows `noAnswer`, and checks again whenever it is shown
+  again. A check that has not answered goes on, and when it answers later, the tab opens the location or shows the real reason, unless the user has opened something else in it.
+- `⌘⇧T` has the limit of `2 s` as well. A record with the result `noAnswer` opens no tab and is not removed: it becomes the oldest one, so that the next
+  `⌘⇧T` tries the one before it and a later one tries it again.
 
 ### `SavedWindowList` (`windows.json`, FR-008a, R9)
 
@@ -148,14 +166,17 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 ### `RecognizedCode` and `CodeAction`
 
 - `content: String` (complete), `displayContent: String` (cleaned, at most `4,096` characters),
-  `box: quad`.
+  `box: quad`. At most `100` codes with `16 KB` each; the app refuses a reply beyond that as a whole.
+- `RecognizedCodesReply.unreadableCount: Int`: codes that were found but whose content is not text. `0…100`, and at most `100` together
+  with the readable ones; otherwise the reply is refused as a whole. It carries no content and no guess.
 - `CodeAction.classify(content)` returns `.web(url, host)` only for `http`/`https` with a non-empty
   host and no user name or password. Everything else is `.textOnly`.
 
 ### `RecognitionState`
 
-`idle → running(kind, since) → (preparing after 3 s) → result | empty | failed → idle`
+`idle → running (quiet → visible after 500 ms → preparing after 3 s) → text | codes | empty | failed → idle`
 
 - Tied to one displayed image by its generation number. A result for another generation is dropped
   (FR-015).
-- `Esc`, an item change, a mode change, hiding the tab, and closing the tab return to `idle`.
+- `Esc`, an item change, a mode change, hiding the tab, closing the tab, and opening another location return to `idle`, also
+  when the new location shows no image yet or has none.

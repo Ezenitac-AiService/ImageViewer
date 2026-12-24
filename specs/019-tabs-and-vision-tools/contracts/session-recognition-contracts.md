@@ -105,7 +105,7 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 - `addBackgroundTab` puts the tab directly after the current one and keeps the current one in front.
 - Wheel click and `⌥⌘`-click open only the clicked card and do not change the selection. The wheel's
   rotation never opens a tab.
-- Reopening follows closing order and restores location and item every time the location still exists (SC-004). An unavailable location shows a message and creates no tab.
+- Reopening follows closing order and restores location and item every time the location still exists and can be opened for reading (SC-004). An unavailable location, also one that exists but cannot be opened for reading, shows a message and creates no tab. The message tells "cannot be found", "cannot be opened", and "not reachable now" apart. A location that is not reachable now creates no tab either, but its record is kept for a later `⌘⇧T` (data-model.md §3).
 - A reopened tab and a `⌘T` tab open directly after the current tab of the front window and come to the
   front, or in a new window when none is open. Closing a window with several tabs records each of them, so
   repeated `⌘⇧T` reopens them, within the limit of `10`.
@@ -118,7 +118,9 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 - Setting off: the file does not exist or holds an empty list, before and after a quit.
 - Setting on, normal quit: windows, order, front tabs, items, and modes return (SC-004a). With 41 tabs, 40 return, every front tab among them, and one notice gives the number `1`.
 - If the location of a restored tab goes away after the start but before the tab is first shown, the tab
-  stays and shows the missing-folder state when it is shown.
+  stays and shows the missing-folder state when it is shown. When it exists but cannot be read any more, the same view says that it cannot
+  be opened, not that it was moved or is missing (Constitution VII "Honest Outcomes"). A location that cannot be read at the start is skipped and counted.
+- A location that does not answer blocks neither the start nor the controls. Its tab stays, is not counted, and is checked again when it is shown. The same holds for a location on a volume that is not connected; the start never connects one. If it is still not reachable when it is shown, the tab says so, and not that it is missing or cannot be opened. It opens the location when a late answer comes, or when it is shown again and the location is there (data-model.md §3).
 - Items opened from Finder during restoring open in addition and come to the front.
 - After start the stored list is empty until the next normal quit, so a crash restores nothing.
 - Hostile files (over `256 KB`, wrong version, bad JSON, symlink, `..` paths, absolute paths, index out of
@@ -141,7 +143,10 @@ Rules:
   changed", never a result.
 - The reply is size-limited JSON (`data-model.md` §4). The app checks generation, counts, lengths, and
   that boxes are finite and inside `0…1`, and drops an invalid reply as a whole.
+- A code whose content is not text is only counted (`RecognizedCodesReply.unreadableCount`). It counts as found, so no enlarged second try follows.
 - Time limit `60 s`, no automatic retry. Cancel and timeout do not disturb decoding in any tab.
+- The helper never ends itself. A recognition that macOS never ends could therefore hold up later ones until the app is started again. This was not
+  seen with the interface in use and is a known limit (R12).
 - The helper's entitlements do not change, and no connection is made during recognition (SC-009).
 
 ## C8. Results on screen (FR-012–FR-016)
@@ -149,8 +154,11 @@ Rules:
 - After `500 ms` progress is visible, after `3 s` it says the feature is being prepared, and `Esc`
   cancels at any time.
 - For every zoom, pan, and quarter turn, a box covers the same pixels of the image.
-- `⌘C` copies the selection, or everything, while a text result is shown. A focused text field keeps
-  `⌘C`.
+- `⌘C` copies the selection, or everything, while a text result is shown, and the complete content of the
+  chosen code while QR codes are shown. A focused text field keeps `⌘C`.
+- Opening another location puts a recognition, its result, and the old picture away, also for a folder or archive without images and for an
+  archive that asks for its password. An opening that fails or is cancelled keeps them.
+- An animated image shows the frame that was read until the result is closed.
 - Recognized content never appears in logs, error messages, settings, or `windows.json`.
 
 ## C9. QR actions (FR-016–FR-018, SC-008)
@@ -162,9 +170,12 @@ Rules:
 | `https://user:pw@example.com` | yes | no |
 | `https:///path`, `https://` | yes | no |
 | `javascript:`, `file:`, `data:`, `tel:`, `mailto:`, custom schemes | yes | no |
-| Text with line breaks or direction marks | yes, unchanged | only if the whole content is a valid address |
+| An address with a space, a control or invisible character, a backslash, or an encoded host (`https://%65vil.com`) | yes, unchanged | no |
+| Text with line breaks or direction marks, also around an address | yes, unchanged | no: the whole content has to be one valid address |
+| Bytes that are no text | no; a notice says so | no |
 
 - The confirmation shows the complete address and the encoded host, and `Return` cancels.
+- The address opens in the default browser, never in another app of the site. Without a browser, or when opening fails, a notice says so.
 
 ## C10. Always on Top (FR-022)
 
