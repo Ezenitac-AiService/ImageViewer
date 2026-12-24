@@ -62,6 +62,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var wheelSensitivity: Int
     public var edgeClickNavigationEnabled: Bool
     public var hoverTooltipsEnabled: Bool
+    // `019` window and tab fields (data-model §1).
+    public var finderOpenTarget: FinderOpenTarget
+    public var restoreWindowsAndTabs: Bool
 
     public static let minWheelSensitivity = 1
     public static let maxWheelSensitivity = 5
@@ -143,7 +146,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         wheelMode: WheelMode = .navigate,
         wheelSensitivity: Int = AppSettings.defaultWheelSensitivity,
         edgeClickNavigationEnabled: Bool = false,
-        hoverTooltipsEnabled: Bool = true
+        hoverTooltipsEnabled: Bool = true,
+        finderOpenTarget: FinderOpenTarget = .newWindow,
+        restoreWindowsAndTabs: Bool = false
     ) {
         self.schemaVersion = schemaVersion
         self.locale = locale
@@ -193,6 +198,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.wheelSensitivity = Self.normalizeWheelSensitivity(wheelSensitivity)
         self.edgeClickNavigationEnabled = edgeClickNavigationEnabled
         self.hoverTooltipsEnabled = hoverTooltipsEnabled
+        self.finderOpenTarget = finderOpenTarget
+        self.restoreWindowsAndTabs = restoreWindowsAndTabs
     }
 
     /// Copy re-validated through the clamping initializer (used by `SettingsStore.save`).
@@ -234,7 +241,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
             wheelMode: wheelMode,
             wheelSensitivity: wheelSensitivity,
             edgeClickNavigationEnabled: edgeClickNavigationEnabled,
-            hoverTooltipsEnabled: hoverTooltipsEnabled
+            hoverTooltipsEnabled: hoverTooltipsEnabled,
+            finderOpenTarget: finderOpenTarget,
+            restoreWindowsAndTabs: restoreWindowsAndTabs
         )
     }
 
@@ -297,6 +306,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let sensitivity = (try? container.decodeIfPresent(Int.self, forKey: .wheelSensitivity)) ?? nil
         let edgeClick = (try? container.decodeIfPresent(Bool.self, forKey: .edgeClickNavigationEnabled)) ?? nil
         let tooltips = (try? container.decodeIfPresent(Bool.self, forKey: .hoverTooltipsEnabled)) ?? nil
+        let openTarget = ((try? container.decodeIfPresent(String.self, forKey: .finderOpenTarget)) ?? nil)
+            .flatMap { FinderOpenTarget(rawValue: $0) } ?? .newWindow
+        let restores = (try? container.decodeIfPresent(Bool.self, forKey: .restoreWindowsAndTabs)) ?? nil
         self.init(
             schemaVersion: version,
             locale: locale,
@@ -334,9 +346,17 @@ public struct AppSettings: Codable, Equatable, Sendable {
             wheelMode: wheelMode,
             wheelSensitivity: sensitivity ?? AppSettings.defaultWheelSensitivity,
             edgeClickNavigationEnabled: edgeClick ?? false,
-            hoverTooltipsEnabled: tooltips ?? true
+            hoverTooltipsEnabled: tooltips ?? true,
+            finderOpenTarget: openTarget,
+            restoreWindowsAndTabs: restores ?? false
         )
     }
+}
+
+/// Where items opened from Finder, the Dock, or another app appear (`019` FR-003).
+public enum FinderOpenTarget: String, Codable, CaseIterable, Equatable, Sendable {
+    case newWindow
+    case newTab
 }
 
 /// Mouse-wheel behavior outside trackpad gestures (`018`, FR-011; data-model §1 `AppSettings.wheelMode`).
