@@ -139,6 +139,30 @@ struct TabInputTests {
         #expect(event.buttonNumber == 2 && !f.delegate.handleWheelClick(event))
     }
 
+    @Test("The window of a hidden tab lets go of its canvas, whose screen buffers take 15 MB, and gets it back")
+    func canvasOfHiddenTab() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let c = f.coordinator
+        func canvases(_ view: NSView?) -> Int {
+            guard let view else { return 0 }
+            return (view is CanvasHostNSView ? 1 : 0) + view.subviews.reduce(0) { $0 + canvases($1) }
+        }
+        func count(_ controller: ViewerWindowController) -> Int {
+            controller.window.contentView?.layoutSubtreeIfNeeded()
+            return canvases(controller.window.contentView)
+        }
+        c.open([f.files.a])
+        let first = try #require(c.controllers.first)
+        #expect(await waitUntil { count(first) == 1 })
+        c.newTab()
+        let second = try #require(c.frontController)
+        #expect(await waitUntil { count(first) == 0 && count(second) == 1 })
+        first.window.tabGroup?.selectedWindow = first.window
+        f.makeKey(first.window)
+        #expect(await waitUntil { count(first) == 1 && count(second) == 0 })
+    }
+
     @Test("Tab commands wait while a prompt is open in the front tab, and work without any window")
     func commands() async throws {
         let f = try WindowFixture()

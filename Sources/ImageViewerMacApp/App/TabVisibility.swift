@@ -84,7 +84,8 @@ extension MacViewerModel {
         guard image != nil || frame != nil else { return }
         whileHidden.previewTask = Task { [weak self] in
             let preview = await Task.detached(priority: .userInitiated) {
-                (image ?? frame.flatMap(CanvasHostNSView.copyCGImage)).flatMap(Self.reduced)
+                // Not through a copy of the whole picture, which would stay in memory (SC-003).
+                image.map(Self.reduced) ?? frame.flatMap { CanvasHostNSView.withCGImage(of: $0, Self.reduced) }
             }.value
             guard let self, isTabHidden, !Task.isCancelled else { return }
             whileHidden.preview = preview

@@ -1612,6 +1612,8 @@ public struct MainViewerView: View {
                         MissingLocationView(model: model, location: missing)
                     } else if model.viewMode == .browser {
                         ThumbnailBrowserView(model: model, coordinator: model.thumbnailCoordinator)
+                    } else if model.isTabHidden {
+                        Color.clear  // the canvas would keep its screen buffers (`019` SC-003)
                     } else if model.session.currentEntry?.mediaKind == .video {
                         VideoCanvasView(
                             player: model.videoController.player,
