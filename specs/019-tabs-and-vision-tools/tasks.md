@@ -162,7 +162,7 @@
 
 - [X] T056 [US2] Update `CHANGELOG.md`, `CHANGELOG.en.md`, `docs/ROADMAP.md`, `docs/ROADMAP.en.md`, `docs/CAPABILITIES.md`, and `docs/CAPABILITIES.en.md` for tabs, restoring, and Always on Top (FR-025)
 - [X] T057 [US2] Check steps 1–14 of "PR ②" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app, and record results, measured memory, and what was not checked in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T050, T051, T052, T055)
-- [ ] T058 [US2] After the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md` and record it in the Verification log (depends on T056, T057)
+- [X] T058 [US2] After the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md` and record it in the Verification log (depends on T056, T057)
 
 **Checkpoint**: PR ② can be merged and released alone
 
@@ -495,11 +495,21 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   - Step 8: read from the window list of the system: level 3 (floating) for every tab, also after fullscreen, and 0 when off.
   - Step 10: 41 tabs with a location and 2 empty ones were open. 40 returned, with the notice "복원하지 못한 이전 탭: 1개".
   - Steps 10 and 11 opened folders with the `open` command, which sends the same request as Finder.
-  - The Settings window is 1,122 pt high and does not fit a small screen. Pull request #32 already fixes that.
+  - The Settings window is 1,122 pt high and does not fit a small screen. Pull request #32 fixes that (merged into this branch, see below).
 - **T058, first run** (at `a275c85`): 238 core, 351 app, and 25 timing tests, governance, and packaging pass. TSan and ASan
   report no race and no memory error, but one test fails in both: `FolderPreviewTests` "The pictures keep the order of the files",
-  whose held decoding runs into the 15 s limit of the app on a slow run. Pull request #32 corrects that test. T058 stays open
-  until `main` with #32 is merged into this branch and the whole block passes.
+  whose held decoding runs into the 15 s limit of the app on a slow run. Pull request #32 corrects that test. T058 stayed open
+  until `main` with #32 was merged into this branch.
+- **Merge of `main` with #32** (`bdd63d7`): four conflicts. The new menu items, notices, and tab settings follow the language
+  setting at once, as #32 requires, with tests in `LanguageSettingTests`.
+- **T058** (at `8728bd6`; only this document changed afterwards): pass. 238 core, 367 app, and 25 timing tests, no skipped test;
+  the same tests under TSan and ASan without a report; governance; packaging. One earlier run failed because another boundary hint
+  test missed the 2 s limit of the real clock. A slow test clock gave the same failure. All tests that share this model helper
+  now use the test clock.
+- **Merged app** (packaged, own bundle ID): changing the language to English changed the Settings window, the File, View, and
+  Window menus, and the new items at once. The Settings window fits the screen and scrolls. Always on Top covered every tab (level
+  3) and was off after a restart. Restoring returned three of four tabs, and the notice named the one whose folder was gone. Ten
+  tabs needed 113 MB more than one (179 MB to 292 MB).
 - **Timing and memory tests**: `TabPerfTests` counted the memory of the whole test process and failed once (264 MB) while other
   suites ran in it. It now counts the pictures that the tabs hold, and SC-003 is measured in the app (step 9). One boundary hint
   test used the real clock with a 2 s limit and failed once on a busy machine. It now uses the test clock.
