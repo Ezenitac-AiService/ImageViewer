@@ -144,4 +144,94 @@ struct ImageRecognizerTests {
         #expect(Fixture.accuracy(text.fullText, "Reduced copy 축소") >= 0.9, "\(text.fullText)")
         #expect(text.lines.first.map { abs($0.box.bounds.minX - 60.0 / 12_000) < 0.02 } == true)
     }
+
+    // MARK: Small text in large pictures (R10)
+
+    /// Vision returns nothing at all, or only some lines, when all text is lower than about one percent of the picture.
+    @Test("Small text is found completely, each line once, in screenshots and scans", arguments: [
+        (CGSize(width: 1_920, height: 1_080), 50, 13.0), (CGSize(width: 4_000, height: 3_000), 60, 34.0), (CGSize(width: 5_120, height: 2_880), 90, 24.0),
+    ])
+    func smallText(size: CGSize, count: Int, fontSize: Double) async throws {
+        let sentences = [RecognitionFixtureBuilder.korean[1], RecognitionFixtureBuilder.english[0], RecognitionFixtureBuilder.mixed[1]]
+        let lines = (0..<count).map { "\($0 + 100) \(sentences[$0 % 3]) \(sentences[($0 + 1) % 3]) \(sentences[($0 + 2) % 3])" }
+        let text = try await ImageRecognizer().text(in: RecognitionFixtureBuilder.page(lines, size: size, fontSize: fontSize))
+        #expect(text.isValid && text.lines.count == count)
+        for (found, expected) in Swift.zip(text.lines, lines) {
+            #expect(RecognitionFixtureBuilder.accuracy(found.text, expected) > 0.93, "\(found.text) instead of \(expected)")
+        }
+        // Each line is where it was drawn, over its whole width.
+        for (index, line) in text.lines.enumerated() {
+            let bounds = line.box.bounds, step = 1 / Double(count + 1)
+            #expect(abs(bounds.minX - 60 / size.width) < 0.01 && abs(bounds.midY - (step * Double(index + 1) - fontSize * 0.5 / size.height)) < step * 0.6)
+            #expect(Swift.zip(line.characterBoxes, line.characterBoxes.dropFirst()).allSatisfy { $0.bounds.midX <= $1.bounds.midX + 0.004 })
+        }
+    }
+
+    @Test("A headline that is larger than a tile stays whole beside small text")
+    func headline() async throws {
+        let size = CGSize(width: 4_000, height: 3_000)
+        let page = RecognitionFixtureBuilder.page(RecognitionFixtureBuilder.english, size: size, fontSize: 420)
+        let text = try await ImageRecognizer().text(in: page)
+        #expect(text.lines.count <= 3 && text.lines.first.map { $0.text.hasPrefix("The quick") } == true)
+    }
+
+    // MARK: Putting tiles together
+
+    private func line(_ text: String, x: Double, y: Double, width: Double = 10, height: Double = 20) -> RecognizedTextLine {
+        func quad(_ x: Double, _ width: Double) -> NormalizedQuad { NormalizedQuad(x: x / 1_000, y: y / 1_000, width: width / 1_000, height: height / 1_000) }
+        return RecognizedTextLine(text: text, box: quad(x, width * Double(text.count)), characterBoxes: text.indices.map { quad(x + width * Double(text.distance(from: text.startIndex, to: $0)), width) })
+    }
+
+    @Test("Two halves of a line meet between words; a word that both cut meets in its middle")
+    func stitching() {
+        let size = CGSize(width: 1_000, height: 1_000)
+        // The end of the first and the beginning of the second are cut words.
+        let joined = RecognitionTiles.joined(line("alpha beta gamma del", x: 100, y: 50), line("ta gamma delta end", x: 180, y: 51), size: size)
+        #expect(joined.text == "alpha beta gamma delta end" && joined.characterBoxes.count == joined.text.count)
+        #expect(abs(joined.box.bounds.minX - 0.1) < 0.001 && abs(joined.box.bounds.maxX - 0.36) < 0.001)
+        let word = RecognitionTiles.joined(line("abcdefghijkl", x: 100, y: 50), line("ghijklmnopqr", x: 160, y: 50), size: size)
+        #expect(word.text == "abcdefghijklmnopqr")
+        // One that contains the other wins.
+        #expect(RecognitionTiles.joined(line("alpha beta", x: 100, y: 50), line("beta", x: 160, y: 50), size: size).text == "alpha beta")
+        #expect(RecognitionTiles.joined(line("al", x: 100, y: 50), line("alpha beta", x: 100, y: 50), size: size).text == "alpha beta")
+    }
+
+    @Test("A line that two tiles, or a tile and the whole picture, have is in the text once, and separate columns stay apart")
+    func merging() {
+        let tiles = RecognitionTiles(width: 2_000, height: 1_000)  // 1,200 a side: two columns that share 856…1,144
+        func at(_ text: String, _ x: Double, _ y: Double, height: Double = 20, slope: Double = 0, of total: Double = 1_000) -> RecognizedTextLine {
+            func quad(_ x: Double, _ width: Double) -> NormalizedQuad {
+                let (x, y, w, h) = (x / 2_000, y / total, width / 2_000, height / total)
+                return NormalizedQuad(topLeft: CGPoint(x: x, y: y), topRight: CGPoint(x: x + w, y: y + slope), bottomRight: CGPoint(x: x + w, y: y + h + slope), bottomLeft: CGPoint(x: x, y: y + h))
+            }
+            return RecognizedTextLine(text: text, box: quad(x, 10 * Double(text.count)), characterBoxes: text.indices.map { quad(x + 10 * Double(text.distance(from: text.startIndex, to: $0)), 10) })
+        }
+        func texts(_ whole: [RecognizedTextLine], _ left: [RecognizedTextLine], _ right: [RecognizedTextLine]) -> [String] {
+            RecognizedText(lines: tiles.merged(whole: whole, parts: [[left, right]])).lines.map(\.text)
+        }
+        let hours = "Opening hours: Monday to Friday"
+        // The last word alone, a little higher and with an inexact slope.
+        #expect(texts([at(hours, 800, 100)], [at(hours, 800, 100)], [at("Friday", 1_050, 97, slope: 0.015)]) == [hours])
+        #expect(texts([], [at("alpha beta", 900, 100)], [at("beta go", 960, 98, slope: 0.015)]) == ["alpha beta go"])
+        #expect(texts([], [at("left column", 500, 100)], [at("right column", 1_200, 100)]) == ["left column", "right column"])
+        #expect(texts([at("only seen as a whole", 100, 300)], [at("tile", 100, 100)], []) == ["tile", "only seen as a whole"])
+        // A headline comes from the whole picture; a tile has only a part of it.
+        #expect(texts([at("HEADLINE", 900, 100, height: 200)], [at("HEAD", 900, 110, height: 180)], [at("LINE", 940, 110, height: 180)]) == ["HEADLINE"])
+        // The lower edge of the upper tile cuts a line, which is whole in the tile below.
+        let rows = RecognitionTiles(width: 2_000, height: 2_000)
+        let found = rows.merged(whole: [], parts: [[[at("cut", 100, 1_118, height: 24, of: 2_000)], []], [[at("whole line", 100, 1_115, height: 40, of: 2_000)], []]])
+        #expect(found.map(\.text) == ["whole line"])
+    }
+
+    @Test("Tiles cover the picture, overlap, and stay few", arguments: [(1_200, 800, 1), (1_920, 1_080, 2), (4_000, 3_000, 4), (8_192, 8_192, 25), (8_192, 40, 5)])
+    func tiles(width: Int, height: Int, count: Int) {
+        let tiles = RecognitionTiles(width: width, height: height)
+        #expect(tiles.rows.flatMap(\.self).count == count)
+        for row in tiles.rows {
+            #expect(row.first?.area.minX == 0 && row.last?.area.maxX == CGFloat(width))
+            #expect(Swift.zip(row, row.dropFirst()).allSatisfy { $0.area.maxX - $1.area.minX >= 200 })
+        }
+        #expect(tiles.rows.first?.first?.area.minY == 0 && tiles.rows.last?.first?.area.maxY == CGFloat(height))
+        #expect(Swift.zip(tiles.rows, tiles.rows.dropFirst()).allSatisfy { $0[0].area.maxY - $1[0].area.minY >= 200 })
+    }
 }

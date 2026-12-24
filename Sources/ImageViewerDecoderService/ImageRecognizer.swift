@@ -14,13 +14,44 @@ struct ImageRecognizer: Sendable {
     func text(in image: CGImage) async throws -> ImageViewerCore.RecognizedText {
         // Vision refuses pictures that are too small for a single character.
         guard min(image.width, image.height) > 2 else { return ImageViewerCore.RecognizedText(lines: []) }
+        let picture = Self.reduced(image)
+        let tiles = RecognitionTiles(width: picture.width, height: picture.height)
+        let whole = CGRect(x: 0, y: 0, width: picture.width, height: picture.height)
+        guard !tiles.isSingle else { return ImageViewerCore.RecognizedText(lines: try await Self.lines(in: whole, of: picture)) }
+        // Two at a time: more are hardly faster and need more memory.
+        let areas = [whole] + tiles.rows.flatMap { $0.map(\.area) }
+        var found = Array(repeating: [RecognizedTextLine](), count: areas.count)
+        try await withThrowingTaskGroup(of: (Int, [RecognizedTextLine]).self) { group in
+            for index in areas.indices {
+                if index >= 2, let (done, lines) = try await group.next() { found[done] = lines }
+                group.addTask { (index, try await Self.lines(in: areas[index], of: picture)) }
+            }
+            for try await (done, lines) in group { found[done] = lines }
+        }
+        var next = 1
+        let parts = tiles.rows.map { row in row.map { _ in defer { next += 1 }; return found[next] } }
+        return ImageViewerCore.RecognizedText(lines: tiles.merged(whole: found[0], parts: parts))
+    }
+
+    /// The lines in a part of the picture, with their places on the whole picture.
+    private static func lines(in area: CGRect, of picture: CGImage) async throws -> [RecognizedTextLine] {
+        guard let part = picture.cropping(to: area) else { return [] }
         var request = RecognizeTextRequest()
         request.recognitionLevel = .accurate
-        request.recognitionLanguages = Self.languages
+        request.recognitionLanguages = languages
         request.usesLanguageCorrection = true
-        let observations = try await request.perform(on: Self.reduced(image))
+        let observations = try await request.perform(on: part)
         try Task.checkCancellation()
-        return ImageViewerCore.RecognizedText(lines: observations.compactMap(Self.line))
+        let (width, height) = (CGFloat(picture.width), CGFloat(picture.height))
+        func place(_ point: CGPoint) -> CGPoint {
+            CGPoint(x: min((area.minX + point.x * area.width) / width, 1), y: min((area.minY + point.y * area.height) / height, 1))
+        }
+        func place(_ box: NormalizedQuad) -> NormalizedQuad {
+            NormalizedQuad(topLeft: place(box.topLeft), topRight: place(box.topRight), bottomRight: place(box.bottomRight), bottomLeft: place(box.bottomLeft))
+        }
+        return observations.compactMap(line).map {
+            RecognizedTextLine(text: $0.text, box: place($0.box), characterBoxes: $0.characterBoxes.map(place))
+        }
     }
 
     private static func line(_ observation: RecognizedTextObservation) -> RecognizedTextLine? {

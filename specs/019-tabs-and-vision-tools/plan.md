@@ -94,7 +94,8 @@ Sources/ImageViewerCore/
 └── IPC/DecoderXPCProtocol.swift               # ③ two calls
 
 Sources/ImageViewerDecoderService/
-└── ImageRecognizer.swift                      # new ③
+├── ImageRecognizer.swift                      # new ③
+└── RecognitionTiles.swift                     # new ③
 
 Sources/ImageViewerMacApp/
 ├── App/ImageViewerApp.swift                   # ① Settings scene only; model loses app-wide state

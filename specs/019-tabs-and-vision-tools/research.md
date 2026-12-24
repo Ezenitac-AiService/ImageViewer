@@ -150,6 +150,20 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
   signing the same bundle again. The system prepares its language model once per app. SC-005 now covers
   prepared recognition, and a new edge case requires a "Preparing…" message with Cancel. That it may
   repeat after a system update is [INFERRED].
+- **Finding while writing T072 [MEASURED]**: Vision returns no line at all, or only some, when all text is lower than
+  about one percent of the picture. That includes ordinary screenshots. No option or other size of the whole
+  picture solved it reliably:
+
+| Page | Whole picture | Overlapping tiles, `1,200–2,000 px` a side |
+|------|---------------|--------------------------------------------|
+| `1,920 × 1,080`, 50 lines of 13 px | nothing | all |
+| `4,000 × 3,000`, 60 lines of 34 px | nothing | all |
+| `5,120 × 2,880`, 90 lines of 24 px | nothing | all |
+| `3,000 × 4,000`, 80 lines of 34 px | 45 lines | all |
+
+  **Decision**: A picture with a side above `1,200 px` is read as a whole and in overlapping tiles, two at a time. Lines
+  that cross tiles are joined between words, and a line found twice is kept once. Large and tilted text
+  comes from the whole picture.
 - The Korean-first order is fixed in one place and covered by a test, because the wrong order loses
   Korean without any error.
 - **Limit of the evidence**: test pages were drawn with the system font. Photos and scans are less
