@@ -22,7 +22,9 @@ struct FilterPerfTests {
                 result = filter.apply(items)
             }
         }
+        let limit = PerfBudget.scaled(.milliseconds(100))
+        PerfBudget.report("filter 10,000 items, per keystroke", elapsed / 5, limit: limit)
         #expect(!result.isEmpty)
-        #expect(elapsed / 5 <= PerfBudget.scaled(.milliseconds(100)), "per keystroke: \(elapsed / 5)")
+        #expect(elapsed / 5 <= limit, "per keystroke: \(elapsed / 5)")
     }
 }

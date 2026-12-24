@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repository governance verifier for macOS-native ImageViewer (Constitution v4.1.0).
+"""Repository governance verifier for macOS-native ImageViewer (Constitution v6.0.0).
 
 Checks:
 - SC-001: Zero retired Rust/Linux/Android/Intel paths on main.
@@ -10,6 +10,7 @@ Checks:
 - 018 US1 (Constitution v5.0.0): macOS 26+ platform baseline. No `macos-15` runners in workflows,
   `LSMinimumSystemVersion` 26.0 in both plist templates, `.macOS(.v26)` in Package.swift, no
   macOS 15 support claims in current docs, and no `#available` guard at or below the baseline.
+- 019 T124 (Constitution v6.0.0): which checks GitHub runs, and when. See `check_division_of_checks`.
 """
 
 from __future__ import annotations
@@ -230,6 +231,106 @@ def check_release_version(root: pathlib.Path) -> list[str]:
     return []
 
 
+# 019 T124: the ruleset of `main` requires these names.
+REQUIRED_JOBS = {
+    "ci.yml": "Build, Test & Sanitizers (macos-26)",
+    "dependency-audit.yml": "Governance Audit (macos-26)",
+}
+SANITIZERS = ("thread", "address")
+RELEASE_TAG_REF = "ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}"
+ONLY_PULL_REQUESTS = "${{ github.event_name == 'pull_request' }}"
+
+
+def _blocks(text: str, indent: int) -> dict[str, str]:
+    """The keys at one depth of a workflow, each with its text. Enough for the plain YAML used here, without a package."""
+    blocks: dict[str, str] = {}
+    key = None
+    for line in text.splitlines():
+        depth = len(line) - len(line.lstrip())
+        match = re.match(r"\s*([\w-]+):", line)
+        if depth == indent and match:
+            key = match.group(1)
+            blocks[key] = line + "\n"
+        elif depth < indent:
+            key = None
+        elif key is not None:
+            blocks[key] += line + "\n"
+    return blocks
+
+
+def _value(job: str, key: str) -> str | None:
+    """A one-line value of a job, such as its `name`."""
+    text = _blocks(job, 4).get(key)
+    return None if text is None else text.split(":", 1)[1].strip()
+
+
+def _sanitizers(job: str) -> set[str]:
+    found = set(re.findall(r"--sanitize=(\w+)", job))
+    matrix = re.search(r"^ +sanitizer: \[([^\]]*)\]", job, re.MULTILINE)
+    if matrix and "--sanitize=${{ matrix.sanitizer }}" in job:
+        found |= {name.strip() for name in matrix.group(1).split(",")}
+    return found
+
+
+def check_division_of_checks(root: pathlib.Path) -> list[str]:
+    """019 T124 (Constitution v6.0.0, research R16): GitHub checks each commit of a pull request once and without timing
+    tests, runs the sanitizers on `main` and before a release, and releases only the commit of the tag."""
+    errors: list[str] = []
+    workflows: dict[str, dict[str, str]] = {}
+    for name in (*REQUIRED_JOBS, "release.yml"):
+        path = root / ".github/workflows" / name
+        if not path.exists():
+            errors.append(f"{name} is missing")
+            continue
+        text = "\n".join(re.sub(r"(^|\s)#.*", "", line) for line in path.read_text(encoding="utf-8").splitlines())
+        workflows[name] = _blocks(text, 0)
+        for line in text.splitlines():
+            if "swift test" in line and "--skip PerfTests" not in line:
+                errors.append(f"{name} runs timing tests; they belong to packaging/verify/local-check.py")
+
+    for name, required in REQUIRED_JOBS.items():
+        if name not in workflows:
+            continue
+        jobs = _blocks(workflows[name].get("jobs", ""), 2)
+        job = next((job for job in jobs.values() if _value(job, "name") == required), None)
+        if job is None:
+            errors.append(f"{name} has no job named '{required}', which the ruleset of main requires")
+        elif _value(job, "if") is not None:
+            errors.append(f"{name}: '{required}' can be skipped, and GitHub counts a skipped job as passed")
+        push = _blocks(workflows[name].get("on", ""), 2).get("push", "")
+        if _value(push, "branches") not in ("[ main ]", "[main]"):
+            errors.append(f"{name}: a push must start it only on main, otherwise a commit of a pull request is checked twice")
+
+    if "ci.yml" in workflows:
+        ci = workflows["ci.yml"]
+        jobs = _blocks(ci.get("jobs", ""), 2).values()
+        on_main = [job for job in jobs if _value(job, "if") in (None, "github.event_name == 'push'")]
+        for sanitizer in SANITIZERS:
+            if not any(sanitizer in _sanitizers(job) for job in on_main):
+                errors.append(f"ci.yml does not run the {sanitizer} sanitizer on main")
+        concurrency = _blocks(ci.get("concurrency", ""), 2)
+        if concurrency:
+            if "github.sha" not in concurrency.get("group", ""):
+                errors.append("ci.yml: every commit on main needs a concurrency group of its own (github.sha)")
+            cancel = concurrency.get("cancel-in-progress", ": false").split(":", 1)[1].strip()
+            if cancel not in ("false", ONLY_PULL_REQUESTS):
+                errors.append("ci.yml: a later push can cancel a check on main")
+
+    if "release.yml" in workflows:
+        jobs = _blocks(workflows["release.yml"].get("jobs", ""), 2)
+        for key, job in jobs.items():
+            if job.count("actions/checkout@") != job.count(RELEASE_TAG_REF):
+                errors.append(f"release.yml: job '{key}' must check out the commit of the tag ({RELEASE_TAG_REF})")
+        publish = jobs.get("publish-draft", "")
+        if not publish or _value(publish, "if") is not None:
+            errors.append("release.yml: 'publish-draft' must exist and have no `if`, so that it runs only when all it needs has passed")
+        needs = re.findall(r"[\w-]+", _value(publish, "needs") or "")
+        for sanitizer in SANITIZERS:
+            if not any(sanitizer in _sanitizers(jobs.get(key, "")) and _value(jobs[key], "if") is None for key in needs):
+                errors.append(f"release.yml publishes without waiting for the {sanitizer} sanitizer")
+    return errors
+
+
 def run_all(root: pathlib.Path) -> list[str]:
     errors: list[str] = []
     errors.extend(check_retired_paths(root))
@@ -239,6 +340,7 @@ def run_all(root: pathlib.Path) -> list[str]:
     errors.extend(check_stale_active_claims(root))
     errors.extend(check_platform_baseline(root))
     errors.extend(check_release_version(root))
+    errors.extend(check_division_of_checks(root))
     return errors
 
 
@@ -249,7 +351,7 @@ def main() -> int:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
-    print("OK: Repository governance checks passed (SC-001, SC-002, SC-006, SC-007, 018 macOS 26 baseline).")
+    print("OK: Repository governance checks passed (SC-001, SC-002, SC-006, SC-007, 018 macOS 26 baseline, 019 division of checks).")
     return 0
 
 

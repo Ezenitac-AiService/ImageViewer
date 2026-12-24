@@ -29,6 +29,13 @@
 - Q: Do the thumbnail strip mode, HDR display, and filename sort order apply to one tab or to all when changed in the toolbar or menu? → A: **To all** — they stay app-wide, as today.
 - Q: Which operation does `⌘Z` undo? → A: **Option A** — the last operation of the tab in front. Closing a tab discards its Undo step.
 
+### Session 2026-12-24
+
+- Q: Where do the full checks of a pull request run, after GitHub runners were slow or missing for days? → A: **On the development Mac**. GitHub checks each pull request once with the build, the functional tests, packaging, and the launch check, and runs the sanitizers after the merge (Constitution `v6.0.0`, research R16).
+- Q: Which Mac decides whether the app is fast and small enough? → A: **The MacBook Neo**, on which the app is used most. The MacBook Pro 14-inch is the development Mac since 2026-12-24, and shortens builds and tests.
+- Q: Which `macOS` does the app support? → A: **`macOS 27` or later**, in a pull request of its own after pull request ③. Pull request ③ still merges on the `macOS 26` baseline (Constitution "Transition to `macOS 27`").
+- Q: Pull request ③ already has 56 files. Does it also carry the change of the checks and the correction to US2? → A: **No**. The checks and the correction get pull requests of their own (Delivery).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Independent Windows (Priority: P1)
@@ -68,7 +75,7 @@ As a user comparing folders and archives, I want to open them as tabs in one win
 2. **Given** the front window, **When** the user presses `⌘T`, **Then** a new tab opens at the current folder and comes to the front.
 3. **Given** several tabs, **When** the user switches tabs, **Then** each tab shows its own image, zoom, scroll position, selection, filter, and Back/Forward history exactly as it was left.
 4. **Given** a closed tab, **When** the user presses `⌘⇧T`, **Then** it reopens with the same folder or archive, the same current item, and the same view mode. Repeating the shortcut reopens earlier tabs, up to `10`.
-5. **Given** a closed tab whose folder no longer exists or cannot be accessed, **When** the user reopens it, **Then** a localized message says so, no empty tab is left behind, and the next `⌘⇧T` tries the one before it.
+5. **Given** a closed tab whose folder no longer exists or cannot be accessed, **When** the user reopens it, **Then** a localized message says so, no empty tab is left behind, and the next `⌘⇧T` tries the one before it. The same holds for a location that does not answer in time or whose volume is not connected; the message then says that it is not reachable now, and a later `⌘⇧T` tries it again.
 6. **Given** a tab playing a video or a slideshow, **When** another tab comes to the front, **Then** the video and the slideshow pause, and no sound comes from the hidden tab. The slideshow and the video continue when the tab returns if they were playing.
 7. **Given** a window with tabs, **When** the user presses `⌘W`, **Then** only the front tab closes. Closing the last tab closes the window.
 8. **Given** a window with tabs, **When** the user drags a tab out or merges windows with the standard system commands, **Then** the tab keeps its complete state.
@@ -111,10 +118,11 @@ As a user viewing an image with a QR code, I want to see what the code contains 
 
 1. **Given** an image with a QR code, **When** the user runs "Read QR Code", **Then** the code is marked on the image and its complete content is shown as text with a Copy button.
 2. **Given** a code with an `http` or `https` address, **When** its content is shown, **Then** an "Open in Browser" button is offered. Pressing it shows a confirmation with the complete address and its host name, and Cancel is the default choice.
-3. **Given** a code with any other content or address type, **When** its content is shown, **Then** only Copy is offered.
+3. **Given** a code with any other text or address type, **When** its content is shown, **Then** only Copy is offered.
 4. **Given** an image with several codes, **When** recognition finishes, **Then** each code is marked and can be chosen separately.
 5. **Given** any code, **When** it is read, **Then** nothing is opened, copied, or sent until the user chooses an action.
 6. **Given** an image without a QR code, **When** recognition finishes, **Then** a short localized notice says that no code was found.
+7. **Given** a code whose content is not text, **When** recognition finishes, **Then** a localized notice says that a code was found but its content is not text, and neither Copy nor "Open in Browser" is offered for it. Codes with text in the same image are shown as usual.
 
 ---
 
@@ -149,7 +157,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 - **Opening takes time**: While an archive is still being read, the tab keeps showing what it showed. Browsing works and prompts can be opened, but a file operation of that tab, including Undo, is refused with a localized message until the opening has ended, and it is not queued. Other tabs are not affected. When the reading takes longer than `1 s`, the tab says that the archive is being opened and offers a Cancel button. Cancelling ends the opening, and the tab keeps what it shows, as after a failed opening. Closing the tab, `⌘T`, and the saved list of windows and tabs use the location that the tab shows, not the one that is being opened. A tab that has shown nothing yet, such as a new background tab or a restored one, counts with the location that it was made for. If the user opens something else meanwhile, the last opening wins, and the earlier one changes nothing any more. If the archive is trashed or moved from another tab meanwhile, the tab shows the state of "Deleted current folder", never the archive. If opening a folder or an archive fails, the tab keeps what it showed, with its folder access, its archive password, and its Undo step; only its prompts are closed.
 - **Undo after closing**: Each tab has its own single Undo step. Closing the tab discards it, and reopening the tab does not bring it back. Opening another folder, archive, or file in the tab discards it too, as today. When the app itself lists the same location again, the step stays. If some files of the step are gone, `⌘Z` restores the others and says which ones it could not restore. If the step is about one file and that file is gone, nothing changes, a localized message says so, and the step stays. Files already in the Trash stay there.
 - **Password-protected archives**: A reopened tab asks for the password again. Passwords are never kept for closed tabs.
-- **Restoring at start**: A saved tab whose location is missing or inaccessible is skipped, and one localized notice gives the number of skipped tabs. If nothing can be restored, the app starts as it does without the setting. If the location of a restored tab goes away after the start but before the tab is first shown, the tab stays and shows the missing-folder state when it is shown. With more than `40` tabs open at quit, the rest are not saved, and the same notice includes their number. A damaged saved list is ignored. Items opened from Finder at the same moment open in addition to the restored ones and come to the front.
+- **Restoring at start**: A saved tab whose location is missing or inaccessible is skipped, and one localized notice gives the number of skipped tabs. If nothing can be restored, the app starts as it does without the setting. If the location of a restored tab goes away after the start but before the tab is first shown, the tab stays and shows the missing-folder state when it is shown. When it exists then but can no longer be read, the tab stays as well, and the text says that it cannot be opened, not that it was moved or is missing. A location is inaccessible when it exists but cannot be opened for reading. A location that does not answer in time, such as a folder on a network volume or in iCloud Drive, does not delay the start: its tab stays, is not counted, and is checked again when it is shown. The same holds for a location on a volume that is not connected; the start connects no volume and asks for no password. If the location still does not answer when its tab is shown, or its volume is still not connected, the text says that it is not reachable now, not that it is missing or cannot be opened. The tab opens it as soon as it answers, or when the tab is shown again with the volume connected. With more than `40` tabs open at quit, the rest are not saved, and the same notice includes their number. A damaged saved list is ignored. Items opened from Finder at the same moment open in addition to the restored ones and come to the front.
 - **Many tabs**: Opening tabs is not limited in number, but hidden tabs must not keep full-size images in memory (FR-011).
 - **Locks**: Each tab has its own rotation lock, zoom lock, and locked values. Zooming or rotating in one tab never changes the locked value of another. A new tab starts with the last saved lock state and values.
 - **Other viewing options**: Wheel mode, wheel sensitivity, gestures, edge click, tooltips, thumbnail strip mode, HDR display, and filename sort order stay app-wide. Changing one of them in a toolbar or menu changes every window and tab.
@@ -162,6 +170,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 - **Animated images and videos**: Recognition uses the frame on screen for animated images and pauses the animation while the result is visible. It is unavailable for videos and in the browser grid.
 - **Very large or unusual images**: Recognition may use a reduced copy of a very large image. It never exceeds the existing image limits and never crashes on extreme sizes or aspect ratios.
 - **Hostile code content**: Control characters, line breaks, and text-direction marks in QR content are shown visibly or removed. Addresses with look-alike characters are shown in their encoded form. Content longer than `4,096` characters is shortened on screen but copied completely.
+- **Code without text**: A QR code can hold bytes that are no text. The app never guesses a content for it. It is not reported as "no code found", but with the notice of US4 scenario 7.
 - **Text field focus**: `⌘T`, `⌘⇧T`, and the recognition commands do nothing while a modal prompt is open in that tab. Copying in a focused text field always copies from the field.
 
 ## Requirements *(mandatory)*
@@ -196,8 +205,8 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 
 **QR codes**
 
-- **FR-016**: "Read QR Code" MUST show every code found in the current image with its complete content and a Copy action.
-- **FR-017**: Only valid `http` and `https` addresses MAY be offered for opening, only after a confirmation that shows the complete address and host name with Cancel as the default. The address MUST be handed to the user's default browser.
+- **FR-016**: "Read QR Code" MUST show every code found in the current image with its complete content and a Copy action. For a code whose content is not text, a localized notice MUST say so instead, without Copy or Open.
+- **FR-017**: Only valid `http` and `https` addresses MAY be offered for opening, only after a confirmation that shows the complete address and host name with Cancel as the default. The address MUST be handed to the user's default browser, and not to another app that is registered for the site.
 - **FR-018**: The app MUST treat recognized content as untrusted. It MUST NOT open, run, save, or copy it by itself.
 
 **Privacy and safety**
@@ -213,7 +222,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 **General**
 
 - **FR-023**: Every new command, notice, and control MUST have Korean and English text in parity and be announced by VoiceOver. Recognized text MUST be readable by VoiceOver.
-- **FR-024**: Existing `008`–`018` behavior MUST stay the same in every pull request for a user with one window and no tabs, except where this document states a change.
+- **FR-024**: Existing `008`–`018` behavior MUST stay the same in every pull request for a user with one window and no tabs, except where this document states a change. One stated correction: photos that the camera stored turned or mirrored (EXIF orientation 6, 7, and 8) are shown upright; they were upside down or empty since `008`.
 - **FR-025**: The Korean and English roadmap, capabilities, and changelog MUST be updated together: `018` and its follow-up fixes as merged, and `019` as implemented.
 
 ### Key Entities
@@ -230,12 +239,14 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 
 ### Measurable Outcomes
 
+An automated check of a time limit runs alone on a quiet Mac and measures up to three times, because another program can only make a run look slower. The limit is met when one of these runs is within it. Every value is recorded with its attempt, and the limit itself is never raised.
+
 - **SC-001**: In a scripted run with 3 windows and 100 mixed actions in one of them, the other two show zero changes in folder, image, zoom, selection, filter, sort, layout, and card size.
 - **SC-002**: Switching to a tab whose image was seen before shows it within `200 ms`, and switching between 10 open tabs for 100 rounds loses no state.
 - **SC-003**: With 10 tabs on folders of large photos, memory use is at most `150 MB` above that of a single tab, measured 5 seconds after the last switch.
-- **SC-004**: `⌘⇧T` restores the correct location and item in 100% of cases where the location still exists.
-- **SC-004a**: With restoring on, 100% of the saved tabs (up to `40`) whose location still exists return in the right window and order in a run with 3 windows and 20 tabs, and the first image appears no later than `500 ms` after it would without restoring.
-- **SC-005**: Text recognition on a 12-megapixel screenshot or scan finishes within `3 s`, and controls respond within `100 ms` meanwhile. The first recognition after installing the app is excluded, because the system prepares it once (measured at about `16 s`). It MUST finish within `60 s` or end with a message.
+- **SC-004**: `⌘⇧T` restores the correct location and item in 100% of cases where the location still exists and can be opened for reading.
+- **SC-004a**: With restoring on, 100% of the saved tabs (up to `40`) whose location still exists and can be opened for reading return in the right window and order in a run with 3 windows and 20 tabs, and the first image appears no later than `500 ms` after it would without restoring.
+- **SC-005**: Text recognition on a 12-megapixel screenshot or scan finishes within `3 s`, and controls respond within `100 ms` meanwhile. The first recognition after installing the app is excluded, because the system prepares it once (measured at about `16 s`). It MUST finish within `60 s` or end with a message. The time limits are judged on the daily-use Mac (MacBook Neo; Constitution "Target Devices"). A pull request that changes recognition records this check or lists it as unverified, and a release needs it. The development Mac only shows regressions. The virtual machines of CI recognize with the CPU only (research R12), so they do not check this limit.
 - **SC-006**: On a fixed set of clean Korean and English test images, at least 95% of characters are recognized correctly.
 - **SC-007**: On a fixed set of 20 QR test images (rotated, small, several codes), at least 95% of the codes are read, and 100% of the read contents are correct.
 - **SC-008**: Across all tests with hostile code contents, zero addresses are opened without confirmation, and zero non-web addresses are offered for opening.
@@ -259,6 +270,8 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 
 - **PR ①**: US1 (FR-001–FR-005). Merges first, because it changes the foundation of the app.
 - **PR ②**: US2 and US5 (FR-006–FR-011, FR-022, and the Finder setting of FR-003). Needs PR ①.
-- **PR ③**: US3 and US4 (FR-012–FR-021). Needs PR ①, not PR ②.
+- **PR ③**: US3 and US4 (FR-012–FR-021). Needs PR ① and PR ④, not PR ②.
+- **PR ④**: How pull requests are checked (Constitution `v6.0.0`, research R16), without any change of the app. Merges before PR ③. It has to be opened before 2026-12-25, also as a draft, because later ones may not merge on the `macOS 26` baseline (Constitution "Transition to `macOS 27`"). If it is not, its tasks stay in PR ③.
+- **PR ⑤**: A correction to US2 that was found after PR ② had merged: closed and saved locations that cannot be read or do not answer (US2 scenario 5, FR-008a). Comes after the pull request for `macOS 27`, for the same reason, and before the next release.
 - FR-023 and FR-024 apply to every pull request. Each one updates the documents of FR-025 for its own part, and the first also marks `018` as merged.
 - Each pull request can be merged and released alone. Work on the next one continues while the checks of the previous one run.

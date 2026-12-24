@@ -15,8 +15,9 @@ struct JustifiedLayoutPerfTests {
                 rows = JustifiedRowLayout.rows(aspectRatios: ratios, containerWidth: width, targetHeight: 180, spacing: 10)
             }
         }
-        print("[perf] justified layout 10,000 items × 5 widths: \(elapsed)")
+        let limit = PerfBudget.scaled(.seconds(1))
+        PerfBudget.report("justified layout of 10,000 items, 5 widths", elapsed, limit: limit)
         #expect(rows.flatMap(\.frames).count == ratios.count)
-        #expect(elapsed < PerfBudget.scaled(.seconds(1)))
+        #expect(elapsed < limit)
     }
 }
