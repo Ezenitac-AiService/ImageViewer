@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ImageViewerCore
 
 /// Opens and tracks the viewer windows (`019` contracts C2 and C3, FR-003).
@@ -15,6 +16,9 @@ final class WindowCoordinator {
     private let makeWindow: @MainActor () -> NSWindow
     private let frameName: String?
     let allowsTabs: Bool
+    private var restoreSetting: AnyCancellable?
+    var hasRestored = false
+    var notRestoredCount = 0
     /// The tabs closed in this run (FR-008).
     private(set) var closedTabs = ClosedTabStack() {
         didSet { front.hasClosedTabs = !closedTabs.isEmpty }
@@ -33,6 +37,9 @@ final class WindowCoordinator {
         self.frameName = frameName
         self.allowsTabs = allowsTabs
         NSWindow.allowsAutomaticWindowTabbing = allowsTabs
+        // The list exists only while the setting is on (FR-008a).
+        restoreSetting = context.settings.$settings.map(\.restoreWindowsAndTabs).removeDuplicates()
+            .sink { isOn in if !isOn { try? context.savedWindows?.erase() } }
     }
 
     var sessions: [MacViewerModel] { controllers.map(\.model) }
@@ -53,10 +60,15 @@ final class WindowCoordinator {
 
     // MARK: Opening
 
-    /// Opens every folder and archive in its own window, and the images of one folder in one window.
+    /// Opens every folder and archive in its own window or tab, and the images of one folder in one.
     func open(_ urls: [URL]) {
+        restoreSavedWindows()  // what the user opens now comes to the front of it
         let targets = Self.targets(in: urls)
-        for url in targets.prefix(Self.maxItemsPerRequest) { openWindow().openSelectedURL(url, acquireSecurityScope: true) }
+        for url in targets.prefix(Self.maxItemsPerRequest) {
+            let opensTab = context.settings.settings.finderOpenTarget == .newTab
+            let model = opensTab ? openTab(nil)?.model : openWindow()
+            model?.openSelectedURL(url, acquireSecurityScope: true)
+        }
         let left = targets.count - Self.maxItemsPerRequest
         if left > 0, let model = front.model {
             model.gallery.post(.openLimit, String(format: model.localized("open.limit"), Self.maxItemsPerRequest, left))
@@ -86,8 +98,9 @@ final class WindowCoordinator {
     }
 
     @discardableResult
-    private func openWindow() -> MacViewerModel {
+    func openWindow() -> MacViewerModel {
         let controller = makeController()
+        controller.loadContentIfNeeded()
         place(controller.window)
         controllers.append(controller)
         setFront(controller.model)
@@ -102,7 +115,10 @@ final class WindowCoordinator {
             self?.updateVisibility()
         }
         controller.onTabsChange = { [weak self] in self?.updateVisibility() }
-        controller.onFullscreenChange = { [weak self] _ in self?.onFullscreenChange() }
+        controller.onFullscreenChange = { [weak self] _ in
+            self?.controllers.forEach { $0.applyLevel() }
+            self?.onFullscreenChange()
+        }
         controller.model.openTabs = { [weak self, weak controller] places in
             guard let self, let controller else { return }
             // Each one goes right behind this tab, so the last one first keeps their order.
@@ -114,12 +130,16 @@ final class WindowCoordinator {
 
     /// The selected tab of every window is shown, the others are hidden (FR-011).
     func updateVisibility() {
+        shareAlwaysOnTop()
         func isFront(_ controller: ViewerWindowController) -> Bool {
             controller.window.tabGroup?.selectedWindow.map { $0 === controller.window } ?? true
         }
         // What is hidden lets go of its memory first.
         for controller in controllers where !isFront(controller) { controller.model.hideTab() }
-        for controller in controllers where isFront(controller) { controller.model.showTab() }
+        for controller in controllers where isFront(controller) {
+            controller.loadContentIfNeeded()
+            controller.model.showTab()
+        }
     }
 
     // MARK: Tabs (FR-007, FR-008, contract C5)
@@ -149,12 +169,13 @@ final class WindowCoordinator {
         return controller
     }
 
-    private func addTab(_ place: ClosedTabRecord?, behind host: ViewerWindowController) -> ViewerWindowController {
+    func addTab(_ place: ClosedTabRecord?, behind host: ViewerWindowController, ordered: NSWindow.OrderingMode = .above) -> ViewerWindowController {
         let controller = makeController()
         controller.model.madeFor = place
         controller.model.isTabHidden = true
+        controller.isAlwaysOnTop = host.isAlwaysOnTop
         controllers.append(controller)
-        host.window.addTabbedWindow(controller.window, ordered: .above)
+        host.window.addTabbedWindow(controller.window, ordered: ordered)
         return controller
     }
 
@@ -174,6 +195,28 @@ final class WindowCoordinator {
             model.gallery.post(.closedTabUnavailable, String(format: model.localized("tab.unavailable"), LogRedactor.sanitize(record.url.lastPathComponent)))
         case nil: break
         }
+    }
+
+    // MARK: Always on Top (FR-022, contract C10)
+
+    func toggleAlwaysOnTop() {
+        guard let front = frontController, let group = tabGroups.first else { return }
+        let isOn = !front.isAlwaysOnTop
+        for controller in group { controller.isAlwaysOnTop = isOn }
+        self.front.isAlwaysOnTop = isOn
+    }
+
+    /// A tab that joined a window takes its state. One that left keeps its own.
+    private func shareAlwaysOnTop() {
+        for group in tabGroups {
+            let tabGroup = group[0].window.tabGroup
+            if Set(group.map(\.isAlwaysOnTop)).count > 1 {
+                let isOn = (group.first { $0.knownTabGroup != nil && $0.knownTabGroup === tabGroup } ?? group[0]).isAlwaysOnTop
+                for controller in group { controller.isAlwaysOnTop = isOn }
+            }
+            for controller in group { controller.knownTabGroup = tabGroup }
+        }
+        front.isAlwaysOnTop = frontController?.isAlwaysOnTop ?? false
     }
 
     /// The tabs of each window in their order, the front window first.
@@ -231,6 +274,7 @@ final class WindowCoordinator {
 
     private func setFront(_ model: MacViewerModel?) {
         front.change(to: model)
+        front.isAlwaysOnTop = frontController?.isAlwaysOnTop ?? false
         context.settings.messageTarget = model
     }
 

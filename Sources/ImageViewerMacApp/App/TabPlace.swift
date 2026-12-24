@@ -42,6 +42,15 @@ extension MacViewerModel {
         let access = place.grant as? TabAccess
         replaceAccess(with: access?.grant)
         viewMode = place.viewMode
+        guard ClosedTabStack.exists(place) else {
+            // It went away after the tab was made. The tab stays and says so.
+            authorizedParentRootURL = access?.root
+            let mode: AccessMode = place.openedAsSingleFile ? .singleFile(url: place.url)
+                : place.location.isArchive ? .archive(archiveURL: place.url, entryCount: 0) : .folder(rootURL: place.url, bookmarkState: .none)
+            session = ViewerSession(accessMode: mode, entries: [], currentIndex: nil, slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
+                                    localePreference: settings.locale, isSidebarVisible: session.isSidebarVisible)
+            return showMissing(place.url, watch: FileWatch(path: FolderChange.path(of: place.url)), currentItemID: place.currentItemID)
+        }
         if place.openedAsSingleFile {
             if DirectoryEnumerator.videoExtensions.contains(place.url.pathExtension.lowercased()) {
                 openSingleVideo(url: place.url, keepsAccess: true)

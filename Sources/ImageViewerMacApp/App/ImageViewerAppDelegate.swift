@@ -26,7 +26,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         coordinator.onFullscreenChange = { [weak self] in self?.refreshCursorHider() }
-        coordinator.openEmptyWindowIfNeeded()
+        coordinator.finishLaunching()
         NSApp.activate(ignoringOtherApps: true)
 
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseUp]) { [weak self] event in
@@ -158,6 +158,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
 
     public func applicationWillTerminate(_ notification: Notification) {
         coordinator.saveFrontFrame()
+        coordinator.saveWindows()  // before the sessions let go of their folder access
         sessions().forEach { $0.endSession() }
         if let monitor = mouseMonitor {
             NSEvent.removeMonitor(monitor)

@@ -2004,6 +2004,8 @@ public struct SettingsView: View {
                 Divider()
                 GallerySettingsSection(hub: hub)
                 Divider()
+                TabSettingsSection(hub: hub)
+                Divider()
                 MouseSettingsSection(hub: hub)
                 Divider()
 

@@ -322,3 +322,10 @@
 "menu.newTab" = "새 탭";
 "menu.reopenTab" = "닫은 탭 다시 열기";
 "tab.openInNewTab" = "새 탭에서 열기";
+"tabs.notRestored" = "복원하지 못한 이전 탭: %d개";
+"menu.alwaysOnTop" = "항상 위에 표시";
+"settings.019.finderOpen" = "Finder에서 열 때";
+"settings.019.finderOpen.newWindow" = "새 윈도우";
+"settings.019.finderOpen.newTab" = "새 탭";
+"settings.019.restore" = "윈도우와 탭 복원";
+"settings.019.restore.detail" = "앱을 정상적으로 종료하면 열려 있던 위치를 저장하고 다음에 다시 엽니다. 최대 40개까지 저장합니다.";

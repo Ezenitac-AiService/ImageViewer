@@ -27,6 +27,8 @@ public struct GalleryNotice: Equatable, Sendable {
         case openLimit
         /// The location of a closed tab is gone (`019` FR-008).
         case closedTabUnavailable
+        /// Tabs of the last run that were not saved or not found (`019` FR-008a).
+        case tabsNotRestored
     }
 
     public let kind: Kind

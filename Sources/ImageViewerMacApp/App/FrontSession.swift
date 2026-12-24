@@ -12,6 +12,8 @@ final class FrontSession: ObservableObject {
     var hasWindow: Bool { model != nil }
     /// Whether `⌘⇧T` has something to reopen.
     @Published var hasClosedTabs = false
+    /// The check mark of "Always on Top" (FR-022).
+    @Published var isAlwaysOnTop = false
     /// A prompt in the front tab holds the tab commands back (`019` FR-023, C2).
     var allowsTabCommands: Bool { model?.hasOpenPrompt != true }
 

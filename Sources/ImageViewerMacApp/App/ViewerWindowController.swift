@@ -16,6 +16,12 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     var onClose: (ViewerWindowController, ClosedTabRecord?) -> Void = { _, _ in }
     var onTabsChange: () -> Void = {}
     static let tabbingIdentifier = "viewer"
+    /// "Always on Top" (FR-022). The coordinator keeps all tabs of a window the same.
+    var isAlwaysOnTop = false {
+        didSet { applyLevel() }
+    }
+    /// The tab group at the last look, which tells who joined whom.
+    weak var knownTabGroup: NSWindowTabGroup?
     private var titleUpdates: AnyCancellable?
     private var isEndingOperation = false
 
@@ -29,15 +35,22 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         window.tabbingMode = allowsTabs ? .automatic : .disallowed
         window.tabbingIdentifier = Self.tabbingIdentifier
         window.acceptsMouseMovedEvents = true
-        let content = NSHostingView(rootView: ViewerWindowRoot(model: model))
-        content.sizingOptions = []  // the user sizes the window, not its content
-        window.contentView = content
+        window.collectionBehavior.insert([.managed, .fullScreenPrimary])  // also at the floating level
         window.contentMinSize = Self.minContentSize
         window.delegate = self
         titleUpdates = model.$session.combineLatest(model.$viewMode, model.$madeFor)
             .map { Self.title(for: $0, viewMode: $1, madeFor: $2) }
             .removeDuplicates()
             .sink { [weak window] in window?.title = $0 }
+    }
+
+    /// Builds the views when the tab is first shown. Many tabs open at once, and each would take a moment
+    /// for something that nobody sees yet (SC-004a).
+    func loadContentIfNeeded() {
+        guard !(window.contentView is NSHostingView<ViewerWindowRoot>) else { return }
+        let content = NSHostingView(rootView: ViewerWindowRoot(model: model))
+        content.sizingOptions = []  // the user sizes the window, not its content
+        window.contentView = content
     }
 
     /// The folder or archive, in single view with the current file, never the full path (FR-010).
@@ -55,6 +68,12 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         }
         let parts = [container, file].compactMap { $0 }.map { LogRedactor.sanitize($0) }
         return parts.isEmpty ? "ImageViewer" : parts.joined(separator: " — ")
+    }
+
+    /// Every tab is a window of its own with its own level (R14).
+    func applyLevel() {
+        let level: NSWindow.Level = isAlwaysOnTop ? .floating : .normal
+        if window.level != level { window.level = level }
     }
 
     // MARK: Closing
@@ -104,7 +123,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-private struct ViewerWindowRoot: View {
+struct ViewerWindowRoot: View {
     @ObservedObject var model: MacViewerModel
 
     var body: some View {

@@ -151,6 +151,29 @@ struct SidebarLayoutBoundsTests {
         #expect(alone == NSHostingView(rootView: SettingsView(hub: model.context.settings)).fittingSize)
     }
 
+    @Test("The tab settings fit the settings window without cut-off text (019 T052)", arguments: [AppLocale.ko, .en])
+    func tabSettingsLayout(locale: AppLocale) throws {
+        let dir = try GalleryFixtureBuilder.makeTempRoot("iv-019-tab-settings")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let hub = AppSettingsHub(store: SettingsStore(fileURL: dir.appendingPathComponent("s.json")))
+        hub.update { $0.locale = locale }
+        let table = try #require(NSDictionary(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/ImageViewerMacApp/Resources/\(locale.rawValue).lproj/Localizable.strings")) as? [String: String])
+        for key in ["finderOpen", "finderOpen.newWindow", "finderOpen.newTab", "restore", "restore.detail"] {
+            #expect(table["settings.019.\(key)"]?.isEmpty == false)
+        }
+        func width(_ key: String) -> CGFloat {
+            NSAttributedString(string: table["settings.019.\(key)"] ?? "", attributes: [.font: NSFont.systemFont(ofSize: 13)]).size().width
+        }
+        let inner: CGFloat = 440  // the settings window without its padding
+        #expect(width("finderOpen") + 8 + 220 <= inner && width("restore") + 24 <= inner)
+        #expect(max(width("finderOpen.newWindow"), width("finderOpen.newTab")) <= 180)
+        // The explanation wraps instead of being cut off.
+        let narrow = NSHostingView(rootView: TabSettingsSection(hub: hub).frame(width: inner)).fittingSize
+        let wide = NSHostingView(rootView: TabSettingsSection(hub: hub).frame(width: 3_000)).fittingSize
+        #expect(narrow.width == inner && narrow.height > wide.height)
+    }
+
     @Test("No tree in single-file mode (Q25)")
     func noTreeInSingleFile() throws {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()

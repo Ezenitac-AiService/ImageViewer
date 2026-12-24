@@ -139,6 +139,7 @@ struct ViewerCommands: Commands {
                 Divider()
                 Button(model.localized("menu.fullscreen")) { model.toggleFullscreen() }
                     .keyboardShortcut("f", modifiers: [.control, .command])
+                Toggle(model.localized("menu.alwaysOnTop"), isOn: Binding(get: { front.isAlwaysOnTop }, set: { _ in coordinator.toggleAlwaysOnTop() }))
                 Button(model.localized("menu.thumbnailStrip")) { model.cycleThumbnailStripMode() }
                     .keyboardShortcut("t", modifiers: [.option, .command])
                     .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
