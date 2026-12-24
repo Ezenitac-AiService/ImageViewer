@@ -13,6 +13,9 @@ public struct FolderChange: Equatable, Sendable {
     public var tags: [String: Set<FinderColorTag>]
     /// A folder or an archive came or went, so sidebar trees and cards change as well.
     public var changesContainers: Bool
+    /// Every folder whose own items came, left, or got another name (`019` T111). Made once here, because
+    /// taking 10,000 paths apart again in every window would hold the main actor.
+    public let touchedFolders: Set<String>
     public let origin: UUID
     /// New for every operation; its Undo step keeps it.
     public let operation: OperationID
@@ -22,7 +25,9 @@ public struct FolderChange: Equatable, Sendable {
     public init(directories: Set<String> = [], removed: Set<String> = [], renamed: [String: String] = [:],
                 added: Set<String> = [], tags: [String: Set<FinderColorTag>] = [:], changesContainers: Bool = false,
                 origin: UUID, operation: OperationID = OperationID(), undoes: OperationID? = nil) {
-        self.directories = directories.union(added.map(Self.parent(of:)))
+        let directories = directories.union(added.map(Self.parent(of:)))
+        self.directories = directories
+        touchedFolders = directories.union(removed.map(Self.parent(of:))).union(renamed.keys.map(Self.parent(of:)))
         self.removed = removed
         self.renamed = renamed
         self.added = added
@@ -57,7 +62,7 @@ public struct FolderChange: Equatable, Sendable {
 
     /// The part of `path` below `folder`; call only when `contains` is true.
     public static func relative(_ path: String, to folder: String) -> String {
-        String(path.dropFirst(folder.hasSuffix("/") ? folder.count : folder.count + 1))
+        String(Substring(path.utf8.dropFirst(folder.utf8.count + (folder.hasSuffix("/") ? 0 : 1))))
     }
 
     // MARK: A window's own location

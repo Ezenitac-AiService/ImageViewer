@@ -57,6 +57,26 @@ extension MacViewerModel {
         foldedNameCache.removeAll(keepingCapacity: true)
     }
 
+    /// What `applyCarryOverPolicy()` can change, to put it back when an opening fails (`019` T105).
+    struct CarryOver {
+        fileprivate let text: String
+        fileprivate let kind: MediaKindFilter
+        fileprivate let tags: TagFilterState
+        fileprivate let isRecursive: Bool
+        fileprivate let selection: BrowserSelection
+    }
+
+    var carryOver: CarryOver {
+        get { CarryOver(text: filterText, kind: filterKind, tags: tagFilter, isRecursive: viewOptions.isRecursive, selection: browserSelection) }
+        set {
+            filterText = newValue.text
+            filterKind = newValue.kind
+            tagFilter = newValue.tags
+            viewOptions.isRecursive = newValue.isRecursive
+            browserSelection = newValue.selection  // a changed filter has cleared it
+        }
+    }
+
     // MARK: Favorites (FR-007, Q5, Q9, Q26)
 
     var favoritesStore: FavoritesStore { FavoritesStore(bookmarkStore: bookmarkStore) }
@@ -121,8 +141,12 @@ extension MacViewerModel {
         if updated.favoriteFolders.map(\.bookmark) != settings.favoriteFolders.map(\.bookmark) {
             updateGallerySettings { $0 = updated }
         }
+        let kept = carryOver
         applyCarryOverPolicy()
-        openFolder(url: url, persistBookmark: false, acquireSecurityScope: true)
+        guard openFolder(url: url, persistBookmark: false, acquireSecurityScope: true) else {
+            carryOver = kept
+            return
+        }
         if let current = currentContainer {
             gallery.history.push(HistoryEntry(location: current))
         }

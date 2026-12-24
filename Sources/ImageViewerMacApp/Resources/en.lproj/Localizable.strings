@@ -312,6 +312,8 @@
 
 /* 019 windows and tabs */
 "batch.busyElsewhere" = "Another window is changing files. Try again when it has finished.";
+"archive.opening.wait" = "Try again when the archive has opened.";
+"archive.opening.notice" = "Opening “%@”…";
 "missing.message" = "“%@” was moved or put in the Trash from another window.";
 "missing.openParent" = "Open Parent Folder";
 "open.limit" = "Up to %1$d items open at once. %2$d were not opened.";

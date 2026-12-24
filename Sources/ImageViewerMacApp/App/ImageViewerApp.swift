@@ -129,13 +129,15 @@ public final class MacViewerModel: ObservableObject {
         guard filter.isActive else { return session.entries.enumerated().map { ($0.offset, $0.element) } }
         return session.entries.enumerated().compactMap { idx, entry in
             let key: String
-            if let cached = foldedNameCache[entry.id] {
+            if filter.text.isEmpty {
+                key = ""  // folding 10,000 names takes about 200 ms, and only a text needs them
+            } else if let cached = foldedNameCache[entry.id] ?? scanCoordinator.info(for: entry.id)?.searchKey {
                 key = cached
             } else {
                 key = BrowserItem.foldedSearchKey(URL(fileURLWithPath: entry.id).lastPathComponent)
                 foldedNameCache[entry.id] = key
             }
-            let matches = filter.matchesMedia(searchKey: key, isVideo: entry.mediaKind == .video, tags: entryTags[entry.id] ?? [])
+            let matches = filter.matchesMedia(searchKey: key, isVideo: entry.mediaKind == .video, tags: fileTags(entry.id))
             return matches ? (idx, entry) : nil
         }
     }
@@ -173,6 +175,9 @@ public final class MacViewerModel: ObservableObject {
     var promptFiles = WatchedFiles()
     /// The files of a batch are in place, but the list does not show it yet.
     var isFinishingOperation = false
+    /// The archive that is being read while the window still shows something else (`019` T105).
+    @Published var archiveOpening: ArchiveOpening?
+    var lostDetails: [LostDetails] = []
     /// The recursive mode the list still shows after the setting changed during a file operation.
     var deferredRecursiveListing: Bool?
     @Published public var pendingEncryptedArchiveURL: URL?
@@ -226,6 +231,7 @@ public final class MacViewerModel: ObservableObject {
     var relistTask: Task<Void, Never>?
     var relistRequests = 0
     private var fileLockForwarder: AnyCancellable?
+    private var fileDetailsForwarder: AnyCancellable?
     var decodeTask: Task<Void, Never>?
     private var slideshowTask: Task<Void, Never>?
     private var activeAccess: FolderAccessGrant?
@@ -282,6 +288,8 @@ public final class MacViewerModel: ObservableObject {
             .removeDuplicates()
             .sink { [weak self] _ in self?.objectWillChange.send() }
         fileLockForwarder = context.fileLock.$owner.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
+        // The tag filter, the sidebar, and the Info HUD show tags that the scan has read (`019` T109).
+        fileDetailsForwarder = scanCoordinator.$mediaInfo.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         // Menu enablement (Back/Forward) observes the viewer model only.
         galleryChangeForwarder = gallery.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
@@ -315,11 +323,13 @@ public final class MacViewerModel: ObservableObject {
     public func openSingleVideo(url: URL, acquireSecurityScope: Bool = false, keepsAccess: Bool = false) {
         guard !refuseWhileBatchRuns() else { return }
         closeFilePrompts()
+        archiveOpening = nil  // the last opening wins
         stopSlideshow()
         videoController.teardown()
         // A file that returns keeps its access: a renamed URL could not claim it again.
         if !keepsAccess { takeAccess(to: acquireSecurityScope ? url : nil) }
         missingLocation = nil
+        forgetDetails()
         session = ViewerSession(
             accessMode: .singleFile(url: url),
             entries: [ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 0, mediaKind: .video)],
@@ -361,11 +371,13 @@ public final class MacViewerModel: ObservableObject {
     public func openSingleFile(url: URL, acquireSecurityScope: Bool = false, keepsAccess: Bool = false) {
         guard !refuseWhileBatchRuns() else { return }
         closeFilePrompts()
+        archiveOpening = nil  // the last opening wins
         stopSlideshow()
         videoController.teardown()
         // A file that returns keeps its access: a renamed URL could not claim it again.
         if !keepsAccess { takeAccess(to: acquireSecurityScope ? url : nil) }
         missingLocation = nil
+        forgetDetails()
         session = ViewerSession(
             accessMode: .singleFile(url: url),
             entries: [ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 0)],
@@ -383,6 +395,8 @@ public final class MacViewerModel: ObservableObject {
         scheduleDecode(url: url, isSlideshowAdvance: false)
     }
 
+    /// Returns whether the folder is shown. A folder that cannot be read changes nothing.
+    @discardableResult
     public func openFolder(
         url: URL,
         persistBookmark: Bool = true,
@@ -390,18 +404,13 @@ public final class MacViewerModel: ObservableObject {
         authorizedParentRoot: URL? = nil,
         landing: BoundaryLandingPosition = .first,
         selectedItemID: String? = nil
-    ) {
-        guard !refuseWhileBatchRuns() else { return }
+    ) -> Bool {
+        guard !refuseWhileBatchRuns() else { return false }
         closeFilePrompts()
-        stopSlideshow()
+        archiveOpening = nil  // the last opening wins
         gallery.arbiter.disarm()
-        videoController.teardown()
-        if authorizedParentRoot == nil {
-            takeAccess(to: acquireSecurityScope ? url : nil)
-            authorizedParentRootURL = url
-        } else {
-            authorizedParentRootURL = authorizedParentRoot
-        }
+        // Beside the old access, which stays when the folder cannot be read (`019` T105).
+        let access = authorizedParentRoot == nil && acquireSecurityScope ? context.access.grant(for: url) : nil
         do {
             var entries: [ImageEntry]
             if let dirEnum = enumerator as? DirectoryEnumerator {
@@ -413,6 +422,13 @@ public final class MacViewerModel: ObservableObject {
             } else {
                 entries = try enumerator.enumerateImages(in: url)
             }
+            stopSlideshow()
+            videoController.teardown()
+            if authorizedParentRoot == nil { replaceAccess(with: access) }
+            authorizedParentRootURL = authorizedParentRoot ?? url
+            gallery.pendingRestore = nil
+            gallery.pendingPush = nil
+            forgetDetails()
             var bookmarkState: BookmarkState = .none
             if persistBookmark, let bookmark = try? bookmarkStore.createBookmark(for: url) {
                 settings.lastFolderBookmarkData = bookmark
@@ -443,8 +459,10 @@ public final class MacViewerModel: ObservableObject {
                 currentImage = nil
                 currentInfo = nil
             }
+            return true
         } catch {
             diagnosticMessage = LocalizedStrings.message(for: .sandboxAccessDenied, locale: settings.locale)
+            return false
         }
     }
 
@@ -602,78 +620,6 @@ public final class MacViewerModel: ObservableObject {
         thumbnailCoordinator.activeArchivePasswordData = nil
         pendingEncryptedArchiveURL = nil
         archivePasswordError = nil
-    }
-
-    public func openArchive(url: URL, acquireSecurityScope: Bool = false) {
-        if !batchRunner.isRunning, !isFinishingOperation { closeFilePrompts() }  // at once, not when the task starts
-        Task { @MainActor [weak self] in
-            await self?.loadArchive(url: url, acquireSecurityScope: acquireSecurityScope, authorizedRoot: nil)
-        }
-    }
-
-    /// Indexes an archive inside `DecoderService.xpc` and shows it as a read-only container.
-    /// Inside the authorized root the root's security-scope lease is kept (R1, contract C2);
-    /// a directly opened archive releases it and runs without folder consent (Q25).
-    public func loadArchive(
-        url: URL,
-        acquireSecurityScope: Bool,
-        authorizedRoot: URL?,
-        landing: BoundaryLandingPosition = .first,
-        selectedItemID: String? = nil
-    ) async {
-        guard !refuseWhileBatchRuns() else { return }
-        closeFilePrompts()
-        stopSlideshow()
-        videoController.teardown()
-        gallery.arbiter.disarm()
-        if SecurityScopePolicy.shouldReleaseScope(openingArchive: url, authorizedRoot: authorizedRoot) {
-            takeAccess(to: acquireSecurityScope ? url : nil)
-            authorizedParentRootURL = nil
-        }
-        clearActiveArchivePassword()
-        let sortMode = settings.naturalSortMode
-        do {
-            let index = try await isolatedDecoderClient.indexArchive(
-                url: url,
-                generationID: 1,
-                maxEntries: ZipArchiveReader.maxAllowedEntries,
-                sortMode: sortMode
-            )
-            let entries = index.entries.map { desc in
-                ImageEntry(
-                    id: desc.id,
-                    url: url,
-                    detectedFormat: nil,
-                    fileSizeBytes: Int64(min(desc.uncompressedSize, UInt64(Int64.max))),
-                    archiveDescriptor: desc
-                )
-            }
-            session = ViewerSession(
-                accessMode: .archive(archiveURL: url, entryCount: entries.count),
-                entries: entries,
-                currentIndex: landingIndex(in: entries, landing: landing, selectedItemID: selectedItemID),
-                slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
-                localePreference: settings.locale,
-                isSidebarVisible: session.isSidebarVisible
-            )
-            missingLocation = nil
-            thumbnailCoordinator.resetForNewSession()
-            scanCoordinator.reset()
-            browserSelectedID = nil
-            browserSelection.clear()
-            setUndoableAction(nil)
-            closeFilePrompts()  // one may have opened while the archive was read
-            diagnosticMessage = nil
-
-            if index.hasEncryptedEntries {
-                pendingEncryptedArchiveURL = url
-                archivePasswordError = nil
-            } else if let current = session.currentEntry {
-                scheduleDecode(url: current.url, isSlideshowAdvance: false)
-            }
-        } catch {
-            diagnosticMessage = localized("error.archiveCorrupt")
-        }
     }
 
     public func submitArchivePassword(_ password: String) {
@@ -870,8 +816,10 @@ public final class MacViewerModel: ObservableObject {
             directories: groupFolder.map { [$0.deletingLastPathComponent()] } ?? [], removed: left + [trashedFolder].compactMap { $0 },
             added: returned, changesContainers: action.affectsContainers, undoes: operation
         )
+        removeLeftEntries(change)
         var canonical = CanonicalPaths()
         session.insertRestoredEntries(restored.filter { covers($0.entry.url, &canonical) })
+        startCaptureDateLoadingIfNeeded()
         undoFiles = WatchedFiles()  // the step is used up
         publish(change)
         if action.affectsContainers { await refreshBrowserAfterFileChange() }
@@ -918,6 +866,7 @@ public final class MacViewerModel: ObservableObject {
         guard covers(entry.url, &canonical) else { return }
         decodeTask?.cancel()
         session.insertRestoredEntry(entry, at: min(index, session.entries.count))
+        startCaptureDateLoadingIfNeeded()
         scheduleDecode(url: entry.url, isSlideshowAdvance: false)
         relistIfUndoneInAnotherMode()
     }
@@ -951,9 +900,6 @@ public final class MacViewerModel: ObservableObject {
             publishChange(renamed: [renamedURL: originalURL], undoes: undoOperation)
             guard let restoredEntry = listed?.relocated(to: originalURL) else { return }
             thumbnailCoordinator.purgeThumbnail(for: newEntryID)
-            if let tags = entryTags.removeValue(forKey: newEntryID) {
-                entryTags[oldEntryID] = tags
-            }
             session.replaceEntry(id: newEntryID, with: restoredEntry)
             followRename(from: newEntryID, to: oldEntryID)
             followOwnSingleFile(from: renamedURL, to: originalURL)
@@ -961,7 +907,7 @@ public final class MacViewerModel: ObservableObject {
 
         case .move(let entry, let originalIndex, let originalURL, let movedURL):
             try fileOrganizer.moveItem(at: movedURL, to: originalURL)
-            publishChange(removed: [movedURL], added: [originalURL], undoes: undoOperation)
+            removeLeftEntries(publishChange(removed: [movedURL], added: [originalURL], undoes: undoOperation))
             showRestored(entry, at: originalIndex)
 
         case .containerTrash, .containerMove, .batch, .groupIntoFolder:
@@ -1059,7 +1005,6 @@ public final class MacViewerModel: ObservableObject {
             let updatedEntry = entry.relocated(to: renamedURL)
             let newID = updatedEntry.id
             if isListed {
-                if let tags = entryTags.removeValue(forKey: entry.id) { entryTags[newID] = tags }
                 session.replaceEntry(id: entry.id, with: updatedEntry)
                 followRename(from: entry.id, to: newID)
             }
@@ -1076,7 +1021,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func moveCurrentToFolder(destinationFolderURL: URL? = nil) {
-        guard !isBrowserInputBlocked, !refuseWhileOthersWork() else { return }
+        guard !isBrowserInputBlocked, !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return }
         if isArchiveSession {
             diagnosticMessage = localized("error.archiveReadOnly")
             return
@@ -1121,7 +1066,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func copyCurrentToFolder(destinationFolderURL: URL? = nil) {
-        guard !isBrowserInputBlocked, !refuseWhileOthersWork() else { return }
+        guard !isBrowserInputBlocked, !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return }
         if isArchiveSession {
             diagnosticMessage = localized("error.archiveReadOnly")
             return
@@ -1553,6 +1498,7 @@ public final class MacViewerModel: ObservableObject {
 
     /// Ends everything this window runs or holds when it closes, and when the app quits (`019`).
     func endSession() {
+        archiveOpening = nil
         stopSlideshow()
         videoController.teardown()
         decodeTask?.cancel()
@@ -1578,8 +1524,9 @@ public final class MacViewerModel: ObservableObject {
 
     /// Replaces this window's folder access. The new one starts first, so opening the same folder
     /// again never loses access in between.
-    private func takeAccess(to url: URL?) {
-        let access = url.flatMap(context.access.grant(for:))
+    private func takeAccess(to url: URL?) { replaceAccess(with: url.flatMap(context.access.grant(for:))) }
+
+    func replaceAccess(with access: FolderAccessGrant?) {
         releaseActiveSecurityScope()
         activeAccess = access
     }
@@ -1708,6 +1655,12 @@ public struct MainViewerView: View {
 
                     GalleryNoticeOverlay(gallery: model.gallery)
 
+                    if let notice = model.archiveOpeningNotice {
+                        ArchiveOpeningNotice(text: notice, cancelTitle: model.localized("batch.cancel")) { model.cancelArchiveOpening() }
+                            .padding(.bottom, 72)  // above the brief notices
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    }
+
                     // 12 pt top-edge hover zone revealing fullscreen chrome cleanly (`FR-002`, `T036`).
                     if model.isFullscreen {
                         VStack {
@@ -1808,9 +1761,8 @@ public struct InfoHUDView: View {
             Text("\(model.localized("info.frames")): \(info.frameCount)")
             Text("\(model.localized("info.orientation")): \(info.exifOrientation.rawValue)")
             Text("\(model.localized("info.zoom")): \(info.zoomPercent)%")
-            if let entryID = model.session.currentEntry?.id,
-               let tags = model.entryTags[entryID],
-               !tags.isEmpty {
+            let tags = model.session.currentEntry.map { model.fileTags($0.id) } ?? []
+            if !tags.isEmpty {
                 let labels = FinderColorTag.allCases
                     .filter { tags.contains($0) }
                     .map { model.localized("tag.\($0.rawValue)") }
@@ -1846,7 +1798,7 @@ public struct SidebarView: View {
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 Spacer(minLength: 4)
-                                if let tags = model.entryTags[entry.id], !tags.isEmpty {
+                                if !model.fileTags(entry.id).isEmpty {
                                     Text("●")
                                         .font(.caption2)
                                         .foregroundColor(.accentColor)

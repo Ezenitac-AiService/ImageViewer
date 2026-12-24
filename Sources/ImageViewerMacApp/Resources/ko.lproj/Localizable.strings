@@ -312,6 +312,8 @@
 
 /* 019 windows and tabs */
 "batch.busyElsewhere" = "다른 창에서 파일 작업을 하고 있습니다. 끝나면 다시 사용할 수 있습니다.";
+"archive.opening.wait" = "압축 파일이 열린 뒤 다시 시도하세요.";
+"archive.opening.notice" = "“%@” 여는 중…";
 "missing.message" = "“%@”이(가) 다른 창에서 옮겨지거나 휴지통으로 이동했습니다.";
 "missing.openParent" = "상위 폴더 열기";
 "open.limit" = "한 번에 %1$d개까지 엽니다. %2$d개는 열지 않았습니다.";

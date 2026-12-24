@@ -33,6 +33,14 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - After opening a single video, `⌘Z` put an image of the earlier folder into the video's list.
 - Turning subfolders on or off went back to the first image and dropped the selection and `⌘Z`. The current item, the selection, and `⌘Z` now stay.
 - When a move or New Folder failed and some files could not be put back, `⌘Z` or the selection could later apply to another file that got the same name.
+- A file that was trashed or moved stayed selected, so another file that later got its name could be moved to the Trash.
+- After New Folder from Selection the new folder was not highlighted, and file commands stayed off until another card was chosen.
+- A file operation started, or a folder opened, while an archive was being opened got mixed up with the archive. The last opening now wins, and after `1 s` a notice with Cancel is shown.
+- When a folder or an archive could not be opened, the window lost the access to its present folder, the archive password, and `⌘Z`.
+- With subfolders included, files moved or copied into a subfolder did not appear in the list, and after `⌘Z` files that no longer exist stayed in it.
+- Tags, size, and dates of another file, or of a file with the same name in another folder, were shown. The tag filter now also finds tags that were given in Finder before.
+- The order by capture date was never finished when a folder was trashed while the dates were being read.
+- Turning a filter on for the first time in a folder with many files stopped the app for a moment.
 - A folder copy that failed midway left a partial folder behind. The partial copy now goes to the Trash.
 - `⌘F` did not focus the filter field, and `⌘Z` did nothing in text fields.
 - Quitting during a batch (`⌘Q` or closing the last window) left some files moved. Trash, Move, Copy, and New Folder now roll back fully, and Undo and tagging finish, before the app quits. If a rollback fails, the app stays open and says so. The window that runs an operation closes after the operation has ended safely.
@@ -48,6 +56,8 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - Wheel zoom from Actual Size (`⌘1`) made the image jump, and the zoom lock did not remember Actual Size or fit.
 - The Info HUD (`⌘I`) covered the lock indicator.
 - A Trash confirmation went ahead even when its files had changed while it was open. It now asks again with the items that are left.
+- The pictures on a folder card came in a different order each time, and did not change when an image was moved into that folder or back.
+- A video that got the name of a trashed one showed the duration of the trashed one, and video cards kept showing `--:--` after a folder was moved or trashed.
 
 ### Changed
 - **Sort, layout, card size, and view locks (`019`)**: These now apply only to the window they are changed in, and the last choice is the starting value of a new window. Changes in the Settings window, and the thumbnail strip, HDR, and filename sort order, apply to every window.

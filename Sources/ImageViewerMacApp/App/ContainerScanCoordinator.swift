@@ -20,6 +20,13 @@ public final class ContainerScanCoordinator: ObservableObject {
     /// First four direct images per folder card, natural order (Q12).
     @Published public private(set) var folderPreviewURLs: [String: [URL]] = [:]
     @Published public private(set) var folderPreviews: [String: [NSImage]] = [:]
+    /// The same pictures by their place among the folder's files: replies arrive in any order (`019` T111).
+    private var previewSlots: [String: [Int: NSImage]] = [:]
+    /// Counts the changes inside a folder. Pictures asked for before the last one are dropped.
+    private var previewVersions: [String: Int] = [:]
+    /// Folders that changed inside while a listing was read, with the number of the last listing started before.
+    private var recentPreviewChanges: [(after: Int, id: String)] = []
+    private var previewRule: (sortMode: NaturalSortMode, style: FolderPreviewStyle) = (.windowsCompatible, .collage)
     @Published public private(set) var archiveCovers: [String: NSImage] = [:]
     @Published public private(set) var archiveStates: [String: ArchiveQualification] = [:]
     @Published public private(set) var videoDurations: [String: Double] = [:]
@@ -28,15 +35,45 @@ public final class ContainerScanCoordinator: ObservableObject {
     @Published public private(set) var mediaInfo: [String: BrowserItem] = [:]
     /// `true` while EXIF capture dates load for the `.exifDate` sort (Q22 reading state).
     @Published public private(set) var isReadingCaptureDates = false
-    /// Session-only EXIF date cache keyed by canonical path; `nil` value = read, no date.
+    /// Session-only EXIF date cache keyed by standardized path; `nil` value = read, no date.
     private var captureDates: [String: Date?] = [:]
-    private var captureTask: Task<Void, Never>?
+    private var captureReading = CaptureReading()
+
+    /// The folder of the cards, and the order of its listings: one that started earlier never replaces
+    /// one that started later (`019` T108).
+    private var folder: URL?
+    private var listingsStarted = 0
+    private var listingApplied = 0
+    private var openListings = 0
+    /// Changes made while a listing is read, with the number of the last listing started before them.
+    /// They are applied to such a listing as well.
+    private var recentChanges: [(after: Int, apply: (inout Listing) -> Void)] = []
+    /// Files that are gone although `mediaInfo` still has their details (`019` T109).
+    private var hiddenIDs: Set<String> = []
+    private var goneFiles: [GoneFiles] = []
+    /// Files that Undo brought back since the last listing.
+    private var returnedFiles: [GoneFiles] = []
 
     public private(set) var generation: UInt64 = 0
     private let scanner: ContainerScanner
     private let client: IsolatedDecoderClient
-    private var fillTask: Task<Void, Never>?
-    private var durationTasks: [String: Task<Void, Never>] = [:]
+    /// What the background fill still has to do, for `maxConcurrentDecodes` workers.
+    private enum FillJob: Sendable {
+        case archive(BrowserItem)
+        case preview(id: String, slot: Int, url: URL)
+        /// Reads the folder again and replaces all its pictures at once.
+        case folder(id: String, url: URL, version: Int, sortMode: NaturalSortMode, limit: Int)
+    }
+    private var fillQueue: [FillJob] = []
+    /// Every worker ends when the queue is empty. They are counted one by one, so that a slow reply
+    /// that keeps one of them busy never delays a job that is added later.
+    private var fillWorkers: [Int: Task<Void, Never>] = [:]
+    private var workersStarted = 0
+    /// The number tells a reading that was given up apart from a later one for the same name.
+    private var durationTasks: [String: (number: Int, task: Task<Void, Never>)] = [:]
+    private var durationsAsked = 0
+    /// Grows when a duration, or the reading of one, was given up: cards on screen ask again (`019` T112).
+    @Published private(set) var durationEpoch = 0
 
     public init(client: IsolatedDecoderClient, scanner: ContainerScanner = ContainerScanner()) {
         self.client = client
@@ -44,42 +81,76 @@ public final class ContainerScanCoordinator: ObservableObject {
     }
 
     public func reset() {
+        clear()
+        forgetDurations { _ in true }
+        folder = nil
+        listingApplied = listingsStarted  // one that is still being read is of the old place
+        recentChanges = []
+        recentPreviewChanges = []
+        goneFiles = []
+        endCaptureReading()
+    }
+
+    /// Empties the cards. The reading of capture dates goes on: it belongs to the folder, not to one
+    /// listing of it (T110).
+    private func clear() {
         generation &+= 1
-        fillTask?.cancel()
-        fillTask = nil
-        captureTask?.cancel()
-        captureTask = nil
-        isReadingCaptureDates = false
-        for task in durationTasks.values { task.cancel() }
-        durationTasks.removeAll()
+        for worker in fillWorkers.values { worker.cancel() }
+        fillWorkers = [:]
+        fillQueue = []
+        previewSlots = [:]
+        previewVersions = [:]
         containers = []
         folderPreviewURLs = [:]
         folderPreviews = [:]
         archiveCovers = [:]
         archiveStates = [:]
-        videoDurations = [:]
         mediaInfo = [:]
+        hiddenIDs = []
+        returnedFiles = []
         isScanning = false
     }
 
     /// Lists `folder`'s direct containers synchronously, then fills previews in the background.
     public func scan(folder: URL, sortMode: NaturalSortMode, previewStyle: FolderPreviewStyle) {
-        apply(Self.list(folder, scanner: scanner, sortMode: sortMode, previewStyle: previewStyle))
+        if folder != self.folder {
+            reset()
+            self.folder = folder
+        }
+        previewRule = (sortMode, previewStyle)
+        listingsStarted += 1
+        apply(Self.list(folder, scanner: scanner, sortMode: sortMode, previewStyle: previewStyle), number: listingsStarted)
     }
 
-    /// Lists again off the main actor after a file action (`018` T081). The result is dropped when
-    /// another scan started meanwhile. Returns the folder's own media files in name order, or `nil`
-    /// when this scan does not have the complete list.
+    /// Lists again off the main actor after a file action (`018` T081). Returns the folder's own media
+    /// files in name order, or `nil` when this scan does not have the complete list, or when a listing
+    /// that started later, or another folder, is shown by now.
     @discardableResult
     func rescan(folder: URL, sortMode: NaturalSortMode, previewStyle: FolderPreviewStyle) async -> [ImageEntry]? {
-        let startedFor = generation
+        openListings += 1
+        defer {
+            openListings -= 1
+            if openListings == 0 {
+                recentChanges = []
+                recentPreviewChanges = []
+            }
+        }
         let scanner = self.scanner
-        let listing = await Task.detached(priority: .userInitiated) {
-            Self.list(folder, scanner: scanner, sortMode: sortMode, previewStyle: previewStyle)
-        }.value
-        guard startedFor == generation else { return nil }
-        apply(listing)
-        return listing.entries
+        var attempt = 0
+        while true {
+            attempt += 1
+            listingsStarted += 1
+            let number = listingsStarted
+            let listing = await Task.detached(priority: .userInitiated) {
+                Self.list(folder, scanner: scanner, sortMode: sortMode, previewStyle: previewStyle)
+            }.value
+            guard number > listingApplied, folder == self.folder else { return nil }
+            // Files changed while they were listed: the listing may have either state of them.
+            if attempt < 3, recentChanges.contains(where: { $0.after >= number }) { continue }
+            previewRule = (sortMode, previewStyle)
+            apply(listing, number: number)
+            return listing.entries
+        }
     }
 
     /// One folder listing: containers, media info by id, and the preview images of each folder.
@@ -111,65 +182,186 @@ public final class ContainerScanCoordinator: ObservableObject {
         return listing
     }
 
-    private func apply(_ listing: Listing) {
-        reset()
+    private func apply(_ read: Listing, number: Int) {
+        var listing = read
+        for change in recentChanges where change.after >= number { change.apply(&listing) }
+        listingApplied = number
+        let earlier = mediaInfo
+        for index in goneFiles.indices where goneFiles[index].earlier == nil { goneFiles[index].earlier = earlier }
+        let known = Dictionary(uniqueKeysWithValues: videoDurations.keys.map { ($0, info(for: $0)) })
+        clear()
         let gen = generation
         containers = listing.containers
         mediaInfo = listing.mediaInfo
+        // Durations stay with files that are still listed. A listing has no files of listed subfolders.
+        forgetDurations { id in
+            guard !id.contains("/") else { return false }
+            guard let now = listing.mediaInfo[id] else { return true }
+            guard let before = known[id] ?? nil else { return false }
+            return now.fileSize != before.fileSize || now.modifiedAt != before.modifiedAt
+        }
         guard !containers.isEmpty else { return }
         let previewURLs = listing.previewURLs
         folderPreviewURLs = previewURLs
 
         isScanning = true
-        let archives = containers.filter { if case .archive = $0.kind { return true } else { return false } }
-        let client = self.client
-        fillTask = Task { [weak self] in
-            await withTaskGroup(of: Void.self) { group in
-                var running = 0
-                for archive in archives {
-                    if running >= Self.maxConcurrentDecodes {
-                        await group.next()
-                        running -= 1
-                    }
-                    // `@Sendable` keeps the child nonisolated: on the macOS 15 toolchain a closure formed in
-                    // this main-actor task would otherwise be main-actor isolated and unsendable.
-                    group.addTask { @Sendable [weak self] in await self?.fillArchive(archive, generation: gen, client: client) }
-                    running += 1
-                }
-                for (id, urls) in previewURLs {
-                    for url in urls {
-                        if running >= Self.maxConcurrentDecodes {
-                            await group.next()
-                            running -= 1
-                        }
-                        group.addTask { @Sendable [weak self] in await self?.fillFolderPreview(id: id, url: url, generation: gen, client: client) }
-                        running += 1
-                    }
-                }
+        for item in containers { if case .archive = item.kind { fillQueue.append(.archive(item)) } }
+        for item in containers {
+            for (slot, url) in (previewURLs[item.id] ?? []).enumerated() { fillQueue.append(.preview(id: item.id, slot: slot, url: url)) }
+        }
+        startFill()
+        // The listing may have read these folders before they changed.
+        refreshPreviews(of: Set(recentPreviewChanges.filter { $0.after >= number }.map(\.id)))
+    }
+
+    /// Shows the pictures of direct subfolders whose own files changed, without listing the cards again
+    /// (`019` T111). The old pictures stay until the new ones are there.
+    func refreshPreviews(of ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        if openListings > 0 { recentPreviewChanges += ids.map { (listingsStarted, $0) } }
+        guard previewRule.style != .icon else { return }
+        let limit = previewRule.style == .collage ? Self.collageImageCount : 1
+        let folders = containers.filter { $0.kind == .folder && ids.contains($0.id) }
+        guard !folders.isEmpty else { return }
+        fillQueue.removeAll { job in
+            switch job {
+            case .archive: false
+            case .preview(let id, _, _), .folder(let id, _, _, _, _): ids.contains(id)
             }
-            self?.finish(generation: gen)
+        }
+        fillQueue.insert(contentsOf: folders.map { item in
+            let version = (previewVersions[item.id] ?? 0) + 1
+            previewVersions[item.id] = version
+            return .folder(id: item.id, url: item.url, version: version, sortMode: previewRule.sortMode, limit: limit)
+        }, at: 0)
+        startFill()
+    }
+
+    private func startFill() {
+        let (gen, client) = (generation, self.client)
+        for _ in 0..<min(Self.maxConcurrentDecodes - fillWorkers.count, fillQueue.count) {
+            workersStarted += 1
+            let worker = workersStarted
+            fillWorkers[worker] = Task { [weak self] in
+                while let job = self?.nextJob(for: worker, generation: gen) { await self?.run(job, generation: gen, client: client) }
+            }
+        }
+    }
+
+    private func nextJob(for worker: Int, generation gen: UInt64) -> FillJob? {
+        guard gen == generation else { return nil }
+        if !fillQueue.isEmpty { return fillQueue.removeFirst() }
+        fillWorkers[worker] = nil
+        if fillWorkers.isEmpty { isScanning = false }
+        return nil
+    }
+
+    private nonisolated func run(_ job: FillJob, generation gen: UInt64, client: IsolatedDecoderClient) async {
+        switch job {
+        case .archive(let item):
+            await fillArchive(item, generation: gen, client: client)
+        case .preview(let id, let slot, let url):
+            await fillFolderPreview(id: id, slot: slot, url: url, generation: gen, client: client)
+        case .folder(let id, let url, let version, let sortMode, let limit):
+            await refillFolder(id: id, url: url, version: version, sortMode: sortMode, limit: limit, generation: gen, client: client)
         }
     }
 
     /// Reflects a color-tag change on a folder or archive card (`018` T069).
     func updateContainerTags(_ tagsByID: [String: Set<FinderColorTag>]) {
         guard !tagsByID.isEmpty else { return }
-        containers = containers.map { item in
-            guard let tags = tagsByID[item.id] else { return item }
-            var updated = item
-            updated.tags = tags
-            return updated
+        change { listing in
+            listing.containers = listing.containers.map { item in
+                guard let tags = tagsByID[item.id] else { return item }
+                var updated = item
+                updated.tags = tags
+                return updated
+            }
         }
+    }
+
+    /// Files that an operation took away. Their details are only hidden, not copied, because 10,000 of
+    /// them would hold the main actor; Undo shows them again.
+    private struct GoneFiles {
+        let operation: OperationID
+        var ids: Set<String>
+        /// The details from before the folder was listed again, or `nil` while `mediaInfo` still has them.
+        var earlier: [String: BrowserItem]?
+        /// Details that had to make room in `mediaInfo` for another file with the name.
+        var replaced: [String: BrowserItem] = [:]
+        /// Every window has one Undo step; older operations cannot be undone any more.
+        static let limit = 8
+
+        func item(_ id: String) -> BrowserItem? { ids.contains(id) ? replaced[id] ?? earlier?[id] : nil }
+    }
+
+    /// What the listing knows about a file: never the details of another one that had its name (`019` T109).
+    func info(for id: String) -> BrowserItem? {
+        if hiddenIDs.contains(id) { return nil }
+        if let item = mediaInfo[id] { return item }
+        for files in returnedFiles { if let item = files.item(id) { return item } }
+        return nil
+    }
+
+    /// Follows the files of an operation: cards and details of `removed` ones leave, those of `renamed`
+    /// ones move to the new name, and those of `added` ones come back when `undone` took them away.
+    func updateDetails(removed: Set<String>, renamed: [String: String], added: Set<String>, operation: OperationID, undone: OperationID?) {
+        var returned: GoneFiles?
+        if let undone, let index = goneFiles.firstIndex(where: { $0.operation == undone }) {
+            var files = goneFiles.remove(at: index)
+            files.ids.formIntersection(added)
+            hiddenIDs.subtract(files.ids)
+            if files.earlier != nil || !files.replaced.isEmpty { returnedFiles.append(files) }
+            files.earlier = files.earlier ?? mediaInfo
+            returned = files
+        }
+        if !removed.isEmpty {
+            hiddenIDs.formUnion(removed)
+            goneFiles = (goneFiles + [GoneFiles(operation: operation, ids: removed)]).suffix(GoneFiles.limit)
+        }
+        var moved: [String: BrowserItem?] = [:]
+        for (old, new) in renamed {
+            moved[new] = .some(info(for: old)?.renamed(to: new))
+            for index in returnedFiles.indices { returnedFiles[index].ids.subtract([old, new]) }
+            if hiddenIDs.remove(new) != nil, let index = goneFiles.lastIndex(where: { $0.earlier == nil && $0.ids.contains(new) }) {
+                goneFiles[index].replaced[new] = mediaInfo[new]
+            }
+        }
+        moveDurations(removed: removed, renamed: renamed)
+        let hasCards = containers.contains { removed.contains($0.id) }
+        if hasCards || !renamed.isEmpty {
+            var shown = Listing(containers: containers, mediaInfo: mediaInfo)
+            Self.update(&shown, removed: hasCards ? removed : [], renamed: renamed, moved: moved, returned: nil)
+            containers = shown.containers
+            mediaInfo = shown.mediaInfo
+        } else if !removed.isEmpty || undone != nil {
+            objectWillChange.send()
+        }
+        guard openListings > 0 else { return }
+        recentChanges.append((listingsStarted, { Self.update(&$0, removed: removed, renamed: renamed, moved: moved, returned: returned) }))
+    }
+
+    private static func update(_ listing: inout Listing, removed: Set<String>, renamed: [String: String],
+                               moved: [String: BrowserItem?], returned: GoneFiles?) {
+        for id in removed { listing.mediaInfo[id] = nil }
+        if !removed.isEmpty { listing.containers.removeAll { removed.contains($0.id) } }
+        for old in renamed.keys { listing.mediaInfo[old] = nil }
+        for (id, item) in moved { listing.mediaInfo[id] = item }
+        if let returned { for id in returned.ids where listing.mediaInfo[id] == nil { listing.mediaInfo[id] = returned.item(id) } }
+    }
+
+    /// Applies a change to the cards that are shown, and to every listing that is being read.
+    private func change(_ change: @escaping (inout Listing) -> Void) {
+        var shown = Listing(containers: containers, mediaInfo: mediaInfo)
+        change(&shown)
+        if shown.containers != containers { containers = shown.containers }
+        mediaInfo = shown.mediaInfo
+        if openListings > 0 { recentChanges.append((listingsStarted, change)) }
     }
 
     /// Awaits the background fill (tests and the performance harness).
     public func waitUntilIdle() async {
-        await fillTask?.value
-    }
-
-    private func finish(generation gen: UInt64) {
-        guard gen == generation else { return }
-        isScanning = false
+        while let worker = fillWorkers.values.first { await worker.value }
     }
 
     private nonisolated func fillArchive(_ item: BrowserItem, generation gen: UInt64, client: IsolatedDecoderClient) async {
@@ -210,15 +402,44 @@ public final class ContainerScanCoordinator: ObservableObject {
         }
     }
 
-    private nonisolated func fillFolderPreview(id: String, url: URL, generation gen: UInt64, client: IsolatedDecoderClient) async {
-        guard !Task.isCancelled,
-              let frame = try? await client.decodeThumbnail(url: url, generationID: gen, maxPixelSize: ThumbnailSizeBucket.all[0], limits: .default)
+    private nonisolated func fillFolderPreview(id: String, slot: Int, url: URL, generation gen: UInt64, client: IsolatedDecoderClient) async {
+        guard let frame = try? await client.decodeThumbnail(url: url, generationID: gen, maxPixelSize: ThumbnailSizeBucket.all[0], limits: .default)
         else { return }
         await MainActor.run {
-            if let image = ThumbnailCoordinator.copyNSImage(from: frame) {
-                self.apply(preview: image, for: id, generation: gen)
+            // Version 0: the folder has not changed since the listing that asked for this picture.
+            guard gen == self.generation, self.previewVersions[id] == nil, let image = ThumbnailCoordinator.copyNSImage(from: frame) else { return }
+            self.previewSlots[id, default: [:]][slot] = image
+            self.showPreviews(of: id)
+        }
+    }
+
+    private nonisolated func refillFolder(id: String, url: URL, version: Int, sortMode: NaturalSortMode, limit: Int,
+                                          generation gen: UInt64, client: IsolatedDecoderClient) async {
+        let urls = Self.directImageURLs(in: url, limit: limit, sortMode: sortMode)
+        var frames: [(slot: Int, frame: IsolatedDecodedFrame)] = []
+        for (slot, url) in urls.enumerated() {
+            guard await isCurrent(id, version: version, generation: gen) else { return }
+            if let frame = try? await client.decodeThumbnail(url: url, generationID: gen, maxPixelSize: ThumbnailSizeBucket.all[0], limits: .default) {
+                frames.append((slot, frame))
             }
         }
+        let decoded = frames
+        await MainActor.run {
+            guard self.isCurrent(id, version: version, generation: gen) else { return }
+            self.folderPreviewURLs[id] = urls
+            self.previewSlots[id] = Dictionary(uniqueKeysWithValues: decoded.compactMap { slot, frame in
+                ThumbnailCoordinator.copyNSImage(from: frame).map { (slot, $0) }
+            })
+            self.showPreviews(of: id)
+        }
+    }
+
+    private func isCurrent(_ id: String, version: Int, generation gen: UInt64) -> Bool {
+        gen == generation && previewVersions[id] == version
+    }
+
+    private func showPreviews(of id: String) {
+        folderPreviews[id] = (previewSlots[id] ?? [:]).sorted { $0.key < $1.key }.map(\.value)
     }
 
     private func apply(archiveState: ArchiveQualification, for id: String, generation gen: UInt64) {
@@ -231,73 +452,174 @@ public final class ContainerScanCoordinator: ObservableObject {
         archiveCovers[id] = cover
     }
 
-    private func apply(preview: NSImage, for id: String, generation gen: UInt64) {
-        guard gen == generation else { return }
-        folderPreviews[id, default: []].append(preview)
+    // MARK: Capture dates (Q22, `019` T110)
+
+    /// Which files still wait for their capture date. The dates are used together, when all are there.
+    private struct CaptureReading {
+        var id = UUID()
+        var queue: [URL] = []
+        var inFlight: Set<String> = []
+        /// Files that went away or got another name while their reply was on the way.
+        var outdated: Set<String> = []
+        /// Dates read so far. They stay when the reading ends early.
+        var read: [String: Date?] = [:]
+        var isRunning = false
+        var completion: (@MainActor () -> Void)?
     }
 
     public func captureDate(for url: URL) -> Date? {
-        captureDates[url.standardizedFileURL.path] ?? nil
+        captureDates[Self.captureKey(url)] ?? nil
     }
 
     public func hasCaptureDate(for url: URL) -> Bool {
-        captureDates[url.standardizedFileURL.path] != nil
+        captureDates[Self.captureKey(url)] != nil
     }
 
+    private static func captureKey(_ url: URL) -> String { url.standardizedFileURL.path }
+
     /// Reads EXIF capture dates inside `DecoderService.xpc` (concurrency `2`), then calls
-    /// `completion` exactly once if the container has not changed meanwhile (Q22).
+    /// `completion` once if the container has not changed meanwhile (Q22). While dates are being read,
+    /// a further call only replaces the files that are waited for.
     public func loadCaptureDates(for entries: [ImageEntry], completion: @escaping @MainActor () -> Void) {
-        captureTask?.cancel()
-        let gen = generation
-        let pending = entries.filter {
-            $0.archiveDescriptor == nil && $0.mediaKind == .image && captureDates[$0.url.standardizedFileURL.path] == nil
-        }.map(\.url)
-        guard !pending.isEmpty else {
-            isReadingCaptureDates = false
-            completion()
-            return
+        captureReading.completion = completion
+        captureReading.queue = entries.filter { $0.archiveDescriptor == nil && $0.mediaKind == .image }.map(\.url).filter { url in
+            let key = Self.captureKey(url)
+            return captureDates[key] == nil && captureReading.read[key] == nil
+                && (!captureReading.inFlight.contains(key) || captureReading.outdated.contains(key))
         }
         isReadingCaptureDates = true
-        let client = self.client
-        captureTask = Task { [weak self] in
-            var results: [(String, Date?)] = []
-            await withTaskGroup(of: (String, Date?).self) { group in
-                var running = 0
-                for url in pending {
-                    if Task.isCancelled { break }
-                    if running >= Self.maxConcurrentDecodes, let done = await group.next() {
-                        results.append(done)
-                        running -= 1
+        continueCaptureReading()
+    }
+
+    private func continueCaptureReading() {
+        guard !captureReading.isRunning else { return }
+        guard !captureReading.queue.isEmpty else {
+            guard captureReading.inFlight.isEmpty else { return }
+            captureDates.merge(captureReading.read) { _, new in new }
+            captureReading.read = [:]
+            isReadingCaptureDates = false
+            let completion = captureReading.completion
+            captureReading.completion = nil
+            completion?()
+            return
+        }
+        captureReading.isRunning = true
+        let (id, client) = (captureReading.id, self.client)
+        Task { [weak self] in
+            await withTaskGroup(of: Void.self) { group in
+                for _ in 0..<Self.maxConcurrentDecodes {
+                    group.addTask { @Sendable [weak self] in
+                        while let (url, generation) = await self?.nextCapture(id) {
+                            let meta = try? await client.inspectMetadata(url: url, generationID: generation)
+                            await self?.finishCapture(id, url: url, date: meta?.captureDate)
+                        }
                     }
-                    group.addTask {
-                        let key = url.standardizedFileURL.path
-                        let meta = try? await client.inspectMetadata(url: url, generationID: gen)
-                        return (key, meta?.captureDate)
-                    }
-                    running += 1
                 }
-                for await done in group { results.append(done) }
             }
-            guard let self, !Task.isCancelled, gen == self.generation else { return }
-            for (key, date) in results { self.captureDates[key] = .some(date) }
-            self.isReadingCaptureDates = false
-            completion()
+            guard let self, captureReading.id == id else { return }
+            captureReading.isRunning = false
+            continueCaptureReading()
         }
     }
+
+    private func nextCapture(_ id: UUID) -> (URL, UInt64)? {
+        guard captureReading.id == id, !captureReading.queue.isEmpty else { return nil }
+        let url = captureReading.queue.removeFirst()
+        captureReading.inFlight.insert(Self.captureKey(url))
+        return (url, generation)
+    }
+
+    private func finishCapture(_ id: UUID, url: URL, date: Date?) {
+        guard captureReading.id == id else { return }
+        let key = Self.captureKey(url)
+        captureReading.inFlight.remove(key)
+        if captureReading.outdated.remove(key) == nil { captureReading.read[key] = .some(date) }
+    }
+
+    private func endCaptureReading() {
+        let read = captureReading.read
+        captureReading = CaptureReading()
+        captureReading.read = read
+        isReadingCaptureDates = false
+    }
+
+    /// Moves the dates of files that got a new name, drops those of files that are gone, and puts
+    /// `restored` ones back. Paths are canonical. Returns the dates of the removed files.
+    func updateCaptureDates(removed: Set<String>, renamed: [String: String], restored: [String: Date?]) -> [String: Date?] {
+        guard !captureDates.isEmpty || !captureReading.read.isEmpty || isReadingCaptureDates || !restored.isEmpty else { return [:] }
+        var folders: [String: String] = [:]
+        func key(_ path: String) -> String {
+            guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return path }
+            let folder = String(path[..<slash])
+            let standardized = folders[folder] ?? URL(fileURLWithPath: folder, isDirectory: true).standardizedFileURL.path
+            folders[folder] = standardized
+            return standardized + path[slash...]
+        }
+        func take(_ path: String) -> Date?? {
+            let key = key(path)
+            if captureReading.inFlight.contains(key) { captureReading.outdated.insert(key) }
+            let read = captureReading.read.removeValue(forKey: key)
+            return captureDates.removeValue(forKey: key) ?? read
+        }
+        if isReadingCaptureDates {
+            // Not to be read any more under the old name, and to be read under the new one.
+            let gone = Set((Array(removed) + renamed.keys).map(key))
+            let waiting = Set(captureReading.queue.lazy.map(Self.captureKey)).union(captureReading.inFlight)
+            captureReading.queue.removeAll { gone.contains(Self.captureKey($0)) }
+            captureReading.queue += renamed.filter { waiting.contains(key($0.key)) }.map { URL(fileURLWithPath: key($0.value)) }
+        }
+        var lost: [String: Date?] = [:]
+        for path in removed { if let date = take(path) { lost[path] = .some(date) } }
+        var known = restored
+        for (path, date) in renamed.map({ ($1, take($0)) }) { if let date { known[path] = .some(date) } }
+        // Dates of files that are still being read wait for the others, see `loadCaptureDates`.
+        for (path, date) in known {
+            if isReadingCaptureDates { captureReading.read[key(path)] = .some(date) } else { captureDates[key(path)] = .some(date) }
+        }
+        return lost
+    }
+
+    // MARK: Video durations (`019` T112)
 
     /// Lazily loads a video's duration for the `MM:SS` badge (visible cards only).
     public func requestDuration(for entry: ImageEntry) {
         guard entry.mediaKind == .video, videoDurations[entry.id] == nil, durationTasks[entry.id] == nil else { return }
-        let gen = generation
         let url = entry.url
         let id = entry.id
-        durationTasks[id] = Task { [weak self] in
+        durationsAsked += 1
+        let number = durationsAsked
+        durationTasks[id] = (number, Task { [weak self] in
             let asset = AVURLAsset(url: url)
             let seconds = (try? await asset.load(.duration)).map(CMTimeGetSeconds)
-            guard let self, gen == self.generation else { return }
-            self.durationTasks[id] = nil
-            if let seconds, seconds.isFinite, seconds >= 0 { self.videoDurations[id] = seconds }
+            guard let self, durationTasks[id]?.number == number else { return }
+            durationTasks[id] = nil
+            if let seconds, seconds.isFinite, seconds >= 0 { videoDurations[id] = seconds }
+        })
+    }
+
+    /// Gives up the durations, and the reading of them, for the IDs that `isGone` names.
+    private func forgetDurations(_ isGone: (String) -> Bool) {
+        let gone = Set(videoDurations.keys).union(durationTasks.keys).filter(isGone)
+        guard !gone.isEmpty else { return }
+        for id in gone { durationTasks.removeValue(forKey: id)?.task.cancel() }
+        videoDurations = videoDurations.filter { !gone.contains($0.key) }
+        durationEpoch += 1
+    }
+
+    /// Durations leave with removed files, also with a folder above them, and follow renamed ones. What
+    /// was still being read for a renamed file is read again under its new name.
+    private func moveDurations(removed: Set<String>, renamed: [String: String]) {
+        let moved = renamed.compactMap { old, new in videoDurations[old].map { (new, $0) } }
+        let left = removed.union(renamed.keys)
+        forgetDurations { id in
+            var path = Substring(id)
+            while true {
+                if left.contains(String(path)) { return true }
+                guard let slash = path.lastIndex(of: "/") else { return false }
+                path = path[..<slash]
+            }
         }
+        if !moved.isEmpty { videoDurations.merge(moved) { _, new in new } }
     }
 
     /// `MM:SS` (or `H:MM:SS`) for a duration in seconds.

@@ -74,7 +74,7 @@ extension MacViewerModel {
 
     /// Claims the right to change files. Every `true` needs one `endFileOperation()`.
     func beginFileOperation() -> Bool {
-        guard !refuseWhileOthersWork() else { return false }
+        guard !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return false }
         guard context.fileLock.acquire(by: id) else {
             diagnosticMessage = localized("batch.busy")
             return false
@@ -100,8 +100,33 @@ extension MacViewerModel {
 
     func publish(_ change: FolderChange) {
         updateWatches(for: change)
+        updateSelection(for: change)
+        updateDetails(for: change)
+        updateFolderPreviews(for: change)
         context.fileLock.settle()
         context.publish(change)
+        // Files that this window put into a subfolder it lists (`019` T106). Without subfolders its own
+        // operations never add a file that the list does not have already.
+        if case .folder = session.accessMode, let root = listedRootPath, isRecursiveEffective,
+           change.needsRelisting(root: root, recursive: true) {
+            relistCurrentFolder()
+        }
+    }
+
+    /// The card of a folder shows its first images, so it follows a change inside that folder (T111).
+    private func updateFolderPreviews(for change: FolderChange) {
+        guard case .folder = session.accessMode, let root = canonicalListRoot else { return }
+        scanCoordinator.refreshPreviews(of: Set(change.touchedFolders.lazy.filter { FolderChange.isDirectChild($0, of: root) }
+            .map { FolderChange.relative($0, to: root) }))
+    }
+
+    /// Takes files that Undo moved away from a listed subfolder out of the list (`019` T106).
+    func removeLeftEntries(_ change: FolderChange) {
+        guard case .folder = session.accessMode, let root = listedRootPath, isRecursiveEffective else { return }
+        let ids = Set(change.removed.lazy.filter { FolderChange.contains($0, in: root) }.map { FolderChange.relative($0, to: root) })
+        guard !ids.isEmpty else { return }
+        thumbnailCoordinator.purgeThumbnails(for: ids)
+        session.removeEntries(ids: ids)
     }
 
     /// For an operation on many items: the change, and the files its Undo step follows, made off the
@@ -138,6 +163,7 @@ extension MacViewerModel {
     private func updateWatches(for change: FolderChange) {
         promptFiles.apply(change)
         undoFiles.apply(change)
+        archiveOpening?.watch.apply(change)
     }
 
     // MARK: A change made elsewhere
@@ -148,7 +174,7 @@ extension MacViewerModel {
         updateWatches(for: change)
         if missingLocation != nil {
             missingLocation?.watch.apply(change)
-            if let missing = missingLocation, missing.watch.isPresent { reopenLocation(at: missing.currentItemID) }
+            if !isOpeningArchive { reopenReturnedLocation() }
             return
         }
         updateRenamePrompt(for: change)
@@ -156,7 +182,9 @@ extension MacViewerModel {
         case .folder(let root, _):
             let rootPath = listedRootPath ?? ContainerLocation.canonicalize(root).path
             guard !change.removes(rootPath) else { return loseLocation(root, path: rootPath, by: change) }
+            updateDetails(for: change)
             applyToList(change, root: rootPath)
+            updateFolderPreviews(for: change)
             if change.needsRelisting(root: rootPath, recursive: isRecursiveEffective) {
                 relistCurrentFolder()
             } else if change.changesContainers, change.removed.contains(where: { FolderChange.isDirectChild($0, of: rootPath) }) {
@@ -200,7 +228,6 @@ extension MacViewerModel {
         let result = change.apply(to: session.entries, currentIndex: session.currentIndex, root: root)
         guard !result.removedIDs.isEmpty || !result.renamedIDs.isEmpty else { return }
         thumbnailCoordinator.purgeThumbnails(for: result.removedIDs.union(result.renamedIDs.keys))
-        for (old, new) in result.renamedIDs { entryTags[new] = entryTags.removeValue(forKey: old) }
         var updated = session
         updated.entries = result.entries
         updated.currentIndex = result.currentIndex
@@ -212,8 +239,23 @@ extension MacViewerModel {
     }
 
     /// Takes items that are gone out of the selection at once, before any list is read again, so that
-    /// another item with the same name is never selected in their place (T103).
-    func updateSelection(for change: FolderChange, root: String) {
+    /// another item with the same name is never selected in their place (T103, T104).
+    private func updateSelection(for change: FolderChange) {
+        guard !change.removed.isEmpty || !change.renamed.isEmpty, !browserSelection.isEmpty || browserSelectedID != nil,
+              let root = canonicalListRoot else { return }
+        updateSelection(for: change, root: root)
+    }
+
+    /// The folder that the IDs of the list are relative to. An archive has none.
+    private var canonicalListRoot: String? {
+        switch session.accessMode {
+        case .folder(let url, _): listedRootPath ?? ContainerLocation.canonicalize(url).path
+        case .singleFile(let url): ContainerLocation.canonicalize(url.deletingLastPathComponent()).path
+        case .archive: nil
+        }
+    }
+
+    private func updateSelection(for change: FolderChange, root: String) {
         if !browserSelection.isEmpty {
             let updated = Dictionary(zip(browserSelection.ids, change.updatedIDs(browserSelection.ids, root: root)), uniquingKeysWith: { a, _ in a })
             var selection = browserSelection
@@ -224,6 +266,56 @@ extension MacViewerModel {
             let updated = change.updatedIDs([focused], root: root)[0]
             if updated != focused { browserSelectedID = updated }
         }
+    }
+
+    // MARK: Details of files (T109)
+
+    /// The tags and capture dates of files that an operation took away, until its Undo brings the files back.
+    struct LostDetails {
+        fileprivate let operation: OperationID
+        fileprivate var tags: [String: Set<FinderColorTag>] = [:]
+        fileprivate var dates: [String: Date?] = [:]
+        /// Every window has one Undo step; older operations cannot be undone any more.
+        fileprivate static let limit = 16
+    }
+
+    /// Tags, size, and dates belong to a file, not to its name: they leave with a removed file, follow a
+    /// renamed one, and come back with Undo.
+    private func updateDetails(for change: FolderChange) {
+        guard !change.removed.isEmpty || !change.renamed.isEmpty || change.undoes != nil, let root = canonicalListRoot else { return }
+        func id(_ path: String) -> String? { FolderChange.contains(path, in: root) ? FolderChange.relative(path, to: root) : nil }
+        let removed = Set(change.removed.lazy.compactMap(id))
+        let renamed = Dictionary(change.renamed.compactMap { old, new in id(old).flatMap { old in id(new).map { (old, $0) } } }, uniquingKeysWith: { a, _ in a })
+        let added = change.undoes == nil ? [] : Set(change.added.lazy.compactMap(id))
+        var back = LostDetails(operation: change.operation)
+        if let undone = change.undoes, let index = lostDetails.firstIndex(where: { $0.operation == undone }) {
+            let known = lostDetails.remove(at: index)
+            back.tags = known.tags.filter { added.contains($0.key) }
+            back.dates = known.dates.filter { change.added.contains($0.key) }
+        }
+
+        var lost = LostDetails(operation: change.operation)
+        scanCoordinator.updateDetails(removed: removed, renamed: renamed, added: added, operation: change.operation, undone: change.undoes)
+        lost.dates = scanCoordinator.updateCaptureDates(removed: change.removed, renamed: change.renamed, restored: back.dates)
+        if !entryTags.isEmpty || !back.tags.isEmpty {
+            var tags = entryTags
+            for id in removed { if let known = tags.removeValue(forKey: id) { lost.tags[id] = known } }
+            // A removed folder takes the files of its listed subfolder along.
+            if isRecursiveEffective, change.changesContainers {
+                let gone = Array(tags.keys)
+                for (id, new) in zip(gone, change.updatedIDs(gone, root: root)) where new == nil { lost.tags[id] = tags.removeValue(forKey: id) }
+            }
+            for (new, known) in renamed.compactMap({ old, new in tags.removeValue(forKey: old).map { (new, $0) } }) { tags[new] = known }
+            tags.merge(back.tags) { _, new in new }
+            if tags != entryTags { entryTags = tags }
+        }
+        if !lost.dates.isEmpty || !lost.tags.isEmpty { lostDetails = (lostDetails + [lost]).suffix(LostDetails.limit) }
+    }
+
+    /// The window shows another location: details of files with equal names there are not the same.
+    func forgetDetails() {
+        entryTags = [:]
+        lostDetails = []
     }
 
     private func followSingleFileRename(_ url: URL, to name: String) {
@@ -339,6 +431,13 @@ extension MacViewerModel {
         updated.currentIndex = nil
         updated.transform.reset()
         session = updated
+        var watch = FileWatch(path: path)
+        watch.apply(change)
+        showMissing(url, watch: watch, currentItemID: currentItemID)
+    }
+
+    /// Shows that the location of the window is gone.
+    func showMissing(_ url: URL, watch: FileWatch, currentItemID: String?) {
         showCurrentEntry()
         diagnosticMessage = nil
         var parent = url.deletingLastPathComponent()
@@ -346,12 +445,15 @@ extension MacViewerModel {
         while !(FileManager.default.fileExists(atPath: parent.path, isDirectory: &isFolder) && isFolder.boolValue), parent.path != "/" {
             parent = parent.deletingLastPathComponent()
         }
-        var watch = FileWatch(path: path)
-        watch.apply(change)
         let missing = MissingLocation(name: LogRedactor.sanitize(url.lastPathComponent), watch: watch,
                                       nearestParent: parent.path == "/" ? nil : parent, currentItemID: currentItemID)
         missingLocation = missing
         AccessibilityAnnouncer.announce(String(format: localized("missing.message"), missing.name))
+    }
+
+    /// Opens a missing location again once the item itself is back.
+    func reopenReturnedLocation() {
+        if let missing = missingLocation, missing.watch.isPresent { reopenLocation(at: missing.currentItemID) }
     }
 
     /// The location is back (Undo in the other window): shows it again at the item it showed, or at the
@@ -365,7 +467,7 @@ extension MacViewerModel {
         case .archive(let url, _):
             // An archive has no Undo step of its own: nothing in it can be changed.
             let root = authorizedParentRootURL
-            Task { await loadArchive(url: url, acquireSecurityScope: root == nil, authorizedRoot: root, selectedItemID: itemID) }
+            openArchive(url: url, acquireSecurityScope: root == nil, authorizedRoot: root, selectedItemID: itemID)
         case .singleFile(let url):
             if DirectoryEnumerator.videoExtensions.contains(url.pathExtension.lowercased()) {
                 openSingleVideo(url: url, keepsAccess: true)

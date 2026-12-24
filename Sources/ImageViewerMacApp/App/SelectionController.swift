@@ -186,7 +186,7 @@ extension MacViewerModel {
             diagnosticMessage = localized("error.archiveReadOnly")
             return
         }
-        guard !items.isEmpty, !isBrowserInputBlocked, !refuseWhileOthersWork() else { return }
+        guard !items.isEmpty, !isBrowserInputBlocked, !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return }
         stopSlideshow()
         guard let folderURL = destinationFolderURL
             ?? clipboardPresenter.chooseDestinationFolder(suggestedURL: items[0].url.deletingLastPathComponent()),
@@ -219,7 +219,7 @@ extension MacViewerModel {
             diagnosticMessage = localized("error.archiveReadOnly")
             return
         }
-        guard !items.isEmpty, !isBrowserInputBlocked, !refuseWhileOthersWork() else { return }
+        guard !items.isEmpty, !isBrowserInputBlocked, !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return }
         guard let folderURL = destinationFolderURL
             ?? clipboardPresenter.chooseDestinationFolder(suggestedURL: items[0].url.deletingLastPathComponent()),
             !isBrowserInputBlocked, beginFileOperation()
@@ -430,7 +430,8 @@ extension MacViewerModel {
             setUndoableAction(.groupIntoFolder(folderURL: folderURL, moves: moves.sorted { $0.originalIndex < $1.originalIndex }),
                               operation: change.operation, files: files)
             await refreshBrowserAfterFileChange()
-            browserSelectedID = folderURL.path
+            // The ID of its card. With subfolders listed there are no folder cards (`018` C8, `019` T104).
+            browserSelectedID = isRecursiveEffective ? nil : folderURL.lastPathComponent
             diagnosticMessage = nil
             if let next = session.currentEntry { scheduleDecode(url: next.url, isSlideshowAdvance: false) }
             return folderURL
@@ -445,8 +446,7 @@ extension MacViewerModel {
             return nil
         case .rollbackFailed(let errors):
             let gone = await dropMissing(entries.map(\.entry.url))
-            let change = publishChange(directories: [parent], removed: gone, changesContainers: true)
-            if let root = listedRootPath { updateSelection(for: change, root: root) }
+            publishChange(directories: [parent], removed: gone, changesContainers: true)
             await refreshBrowserAfterFileChange()
             showCurrentEntry()
             diagnosticMessage = localizedFailures(errors)

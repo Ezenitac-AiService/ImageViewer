@@ -173,51 +173,65 @@ extension MacViewerModel {
         origin: NavigationOrigin,
         landing: BoundaryLandingPosition = .first,
         selectedItemID: String? = nil,
-        restoreTo explicitRestore: HistoryEntry? = nil
+        restoreTo explicitRestore: HistoryEntry? = nil,
+        history moved: NavigationHistory? = nil
     ) async {
         guard let root = authorizedParentRootURL, location.isInside(root: root),
               !refuseWhileBatchRuns() else { return }
         gallery.arbiter.disarm()
-        if origin != .restore, location != currentContainer { applyCarryOverPolicy() }
-
-        // Anchor the location we are leaving in history before moving on.
-        if origin.recordsHistory, let current = currentContainer {
-            if gallery.history.current?.location != current {
-                gallery.history.push(HistoryEntry(location: current))
+        let previous = currentContainer
+        let carriesOver = origin != .restore && location != previous
+        // Filters and history change only when the location is really opened (`019` T105).
+        var history = gallery.history
+        var leaving: HistoryEntry?
+        func anchor() {
+            history = moved ?? gallery.history
+            // Anchor the location we are leaving in history before moving on.
+            if origin.recordsHistory, let previous {
+                if history.current?.location != previous { history.push(HistoryEntry(location: previous)) }
+                history.updateCurrent(scrollAnchorID: session.currentEntry?.id, selectedItemID: session.currentEntry?.id)
             }
-            gallery.history.updateCurrent(scrollAnchorID: session.currentEntry?.id, selectedItemID: session.currentEntry?.id)
-        }
-        let leaving = explicitRestore ?? currentContainer.map {
-            HistoryEntry(location: $0, scrollAnchorID: session.currentEntry?.id, selectedItemID: session.currentEntry?.id)
+            leaving = explicitRestore ?? previous.map {
+                HistoryEntry(location: $0, scrollAnchorID: session.currentEntry?.id, selectedItemID: session.currentEntry?.id)
+            }
         }
         let newEntry = HistoryEntry(location: location)
 
         switch location {
         case .folder(let url):
-            openFolder(
+            anchor()
+            let kept = carryOver
+            if carriesOver { applyCarryOverPolicy() }
+            guard openFolder(
                 url: url,
                 persistBookmark: false,
                 acquireSecurityScope: false,
                 authorizedParentRoot: root,
                 landing: landing,
                 selectedItemID: selectedItemID
-            )
-            if origin.recordsHistory { gallery.history.push(newEntry) }
+            ) else {
+                carryOver = kept
+                return
+            }
+            if origin.recordsHistory { history.push(newEntry) }
+            gallery.history = history
         case .archive(let url, _):
-            gallery.pendingRestore = leaving
-            gallery.pendingPush = origin.recordsHistory ? newEntry : nil
-            await loadArchive(
+            guard await loadArchive(
                 url: url,
                 acquireSecurityScope: false,
                 authorizedRoot: root,
                 landing: landing,
-                selectedItemID: selectedItemID
-            )
-            if !isArchivePasswordPresented {
-                if let push = gallery.pendingPush { gallery.history.push(push) }
-                gallery.pendingPush = nil
-                gallery.pendingRestore = nil
+                selectedItemID: selectedItemID,
+                willLeave: anchor
+            ) == .opened else { return }
+            if carriesOver { applyCarryOverPolicy() }
+            if isArchivePasswordPresented {
+                gallery.pendingRestore = leaving
+                gallery.pendingPush = origin.recordsHistory ? newEntry : nil
+            } else if origin.recordsHistory {
+                history.push(newEntry)
             }
+            gallery.history = history
         }
     }
 
@@ -275,15 +289,16 @@ extension MacViewerModel {
         let leaving = currentContainer.map {
             HistoryEntry(location: $0, scrollAnchorID: session.currentEntry?.id, selectedItemID: session.currentEntry?.id)
         }
-        if let current = currentContainer, gallery.history.current?.location == current {
-            gallery.history.updateCurrent(scrollAnchorID: session.currentEntry?.id, selectedItemID: session.currentEntry?.id)
+        var history = gallery.history
+        if let current = currentContainer, history.current?.location == current {
+            history.updateCurrent(scrollAnchorID: session.currentEntry?.id, selectedItemID: session.currentEntry?.id)
         }
         let isValid: (HistoryEntry) -> Bool = { entry in
             entry.location.isInside(root: root) && FileManager.default.fileExists(atPath: entry.location.url.path)
         }
-        let target = forward ? gallery.history.forward(isValid: isValid) : gallery.history.back(isValid: isValid)
+        let target = forward ? history.forward(isValid: isValid) : history.back(isValid: isValid)
         guard let target else { return }
-        await openContainer(target.location, origin: .history, selectedItemID: target.selectedItemID, restoreTo: leaving)
+        await openContainer(target.location, origin: .history, selectedItemID: target.selectedItemID, restoreTo: leaving, history: history)
     }
 
     /// `⌥←`/`⌥→`, `A`/`D`, side buttons: immediate jump to the first image (Q18).

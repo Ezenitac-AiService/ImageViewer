@@ -132,5 +132,77 @@ struct FolderChangePerfTests {
         }
         for model in models { #expect(model.session.currentIndex == 5_000) }
     }
+
+    @Test("The window's own batch and its Undo with 10,000 selected items (T104)")
+    func ownBatch() async throws {
+        let tree = try SelectionFixtureBuilder.buildFlat(count: 10_000)
+        defer { tree.cleanUp() }
+        let trash = FolderTrashOperator(trash: try GalleryFixtureBuilder.makeFolder("FakeTrash", in: tree.root))
+        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")))
+        let model = MacViewerModel(context: context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() }),
+                                   trashOperator: trash)
+        model.openFolder(url: tree.folder, persistBookmark: false)
+        model.viewMode = .browser
+        await expectBlock("own batch with a selection") {
+            model.browserSelection.selectAll(model.session.entries.map(\.id))
+            model.browserSelectedID = "img00001.png"
+            let items = model.browserItems
+            let block = await MainActorProbe.longestBlock {
+                await model.runBatchTrash(items)
+                #expect(model.browserSelection.isEmpty && model.browserSelectedID == nil && model.session.entries.isEmpty)
+                await model.undoAndWait()
+            }
+            #expect(model.session.entries.count == 10_000)
+            return block
+        }
+    }
+
+    @Test("Undo of 10,000 files moved into a listed subfolder (T106)")
+    func undoFromSubfolder() async throws {
+        let tree = try SelectionFixtureBuilder.buildFlat(count: 10_000)
+        defer { tree.cleanUp() }
+        let sub = try GalleryFixtureBuilder.makeFolder("sub", in: tree.folder)
+        let model = sessions(tree, count: 1)[0]
+        model.context.settings.update { $0.recursiveSubfoldersEnabled = true }
+        #expect(await waitUntil { model.relistTask == nil })
+        await expectBlock("Undo from a listed subfolder") {
+            await model.moveItems(model.browserItems, to: sub)
+            #expect(await waitUntil { model.relistTask == nil && model.session.entries.count == 10_000 })
+            #expect(model.session.entries.allSatisfy { $0.id.hasPrefix("sub/") })
+            let block = await MainActorProbe.longestBlock {
+                await model.undoAndWait()
+                #expect(await waitUntil { model.relistTask == nil })
+            }
+            #expect(model.session.entries.count == 10_000 && !model.session.entries.contains { $0.id.hasPrefix("sub/") })
+            return block
+        }
+    }
+
+    @Test("The tag filter on 10,000 files, and a change of 5,000 of them (T109)")
+    func tagFilter() async throws {
+        let tree = try SelectionFixtureBuilder.buildFlat(count: 10_000)
+        defer { tree.cleanUp() }
+        let both = sessions(tree, count: 2)
+        let (model, origin) = (both[0], both[1])
+        let ids = model.session.entries.map(\.id)
+        await expectBlock("tag filter and a change") {
+            model.openFolder(url: tree.folder, persistBookmark: false)
+            model.entryTags = Dictionary(uniqueKeysWithValues: ids.map { ($0, [FinderColorTag.red]) })
+            model.foldedNameCache = [:]  // the first use counts
+            let filter = await MainActorProbe.longestBlock {
+                model.toggleTagFilter(.red)
+                #expect(model.filteredEntries.count == 10_000)
+            }
+            let text = await MainActorProbe.longestBlock {
+                model.filterText = "img"
+                #expect(model.filteredEntries.count == 10_000)
+            }
+            model.filterText = ""
+            let change = await MainActorProbe.longestBlock { origin.publishChange(removed: Array(tree.images.prefix(5_000))) }
+            #expect(model.filteredEntries.count == 5_000 && model.entryTags.count == 5_000)
+            model.clearTagFilter()
+            return max(filter, text, change)
+        }
+    }
 }
 }

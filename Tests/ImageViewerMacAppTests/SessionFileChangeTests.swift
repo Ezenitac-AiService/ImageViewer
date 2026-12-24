@@ -1130,6 +1130,725 @@ struct SessionFileChangeTests {
             #expect(host.fittingSize.height < 80, "\(key)")
         }
     }
+
+    // MARK: The window's own removals (T104)
+
+    @Test("An item that the window itself trashed or moved leaves its selection and highlight (T104)", arguments: [true, false], [true, false])
+    func ownRemovalLeavesSelection(trashes: Bool, selected: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.root)
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
+        one.context.settings.update { $0.confirmBeforeTrash = false }
+        if selected { one.browserSelection.toggle("img001.png") } else { one.browserSelectedID = "img001.png" }
+        one.toggleBrowserMode()
+        if trashes { await one.perform(.trash) } else { one.moveCurrentToFolder(destinationFolderURL: dest) }
+        #expect(try !onDisk(f.a).contains("img001.png"))
+        #expect(one.browserSelection.isEmpty && one.browserSelectionLabel == nil && one.browserSelectedID == nil)
+
+        try rename("img003.png", to: "img001", in: two)
+        one.viewMode = .browser
+        #expect(one.selectedBrowserItems.isEmpty && one.browserHighlightedID == "img002.png")
+        await one.perform(.trash)
+        #expect(try onDisk(f.a) == ["img001.png", "img004.png", "img005.png", "img006.png"])
+        #expect(f.trash.trashedNames.last == "img002.png")
+    }
+
+    @Test("A single opened file that the window trashed leaves the selection (T104)")
+    func ownSingleFileLeavesSelection() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = f.session()
+        model.openSingleFile(url: f.a.appendingPathComponent("img001.png"))
+        model.viewMode = .browser
+        model.browserSelection.toggle("img001.png")
+        model.browserSelectedID = "img001.png"
+        await model.perform(.trash)
+        model.confirmMoveToTrash()
+        #expect(f.trash.trashedNames == ["img001.png"])
+        #expect(model.browserSelection.isEmpty && model.browserSelectedID == nil)
+    }
+
+    @Test("A batch takes the highlighted card away, and a renamed card keeps it (T104)")
+    func ownBatchAndHighlight() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await f.session(showing: f.a)
+        model.browserSelectedID = "img002.png"
+        await model.runBatchTrash(model.items("img001.png", "img002.png"))
+        #expect(model.browserSelectedID == nil)
+        try rename("img004.png", to: "img002", in: model)
+        #expect(model.browserSelectedID == nil && model.browserSelection.isEmpty)
+        model.browserSelectedID = "img005.png"
+        model.browserSelection.toggle("img005.png")
+        try rename("img005.png", to: "typed", in: model)
+        #expect(model.browserSelectedID == "typed.png" && model.browserSelection.ids == ["typed.png"])
+        await model.undoAndWait()
+        #expect(model.browserSelectedID == "img005.png" && model.browserSelection.ids == ["img005.png"])
+    }
+
+    @Test("A new folder is highlighted, and its Undo takes it out of selection and highlight (T104, 018 C8)", arguments: [true, false])
+    func newFolderHighlight(selected: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
+        func group(_ model: MacViewerModel, _ names: String...) async {
+            model.requestNewFolderFromSelection(model.browserItems.filter { names.contains($0.name) })
+            model.newFolderPrompt?.name = "group"
+            #expect(await model.confirmNewFolder() != nil)
+        }
+        await group(one, "img001.png", "img002.png")
+        let card = try #require(one.items("group").first)
+        #expect(one.browserHighlightedID == card.id && one.fileCommandTarget == .items([card]))
+        if selected { one.browserSelection.toggle(card.id) }
+        await one.undoAndWait()
+        #expect(await waitUntil { one.items("group").isEmpty })
+        #expect(one.browserSelection.isEmpty && one.browserSelectedID == nil)
+        await group(two, "img003.png", "img004.png")
+        #expect(await waitUntil { one.items("group").count == 1 })
+        #expect(one.selectedBrowserItems.isEmpty && one.browserHighlightedID != "group")
+    }
+
+    // MARK: The window's own operation in its own list (T106)
+
+    enum IntoSubfolder: CaseIterable, Sendable { case move, copy, newFolder }
+
+    @Test("With subfolders listed, the window's own list shows what it moved, and Undo leaves nothing behind (T106)",
+          arguments: IntoSubfolder.allCases, [1, 2])
+    func ownOperationInSubfolder(operation: IntoSubfolder, count: Int) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        setSubfolders(true, f)
+        let model = await f.session(showing: f.a)
+        let before = model.session.entries.map(\.id)
+        let items = Array(model.browserItems.filter { $0.name.hasPrefix("img") }.prefix(count))
+        let folder: String
+        switch operation {
+        case .move where count == 1: model.moveCurrentToFolder(destinationFolderURL: f.nested); folder = "nested"
+        case .move: await model.moveItems(items, to: f.nested); folder = "nested"
+        case .copy where count == 1: model.copyCurrentToFolder(destinationFolderURL: f.nested); folder = "nested"
+        case .copy: await model.copyItems(items, to: f.nested); folder = "nested"
+        case .newFolder:
+            model.requestNewFolderFromSelection(items)
+            model.newFolderPrompt?.name = "group"
+            #expect(await model.confirmNewFolder() != nil)
+            #expect(model.fileCommandTarget != .nothing)
+            folder = "group"
+        }
+        let moved = items.map { "\(folder)/\($0.name)" }
+        #expect(await waitUntil(timeout: .seconds(10)) { Set(moved).isSubset(of: model.session.entries.map(\.id)) })
+        func listsTheDisk() -> Bool {
+            let ids = model.session.entries.map(\.id)
+            return Set(ids).count == ids.count && model.session.entries.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) }
+        }
+        #expect(listsTheDisk())
+        guard operation != .copy else { return }
+        #expect(model.canPerform(.undo))
+        await model.undoAndWait()
+        #expect(listsTheDisk())
+        #expect(await waitUntil(timeout: .seconds(10)) { model.relistTask == nil && model.session.entries.map(\.id) == before })
+    }
+
+    @Test("Without subfolders a move into one only takes the item out of the list (T106)")
+    func ownOperationWithoutSubfolders() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await f.session(showing: f.a)
+        await model.moveItems(model.items("img001.png", "img002.png"), to: f.nested)
+        #expect(await waitUntil { model.relistTask == nil })
+        #expect(model.entryNames == Array(SessionFixture.names.dropFirst(2)))
+        await model.undoAndWait()
+        #expect(await waitUntil { model.relistTask == nil && model.entryNames == SessionFixture.names })
+    }
+
+    // MARK: Opening an archive takes time (T105)
+
+    /// A session showing `A` whose archives are read only when `gate` is opened.
+    private func gated(_ f: SessionFixture, _ gate: ArchiveGate, showing folder: URL? = nil, clipboard: RevealRecorder? = nil) async -> MacViewerModel {
+        let model = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate) }),
+                                   trashOperator: f.trash, clipboardPresenter: clipboard ?? RevealRecorder())
+        model.openFolder(url: folder ?? f.a, persistBookmark: false, acquireSecurityScope: true)
+        await model.scanCoordinator.waitUntilIdle()
+        model.viewMode = .browser
+        gate.close()
+        return model
+    }
+
+    private func second(_ f: SessionFixture, _ name: String = "second.cbz", encrypted: Bool = false) throws -> URL {
+        try GalleryFixtureBuilder.writeArchive(name, in: f.b, data: GalleryFixtureBuilder.imageZip(encrypted: encrypted))
+    }
+
+    @Test("While an archive is read, file operations of the window are refused, and nothing reaches the archive (T105)", arguments: [true, false])
+    func operationsWhileReading(fails: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let damaged = f.b.appendingPathComponent("damaged.zip")
+        try Data("not an archive".utf8).write(to: damaged)
+        let (gate, clipboard) = (ArchiveGate(), RevealRecorder())
+        clipboard.destination = f.nested
+        let model = await gated(f, gate, clipboard: clipboard)
+        await model.runBatchTrash(model.items("img006.png"))
+        let names = Array(SessionFixture.names.dropLast())
+        model.openSelectedURL(fails ? damaged : f.archive)
+        #expect(await waitUntil { gate.waitingCount == 1 })
+        #expect(model.entryNames == names && !model.isArchiveSession)
+        model.selectEntry(at: 2)
+        #expect(model.session.currentEntry?.id == "img003.png")
+
+        let wait = model.localized("archive.opening.wait")
+        #expect(wait != "archive.opening.wait" && wait != model.localized("batch.busy"))
+        for prompt in FilePrompt.allCases {
+            try await ask(prompt, in: model)
+            model.diagnosticMessage = nil
+            await confirm(prompt, in: model)
+            #expect(!hasPrompt(model) && model.diagnosticMessage == wait, "\(prompt)")
+        }
+        let several = model.items("img001.png", "img002.png")
+        func isRefused(_ operation: @MainActor () async -> Void) async -> Bool {
+            model.diagnosticMessage = nil
+            await operation()
+            return model.diagnosticMessage == wait
+        }
+        #expect(await isRefused { model.moveCurrentToFolder() })
+        #expect(await isRefused { model.copyCurrentToFolder() })
+        #expect(await isRefused { await model.moveItems(several) })
+        #expect(await isRefused { await model.copyItems(several) })
+        #expect(await isRefused { await model.undoAndWait() })
+        #expect(await isRefused { model.toggleColorTag(.red, forItems: several) })
+        #expect(clipboard.folderQuestions == 0 && model.context.fileLock.owner == nil)
+        #expect(try onDisk(f.a) == names && onDisk(f.nested) == ["inner.png"])
+
+        await model.decodeTask?.value  // its message would replace the one of the archive
+        gate.open()
+        if fails {
+            #expect(await waitUntil { model.diagnosticMessage == model.localized("error.archiveCorrupt") })
+            #expect(!model.isArchiveSession)
+            await model.undoAndWait()
+            #expect(try onDisk(f.a) == SessionFixture.names)
+        } else {
+            #expect(await waitUntil { model.isArchiveSession })
+            #expect(!model.canPerform(.undo) && model.session.entries.allSatisfy { $0.archiveDescriptor != nil })
+        }
+    }
+
+    enum Later: CaseIterable, Sendable { case folder, image, video, archive, lockedArchive }
+
+    @Test("The last opening wins, and the archive read before it changes nothing (T105)", arguments: Later.allCases, [false, true])
+    func laterOpeningWins(later: Later, firstIsLocked: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let clip = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: f.b)
+        let other = try second(f, encrypted: later == .lockedArchive)
+        let first = try firstIsLocked ? second(f, "locked.cbz", encrypted: true) : f.archive
+        let gate = ArchiveGate()
+        let model = await gated(f, gate)
+        let history = model.gallery.history
+        model.openSelectedURL(first)
+        switch later {
+        case .folder: model.openFolder(url: f.b, persistBookmark: false, acquireSecurityScope: true)
+        case .image: model.openSelectedURL(f.b.appendingPathComponent("img002.png"))
+        case .video: model.openSelectedURL(clip)
+        case .archive, .lockedArchive: model.openSelectedURL(other)
+        }
+        gate.open()
+        func shows() -> Bool {
+            switch (later, model.session.accessMode) {
+            case (.folder, .folder(let url, _)): url.path == f.b.path
+            case (.image, .singleFile(let url)): url.lastPathComponent == "img002.png"
+            case (.video, .singleFile(let url)): url.lastPathComponent == "clip.mp4"
+            case (.archive, .archive(let url, _)), (.lockedArchive, .archive(let url, _)): url.lastPathComponent == "second.cbz"
+            default: false
+            }
+        }
+        #expect(await waitUntil { shows() })
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(shows() && model.isArchivePasswordPresented == (later == .lockedArchive))
+        #expect(model.gallery.history == history && model.gallery.pendingRestore == nil)
+        #expect(!model.refuseWhileOpeningArchive())
+    }
+
+    @Test("Back while an archive is read keeps the history that belongs to the shown folder (T105)")
+    func historyAndReading() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let gate = ArchiveGate()
+        let model = await gated(f, gate)
+        let (archive, nested) = (try #require(ContainerLocation.archive(f.archive, authorizedRoot: f.a)), try #require(ContainerLocation.folder(f.nested, authorizedRoot: f.a)))
+        let reading = Task { await model.openContainer(archive, origin: .user) }
+        #expect(await waitUntil { gate.waitingCount == 1 })
+        model.filterText = "img"
+        await model.openContainer(nested, origin: .user)
+        let history = model.gallery.history
+        #expect(history.entries.map(\.location.url.lastPathComponent) == ["A", "nested"])
+        gate.open()
+        await reading.value
+        #expect(model.gallery.history == history && model.currentContainer == nested)
+
+        // A damaged archive changes neither the filter nor the history.
+        try Data("broken".utf8).write(to: f.nested.appendingPathComponent("bad.zip"))
+        model.filterText = "inner"
+        await model.openContainer(try #require(ContainerLocation.archive(f.nested.appendingPathComponent("bad.zip"), authorizedRoot: f.a)), origin: .user)
+        #expect(model.gallery.history == history && model.currentContainer == nested && model.filterText == "inner")
+    }
+
+    @Test("An archive that went away while it was read is missing, not shown (T105)", arguments: [Elsewhere.trashed, .moved], [false, true])
+    func archiveGoneWhileReading(change: Elsewhere, returning: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.root)
+        let gate = ArchiveGate()
+        let one = await f.session(showing: f.a)
+        let two = await gated(f, gate, showing: f.b)
+        if returning {
+            gate.open()
+            two.openSelectedURL(f.archive)
+            #expect(await waitUntil { two.isArchiveSession })
+            two.selectEntry(at: 1)
+            try await changeElsewhere(change, "book.cbz", in: one, to: dest)
+            #expect(two.missingLocation != nil)
+            gate.close()
+            await one.undoAndWait()
+            #expect(await waitUntil { one.items("book.cbz").count == 1 && one.context.fileLock.owner == nil })
+        } else {
+            two.openSelectedURL(f.archive)
+        }
+        #expect(await waitUntil { gate.waitingCount >= 1 })
+        try await changeElsewhere(change, "book.cbz", in: one, to: dest)
+        gate.open()
+        #expect(await waitUntil { !two.isOpeningArchive })
+        #expect(two.missingLocation?.name == "book.cbz" && two.session.entries.isEmpty && two.isArchiveSession)
+        await one.undoAndWait()
+        #expect(await waitUntil { two.missingLocation == nil && two.session.entries.count == 3 })
+        if returning { #expect(two.session.currentIndex == 1) }
+    }
+
+    @Test("An archive trashed and brought back while it is read is shown (T105)")
+    func archiveBackWhileReading() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let gate = ArchiveGate()
+        let one = await f.session(showing: f.a)
+        let two = await gated(f, gate, showing: f.b)
+        two.openSelectedURL(f.archive)
+        #expect(await waitUntil { gate.waitingCount >= 1 })
+        try await changeElsewhere(.trashed, "book.cbz", in: one, to: f.b)
+        await one.undoAndWait()
+        gate.open()
+        #expect(await waitUntil { two.isArchiveSession && two.missingLocation == nil && two.session.entries.count == 3 })
+    }
+
+    @Test("An opening that fails keeps access, password, Undo step, and content (T105)", arguments: [true, false])
+    func failedOpeningKeepsState(folder: Bool) async throws {
+        let log = OSAllocatedUnfairLock(initialState: [String]())
+        let f = try SessionFixture.build(access: FolderAccessRegistry(
+            start: { url in log.withLock { $0.append("start \(url.lastPathComponent)") }; return true },
+            stop: { url in log.withLock { $0.append("stop \(url.lastPathComponent)") } }
+        ))
+        defer { f.cleanUp() }
+        let damaged = f.b.appendingPathComponent("damaged.zip")
+        try Data("not an archive".utf8).write(to: damaged)
+        let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.root)
+        let gate = ArchiveGate()
+        let model = await gated(f, gate)
+        gate.open()
+        model.toggleColorTag(.red, forItems: model.items("img005.png"))
+        #expect(await waitUntil { model.context.fileLock.owner == nil })
+        await model.moveItems(model.items("img001.png", "img002.png"), to: dest)
+        model.selectEntry(at: 2)
+        func openBroken() async {
+            if folder { model.openFolder(url: f.root.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: true) }
+            else { await model.loadArchive(url: damaged, acquireSecurityScope: true, authorizedRoot: nil) }
+        }
+        await openBroken()
+        #expect(model.diagnosticMessage != nil && model.currentFolderURL?.path == f.a.path && model.session.currentEntry?.id == "img005.png")
+        #expect(model.activeSecurityScopedURL?.path == f.a.path && model.authorizedParentRootURL?.path == f.a.path)
+        #expect(!log.withLock { $0 }.contains("stop A") && !log.withLock { $0 }.contains("stop dest"))
+        #expect(model.items("img005.png").first?.tags == [.red])
+        await model.undoAndWait()
+        #expect(try onDisk(f.a) == SessionFixture.names)
+
+        let locked = try second(f, encrypted: true)
+        await model.loadArchive(url: locked, acquireSecurityScope: true, authorizedRoot: nil)
+        model.submitArchivePassword("secret")
+        await openBroken()
+        #expect(model.isArchiveSession && model.activeArchivePassword == Data("secret".utf8))
+        #expect(model.thumbnailCoordinator.activeArchivePasswordData == Data("secret".utf8))
+        #expect(model.activeSecurityScopedURL?.lastPathComponent == "second.cbz")
+    }
+
+    enum OpeningEnd: CaseIterable, Sendable { case success, failure, cancel, anotherOpening }
+
+    @Test("A long reading shows a notice with Cancel after 1 s, until the opening ends (T105)", arguments: OpeningEnd.allCases)
+    func openingNotice(end: OpeningEnd) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let damaged = f.b.appendingPathComponent("damaged.zip")
+        try Data("not an archive".utf8).write(to: damaged)
+        let gate = ArchiveGate()
+        let model = await gated(f, gate)
+        let start = ContinuousClock.now
+        model.openSelectedURL(end == .failure ? damaged : f.archive)
+        #expect(model.archiveOpeningNotice == nil)
+        #expect(await waitUntil(timeout: .seconds(20)) { model.archiveOpeningNotice != nil })
+        #expect(start.duration(to: .now) >= .seconds(1))
+        #expect(model.archiveOpeningNotice?.contains(end == .failure ? "damaged.zip" : "book.cbz") == true)
+        model.diagnosticMessage = nil
+        switch end {
+        case .success, .failure: gate.open()
+        case .cancel: model.cancelArchiveOpening()
+        case .anotherOpening: model.openFolder(url: f.b, persistBookmark: false)
+        }
+        #expect(await waitUntil { model.archiveOpeningNotice == nil })
+        gate.open()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.isArchiveSession == (end == .success))
+        #expect((model.diagnosticMessage == model.localized("error.archiveCorrupt")) == (end == .failure))
+        if end == .cancel { #expect(model.currentFolderURL?.path == f.a.path && !model.refuseWhileOpeningArchive()) }
+    }
+
+    @Test("The opening notice fits in both languages (T105)", arguments: ["ko", "en"])
+    func openingNoticeFits(language: String) throws {
+        let strings = try #require(Bundle.module(forLocalization: language))
+        func text(_ key: String) -> String { strings.localizedString(forKey: key, value: "?", table: nil) }
+        #expect(text("archive.opening.wait") != "?" && text("archive.opening.notice").contains("%@") && text("batch.cancel") != "?")
+        let name = String(repeating: "긴 이름 ", count: 30) + ".zip"
+        let host = NSHostingView(rootView: ArchiveOpeningNotice(text: String(format: text("archive.opening.notice"), name), cancelTitle: text("batch.cancel")) {})
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.width <= 480 && host.fittingSize.height <= 60)
+    }
+
+    // MARK: Overlapping listings of the cards (T108)
+
+    enum CardChange: CaseIterable, Sendable { case trashTwo, trashAndMake, trashAndUndo, tag }
+
+    @Test("Of two overlapping listings of the cards the later one stays (T108)", arguments: CardChange.allCases)
+    func overlappingCardListings(change: CardChange) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        func folder(_ index: Int) -> URL { f.a.appendingPathComponent(String(format: "dir%03d", index), isDirectory: true) }
+        for index in 0..<400 { try GalleryFixtureBuilder.makeFolder(folder(index).lastPathComponent, in: f.a) }
+        let models = [await f.session(showing: f.a), await f.session(showing: f.a)]
+        let origin = f.session()
+        let away = try GalleryFixtureBuilder.makeFolder("away", in: f.root)
+        func trash(_ url: URL) throws -> FolderChange {
+            try FileManager.default.moveItem(at: url, to: away.appendingPathComponent(url.lastPathComponent))
+            return origin.publishChange(removed: [url], changesContainers: true)
+        }
+        func onDiskFolders() throws -> Set<String> {
+            Set(try FileManager.default.contentsOfDirectory(atPath: f.a.path).filter { !$0.hasSuffix(".png") })
+        }
+        // The second change falls into another part of the first listing each time.
+        for step in 0..<8 {
+            let (first, second) = (folder(step * 2), folder(step * 2 + 1))
+            let removal = try trash(first)
+            try await Task.sleep(for: .milliseconds(step * 2 + 1))
+            switch change {
+            case .trashTwo: _ = try trash(second)
+            case .trashAndMake:
+                let made = f.a.appendingPathComponent("made\(step)", isDirectory: true)
+                try FileManager.default.createDirectory(at: made, withIntermediateDirectories: false)
+                origin.publishChange(added: [made], changesContainers: true)
+            case .trashAndUndo:
+                try FileManager.default.moveItem(at: away.appendingPathComponent(first.lastPathComponent), to: first)
+                origin.publishChange(added: [first], changesContainers: true, undoes: removal.operation)
+            case .tag:
+                try (second as NSURL).setResourceValue(["Red"], forKey: .tagNamesKey)
+                origin.publishChange(tags: [second: [.red]])
+            }
+            try await Task.sleep(for: .milliseconds(150))  // both listings have ended
+            let expected = try onDiskFolders()
+            for model in models {
+                #expect(await waitUntil(timeout: .seconds(3)) { Set(model.scanCoordinator.containers.map(\.name)) == expected }, "step \(step)")
+                if change == .tag { #expect(model.items(second.lastPathComponent).first?.tags == [.red], "step \(step)") }
+            }
+        }
+    }
+
+    // MARK: Details of a file (T109)
+
+    private func setDate(_ seconds: TimeInterval, of url: URL) throws -> Date {
+        let date = Date(timeIntervalSince1970: seconds)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        return date
+    }
+
+    @Test("Tags, size, and date stay with their file, in both windows (T109)")
+    func detailsFollowTheFile() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        func url(_ name: String) -> URL { f.a.appendingPathComponent(name) }
+        try (Data(contentsOf: url("img001.png")) + Data(count: 5_000)).write(to: url("img001.png"))
+        let (first, second) = (try setDate(1_000_000, of: url("img001.png")), try setDate(1_500_000_000, of: url("img002.png")))
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
+        let sizes = (try #require(one.items("img001.png").first?.fileSize), try #require(one.items("img002.png").first?.fileSize))
+        #expect(sizes.0 != sizes.1)
+        await one.tagAndWait(.red, one.items("img001.png"))
+        func check(_ name: String, _ date: Date, _ size: Int64, tagged: Bool) {
+            for model in [one, two] {
+                let item = model.items(name).first
+                #expect(item?.modifiedAt == date && item?.fileSize == size && item?.tags == (tagged ? [.red] : []), "\(name)")
+            }
+        }
+        check("img001.png", first, sizes.0, tagged: true)
+        try rename("img001.png", to: "typed", in: one)
+        check("typed.png", first, sizes.0, tagged: true)
+        await one.undoAndWait()
+        check("img001.png", first, sizes.0, tagged: true)
+
+        await one.runBatchTrash(one.items("img001.png"))
+        await one.undoAndWait()
+        #expect(await waitUntil { two.items("img001.png").count == 1 && two.relistTask == nil })
+        check("img001.png", first, sizes.0, tagged: true)
+
+        await one.runBatchTrash(one.items("img001.png"))
+        try rename("img002.png", to: "img001", in: one)
+        check("img001.png", second, sizes.1, tagged: false)
+        for model in [one, two] {
+            model.toggleTagFilter(.red)
+            #expect(model.filteredEntries.isEmpty)
+            model.toggleTagFilter(.red)
+        }
+    }
+
+    // MARK: Video durations (T112)
+
+    /// Asks as a card does, and returns the whole seconds shown on it.
+    private func seconds(_ id: String, in model: MacViewerModel) async -> Int? {
+        guard let entry = model.session.entries.first(where: { $0.id == id }) else { return nil }
+        model.scanCoordinator.requestDuration(for: entry)
+        _ = await waitUntil(timeout: .seconds(10)) { model.scanCoordinator.videoDurations[id] != nil }
+        return model.scanCoordinator.videoDurations[id].map { Int($0.rounded()) }
+    }
+
+    private func shownSeconds(_ id: String, in model: MacViewerModel) -> Int? {
+        model.scanCoordinator.videoDurations[id].map { Int($0.rounded()) }
+    }
+
+    @Test("The duration stays with its video, in both windows (T112)")
+    func durationFollowsTheVideo() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        try await GalleryFixtureBuilder.writeClip("one.mp4", in: f.a, frames: 30)
+        try await GalleryFixtureBuilder.writeClip("three.mp4", in: f.a, frames: 90)
+        try await GalleryFixtureBuilder.writeClip("one.mp4", in: f.b, frames: 60)
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
+        for model in [one, two] {
+            #expect(await seconds("one.mp4", in: model) == 1)
+            #expect(await seconds("three.mp4", in: model) == 3)
+        }
+
+        try rename("three.mp4", to: "typed", in: one)
+        for model in [one, two] { #expect(shownSeconds("typed.mp4", in: model) == 3 && shownSeconds("three.mp4", in: model) == nil) }
+        await one.undoAndWait()
+        for model in [one, two] { #expect(shownSeconds("three.mp4", in: model) == 3 && shownSeconds("typed.mp4", in: model) == nil) }
+
+        await one.runBatchTrash(one.items("one.mp4"))
+        for model in [one, two] { #expect(shownSeconds("one.mp4", in: model) == nil) }
+        await one.undoAndWait()
+        #expect(await waitUntil { two.items("one.mp4").count == 1 && two.relistTask == nil })
+        for model in [one, two] { #expect(await seconds("one.mp4", in: model) == 1) }
+
+        await one.runBatchTrash(one.items("one.mp4"))
+        try rename("three.mp4", to: "one", in: one)
+        for model in [one, two] {
+            #expect(shownSeconds("one.mp4", in: model) == 3)
+            #expect(await seconds("one.mp4", in: model) == 3)
+        }
+
+        // Another folder with an equal name.
+        one.openFolder(url: f.b, persistBookmark: false, acquireSecurityScope: false)
+        #expect(shownSeconds("one.mp4", in: one) == nil)
+        #expect(await seconds("one.mp4", in: one) == 2)
+    }
+
+    private func holdMainActor(for seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
+
+    @Test("A duration that was asked for a video that is gone is never shown for another one (T112)", arguments: [false, true])
+    func lateDuration(renamesOnly: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        try await GalleryFixtureBuilder.writeClip("one.mp4", in: f.a, frames: 30)
+        try await GalleryFixtureBuilder.writeClip("three.mp4", in: f.a, frames: 90)
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
+        for model in [one, two] {
+            model.scanCoordinator.requestDuration(for: try #require(model.items("one.mp4").first?.entry))
+        }
+        for _ in 0..<5 { await Task.yield() }  // the reading has begun
+        // From here on the test keeps the main actor, so the files are read, but the replies have to wait.
+        holdMainActor(for: 0.3)
+        if renamesOnly {
+            try rename("one.mp4", to: "other", in: one)
+        } else {
+            one.selectEntry(at: try #require(one.session.entries.firstIndex { $0.id == "one.mp4" }))
+            one.requestMoveToTrash()
+            one.confirmMoveToTrash()
+        }
+        try rename("three.mp4", to: "one", in: one)
+        for model in [one, two] {
+            #expect(model.items("one.mp4").count == 1)
+            #expect(await seconds("one.mp4", in: model) == 3)
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        for model in [one, two] {
+            #expect(shownSeconds("one.mp4", in: model) == 3)
+            if renamesOnly { #expect(await seconds("other.mp4", in: model) == 1) }
+        }
+    }
+
+    @Test("With subfolders listed, a folder that is gone takes the durations of its videos along (T112)", arguments: ["top", "top/deep"])
+    func durationsOfARemovedFolder(path: String) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let folder = f.b.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try await GalleryFixtureBuilder.writeClip("v.mp4", in: folder, frames: 30)
+        let above = await f.session(showing: folder.deletingLastPathComponent())
+        setSubfolders(true, f)
+        let two = await f.session(showing: f.b)
+        let id = path + "/v.mp4"
+        #expect(await seconds(id, in: two) == 1)
+        try FileManager.default.moveItem(at: folder, to: f.root.appendingPathComponent("gone"))
+        above.publishChange(removed: [folder], changesContainers: true)
+        #expect(shownSeconds(id, in: two) == nil)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try await GalleryFixtureBuilder.writeClip("v.mp4", in: folder, frames: 90)
+        above.publishChange(added: [folder, folder.appendingPathComponent("v.mp4")], changesContainers: true)
+        #expect(await waitUntil { two.session.entries.contains { $0.id == id } && two.relistTask == nil })
+        #expect(await seconds(id, in: two) == 3)
+    }
+
+    @Test("Video cards on screen show their duration again after a new listing (T112)", arguments: [true, false])
+    func durationsAfterANewListing(isKnown: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        try await GalleryFixtureBuilder.writeClip("one.mp4", in: f.a, frames: 30)
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
+        let windows = [one, two].map { model in
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1_400, height: 1_400), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: ThumbnailBrowserView(model: model, coordinator: model.thumbnailCoordinator))
+            window.layoutIfNeeded()
+            return window
+        }
+        defer { windows.forEach { $0.close() } }
+        func shown() async -> Bool {
+            await waitUntil(timeout: .seconds(10)) {
+                windows.forEach { $0.layoutIfNeeded() }
+                return [one, two].allSatisfy { shownSeconds("one.mp4", in: $0) == 1 }
+            }
+        }
+        if isKnown { #expect(await shown()) }
+        await one.runBatchTrash(one.items("nested"))
+        #expect(await waitUntil { two.items("nested").isEmpty })
+        await one.scanCoordinator.waitUntilIdle()
+        await two.scanCoordinator.waitUntilIdle()
+        #expect(await shown())
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await shown())
+    }
+
+    @Test("An older listing does not bring the details of another file back (T109)")
+    func olderListingAndDetails() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        for index in 0..<400 { try GalleryFixtureBuilder.makeFolder("dir\(index)", in: f.a) }
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
+        var (names, date) = (["img001.png", "img002.png", "img003.png", "img004.png", "img005.png"], Date.distantPast)
+        for (step, name) in names.enumerated() { _ = try setDate(TimeInterval(1_000_000 * (step + 1)), of: f.a.appendingPathComponent(name)) }
+        for step in 0..<4 {
+            let folder = f.a.appendingPathComponent("dir\(step)")
+            try FileManager.default.removeItem(at: folder)
+            date = Date(timeIntervalSince1970: TimeInterval(1_000_000 * (step + 2)))
+            one.publishChange(removed: [folder], changesContainers: true)  // `two` lists its cards now
+            try await Task.sleep(for: .milliseconds(step * 3))
+            await one.runBatchTrash(one.items("img001.png"))
+            try rename(names[step + 1], to: "img001", in: one)
+            try await Task.sleep(for: .milliseconds(150))
+            #expect(two.items("img001.png").first?.modifiedAt == date, "step \(step)")
+        }
+        names = []
+    }
+
+    @Test("Another folder with equal names shows none of the tags given before (T109)", arguments: [true, false])
+    func tagsStayInTheirFolder(failsFirst: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await f.session(showing: f.a)
+        await model.tagAndWait(.red, model.items("img001.png"))
+        if failsFirst {
+            model.openFolder(url: f.root.appendingPathComponent("none"), persistBookmark: false)
+            #expect(model.items("img001.png").first?.tags == [.red])
+        }
+        model.openFolder(url: f.b, persistBookmark: false)
+        #expect(model.items("img001.png").first?.tags == [])
+        model.toggleTagFilter(.red)
+        #expect(model.filteredEntries.isEmpty)
+    }
+
+    @Test("The tag filter finds a tag that was there before the folder was opened (T109, 015 FR-002, 017 FR-008)")
+    func filterFindsFinderTags() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        try (f.a.appendingPathComponent("img002.png") as NSURL).setResourceValue(["Red"], forKey: .tagNamesKey)
+        let model = await f.session(showing: f.a)
+        #expect(model.items("img002.png").first?.tags == [.red])
+        model.toggleTagFilter(.red)
+        #expect(model.filteredEntries.map(\.entry.id) == ["img002.png"])
+        model.clearTagFilter()
+        model.toggleUntaggedFilter()
+        #expect(!model.filteredEntries.map(\.entry.id).contains("img002.png"))
+    }
+
+    // MARK: Order by capture date (T110)
+
+    enum DuringDates: CaseIterable, Sendable { case nothing, ownFolder, otherFolder, severalFolders, imageAndUndo }
+
+    @Test("The order by capture date is applied once, also when files change while the dates are read (T110)", arguments: DuringDates.allCases)
+    func captureDatesGoOn(during: DuringDates) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        for name in ["x1", "x2", "x3"] { try GalleryFixtureBuilder.makeFolder(name, in: f.a) }
+        let dates = ArchiveGate()
+        let one = await f.session(showing: f.a)
+        let two = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(dates: dates) }),
+                                 trashOperator: f.trash)
+        two.openFolder(url: f.a, persistBookmark: false)
+        two.viewMode = .browser
+        dates.close()
+        two.setBrowserSort(key: .exifDate, ascending: true)
+        #expect(await waitUntil { dates.waitingCount == 2 })
+        switch during {
+        case .nothing: break
+        case .ownFolder: await two.runBatchTrash(two.items("x1"))
+        case .otherFolder: await one.runBatchTrash(one.items("x1"))
+        case .severalFolders: for name in ["x1", "x2", "x3"] { await one.runBatchTrash(one.items(name)) }
+        case .imageAndUndo:
+            await two.runBatchTrash(two.items("img006.png"))
+            await two.undoAndWait()
+        }
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(two.scanCoordinator.isReadingCaptureDates && two.captureDateResortCount == 0)
+        dates.open()
+        #expect(await waitUntil(timeout: .seconds(5)) { two.captureDateResortCount == 1 })
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(two.captureDateResortCount == 1 && !two.scanCoordinator.isReadingCaptureDates)
+        #expect(dates.askedCount == 6)
+        // Another folder ends the reading.
+        dates.close()
+        two.openFolder(url: f.b, persistBookmark: false)
+        #expect(await waitUntil { dates.waitingCount == 2 })
+        two.openFolder(url: f.nested, persistBookmark: false)
+        dates.open()
+        #expect(await waitUntil { !two.scanCoordinator.isReadingCaptureDates })
+        #expect(dates.askedCount == 6 + 2 + 1)
+    }
 }
 
 extension Bundle {
