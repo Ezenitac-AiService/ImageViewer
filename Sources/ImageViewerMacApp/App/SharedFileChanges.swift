@@ -80,8 +80,8 @@ extension MacViewerModel {
 
     /// Explains a refused file command. Returns `true` while another window changes files.
     func refuseWhileOthersWork() -> Bool {
-        guard let reason = fileCommandBlockedReason else { return false }
-        diagnosticMessage = reason
+        guard fileCommandBlockedReason != nil else { return false }
+        diagnostic = .key("batch.busyElsewhere")
         return true
     }
 
@@ -89,7 +89,7 @@ extension MacViewerModel {
     func beginFileOperation() -> Bool {
         guard !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return false }
         guard context.fileLock.acquire(by: id) else {
-            diagnosticMessage = localized("batch.busy")
+            diagnostic = .key("batch.busy")
             return false
         }
         return true
@@ -222,7 +222,7 @@ extension MacViewerModel {
         let path = FolderChange.path(of: target.url)
         if change.removes(path) {
             cancelRename()
-            diagnosticMessage = localized("error.trashMissing")
+            diagnostic = .key("error.trashMissing")
         } else if let renamed = change.renamed[path] {
             let name = URL(fileURLWithPath: renamed).lastPathComponent
             renameTarget = target.relocated(to: target.url.deletingLastPathComponent().appendingPathComponent(name, isDirectory: false))
@@ -394,7 +394,7 @@ extension MacViewerModel {
     private func applyListing(_ entries: [ImageEntry]) {
         if isRenamePresented, let target = renameTarget, !entries.contains(where: { $0.url.path == target.url.path }) {
             cancelRename()
-            diagnosticMessage = localized("error.notListed")
+            diagnostic = .key("error.notListed")
         }
         guard entries != session.entries else { return }
         let old = session
@@ -457,7 +457,7 @@ extension MacViewerModel {
     /// Shows that the location of the window is gone.
     func showMissing(_ url: URL, watch: FileWatch, currentItemID: String?) {
         showCurrentEntry()
-        diagnosticMessage = nil
+        diagnostic = nil
         var parent = url.deletingLastPathComponent()
         var isFolder: ObjCBool = false
         while !(FileManager.default.fileExists(atPath: parent.path, isDirectory: &isFolder) && isFolder.boolValue), parent.path != "/" {

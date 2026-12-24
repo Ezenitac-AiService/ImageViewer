@@ -310,6 +310,48 @@
 "info.selection.aperture" = "조리개";
 "info.selection.iso" = "ISO";
 
+/* Menu titles and the standard items macOS adds, which follow the language setting */
+"menu.title.file" = "파일";
+"menu.title.edit" = "편집";
+"menu.title.view" = "보기";
+"menu.title.navigation" = "탐색";
+"menu.title.window" = "윈도우";
+"menu.title.help" = "도움말";
+"menu.standard.about" = "%@에 관하여";
+"menu.standard.settings" = "설정…";
+"menu.standard.services" = "서비스";
+"menu.standard.hide" = "%@ 가리기";
+"menu.standard.hideOthers" = "기타 가리기";
+"menu.standard.showAll" = "모두 보기";
+"menu.standard.quit" = "%@ 종료";
+"menu.standard.quitKeepingWindows" = "종료 및 윈도우 유지";
+"menu.standard.close" = "닫기";
+"menu.standard.closeAll" = "모두 닫기";
+"menu.standard.undo" = "실행 취소";
+"menu.standard.redo" = "실행 복귀";
+"menu.standard.cut" = "오려두기";
+"menu.standard.copy" = "복사";
+"menu.standard.paste" = "붙여넣기";
+"menu.standard.delete" = "삭제";
+"menu.standard.selectAll" = "전체 선택";
+"menu.standard.minimize" = "최소화";
+"menu.standard.minimizeAll" = "모두 최소화";
+"menu.standard.zoom" = "확대/축소";
+"menu.standard.zoomAll" = "모두 확대/축소";
+"menu.standard.bringAllToFront" = "모두 앞으로 가져오기";
+"menu.standard.previousTab" = "이전 탭 보기";
+"menu.standard.nextTab" = "다음 탭 보기";
+"menu.standard.moveTab" = "새로운 윈도우로 탭 이동";
+"menu.standard.mergeWindows" = "모든 윈도우 통합";
+"menu.standard.help" = "%@ 도움말";
+"settings.window.title" = "설정";
+"menu.standard.enterFullScreen" = "전체 화면 시작";
+"menu.standard.exitFullScreen" = "전체 화면 종료";
+"menu.standard.showTabBar" = "탭 막대 보기";
+"menu.standard.hideTabBar" = "탭 막대 가리기";
+"menu.standard.showAllTabs" = "모든 탭 보기";
+"menu.standard.exitTabOverview" = "탭 개요 종료";
+
 /* 019 windows and tabs */
 "batch.busyElsewhere" = "다른 창에서 파일 작업을 하고 있습니다. 끝나면 다시 사용할 수 있습니다.";
 "archive.opening.wait" = "압축 파일이 열린 뒤 다시 시도하세요.";

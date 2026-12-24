@@ -7,6 +7,17 @@ public struct NewFolderPromptState: Equatable, Sendable {
     public var name: String
     public var error: String?
     public let itemIDs: [String]
+    /// What `error` says, so it can follow a change of the language setting.
+    var failure: LocalizedMessage?
+
+    mutating func fail(_ failure: LocalizedMessage, locale: AppLocale) {
+        self.failure = failure
+        error = failure.text(in: locale)
+    }
+
+    mutating func translate(to locale: AppLocale) {
+        if error != nil, let failure { error = failure.text(in: locale) }
+    }
 }
 
 /// `018` batch Trash confirmation: the count and the first three names (contract C7).
@@ -103,7 +114,7 @@ extension MacViewerModel {
     /// `n >= 2` always confirms; `n == 1` follows `confirmBeforeTrash`.
     public func requestBatchTrash(_ items: [BrowserItem]) async {
         guard isSelectionMutable else {
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
         guard !isBrowserInputBlocked, !items.isEmpty, !refuseWhileOthersWork() else { return }
@@ -146,7 +157,7 @@ extension MacViewerModel {
         }
         guard items.count == confirmation.count else {
             if !items.isEmpty { askBeforeTrashing(items) }
-            else { diagnosticMessage = localized(asked.present.isEmpty ? "error.trashMissing" : "error.notListed") }
+            else { diagnostic = .key(asked.present.isEmpty ? "error.trashMissing" : "error.notListed") }
             return
         }
         await runBatchTrash(items)
@@ -158,7 +169,7 @@ extension MacViewerModel {
 
     func runBatchTrash(_ items: [BrowserItem]) async {
         guard case .folder(let rootURL, _) = session.accessMode else {
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
         guard !items.isEmpty, !batchRunner.isRunning, beginFileOperation() else { return }
@@ -188,7 +199,7 @@ extension MacViewerModel {
 
     public func moveItems(_ items: [BrowserItem], to destinationFolderURL: URL? = nil) async {
         guard isSelectionMutable else {
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
         guard !items.isEmpty, !isBrowserInputBlocked, !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return }
@@ -221,7 +232,7 @@ extension MacViewerModel {
     /// Batch Copy is not undoable (`015`); a cancelled copy moves its created copies to the Trash.
     public func copyItems(_ items: [BrowserItem], to destinationFolderURL: URL? = nil) async {
         guard isSelectionMutable else {
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
         guard !items.isEmpty, !isBrowserInputBlocked, !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return }
@@ -257,26 +268,12 @@ extension MacViewerModel {
         applyDeferredRecursiveListing()
     }
 
-    /// A file action's failures in the user's language (T102, FR-021).
-    func localizedFailures(_ failures: [BatchFailure]) -> String {
-        let parts = failures.map { failure in
-            let reason: String
-            switch failure.reason {
-            case .organize(let error): reason = localizedOrganizeError(error)
-            case .trash(let error): reason = localizedTrashError(error)
-            case .other: reason = localized("error.organizeFailed")
-            }
-            return "\(failure.itemName) – \(reason.trimmingCharacters(in: CharacterSet(charactersIn: ".")))"
-        }
-        return String(format: localized("batch.rollbackFailed"), parts.joined(separator: "; "))
-    }
-
     // MARK: Tags and Reveal (outside Undo, as in `015`)
 
     /// Applies `color` to every item; when all of them already have it, removes it from all.
     public func toggleColorTag(_ color: FinderColorTag, forItems items: [BrowserItem]) {
         guard isSelectionMutable else {
-            diagnosticMessage = localized("error.archiveReadOnly")
+            diagnostic = .key("error.archiveReadOnly")
             return
         }
         guard !items.isEmpty, !isBrowserInputBlocked, !batchRunner.isRunning, beginFileOperation() else { return }
@@ -287,7 +284,7 @@ extension MacViewerModel {
     /// Reads and writes every tag off the main actor, then updates the cards once (FR-015b).
     private func applyColorTag(_ color: FinderColorTag, to items: [BrowserItem]) async {
         let operatorCopy = finderTagOperator
-        let preferredName = localized("tag.\(color.rawValue)")
+        let preferredName = AppLanguage.text("tag.\(color.rawValue)", in: .system)  // file data, as Finder writes it
         let results = await batchRunner.performAll(
             items,
             prepare: { items -> (names: [[String]?], shouldAdd: Bool) in
@@ -318,7 +315,7 @@ extension MacViewerModel {
         }
         entryTags = mediaTags
         scanCoordinator.updateContainerTags(containerTags)
-        diagnosticMessage = failed ? localized("error.tagFailed") : nil
+        diagnostic = failed ? .key("error.tagFailed") : nil
         publishChange(tags: written)
         batchRunner.finish()
         endFileOperation()
@@ -387,13 +384,13 @@ extension MacViewerModel {
     public func confirmNewFolder() async -> URL? {
         guard !batchRunner.isRunning, var prompt = newFolderPrompt, let parent = currentFolderURL else { return nil }
         guard GroupIntoFolderPlan.isValidFolderName(prompt.name) else {
-            prompt.error = localized("error.organizeInvalidName")
+            prompt.fail(.key("error.organizeInvalidName"), locale: settings.locale)
             newFolderPrompt = prompt
             return nil
         }
         let trimmed = prompt.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if FileManager.default.fileExists(atPath: parent.appendingPathComponent(trimmed).path) {
-            prompt.error = localized("error.organizeCollision")
+            prompt.fail(.key("error.organizeCollision"), locale: settings.locale)
             newFolderPrompt = prompt
             return nil
         }
@@ -403,7 +400,7 @@ extension MacViewerModel {
             .filter { ids.contains($0.element.id) }
             .map { (entry: $0.element, index: $0.offset) }
         if await Self.containsSymlink(entries.map(\.entry.url)) {
-            prompt.error = groupDisabledReasonText(.symlink)
+            prompt.fail(.key("group.disabled.\(GroupIntoFolderPlan.DisabledReason.symlink.rawValue)"), locale: settings.locale)
             if newFolderPrompt != nil { newFolderPrompt = prompt }
             return nil
         }
@@ -412,7 +409,7 @@ extension MacViewerModel {
         newFolderPrompt = nil
         // Another window may have moved some of the files while the prompt was open (`019`).
         guard promptFiles.areAllPresent, Set(entries.map(\.entry.url.path)) == Set(paths) else {
-            diagnosticMessage = localized(promptFiles.areAllPresent ? "error.notListed" : "error.trashMissing")
+            diagnostic = .key(promptFiles.areAllPresent ? "error.notListed" : "error.trashMissing")
             return nil
         }
         promptFiles = WatchedFiles()
@@ -437,15 +434,14 @@ extension MacViewerModel {
             await refreshBrowserAfterFileChange()
             // The ID of its card. With subfolders listed there are no folder cards (`018` C8, `019` T104).
             browserSelectedID = isRecursiveEffective ? nil : folderURL.lastPathComponent
-            diagnosticMessage = nil
+            diagnostic = nil
             if let next = session.currentEntry { scheduleDecode(url: next.url, isSlideshowAdvance: false) }
             return folderURL
         case .rolledBack(let name, let error):
             if let name {
-                let reason = error.map { localizedOrganizeError($0) } ?? localized("error.organizeFailed")
-                diagnosticMessage = String(format: localized("group.failedAt"), name, reason)
+                diagnostic = .stopped(at: name, reason: .fileAction(error))
             } else {
-                diagnosticMessage = localized("batch.rolledBack")
+                diagnostic = .key("batch.rolledBack")
             }
             showCurrentEntry()
             return nil
@@ -454,7 +450,7 @@ extension MacViewerModel {
             publishChange(directories: [parent], removed: gone, changesContainers: true)
             await refreshBrowserAfterFileChange()
             showCurrentEntry()
-            diagnosticMessage = localizedFailures(errors)
+            diagnostic = .failures(errors)
             return nil
         }
     }
@@ -555,17 +551,13 @@ extension MacViewerModel {
     func reportBatch<Done: Sendable>(_ outcome: BatchOperationRunner.Outcome<Done>) {
         switch outcome {
         case .completed:
-            diagnosticMessage = nil
+            diagnostic = nil
         case .rolledBack(let name?, let error):
-            let reason: String
-            if let err = error as? FileOrganizationError { reason = localizedOrganizeError(err) }
-            else if let err = error as? TrashDeletionError { reason = localizedTrashError(err) }
-            else { reason = localized("error.organizeFailed") }
-            diagnosticMessage = String(format: localized("group.failedAt"), name, reason)
+            diagnostic = .stopped(at: name, reason: .fileAction(error))
         case .rolledBack(nil, _):
-            diagnosticMessage = localized("batch.rolledBack")
+            diagnostic = .key("batch.rolledBack")
         case .rollbackFailed(let errors):
-            diagnosticMessage = localizedFailures(errors)
+            diagnostic = .failures(errors)
         }
     }
 

@@ -56,14 +56,14 @@ public struct BrowserCardContent {
     }
 
     /// Second metadata line: size and modification date for media, kind for containers.
-    public func metadataLine(localize: (String) -> String) -> String {
+    public func metadataLine(locale: AppLocale, localize: (String) -> String) -> String {
         switch item.kind {
         case .folder: return localize("card.kind.folder")
         case .archive: return localize(isEncrypted ? "card.kind.encryptedArchive" : "card.kind.archive")
         case .image, .video:
             var parts: [String] = []
-            if let size = item.fileSize { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
-            if let date = item.modifiedAt { parts.append(date.formatted(date: .abbreviated, time: .omitted)) }
+            if let size = item.fileSize { parts.append(AppLanguage.byteCount(size, in: locale)) }
+            if let date = item.modifiedAt { parts.append(date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: AppLanguage.formatLocale(for: locale)))) }
             return parts.joined(separator: " · ")
         }
     }
@@ -94,6 +94,7 @@ public struct BrowserCardView: View {
     let imageHeight: CGFloat
     let showMetadataLine: Bool
     let folderPreviewStyle: FolderPreviewStyle
+    let locale: AppLocale
     let localize: (String) -> String
 
     public static let captionHeight: CGFloat = 18
@@ -109,6 +110,7 @@ public struct BrowserCardView: View {
         imageHeight: CGFloat,
         showMetadataLine: Bool,
         folderPreviewStyle: FolderPreviewStyle,
+        locale: AppLocale,
         localize: @escaping (String) -> String
     ) {
         self.content = content
@@ -116,6 +118,7 @@ public struct BrowserCardView: View {
         self.imageHeight = imageHeight
         self.showMetadataLine = showMetadataLine
         self.folderPreviewStyle = folderPreviewStyle
+        self.locale = locale
         self.localize = localize
     }
 
@@ -150,7 +153,7 @@ public struct BrowserCardView: View {
                 .truncationMode(.middle)
                 .frame(width: width, height: Self.captionHeight, alignment: .leading)
             if showMetadataLine {
-                Text(content.metadataLine(localize: localize))
+                Text(content.metadataLine(locale: locale, localize: localize))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
