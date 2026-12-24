@@ -95,7 +95,7 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 - One `NSWindow`, one `MacViewerModel`, one `SessionID`.
 - Visibility: `visible ↔ hidden`.
   - `hidden` (FR-011): stop video, slideshow, scan, thumbnails, and recognition; release the image,
-    surface, and thumbnail caches; keep one preview `<= 1,280 px`.
+    surface, canvas, and thumbnail caches; keep one preview `<= 1,280 px`.
   - `visible`: show the preview, decode again, reload thumbnails, and resume video or slideshow only
     if they were running.
 - Closing: `open → ending operation → closed`. Closing waits for the tab's own operation as in `018`.

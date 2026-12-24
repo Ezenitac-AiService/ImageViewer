@@ -161,7 +161,7 @@
 ### Finish pull request ②
 
 - [X] T056 [US2] Update `CHANGELOG.md`, `CHANGELOG.en.md`, `docs/ROADMAP.md`, `docs/ROADMAP.en.md`, `docs/CAPABILITIES.md`, and `docs/CAPABILITIES.en.md` for tabs, restoring, and Always on Top (FR-025)
-- [ ] T057 [US2] Check steps 1–14 of "PR ②" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app, and record results, measured memory, and what was not checked in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T050, T051, T052, T055)
+- [X] T057 [US2] Check steps 1–14 of "PR ②" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app, and record results, measured memory, and what was not checked in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md` (depends on T050, T051, T052, T055)
 - [ ] T058 [US2] After the last edit, run the full automated block of `specs/019-tabs-and-vision-tools/quickstart.md` and record it in the Verification log (depends on T056, T057)
 
 **Checkpoint**: PR ② can be merged and released alone
@@ -479,6 +479,30 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   other checks are unchanged, and a test proves that code that blocks every time still fails.
 - **T036** (packaged app, own bundle ID, disposable copy of the code with tabbing on and a temporary menu item): pass, see
   research.md R2. The branch itself has no temporary change.
+- **Tests and code together** (T040–T056): the interfaces did not exist before, so most tests were written with the code instead
+  of failing first. Each rule was then broken on purpose in a copy of the code, and the tests failed: hidden tabs (6 changes),
+  restoring (4), Always on Top (2), and order, record, loading, title, and place of tabs (5). One change to Always on Top was not noticed at first, and a test
+  for a tab that joins from the left was added. The canvas test of the memory fix below failed before the fix.
+- **T057** (packaged app, own bundle ID, disposable files; steps 1–14 of "PR ②"): pass, with these remarks.
+  - Step 9 failed first: ten tabs with photos of 6,000 × 4,000 pixels needed 347 MB more than one (179 MB to 526 MB). Hidden tabs
+    kept the screen buffers of their canvas, about 15 MB each, and the small picture was made through a full copy of 92 MB. After
+    the fix: 180 MB to 292 MB, that is 112 MB more (SC-003 allows 150 MB). Steps 9, 11, and 13 were done with the fixed app, the
+    others before the fix.
+  - Step 3: the clip had no sound. A hidden video stood still for more than 8 s and went on from the same position.
+  - Steps 4 and 14: tabs were moved with the Window menu commands of macOS (Move Tab to New Window, Merge All Windows). Dragging a
+    tab with the mouse was not possible with the test tool and is **not checked**. Merge All Windows left one hidden tab in its
+    own window. Plain AppKit windows without any code of this app do the same.
+  - Step 8: read from the window list of the system: level 3 (floating) for every tab, also after fullscreen, and 0 when off.
+  - Step 10: 41 tabs with a location and 2 empty ones were open. 40 returned, with the notice "복원하지 못한 이전 탭: 1개".
+  - Steps 10 and 11 opened folders with the `open` command, which sends the same request as Finder.
+  - The Settings window is 1,122 pt high and does not fit a small screen. Pull request #32 already fixes that.
+- **T058, first run** (at `a275c85`): 238 core, 351 app, and 25 timing tests, governance, and packaging pass. TSan and ASan
+  report no race and no memory error, but one test fails in both: `FolderPreviewTests` "The pictures keep the order of the files",
+  whose held decoding runs into the 15 s limit of the app on a slow run. Pull request #32 corrects that test. T058 stays open
+  until `main` with #32 is merged into this branch and the whole block passes.
+- **Timing and memory tests**: `TabPerfTests` counted the memory of the whole test process and failed once (264 MB) while other
+  suites ran in it. It now counts the pictures that the tabs hold, and SC-003 is measured in the app (step 9). One boundary hint
+  test used the real clock with a 2 s limit and failed once on a busy machine. It now uses the test clock.
 
 ## Phase 9: Convergence
 

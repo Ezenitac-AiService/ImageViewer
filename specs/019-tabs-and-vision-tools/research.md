@@ -99,8 +99,9 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
   existing `sessionEpoch` mechanism (PR #26).
 - **Rejected**: One shared thumbnail cache. Its keys are relative file names, so equal names in two
   folders would show each other's pictures. PR #26 fixed that same kind of mix-up.
-- **To measure**: SC-002 and SC-003 get budgeted tests in PR ②. The numbers above are estimates
-  [INFERRED].
+- **Evidence [MEASURED]** (T057, packaged app, ten tabs with photos of 6,000 × 4,000 pixels): 347 MB more than one tab, because
+  each hidden canvas kept about 15 MB of screen buffers and the preview went through a full copy of 92 MB. A hidden tab therefore
+  also takes its canvas out of the window, and the preview is drawn straight from the surface. After that: 112 MB more.
 
 ## R8. Decoder connection per tab
 
