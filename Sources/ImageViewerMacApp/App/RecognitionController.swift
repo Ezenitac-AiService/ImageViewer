@@ -14,6 +14,25 @@ enum RecognitionState: Equatable, Sendable {
     case idle
     case running(Phase)
     case text(RecognizedText)
+    case codes([RecognizedCode])
+}
+
+/// What is looked for, and the messages that belong to it.
+enum RecognitionKind: Sendable {
+    case text, codes
+
+    var runningKey: String { self == .text ? "recognition.running" : "qr.running" }
+    var preparingKey: String { self == .text ? "recognition.preparing" : "qr.preparing" }
+    var nothingKey: String { self == .text ? "recognition.noText" : "qr.noCode" }
+    var foundKey: String { self == .text ? "recognition.found" : "qr.found" }
+
+    func key(for error: RecognitionError) -> String {
+        switch error {
+        case .imageChanged: "recognition.imageChanged"
+        case .timedOut: self == .text ? "recognition.timedOut" : "qr.timedOut"
+        case .failed: self == .text ? "recognition.failed" : "qr.failed"
+        }
+    }
 }
 
 struct RecognitionDelays: Equatable, Sendable {
@@ -21,8 +40,16 @@ struct RecognitionDelays: Equatable, Sendable {
     var preparing: Duration = .seconds(3)
 }
 
-/// "Recognize Text" for one window or tab (`019` FR-012–FR-015, contract C8). Recognized text is untrusted and private:
-/// it is only shown, copied when the user asks, and in no message, log, or setting (FR-018, FR-020).
+/// The question before an address of a QR code opens in the browser.
+struct AddressConfirmation: Equatable, Sendable {
+    let url: URL
+    let host: String
+    /// Cancel is the default.
+    var isOpenFocused = false
+}
+
+/// "Recognize Text" and "Read QR Code" for one window or tab (`019` FR-012–FR-016, contract C8). What is found is untrusted
+/// and private: it is only shown, copied when the user asks, and in no message, log, or setting (FR-018, FR-020).
 extension MacViewerModel {
     var recognizedText: RecognizedText? {
         if case .text(let text) = recognition { return text }
@@ -38,20 +65,44 @@ extension MacViewerModel {
     /// Shown with a Cancel button once a recognition takes longer.
     var recognitionNotice: String? {
         switch recognition {
-        case .running(.visible): localized("recognition.running")
-        case .running(.preparing): localized("recognition.preparing")
-        case .idle, .running(.quiet), .text: nil
+        case .running(.visible): localized(recognitionKind.runningKey)
+        case .running(.preparing): localized(recognitionKind.preparingKey)
+        case .idle, .running(.quiet), .text, .codes: nil
         }
     }
 
     func recognizeText() {
+        recognize(.text) { client, call in
+            let text = try await client.recognizeText(url: call.url, shown: call.shown, generationID: call.generationID, source: call.source, limits: call.limits)
+            return text.lines.isEmpty ? nil : (.text(text), text.lines.count)
+        }
+    }
+
+    func readQRCodes() {
+        recognize(.codes) { client, call in
+            let codes = try await client.readCodes(url: call.url, shown: call.shown, generationID: call.generationID, source: call.source, limits: call.limits)
+            return codes.isEmpty ? nil : (.codes(codes), codes.count)
+        }
+    }
+
+    private struct Call: Sendable {
+        let url: URL
+        let shown: FileSnapshot
+        let generationID: UInt64
+        let source: RecognitionSource
+        let limits: ResourceLimits
+    }
+
+    private func recognize(_ kind: RecognitionKind, _ read: @escaping @Sendable (IsolatedDecoderClient, Call) async throws -> (RecognitionState, count: Int)?) {
         guard canRecognize, let frame = currentSurface, let entry = session.currentEntry else { return }
         endRecognition()
         stopSlideshow()  // the next image would end it
-        guard let shown = frame.file else { return postRecognition(.failed) }
+        recognitionKind = kind
+        guard let shown = frame.file else { return gallery.post(.recognition, .key(kind.key(for: .failed))) }
         let source: RecognitionSource = entry.archiveDescriptor.map { .archiveEntry($0, password: activeArchivePassword) } ?? .frame(frame.frameIndex)
-        let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
-        let (client, url, id, delays) = (isolatedDecoderClient, entry.url, frame.metadata.generationID, recognitionDelays)
+        let call = Call(url: entry.url, shown: shown, generationID: frame.metadata.generationID, source: source,
+                        limits: ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000))
+        let (client, delays) = (isolatedDecoderClient, recognitionDelays)
         recognition = .running(.quiet)
         recognitionTask = Task { [weak self] in
             let progress = Task { [weak self] in
@@ -62,20 +113,21 @@ extension MacViewerModel {
             }
             defer { progress.cancel() }
             do {
-                let text = try await client.recognizeText(url: url, shown: shown, generationID: id, source: source, limits: limits)
+                let found = try await read(client, call)
                 guard let self, !Task.isCancelled else { return }
                 recognitionTask = nil
-                guard !text.lines.isEmpty else {
+                guard let (state, count) = found else {
                     recognition = .idle
-                    return postRecognition(nil)
+                    return gallery.post(.recognition, .key(kind.nothingKey))
                 }
-                recognition = .text(text)
-                AccessibilityAnnouncer.announce(String(format: localized("recognition.found"), text.lines.count))
+                chosenCodeIndex = 0
+                recognition = state
+                AccessibilityAnnouncer.announce(String(format: localized(kind.foundKey), count))
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 recognitionTask = nil
                 recognition = .idle
-                postRecognition(error as? RecognitionError ?? .failed)
+                gallery.post(.recognition, .key(kind.key(for: error as? RecognitionError ?? .failed)))
             }
         }
     }
@@ -86,17 +138,6 @@ extension MacViewerModel {
         if let recognitionNotice { AccessibilityAnnouncer.announce(recognitionNotice) }
     }
 
-    /// How it ended without a result; `nil` means that there is no text.
-    private func postRecognition(_ error: RecognitionError?) {
-        let key = switch error {
-        case nil: "recognition.noText"
-        case .imageChanged: "recognition.imageChanged"
-        case .timedOut: "recognition.timedOut"
-        case .failed: "recognition.failed"
-        }
-        gallery.post(.recognition, .key(key))
-    }
-
     /// Stops a recognition or puts its result away. `false` when there was none.
     @discardableResult
     func endRecognition() -> Bool {
@@ -104,6 +145,7 @@ extension MacViewerModel {
         recognitionTask?.cancel()
         recognitionTask = nil
         recognitionSelection = nil
+        addressConfirmation = nil
         recognition = .idle
         return true
     }
@@ -122,7 +164,57 @@ extension MacViewerModel {
     /// Copies the selection, or everything when nothing is selected (US3/AC2).
     func copyRecognizedText() async {
         guard let recognizedText else { return }
-        let text = recognitionSelection?.text(in: recognizedText) ?? recognizedText.fullText
+        await copy(recognitionSelection?.text(in: recognizedText) ?? recognizedText.fullText)
+    }
+
+    /// What is shown: text, or the complete content of the chosen code.
+    func copyRecognized() async {
+        if let chosenCode { await copy(chosenCode.content) } else { await copyRecognizedText() }
+    }
+
+    private func copy(_ text: String) async {
         if await clipboardPresenter.copyText(text) { AccessibilityAnnouncer.announce(localized("recognition.copied")) }
+    }
+
+    // MARK: QR codes
+
+    var recognizedCodes: [RecognizedCode] {
+        if case .codes(let codes) = recognition { return codes }
+        return []
+    }
+
+    var chosenCode: RecognizedCode? { recognizedCodes.indices.contains(chosenCodeIndex) ? recognizedCodes[chosenCodeIndex] : nil }
+
+    func chooseCode(_ index: Int) {
+        if recognizedCodes.indices.contains(index), addressConfirmation == nil { chosenCodeIndex = index }
+    }
+
+    private var chosenAddress: AddressConfirmation? {
+        guard let chosenCode, case .web(let url, let host) = CodeAction.classify(chosenCode.content) else { return nil }
+        return AddressConfirmation(url: url, host: host)
+    }
+
+    /// Only a valid web address can be opened (contract C9).
+    var canOpenChosenCode: Bool { chosenAddress != nil }
+
+    /// Asks first. Nothing else sets the question, and only its answer opens an address (FR-017).
+    func askToOpenChosenCode() {
+        guard !shortcutContext.hasBlockingFocus else { return }
+        addressConfirmation = chosenAddress
+    }
+
+    func cancelOpeningAddress() { addressConfirmation = nil }
+
+    func toggleAddressChoice() { addressConfirmation?.isOpenFocused.toggle() }
+
+    /// `Return`: the marked button, which is Cancel at first.
+    func activateAddressChoice() {
+        if addressConfirmation?.isOpenFocused == true { openConfirmedAddress() } else { cancelOpeningAddress() }
+    }
+
+    func openConfirmedAddress() {
+        guard let question = addressConfirmation else { return }
+        addressConfirmation = nil
+        if !addressOpener.open(question.url) { gallery.post(.recognition, .key("qr.openFailed")) }
     }
 }

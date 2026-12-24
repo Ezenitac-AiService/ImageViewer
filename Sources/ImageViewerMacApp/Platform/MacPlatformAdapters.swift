@@ -77,3 +77,13 @@ public enum MacSystemLocale {
         return preferred.hasPrefix("ko") ? .ko : .en
     }
 }
+
+/// Hands an address to the default browser of the user (`019` R13). The app itself never connects to it.
+@MainActor
+protocol WebAddressOpening {
+    func open(_ url: URL) -> Bool
+}
+
+struct SystemWebAddressOpener: WebAddressOpening {
+    func open(_ url: URL) -> Bool { NSWorkspace.shared.open(url) }
+}

@@ -209,16 +209,16 @@
 
 ### Tests for User Story 4 (write first, must fail) ⚠️
 
-- [ ] T073 [P] [US4] Write failing tests in `Tests/ImageViewerCoreTests/Domain/CodeActionTests.swift` for every row of C9, look-alike hosts, control and direction characters, and content above the display limit (SC-008)
-- [ ] T074 [P] [US4] Extend `Tests/ImageViewerMacAppTests/ImageRecognizerTests.swift` with failing tests for 20 QR images (rotated, small, several codes) and the enlarged second try (SC-007)
-- [ ] T075 [P] [US4] Write failing tests in `Tests/ImageViewerMacAppTests/QRCodeFlowTests.swift`: choosing one of several codes, copying the complete content, confirmation with Cancel as default, nothing opened without it (recorded at the system boundary), and no code found, and the code marks render while they grow, shrink, and become empty at once (Constitution III). Also: layout-bounds tests of the confirmation in `ko` and `en`
+- [X] T073 [P] [US4] Write failing tests in `Tests/ImageViewerCoreTests/Domain/CodeActionTests.swift` for every row of C9, look-alike hosts, control and direction characters, and content above the display limit (SC-008)
+- [X] T074 [P] [US4] Extend `Tests/ImageViewerMacAppTests/ImageRecognizerTests.swift` with failing tests for 20 QR images (rotated, small, several codes) and the enlarged second try (SC-007)
+- [X] T075 [P] [US4] Write failing tests in `Tests/ImageViewerMacAppTests/QRCodeFlowTests.swift`: choosing one of several codes, copying the complete content, confirmation with Cancel as default, nothing opened without it (recorded at the system boundary), and no code found, and the code marks render while they grow, shrink, and become empty at once (Constitution III). Also: layout-bounds tests of the confirmation in `ko` and `en`
 
 ### Implementation for User Story 4
 
-- [ ] T076 [US4] Add data-model.md `RecognizedCode.content`, `RecognizedCode.displayContent`, `RecognizedCode.box`, and `CodeAction` to `Sources/ImageViewerCore/Domain/RecognitionModels.swift`. T073 passes (FR-017, FR-018)
-- [ ] T077 [US4] Add QR reading to `Sources/ImageViewerDecoderService/ImageRecognizer.swift` and its call to `Sources/ImageViewerCore/IPC/DecoderXPCProtocol.swift` and `Sources/ImageViewerMacApp/IPC/IsolatedDecoderClient.swift`. T074 passes (R11; depends on T076)
-- [ ] T078 [US4] Show codes in `Sources/ImageViewerMacApp/App/RecognitionOverlay.swift`, add `Sources/ImageViewerMacApp/App/QRConfirmationOverlay.swift`, and hand the address to the browser through a narrow protocol in `Sources/ImageViewerMacApp/Platform/MacPlatformAdapters.swift`. T075 passes (FR-016, FR-017, R13; depends on T077)
-- [ ] T079 [US4] Add "Read QR Code" (`⇧⌘K`) to `Sources/ImageViewerMacApp/App/ViewerCommands.swift` and the canvas menu, with `ko` and `en` strings and VoiceOver text in `Sources/ImageViewerMacApp/Resources/`. `MenuShortcutUniquenessTests` and `LocalizationParityTests` pass (FR-023; depends on T078)
+- [X] T076 [US4] Add data-model.md `RecognizedCode.content`, `RecognizedCode.displayContent`, `RecognizedCode.box`, and `CodeAction` to `Sources/ImageViewerCore/Domain/RecognitionModels.swift`. T073 passes (FR-017, FR-018)
+- [X] T077 [US4] Add QR reading to `Sources/ImageViewerDecoderService/ImageRecognizer.swift` and its call to `Sources/ImageViewerCore/IPC/DecoderXPCProtocol.swift` and `Sources/ImageViewerMacApp/IPC/IsolatedDecoderClient.swift`. T074 passes (R11; depends on T076)
+- [X] T078 [US4] Show codes in `Sources/ImageViewerMacApp/App/RecognitionOverlay.swift`, add `Sources/ImageViewerMacApp/App/QRConfirmationOverlay.swift`, and hand the address to the browser through a narrow protocol in `Sources/ImageViewerMacApp/Platform/MacPlatformAdapters.swift`. T075 passes (FR-016, FR-017, R13; depends on T077)
+- [X] T079 [US4] Add "Read QR Code" (`⇧⌘K`) to `Sources/ImageViewerMacApp/App/ViewerCommands.swift` and the canvas menu, with `ko` and `en` strings and VoiceOver text in `Sources/ImageViewerMacApp/Resources/`. `MenuShortcutUniquenessTests` and `LocalizationParityTests` pass (FR-023; depends on T078)
 
 **Checkpoint**: All five stories work
 
@@ -554,6 +554,8 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
 - **T072** found that Vision returns nothing for small text in a large picture, such as 13-pixel text in a 1,920 × 1,080
   screenshot. Such pictures are now read in overlapping tiles as well (research.md R10, `RecognitionTiles.swift`, with tests in
   `ImageRecognizerTests.swift`).
+- **T074** found the same for QR codes: small codes in a large photo were missed, or only some of several were found. They are
+  now read in tiles as well, and in enlarged parts when there is none (research.md R11).
 
 ## Phase 9: Convergence
 

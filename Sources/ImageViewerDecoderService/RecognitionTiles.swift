@@ -20,8 +20,12 @@ struct RecognitionTiles {
     private let margin: CGFloat
 
     init(width: Int, height: Int) {
+        self.init(width: width, height: height, side: min(max(Double(max(width, height)) / 2, 1_200), 2_000))
+    }
+
+    /// Tiles of at most `side` pixels, without what they share.
+    init(width: Int, height: Int, side: Double) {
         size = CGSize(width: width, height: height)
-        let side = min(max(Double(max(width, height)) / 2, 1_200), 2_000)
         let columns = max(1, Int((Double(width) / side - 0.001).rounded(.up))), lines = max(1, Int((Double(height) / side - 0.001).rounded(.up)))
         let margin = (side * 0.12).rounded(.up)
         let whole = CGRect(origin: .zero, size: size)
@@ -36,6 +40,7 @@ struct RecognitionTiles {
     }
 
     var isSingle: Bool { rows.count == 1 && rows[0].count == 1 }
+    var areas: [CGRect] { rows.flatMap { $0.map(\.area) } }
 
     /// One text from the lines of the whole picture and those of every tile, in the order of `rows`. All places are on
     /// the whole picture. Large text and text that is not level comes from the whole picture, because a tile cuts it.

@@ -191,3 +191,86 @@ public struct TextSelection: Equatable, Sendable {
             .joined(separator: "\n")
     }
 }
+
+// MARK: - QR codes
+
+/// A QR code on the image (`019` FR-016). Its content is untrusted: it can hold anything.
+public struct RecognizedCode: Codable, Equatable, Sendable {
+    public static let maxCodes = 100
+    /// Far more than the `2,953` bytes that a QR code can hold.
+    public static let maxBytes = 16 * 1_024
+    public static let maxDisplayCharacters = 4_096
+
+    /// Complete and unchanged.
+    public let content: String
+    public let box: NormalizedQuad
+
+    public init(content: String, box: NormalizedQuad) {
+        self.content = content
+        self.box = box
+    }
+
+    public var isValid: Bool { !content.isEmpty && content.utf8.count <= Self.maxBytes && box.isValid }
+
+    /// For the screen: characters that cannot be seen, or that change the order of others, are written out, and a
+    /// very long content is shortened.
+    public var displayContent: String {
+        var result = String.UnicodeScalarView()
+        var previous: Unicode.Scalar?
+        for scalar in content.unicodeScalars {
+            // A character can carry any number of accents, so this counts code points.
+            guard result.count <= Self.maxDisplayCharacters else { break }
+            switch scalar {
+            case "\n": if previous != "\r" { result.append("↵") }
+            case "\r": result.append("↵")
+            case "\t": result.append("⇥")
+            case "\u{200D}" where previous?.isEmojiPart == true, "\u{FE0F}" where previous?.isEmojiPart == true: result.append(scalar)
+            default:
+                if scalar.isInvisible {
+                    result.append(contentsOf: "⟨U+\(String(format: "%04X", scalar.value))⟩".unicodeScalars)
+                } else {
+                    result.append(scalar)
+                }
+            }
+            previous = scalar
+        }
+        let text = String(result)
+        return text.unicodeScalars.count > Self.maxDisplayCharacters ? String(text.unicodeScalars.prefix(Self.maxDisplayCharacters - 1)) + "…" : text
+    }
+}
+
+extension Unicode.Scalar {
+    fileprivate var isEmojiPart: Bool { properties.isEmoji && value > 0xFF || value == 0xFE0F }
+
+    /// Control, format, and line separator characters, and others that are not drawn.
+    fileprivate var isInvisible: Bool {
+        switch properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned: true
+        default: properties.isDefaultIgnorableCodePoint
+        }
+    }
+}
+
+/// What the user can do with a code, besides copying it (`019` contract C9).
+public enum CodeAction: Equatable, Sendable {
+    /// `host` is in its encoded form, so that letters of other scripts that look like Latin ones show.
+    case web(URL, host: String)
+    case textOnly
+
+    /// A web address only when the whole content is one, with a host and without a user name or password.
+    public static func classify(_ content: String) -> CodeAction {
+        guard content.utf8.count <= RecognizedCode.maxBytes, !content.contains("\\"),
+              !content.unicodeScalars.contains(where: { $0.isInvisible || $0.properties.isWhitespace }),
+              let parts = URLComponents(string: content), let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              // An empty user name counts as well: `https://@example.com`.
+              parts.percentEncodedUser == nil, parts.percentEncodedPassword == nil,
+              let url = parts.url, let host = url.host(percentEncoded: true), isPlain(host: host), url.absoluteString.allSatisfy(\.isASCII)
+        else { return .textOnly }
+        return .web(url, host: host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host)
+    }
+
+    private static func isPlain(host: String) -> Bool {
+        let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._:[]")
+        return host.contains { $0.isLetter || $0.isNumber } && host.allSatisfy(allowed.contains)
+    }
+}

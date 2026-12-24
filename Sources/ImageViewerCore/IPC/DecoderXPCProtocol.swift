@@ -73,6 +73,18 @@ import IOSurface
         maxCompressedBytes: Int64,
         reply: @escaping (Data?, NSNumber?) -> Void
     )
+
+    /// Reads the QR codes of the same picture. The reply is a `RecognizedCodesReply`.
+    func readQRCodes(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        frameIndex: Int,
+        descriptorData: Data?,
+        passwordData: Data?,
+        maxPixelCount: Int64,
+        maxCompressedBytes: Int64,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    )
 }
 
 /// Single shared `NSXPCInterface` factory ensuring client and helper register identical

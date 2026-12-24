@@ -36,7 +36,12 @@ public final class MacViewerModel: ObservableObject {
     @Published var recognition: RecognitionState = .idle
     /// What is selected in the recognized text.
     @Published var recognitionSelection: ImageViewerCore.TextSelection?
+    /// Which of the found QR codes is shown.
+    @Published var chosenCodeIndex = 0
+    /// The question before an address opens in the browser.
+    @Published var addressConfirmation: AddressConfirmation?
     var recognitionTask: Task<Void, Never>?
+    var recognitionKind = RecognitionKind.text
     var recognitionDelays = RecognitionDelays()
     @Published public var currentInfo: ImageInfoSnapshot?
     @Published var diagnostic: LocalizedMessage?
@@ -241,6 +246,7 @@ public final class MacViewerModel: ObservableObject {
     let fileOrganizer: FileOrganizing
     let finderTagOperator: FinderTagging
     let clipboardPresenter: ClipboardAndFinderPresenting
+    var addressOpener: any WebAddressOpening = SystemWebAddressOpener()
     private let animationPlayer = AnimationPlayer()
     /// Set while this window's folder or archive no longer exists.
     @Published public internal(set) var missingLocation: MissingLocation?
@@ -1730,6 +1736,8 @@ public struct MainViewerView: View {
                 TrashConfirmationOverlay(model: model, state: trashState)
             } else if let batchState = model.batchTrashConfirmation {
                 BatchTrashConfirmationOverlay(model: model, state: batchState)
+            } else if let question = model.addressConfirmation {
+                QRConfirmationOverlay(model: model, question: question)
             } else if model.newFolderPrompt != nil {
                 NewFolderPromptOverlay(model: model)
             } else if model.isRenamePresented, let entry = model.renameTarget {

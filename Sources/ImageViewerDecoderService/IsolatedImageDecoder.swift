@@ -320,17 +320,39 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         maxCompressedBytes: Int64,
         reply: @escaping (Data?, NSNumber?) -> Void
     ) {
+        recognize(fileHandle, frameIndex, descriptorData, passwordData, ResourceLimits(maxPixelCount: maxPixelCount, maxCompressedFileBytes: maxCompressedBytes),
+                  maxReply: RecognitionReply.maxBytes, reply) { image in
+            try RecognitionReply(generationID: generationID, text: await ImageRecognizer().text(in: image)).encoded()
+        }
+    }
+
+    public func readQRCodes(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        frameIndex: Int,
+        descriptorData: Data?,
+        passwordData: Data?,
+        maxPixelCount: Int64,
+        maxCompressedBytes: Int64,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    ) {
+        recognize(fileHandle, frameIndex, descriptorData, passwordData, ResourceLimits(maxPixelCount: maxPixelCount, maxCompressedFileBytes: maxCompressedBytes),
+                  maxReply: RecognizedCodesReply.maxBytes, reply) { image in
+            try RecognizedCodesReply(generationID: generationID, codes: await ImageRecognizer().codes(in: image)).encoded()
+        }
+    }
+
+    private func recognize(_ fileHandle: FileHandle, _ frameIndex: Int, _ descriptorData: Data?, _ passwordData: Data?, _ limits: ResourceLimits,
+                           maxReply: Int, _ reply: @escaping (Data?, NSNumber?) -> Void, _ read: @escaping @Sendable (CGImage) async throws -> Data) {
         let answer = RecognitionAnswer(reply: reply)
         do {
             let image = try autoreleasepool {
-                try recognizedPicture(fileHandle: fileHandle, frameIndex: frameIndex, descriptorData: descriptorData, passwordData: passwordData,
-                                      limits: ResourceLimits(maxPixelCount: maxPixelCount, maxCompressedFileBytes: maxCompressedBytes))
+                try recognizedPicture(fileHandle: fileHandle, frameIndex: frameIndex, descriptorData: descriptorData, passwordData: passwordData, limits: limits)
             }
             recognitions.start {
                 do {
-                    let text = try await ImageRecognizer().text(in: image.value)
-                    let data = try RecognitionReply(generationID: generationID, text: text).encoded()
-                    guard data.count <= RecognitionReply.maxBytes else { throw ViewerError.fileTooLarge }
+                    let data = try await read(image.value)
+                    guard data.count <= maxReply else { throw ViewerError.fileTooLarge }
                     answer.reply(data, nil)
                 } catch {
                     answer.reply(nil, NSNumber(value: (error as? ViewerError ?? .decodeFailed).rawValue))

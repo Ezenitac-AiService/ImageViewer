@@ -131,19 +131,19 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         return nil
     }
 
-    /// `Esc` ends a recognition or its result. While text is shown, `⌘A` and `⌘C` belong to it (`019` C8). A
+    /// `Esc` ends a recognition or its result. While one is shown, `⌘A` and `⌘C` belong to it (`019` C8). A
     /// focused text field and an open prompt keep their keys.
     private func handleRecognitionKey(_ event: NSEvent, _ model: MacViewerModel) -> Bool {
         guard !(event.window?.firstResponder is NSText), !model.shortcutContext.hasBlockingFocus else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
         if flags.isEmpty, event.keyCode == 53 { return model.endRecognition() }
-        guard flags == .command, model.recognizedText != nil else { return false }
+        guard flags == .command, model.recognizedText != nil || model.chosenCode != nil else { return false }
         switch GalleryKeyMap.shortcutLetter(for: event) {
         case "a":
             model.selectAllRecognizedText()
             return true
         case "c":
-            Task { await model.copyRecognizedText() }
+            Task { await model.copyRecognized() }
             return true
         default:
             return false

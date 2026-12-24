@@ -66,16 +66,30 @@ final class InProcessRecognitionTransport: DecoderXPCTransport, @unchecked Senda
     private let decoder = IsolatedImageDecoder()
 
     func recognizeText(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognitionReply {
+        try await ask(source, RecognitionReply.init(data:)) { [decoder] in
+            decoder.recognizeText(generationID: generationID, fileHandle: fileHandle, frameIndex: $0, descriptorData: $1, passwordData: $2,
+                                  maxPixelCount: limits.maxPixelCount, maxCompressedBytes: limits.maxCompressedFileBytes, reply: $3)
+        }
+    }
+
+    func readCodes(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognizedCodesReply {
+        try await ask(source, RecognizedCodesReply.init(data:)) { [decoder] in
+            decoder.readQRCodes(generationID: generationID, fileHandle: fileHandle, frameIndex: $0, descriptorData: $1, passwordData: $2,
+                                maxPixelCount: limits.maxPixelCount, maxCompressedBytes: limits.maxCompressedFileBytes, reply: $3)
+        }
+    }
+
+    private func ask<Reply: Sendable>(_ source: RecognitionSource, _ check: @escaping @Sendable (Data) -> Reply?,
+                                      _ call: (Int, Data?, Data?, @escaping (Data?, NSNumber?) -> Void) -> Void) async throws -> Reply {
         var (frameIndex, descriptor, password): (Int, Data?, Data?) = (0, nil, nil)
         switch source {
         case .frame(let index): frameIndex = index
         case .archiveEntry(let entry, let data): (descriptor, password) = (try JSONEncoder().encode(entry), data)
         }
         return try await withCheckedThrowingContinuation { continuation in
-            decoder.recognizeText(generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, descriptorData: descriptor,
-                                  passwordData: password, maxPixelCount: limits.maxPixelCount, maxCompressedBytes: limits.maxCompressedFileBytes) { data, code in
+            call(frameIndex, descriptor, password) { data, code in
                 if let code { return continuation.resume(throwing: ViewerError(rawValue: code.intValue) ?? .decodeFailed) }
-                guard let reply = data.flatMap(RecognitionReply.init(data:)) else { return continuation.resume(throwing: ViewerError.decodeFailed) }
+                guard let reply = data.flatMap(check) else { return continuation.resume(throwing: ViewerError.decodeFailed) }
                 continuation.resume(returning: reply)
             }
         }

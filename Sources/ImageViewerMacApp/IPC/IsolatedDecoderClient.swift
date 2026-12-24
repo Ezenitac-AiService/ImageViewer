@@ -56,12 +56,22 @@ public protocol DecoderXPCTransport: Sendable {
         limits: ResourceLimits
     ) async throws -> RecognitionReply
 
+    func readCodes(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        source: RecognitionSource,
+        limits: ResourceLimits
+    ) async throws -> RecognizedCodesReply
+
     func invalidate() async
 }
 
 extension DecoderXPCTransport {
     /// A transport that only decodes.
     public func recognizeText(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognitionReply {
+        throw ViewerError.helperUnavailable
+    }
+    public func readCodes(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognizedCodesReply {
         throw ViewerError.helperUnavailable
     }
 }
@@ -442,6 +452,27 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
 
 extension LiveNSXPCTransport {
     public func recognizeText(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognitionReply {
+        try await recognize(source, RecognitionReply.init(data:)) { proxy, frameIndex, descriptorData, passwordData, reply in
+            proxy.recognizeText(
+                generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, descriptorData: descriptorData,
+                passwordData: passwordData, maxPixelCount: limits.maxPixelCount, maxCompressedBytes: limits.maxCompressedFileBytes, reply: reply
+            )
+        }
+    }
+
+    public func readCodes(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognizedCodesReply {
+        try await recognize(source, RecognizedCodesReply.init(data:)) { proxy, frameIndex, descriptorData, passwordData, reply in
+            proxy.readQRCodes(
+                generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, descriptorData: descriptorData,
+                passwordData: passwordData, maxPixelCount: limits.maxPixelCount, maxCompressedBytes: limits.maxCompressedFileBytes, reply: reply
+            )
+        }
+    }
+
+    private typealias RecognitionCall = (any ImageViewerDecoderXPCProtocol, Int, Data?, Data?, @escaping (Data?, NSNumber?) -> Void) -> Void
+
+    /// `check` refuses a reply that breaks a rule.
+    private func recognize<Reply: Sendable>(_ source: RecognitionSource, _ check: @escaping @Sendable (Data) -> Reply?, _ call: RecognitionCall) async throws -> Reply {
         var (frameIndex, descriptorData, passwordData): (Int, Data?, Data?) = (0, nil, nil)
         switch source {
         case .frame(let index): frameIndex = index
@@ -458,14 +489,11 @@ extension LiveNSXPCTransport {
                 continuation.resume(throwing: ViewerError.helperUnavailable)
                 return
             }
-            proxy.recognizeText(
-                generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, descriptorData: descriptorData,
-                passwordData: passwordData, maxPixelCount: limits.maxPixelCount, maxCompressedBytes: limits.maxCompressedFileBytes
-            ) { data, errorCode in
+            call(proxy, frameIndex, descriptorData, passwordData) { data, errorCode in
                 guard guardBox.tryFinish() else { return }
                 if let code = errorCode?.intValue {
                     continuation.resume(throwing: ViewerError(rawValue: code) ?? .decodeFailed)
-                } else if let reply = data.flatMap(RecognitionReply.init(data:)) {
+                } else if let reply = data.flatMap(check) {
                     continuation.resume(returning: reply)
                 } else {
                     continuation.resume(throwing: ViewerError.decodeFailed)
@@ -788,16 +816,30 @@ public actor IsolatedDecoderClient {
     /// - Parameter shown: The file as it was when the picture was decoded for display.
     public func recognizeText(url: URL, shown: FileSnapshot, generationID: UInt64, source: RecognitionSource,
                               limits: ResourceLimits = .default) async throws -> RecognizedText {
+        let reply = try await recognize(url, shown) { try await $0.recognizeText(generationID: generationID, fileHandle: $1, source: source, limits: limits) }
+        guard reply.generationID == generationID, reply.text.isValid else { throw RecognitionError.failed }
+        return reply.text
+    }
+
+    /// The QR codes of a displayed picture, under the same rules.
+    public func readCodes(url: URL, shown: FileSnapshot, generationID: UInt64, source: RecognitionSource,
+                          limits: ResourceLimits = .default) async throws -> [RecognizedCode] {
+        let reply = try await recognize(url, shown) { try await $0.readCodes(generationID: generationID, fileHandle: $1, source: source, limits: limits) }
+        guard reply.generationID == generationID, reply.codes.count <= RecognizedCode.maxCodes, reply.codes.allSatisfy(\.isValid) else { throw RecognitionError.failed }
+        return reply.codes
+    }
+
+    private func recognize<Reply: Sendable>(_ url: URL, _ shown: FileSnapshot, _ read: @escaping @Sendable (any DecoderXPCTransport, FileHandle) async throws -> Reply) async throws -> Reply {
         guard let handle = try? FileHandle(forReadingFrom: url) else { throw RecognitionError.imageChanged }
         defer { try? handle.close() }
         guard FileSnapshot(of: handle) == shown else { throw RecognitionError.imageChanged }
 
         let transport = transportFactory()
-        let result: Result<RecognitionReply, any Error>
+        let result: Result<Reply, any Error>
         do {
             result = .success(try await withTaskCancellationHandler {
                 try await withTimeout(recognitionTimeout) {
-                    try await transport.recognizeText(generationID: generationID, fileHandle: handle, source: source, limits: limits)
+                    try await read(transport, handle)
                 }
             } onCancel: {
                 // A live call does not react to cancellation. It ends when its connection is closed.
@@ -812,8 +854,7 @@ public actor IsolatedDecoderClient {
         case .success(let reply):
             // The open file and the one that is at its place now: an editor may have replaced it.
             guard FileSnapshot(of: handle) == shown, FileSnapshot(of: url) == shown else { throw RecognitionError.imageChanged }
-            guard reply.generationID == generationID, reply.text.isValid else { throw RecognitionError.failed }
-            return reply.text
+            return reply
         case .failure(let error):
             throw error as? ViewerError == .helperTimedOut ? RecognitionError.timedOut : RecognitionError.failed
         }

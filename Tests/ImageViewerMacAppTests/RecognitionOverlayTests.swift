@@ -37,16 +37,16 @@ struct RecognitionOverlayTests {
     func marks() {
         let view = overlay(.sample("abcd"))
         // The line lies at 0.1…0.9 and 0.1…0.15 of the image, which fills the view here.
-        #expect(near(view.outline(ofLine: 0).bounds, CGRect(x: 100, y: 50, width: 800, height: 25)))
+        #expect(near(view.outline(0).bounds, CGRect(x: 100, y: 50, width: 800, height: 25)))
         view.show(text: .sample("abcd"), selection: nil, imageSize: image, transform: ViewTransform(quarterTurns: 2))
-        #expect(near(view.outline(ofLine: 0).bounds, CGRect(x: 100, y: 425, width: 800, height: 25)))
+        #expect(near(view.outline(0).bounds, CGRect(x: 100, y: 425, width: 800, height: 25)))
         var zoomed = ViewTransform()
         zoomed.setZoom(2)
         view.show(text: .sample("abcd"), selection: nil, imageSize: image, transform: zoomed)
-        #expect(near(view.outline(ofLine: 0).bounds, CGRect(x: -300, y: -150, width: 1_600, height: 50)))
+        #expect(near(view.outline(0).bounds, CGRect(x: -300, y: -150, width: 1_600, height: 50)))
         for turns in [1, 3] {
             view.show(text: .sample("abcd"), selection: nil, imageSize: image, transform: ViewTransform(quarterTurns: turns))
-            let bounds = view.outline(ofLine: 0).bounds
+            let bounds = view.outline(0).bounds
             #expect(bounds.height > bounds.width && view.bounds.contains(bounds))
         }
     }

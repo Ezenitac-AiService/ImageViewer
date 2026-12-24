@@ -146,6 +146,9 @@ struct ViewerCommands: Commands {
                 Button(text("menu.recognizeText")) { model.recognizeText() }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                     .disabled(!model.canRecognize)
+                Button(text("menu.readQRCode")) { model.readQRCodes() }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+                    .disabled(!model.canRecognize)
                 Divider()
                 Button(text("menu.fullscreen")) { model.toggleFullscreen() }
                     .keyboardShortcut("f", modifiers: [.control, .command])

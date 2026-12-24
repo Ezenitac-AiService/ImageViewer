@@ -177,6 +177,10 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
   25 of 25 after enlarging. No wrong content in 45 codes. Four codes in one image were all found.
   About `15 ms` per image. Payloads with `javascript:` and `file:` addresses, line breaks, and
   text-direction marks came back unchanged, so the app must clean them itself.
+- **Finding while writing T074 [MEASURED]**: As with text (R10), small codes in a large picture are missed, also only some of
+  several. In `4,000 × 3,000`, `2` of `4` turned codes of `100 px` were found in the whole picture and `4` in tiles, in about
+  `60 ms`. Codes of `50 px` needed enlarged parts, which took about `1 s`. **Decision**: read the whole picture and its
+  tiles; when there is no code at all, read about twenty enlarged parts (×3, long side at most `4,096 px`).
 
 ## R12. Where recognition runs (FR-019–FR-021, Constitution VII)
 

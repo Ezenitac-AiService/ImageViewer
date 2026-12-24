@@ -234,4 +234,72 @@ struct ImageRecognizerTests {
         #expect(tiles.rows.first?.first?.area.minY == 0 && tiles.rows.last?.first?.area.maxY == CGFloat(height))
         #expect(Swift.zip(tiles.rows, tiles.rows.dropFirst()).allSatisfy { $0[0].area.maxY - $1[0].area.minY >= 200 })
     }
+
+    // MARK: QR codes (T074, SC-007)
+
+    private static let contents = ["https://example.com/a?b=c&d=%20", "HTTP://EXAMPLE.COM", "javascript:alert(1)", "file:///etc/passwd",
+                                   "WIFI:S:home;T:WPA;P:secret;;", "한글 내용입니다", "two\nlines\r\n", "a\u{202E}b\u{200B}c", "tel:112", String(repeating: "0123456789", count: 30)]
+
+    /// Twenty images: turned, small, and with several codes.
+    private static var codeImages: [[Fixture.Code]] {
+        let angles: [CGFloat] = [0, 90, 180, 270, 30, 45, 75, 12, 5, 60]
+        let single = contents.enumerated().map { index, content in [Fixture.Code(content: content, side: 300, degrees: angles[index])] }
+        let small = [44, 50, 58, 70, 90].enumerated().map { index, side in [Fixture.Code(content: "https://example.com/\(index)", side: CGFloat(side), degrees: angles[index * 2])] }
+        let several = (2...6).map { count in
+            (0..<count).map { Fixture.Code(content: "code \($0) of \(count)", center: CGPoint(x: (Double($0 % 3) + 0.5) / 3, y: $0 < 3 ? 0.27 : 0.73), side: 200, degrees: angles[$0]) }
+        }
+        return single + small + several
+    }
+
+    @Test("Codes that are turned, small, or several are read, never with a wrong content")
+    func codes() async throws {
+        #expect(Self.codeImages.count == 20)
+        var (read, all) = (0, 0)
+        for codes in Self.codeImages {
+            let found = try await ImageRecognizer().codes(in: Fixture.codes(codes))
+            all += codes.count
+            read += Set(found.map(\.content)).intersection(codes.map(\.content)).count
+            #expect(found.count <= codes.count && found.allSatisfy { code in codes.contains { $0.content == code.content } && code.isValid })
+            // Each one is where it was drawn.
+            for code in found {
+                let middle = CGPoint(x: code.box.bounds.midX, y: code.box.bounds.midY)
+                #expect(codes.contains { $0.content == code.content && abs($0.center.x - middle.x) < 0.02 && abs($0.center.y - middle.y) < 0.02 })
+            }
+        }
+        #expect(Double(read) >= 0.95 * Double(all), "\(read) of \(all)")
+    }
+
+    @Test("Small codes in a large photo are all found, once each", arguments: [(CGFloat(100), CGFloat(30)), (70, 0), (50, 30)])
+    func codesInLargePicture(side: CGFloat, degrees: CGFloat) async throws {
+        // One lies where the tiles meet.
+        let centers = [CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.1, y: 0.2), CGPoint(x: 0.9, y: 0.8)]
+        let codes = centers.enumerated().map { Fixture.Code(content: "https://example.com/\($0.offset)", center: $0.element, side: side, degrees: degrees) }
+        let found = try await ImageRecognizer().codes(in: Fixture.codes(side == 50 ? [codes[1]] : codes, size: CGSize(width: 4_000, height: 3_000)))
+        #expect(found.map(\.content).sorted() == (side == 50 ? [codes[1].content] : codes.map(\.content)))
+    }
+
+    @Test("Two codes with the same content stay two, from top to bottom; blank and extreme pictures have none")
+    func equalAndNoCodes() async throws {
+        let same = [CGPoint(x: 0.8, y: 0.3), CGPoint(x: 0.2, y: 0.3), CGPoint(x: 0.2, y: 0.75)].enumerated().map { Fixture.Code(content: $0.offset == 2 ? "last" : "same", center: $0.element, side: 180) }
+        let found = try await ImageRecognizer().codes(in: Fixture.codes(same))
+        #expect(found.map(\.content) == ["same", "same", "last"] && found[0].box.bounds.midX < found[1].box.bounds.midX)
+        for size in [CGSize(width: 640, height: 480), CGSize(width: 1, height: 1), CGSize(width: 9_000, height: 40)] {
+            let none = try await ImageRecognizer().codes(in: Fixture.blank(size))
+            #expect(none.isEmpty)
+        }
+    }
+
+    @Test("Through the call of the helper codes arrive unchanged, under the limits for viewing")
+    func codeReply() async throws {
+        try await withFolder { folder in
+            let url = try Fixture.write(Fixture.codes([Fixture.Code(content: Self.contents[7])]), to: folder.appendingPathComponent("code.png"))
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let reply = try await InProcessRecognitionTransport().readCodes(generationID: 5, fileHandle: handle, source: .frame(0), limits: .default)
+            #expect(reply.generationID == 5 && reply.codes.map(\.content) == [Self.contents[7]])
+            await #expect(throws: ViewerError.fileTooLarge) {
+                try await InProcessRecognitionTransport().readCodes(generationID: 5, fileHandle: handle, source: .frame(0), limits: ResourceLimits(maxCompressedFileBytes: 100))
+            }
+        }
+    }
 }

@@ -3,7 +3,7 @@ import Foundation
 import ImageViewerCore
 import Vision
 
-/// Reads text from a decoded picture with the recognition of macOS (`019` R10, R12). It runs only in the isolated
+/// Reads text and QR codes from a decoded picture with the recognition of macOS (`019` R10, R12). It runs only in the isolated
 /// helper, because pictures are untrusted, and it needs neither a network nor a file.
 struct ImageRecognizer: Sendable {
     /// Korean has to be first. In the other order every Korean line is lost without an error (R10).
@@ -19,7 +19,7 @@ struct ImageRecognizer: Sendable {
         let whole = CGRect(x: 0, y: 0, width: picture.width, height: picture.height)
         guard !tiles.isSingle else { return ImageViewerCore.RecognizedText(lines: try await Self.lines(in: whole, of: picture)) }
         // Two at a time: more are hardly faster and need more memory.
-        let areas = [whole] + tiles.rows.flatMap { $0.map(\.area) }
+        let areas = [whole] + tiles.areas
         var found = Array(repeating: [RecognizedTextLine](), count: areas.count)
         try await withThrowingTaskGroup(of: (Int, [RecognizedTextLine]).self) { group in
             for index in areas.indices {
@@ -42,16 +42,64 @@ struct ImageRecognizer: Sendable {
         request.usesLanguageCorrection = true
         let observations = try await request.perform(on: part)
         try Task.checkCancellation()
-        let (width, height) = (CGFloat(picture.width), CGFloat(picture.height))
+        return observations.compactMap(line).map { line in
+            RecognizedTextLine(text: line.text, box: place(line.box, from: area, of: picture),
+                               characterBoxes: line.characterBoxes.map { place($0, from: area, of: picture) })
+        }
+    }
+
+    // MARK: QR codes
+
+    /// How much a part of the picture is enlarged, and the largest long side after that (R11).
+    private static let enlargement = 3.0, maxEnlargedSide = 4_096.0
+
+    /// Every QR code with its unchanged content, from top to bottom (`019` R11). As with text, small codes in a large
+    /// picture are only found in a part of it. When there is none at all, the picture is read once more, enlarged.
+    func codes(in image: CGImage) async throws -> [RecognizedCode] {
+        guard min(image.width, image.height) > 2 else { return [] }
+        let tiles = RecognitionTiles(width: image.width, height: image.height), whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        var found: [RecognizedCode] = []
+        func read(_ area: CGRect, enlarged: Bool = false) async throws {
+            for code in try await Self.codes(in: area, of: image, enlarged: enlarged) where !found.contains(where: { $0.content == code.content && $0.box.bounds.intersects(code.box.bounds) }) {
+                found.append(code)
+            }
+        }
+        for area in [whole] + (tiles.isSingle ? [] : tiles.areas) { try await read(area) }
+        if found.isEmpty {
+            // About twenty parts at most, so that a very large picture does not take too long.
+            let side = max(1_100, (Double(image.width) * Double(image.height) / 16).squareRoot())
+            for area in RecognitionTiles(width: image.width, height: image.height, side: side).areas { try await read(area, enlarged: true) }
+        }
+        return Array(found.sorted { ($0.box.bounds.midY * 10).rounded() == ($1.box.bounds.midY * 10).rounded() ? $0.box.bounds.midX < $1.box.bounds.midX : $0.box.bounds.midY < $1.box.bounds.midY }
+            .prefix(RecognizedCode.maxCodes))
+    }
+
+    private static func codes(in area: CGRect, of picture: CGImage, enlarged: Bool) async throws -> [RecognizedCode] {
+        guard var part = picture.cropping(to: area) else { return [] }
+        if enlarged {
+            let scale = min(enlargement, maxEnlargedSide / Double(max(part.width, part.height)))
+            guard scale > 1 else { return [] }
+            part = resized(part, to: CGSize(width: (Double(part.width) * scale).rounded(), height: (Double(part.height) * scale).rounded()))
+        }
+        var request = DetectBarcodesRequest()
+        request.symbologies = [.qr]
+        let observations = try await request.perform(on: part)
+        try Task.checkCancellation()
+        return observations.compactMap { observation in
+            guard let content = observation.payloadString else { return nil }
+            let code = RecognizedCode(content: content, box: place(quad(observation), from: area, of: picture))
+            return code.isValid ? code : nil
+        }
+    }
+
+    // MARK: Places
+
+    /// A place in a part of the picture, on the whole picture.
+    private static func place(_ box: NormalizedQuad, from area: CGRect, of picture: CGImage) -> NormalizedQuad {
         func place(_ point: CGPoint) -> CGPoint {
-            CGPoint(x: min((area.minX + point.x * area.width) / width, 1), y: min((area.minY + point.y * area.height) / height, 1))
+            CGPoint(x: min((area.minX + point.x * area.width) / CGFloat(picture.width), 1), y: min((area.minY + point.y * area.height) / CGFloat(picture.height), 1))
         }
-        func place(_ box: NormalizedQuad) -> NormalizedQuad {
-            NormalizedQuad(topLeft: place(box.topLeft), topRight: place(box.topRight), bottomRight: place(box.bottomRight), bottomLeft: place(box.bottomLeft))
-        }
-        return observations.compactMap(line).map {
-            RecognizedTextLine(text: $0.text, box: place($0.box), characterBoxes: $0.characterBoxes.map(place))
-        }
+        return NormalizedQuad(topLeft: place(box.topLeft), topRight: place(box.topRight), bottomRight: place(box.bottomRight), bottomLeft: place(box.bottomLeft))
     }
 
     private static func line(_ observation: RecognizedTextObservation) -> RecognizedTextLine? {
@@ -110,8 +158,11 @@ struct ImageRecognizer: Sendable {
     }
 
     private static func reduced(_ image: CGImage) -> CGImage {
-        guard let size = sizeForReading(width: image.width, height: image.height),
-              let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+        sizeForReading(width: image.width, height: image.height).map { resized(image, to: $0) } ?? image
+    }
+
+    private static func resized(_ image: CGImage, to size: CGSize) -> CGImage {
+        guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return image }
         context.interpolationQuality = .high

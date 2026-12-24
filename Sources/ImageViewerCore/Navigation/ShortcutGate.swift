@@ -41,6 +41,8 @@ public struct ShortcutContext: Equatable, Sendable {
     public var isNewFolderPromptOverlay: Bool
     /// `018` batch progress overlay (FR-015a, data-model §4).
     public var isBatchProgressOverlay: Bool
+    /// `019` question before an address opens in the browser (FR-017).
+    public var isAddressOverlay: Bool
     public var accessMode: GateAccessMode
     public var viewMode: GalleryViewMode
     public var isAtAuthorizedRoot: Bool
@@ -53,6 +55,7 @@ public struct ShortcutContext: Equatable, Sendable {
         isTextInputFocused: Bool = false,
         isNewFolderPromptOverlay: Bool = false,
         isBatchProgressOverlay: Bool = false,
+        isAddressOverlay: Bool = false,
         accessMode: GateAccessMode,
         viewMode: GalleryViewMode,
         isAtAuthorizedRoot: Bool = false,
@@ -64,6 +67,7 @@ public struct ShortcutContext: Equatable, Sendable {
         self.isTextInputFocused = isTextInputFocused
         self.isNewFolderPromptOverlay = isNewFolderPromptOverlay
         self.isBatchProgressOverlay = isBatchProgressOverlay
+        self.isAddressOverlay = isAddressOverlay
         self.accessMode = accessMode
         self.viewMode = viewMode
         self.isAtAuthorizedRoot = isAtAuthorizedRoot
@@ -72,7 +76,7 @@ public struct ShortcutContext: Equatable, Sendable {
 
     public var hasBlockingFocus: Bool {
         isTrashOverlay || isPasswordOverlay || isRenameOverlay || isTextInputFocused
-            || isNewFolderPromptOverlay || isBatchProgressOverlay
+            || isNewFolderPromptOverlay || isBatchProgressOverlay || isAddressOverlay
     }
 }
 

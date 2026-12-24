@@ -64,3 +64,24 @@ public struct RecognitionReply: Codable, Equatable, Sendable {
         self = reply
     }
 }
+
+/// The reply of the helper to reading QR codes. As for text, the app checks it as a whole.
+public struct RecognizedCodesReply: Codable, Equatable, Sendable {
+    public static let maxBytes = 4 * 1_024 * 1_024
+
+    public let generationID: UInt64
+    public let codes: [RecognizedCode]
+
+    public init(generationID: UInt64, codes: [RecognizedCode]) {
+        self.generationID = generationID
+        self.codes = codes
+    }
+
+    public func encoded() throws -> Data { try JSONEncoder().encode(self) }
+
+    public init?(data: Data) {
+        guard data.count <= Self.maxBytes, let reply = try? JSONDecoder().decode(Self.self, from: data),
+              reply.codes.count <= RecognizedCode.maxCodes, reply.codes.allSatisfy(\.isValid) else { return nil }
+        self = reply
+    }
+}

@@ -8,7 +8,13 @@ import IOSurface
 final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
     /// What all transports of one client share.
     final class Desk: @unchecked Sendable {
-        struct Question { let source: RecognitionSource; let answer: (Result<RecognizedText, any Error>) -> Void }
+        struct Question {
+            let source: RecognitionSource
+            /// QR codes instead of text.
+            var wantsCodes = false
+            var answer: (Result<RecognizedText, any Error>) -> Void = { _ in }
+            var answerCodes: (Result<[RecognizedCode], any Error>) -> Void = { _ in }
+        }
         /// Reads the image with the code of the helper instead of waiting for an answer.
         let reads: Bool
         private let lock = NSLock()
@@ -28,12 +34,12 @@ final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
     private let desk: Desk
     private let decoder = IsolatedImageDecoder()
     private let lock = NSLock()
-    private var waiting: CheckedContinuation<RecognitionReply, any Error>?
+    private var waiting: CheckedContinuation<any Sendable, any Error>?
 
     init(desk: Desk) { self.desk = desk }
 
-    private func finish(_ result: Result<RecognitionReply, any Error>) -> Bool {
-        let continuation = lock.withLock { () -> CheckedContinuation<RecognitionReply, any Error>? in
+    private func finish(_ result: Result<any Sendable, any Error>) -> Bool {
+        let continuation = lock.withLock { () -> CheckedContinuation<any Sendable, any Error>? in
             defer { waiting = nil }
             return waiting
         }
@@ -45,11 +51,23 @@ final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
         if desk.reads {
             return try await InProcessRecognitionTransport().recognizeText(generationID: generationID, fileHandle: fileHandle, source: source, limits: limits)
         }
-        return try await withCheckedThrowingContinuation { continuation in
+        let reply = try await wait(.init(source: source, answer: { [weak self] result in
+            _ = self?.finish(result.map { RecognitionReply(generationID: generationID, text: $0) })
+        }))
+        return reply as! RecognitionReply
+    }
+
+    func readCodes(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognizedCodesReply {
+        let reply = try await wait(.init(source: source, wantsCodes: true, answerCodes: { [weak self] result in
+            _ = self?.finish(result.map { RecognizedCodesReply(generationID: generationID, codes: $0) })
+        }))
+        return reply as! RecognizedCodesReply
+    }
+
+    private func wait(_ question: Desk.Question) async throws -> any Sendable {
+        try await withCheckedThrowingContinuation { continuation in
             lock.withLock { waiting = continuation }
-            desk.ask(.init(source: source) { [weak self] result in
-                _ = self?.finish(result.map { RecognitionReply(generationID: generationID, text: $0) })
-            })
+            desk.ask(question)
         }
     }
 
