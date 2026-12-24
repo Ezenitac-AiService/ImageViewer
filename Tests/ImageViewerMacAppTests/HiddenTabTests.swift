@@ -11,6 +11,11 @@ final class CountingDecodeTransport: DecoderXPCTransport, @unchecked Sendable {
     private let base = InProcessArchiveTransport()
     private let lock = NSLock()
     private var _count = 0
+    private struct WeakSurface { weak var value: IOSurface? }
+    private var surfaces: [WeakSurface] = []
+    /// The bytes of all decoded pictures that something still holds.
+    var livePictureBytes: Int { lock.withLock { surfaces.reduce(0) { $0 + ($1.value?.allocationSize ?? 0) } } }
+    private func watch(_ surface: IOSurface?) { lock.withLock { surfaces.append(WeakSurface(value: surface)) } }
     var count: Int { lock.withLock { _count } }
 
     func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
@@ -19,7 +24,10 @@ final class CountingDecodeTransport: DecoderXPCTransport, @unchecked Sendable {
             IsolatedImageDecoder().decodeFrame(
                 generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, maxPixelCount: limits.maxPixelCount,
                 maxCompressedBytes: limits.maxCompressedFileBytes, maxOutputBytes: limits.maxAnimationStreamBytes
-            ) { surface, data, _ in Self.resume(continuation, surface, data) }
+            ) { surface, data, _ in
+                self.watch(surface)
+                Self.resume(continuation, surface, data)
+            }
         }
     }
     func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
@@ -28,7 +36,10 @@ final class CountingDecodeTransport: DecoderXPCTransport, @unchecked Sendable {
             IsolatedImageDecoder().decodeThumbnail(
                 generationID: generationID, fileHandle: fileHandle, maxPixelSize: maxPixelSize,
                 maxCompressedBytes: limits.maxCompressedFileBytes, maxOutputBytes: limits.maxAnimationStreamBytes
-            ) { surface, data, _ in Self.resume(continuation, surface, data) }
+            ) { surface, data, _ in
+                self.watch(surface)
+                Self.resume(continuation, surface, data)
+            }
         }
     }
     private static func resume(_ continuation: CheckedContinuation<IsolatedDecodedFrame, Error>, _ surface: IOSurface?, _ data: Data?) {

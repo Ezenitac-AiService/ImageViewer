@@ -54,6 +54,8 @@ struct GestureFlowTests {
     func boundaryArming() async throws {
         let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
+        // The hint waits 2 s for the second press, which a busy machine can miss with the real clock.
+        model.gallery.arbiter = BoundaryAdvanceArbiter(clock: ManualClock())
         model.selectEntry(at: model.session.entries.count - 1)
         await model.navigateItem(.next)
         #expect(model.gallery.arbiter.isArmed)

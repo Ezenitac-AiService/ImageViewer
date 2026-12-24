@@ -43,7 +43,8 @@ struct TabPerfTests {
         }
         var tabs = [await tab(folders[0])]
         try await Task.sleep(for: .milliseconds(300))
-        let one = footprint()
+        let one = footprint(), onePicture = transport.livePictureBytes
+        #expect(onePicture >= 6_000 * 4_000 * 4)
         for folder in folders.dropFirst() {
             tabs[tabs.count - 1].hideTab()
             tabs.append(await tab(folder))
@@ -64,14 +65,14 @@ struct TabPerfTests {
         #expect(slowest <= PerfBudget.scaled(.milliseconds(200)), "\(slowest)")
         #expect(await waitUntil { tabs[9].currentSurface != nil })
         #expect(tabs.dropLast().allSatisfy { $0.isTabHidden && $0.currentSurface == nil })
-        // SC-003 measures 5 s after the last switch; memory only gets less in that time.
-        var extra = Int.max
-        for _ in 0..<50 where extra > 150_000_000 {
-            try await Task.sleep(for: .milliseconds(100))
-            extra = footprint() - one
+        // Counts the pictures of these tabs only. The footprint of the process also contains what other tests
+        // use at the same time, so it is printed, and SC-003 is measured with it in the packaged app.
+        func extra() -> Int {
+            let previews = tabs.compactMap(\.whileHidden.preview).reduce(0) { $0 + $1.bytesPerRow * $1.height }
+            return transport.livePictureBytes + previews - onePicture
         }
-        print("PERF tabs: slowest switch \(slowest), 10 tabs need \(extra / 1_000_000) MB more than one")
-        if !PerfBudget.isSanitized { #expect(extra <= 150_000_000) }
+        #expect(await waitUntil(timeout: .seconds(5)) { extra() <= 150_000_000 }, "\(extra()) bytes")
+        print("PERF tabs: slowest switch \(slowest), the pictures of 10 tabs need \(extra() / 1_000_000) MB more than one, the process \((footprint() - one) / 1_000_000) MB")
     }
 
     @Test("A hidden tab with 10,000 selected items takes a change, and returns to its folder, without blocking")
