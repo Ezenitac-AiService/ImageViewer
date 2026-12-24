@@ -53,6 +53,19 @@ struct WatchedFiles: Sendable {
 
     /// The paths, as given, of the files that are still the same ones.
     var present: Set<String> { Set(zip(paths, watches).lazy.filter { $1.isPresent }.map { $0.0 }) }
+    /// The cards of these files that are still the same ones, in one pass over cards that are in the
+    /// order of `ids`. Sets of 10,000 names would hold the main actor longer.
+    func presentItems(of cards: [BrowserItem], ids: [String]) -> [BrowserItem] {
+        guard ids.count == paths.count else { return [] }
+        var items: [BrowserItem] = []
+        items.reserveCapacity(ids.count)
+        var next = 0
+        for card in cards where next < ids.count && card.id == ids[next] {
+            if watches[next].isPresent, card.url.path == paths[next] { items.append(card) }
+            next += 1
+        }
+        return items
+    }
     var areAllPresent: Bool { watches.allSatisfy(\.isPresent) }
 }
 
@@ -257,9 +270,14 @@ extension MacViewerModel {
 
     private func updateSelection(for change: FolderChange, root: String) {
         if !browserSelection.isEmpty {
-            let updated = Dictionary(zip(browserSelection.ids, change.updatedIDs(browserSelection.ids, root: root)), uniquingKeysWith: { a, _ in a })
+            let ids = change.updatedIDs(browserSelection.ids, root: root)
             var selection = browserSelection
-            selection.update { updated[$0] ?? nil }
+            if ids.allSatisfy({ $0 == nil }) {
+                selection.clear()  // the usual case of a batch, without looking 10,000 items up again
+            } else {
+                let updated = Dictionary(zip(browserSelection.ids, ids), uniquingKeysWith: { a, _ in a })
+                selection.update { updated[$0] ?? nil }
+            }
             if selection != browserSelection { browserSelection = selection }
         }
         if let focused = browserSelectedID {

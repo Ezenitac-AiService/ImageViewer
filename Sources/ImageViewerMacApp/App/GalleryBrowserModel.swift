@@ -28,7 +28,7 @@ extension MacViewerModel {
                 url: entry.url,
                 fileSize: info?.fileSize ?? (entry.fileSizeBytes > 0 ? entry.fileSizeBytes : nil),
                 modifiedAt: info?.modifiedAt,
-                tags: fileTags(entry.id),
+                tags: entryTags[entry.id] ?? info?.tags ?? [],  // `fileTags`, without looking the file up twice
                 aspectRatio: thumbnailAspectRatio(for: entry.id),
                 entry: entry
             ))

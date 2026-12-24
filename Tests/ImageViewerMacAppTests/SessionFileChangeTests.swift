@@ -1613,6 +1613,28 @@ struct SessionFileChangeTests {
         }
     }
 
+    @Test("A Trash question covers its files also when the order of the list changes, or one of them went away, meanwhile")
+    func batchQuestionAfterAnotherOrder() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
+        await one.requestBatchTrash(one.items("img001.png", "img002.png", "img005.png"))
+        one.setBrowserSort(key: .name, ascending: false)
+        #expect(one.entryNames == SessionFixture.names.reversed())
+        await one.confirmBatchTrash()
+        #expect(one.batchTrashConfirmation == nil)
+        #expect(try onDisk(f.a) == ["img003.png", "img004.png", "img006.png"])
+        await one.undoAndWait()
+        #expect(one.entryNames == SessionFixture.names.reversed())
+
+        await one.requestBatchTrash(one.items("img001.png", "img002.png", "img005.png"))
+        await two.runBatchTrash(two.items("img002.png"))
+        await one.confirmBatchTrash()
+        #expect(one.batchTrashConfirmation?.itemIDs == ["img005.png", "img001.png"])
+        #expect(try onDisk(f.a) == ["img001.png", "img003.png", "img004.png", "img005.png", "img006.png"])
+    }
+
     // MARK: Video durations (T112)
 
     /// Asks as a card does, and returns the whole seconds shown on it.
@@ -1758,10 +1780,11 @@ struct SessionFileChangeTests {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
         for index in 0..<400 { try GalleryFixtureBuilder.makeFolder("dir\(index)", in: f.a) }
-        let one = await f.session(showing: f.a)
-        let two = await f.session(showing: f.a)
+        // Before the windows open: they know a later date only after another listing, however long that takes.
         var (names, date) = (["img001.png", "img002.png", "img003.png", "img004.png", "img005.png"], Date.distantPast)
         for (step, name) in names.enumerated() { _ = try setDate(TimeInterval(1_000_000 * (step + 1)), of: f.a.appendingPathComponent(name)) }
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
         for step in 0..<4 {
             let folder = f.a.appendingPathComponent("dir\(step)")
             try FileManager.default.removeItem(at: folder)

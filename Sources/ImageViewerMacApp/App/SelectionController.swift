@@ -135,13 +135,18 @@ extension MacViewerModel {
         guard !refuseWhileOthersWork() else { return }
         // The items may have changed while the question was open (`019`, Constitution VII). A file
         // counts only as the very file of the question, not as another one with its name.
-        let ids = Set(confirmation.itemIDs)
-        let present = promptFiles.present
+        let asked = promptFiles
         promptFiles = WatchedFiles()
-        let items = browserItems.filter { ids.contains($0.id) && present.contains($0.url.path) }
+        let cards = browserItems
+        var items = asked.presentItems(of: cards, ids: confirmation.itemIDs)
+        if items.count != confirmation.count {
+            // Not in the order of the question any more, or some are gone.
+            let (ids, present) = (Set(confirmation.itemIDs), asked.present)
+            items = cards.filter { ids.contains($0.id) && present.contains($0.url.path) }
+        }
         guard items.count == confirmation.count else {
             if !items.isEmpty { askBeforeTrashing(items) }
-            else { diagnosticMessage = localized(present.isEmpty ? "error.trashMissing" : "error.notListed") }
+            else { diagnosticMessage = localized(asked.present.isEmpty ? "error.trashMissing" : "error.notListed") }
             return
         }
         await runBatchTrash(items)
@@ -472,26 +477,17 @@ extension MacViewerModel {
         items: [BrowserItem],
         movedTo destination: URL? = nil,
         retaining access: FolderAccessGrant? = nil,
-        record: (BatchRelocation, ImageEntry?, Int) -> UndoableActionRecord
+        record: @escaping @Sendable (BatchRelocation, ImageEntry?, Int) -> UndoableActionRecord
     ) async {
         switch outcome {
         case .completed(let relocations):
             let newURLs = destination == nil ? [] : relocations.map(\.newURL)  // none in the Trash
+            let listed = session.entries
+            var (removedIDs, records) = await prepareRecords(relocations, listed: listed, record: record)
             let (change, files) = await prepareChange(removed: relocations.map(\.item.url), added: newURLs,
                                                       changesContainers: items.contains { $0.kind.isContainer }, following: newURLs)
-            // Compare the URL too: a same-named entry of another container must stay.
-            let shown = Dictionary(session.entries.enumerated().map { ($0.element.id, (url: $0.element.url, index: $0.offset)) },
-                                   uniquingKeysWith: { a, _ in a })
-            var removedIDs: Set<String> = []
-            var records: [UndoableActionRecord] = []
-            for relocation in relocations {
-                guard let entry = relocation.item.entry else {
-                    records.append(record(relocation, nil, 0))
-                    continue
-                }
-                let listed = shown[entry.id].flatMap { $0.url == entry.url ? $0 : nil }
-                if listed != nil { removedIDs.insert(entry.id) }
-                records.append(record(relocation, entry, listed?.index ?? 0))
+            if !Self.isSameList(listed, session.entries) {
+                (removedIDs, records) = Self.makeRecords(relocations, listed: session.entries, record: record)
             }
             thumbnailCoordinator.purgeThumbnails(for: removedIDs)
             session.removeEntries(ids: removedIDs)
@@ -514,6 +510,45 @@ extension MacViewerModel {
         browserSelection.retain(only: browserVisibleOrder)
         showCurrentEntry()
         applyDeferredRecursiveListing()
+    }
+
+    /// The Undo records of a batch, made off the main actor: looking 10,000 items up in the list takes
+    /// too long there.
+    private func prepareRecords(
+        _ relocations: [BatchRelocation], listed: [ImageEntry],
+        record: @escaping @Sendable (BatchRelocation, ImageEntry?, Int) -> UndoableActionRecord
+    ) async -> (removedIDs: Set<String>, records: [UndoableActionRecord]) {
+        isFinishingOperation = true
+        defer { isFinishingOperation = false }
+        return await Task.detached(priority: .userInitiated) { Self.makeRecords(relocations, listed: listed, record: record) }.value
+    }
+
+    private nonisolated static func makeRecords(
+        _ relocations: [BatchRelocation], listed: [ImageEntry],
+        record: (BatchRelocation, ImageEntry?, Int) -> UndoableActionRecord
+    ) -> (removedIDs: Set<String>, records: [UndoableActionRecord]) {
+        // Compare the URL too: a same-named entry of another container must stay.
+        let shown = Dictionary(listed.enumerated().map { ($0.element.id, (url: $0.element.url, index: $0.offset)) },
+                               uniquingKeysWith: { a, _ in a })
+        var removedIDs: Set<String> = []
+        var records: [UndoableActionRecord] = []
+        for relocation in relocations {
+            guard let entry = relocation.item.entry else {
+                records.append(record(relocation, nil, 0))
+                continue
+            }
+            let place = shown[entry.id].flatMap { $0.url == entry.url ? $0 : nil }
+            if place != nil { removedIDs.insert(entry.id) }
+            records.append(record(relocation, entry, place?.index ?? 0))
+        }
+        return (removedIDs, records)
+    }
+
+    /// Whether the list is still the very one that was read before: every change of it makes a new copy.
+    private static func isSameList(_ earlier: [ImageEntry], _ now: [ImageEntry]) -> Bool {
+        earlier.count == now.count && earlier.withUnsafeBufferPointer { first in
+            now.withUnsafeBufferPointer { first.baseAddress == $0.baseAddress }
+        }
     }
 
     /// Clears the message after a completed batch, or explains the rollback.
