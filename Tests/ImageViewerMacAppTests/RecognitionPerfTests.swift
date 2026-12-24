@@ -8,6 +8,15 @@ import Testing
 @Suite("019 Recognition budget (T072)", .serialized, .takesTurns)
 @MainActor
 struct RecognitionPerfTests {
+    /// macOS recognizes with the CPU only in a virtual machine, about ten times slower than on a Mac.
+    private static var isVirtualMachine: Bool {
+        var (value, size) = (Int32(0), MemoryLayout<Int32>.size)
+        return sysctlbyname("kern.hv_vmm_present", &value, &size, nil, 0) == 0 && value == 1
+    }
+
+    /// SC-005 is `3 s` on a Mac. In a virtual machine, such as the runner of CI, this only notices that something is badly wrong.
+    private static var timeLimit: Duration { max(PerfBudget.scaled(.seconds(3)), isVirtualMachine ? .seconds(30) : .zero) }
+
     @Test("A page of 12 megapixels is read in time, and the window responds meanwhile and while the result appears")
     func twelveMegapixels() async throws {
         let f = try SessionFixture.build()
@@ -34,13 +43,13 @@ struct RecognitionPerfTests {
         // The system prepares recognition once; that run does not count.
         #expect(try await read() >= 55)
 
-        let limits = (time: PerfBudget.scaled(.seconds(3)), block: PerfBudget.scaled(.milliseconds(100)))
+        let limits = (time: Self.timeLimit, block: PerfBudget.scaled(.milliseconds(100)))
         var best: (time: Duration, block: Duration)?
         try await MainActorProbe.attempts { number in
             let start = ContinuousClock.now
             let block = try await MainActorProbe.longestBlock { _ = try await read() }
             let time = start.duration(to: .now)
-            print("PERF recognition of 12 MP: \(time), main actor blocked \(block) (attempt \(number))")
+            print("PERF recognition of 12 MP: \(time), main actor blocked \(block) (attempt \(number), limit \(limits.time), virtual machine: \(Self.isVirtualMachine))")
             best = (min(best?.time ?? time, time), min(best?.block ?? block, block))
             return best.map { $0.time <= limits.time && $0.block <= limits.block } ?? false
         }

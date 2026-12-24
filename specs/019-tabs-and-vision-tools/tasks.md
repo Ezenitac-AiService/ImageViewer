@@ -574,6 +574,10 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
 - **T083** (2026-12-24, after the last change of the code, one test at a time as in CI): 708 tests passed in a normal run (187 s), with
   the thread sanitizer (348 s), and with the address sanitizer (276 s), none skipped. Governance tests and checks passed, and
   packaging succeeded with unchanged entitlements. Only documents changed afterwards.
+- **CI of the pull request** (#35): two differences to this Mac. Its Swift 6.3 refused a test that calls a function with the name of a later
+  local variable. And its virtual machine recognizes with the CPU only: the 12-megapixel page of T072 took `10.3 s` at best instead of
+  `1.1 s`, over the limit of `9 s` for CI. With the approval of the maintainer the time limit of this one test is `30 s` in a virtual machine. On a
+  Mac it stays `3 s` (SC-005), and the `100 ms` limit for the main actor is unchanged everywhere, so SC-005 has to be checked on a Mac.
 
 ## Phase 9: Convergence
 
