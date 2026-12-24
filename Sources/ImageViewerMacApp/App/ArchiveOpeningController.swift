@@ -40,7 +40,7 @@ extension MacViewerModel {
     /// The files of the window must stay where they are until the archive is open.
     func refuseWhileOpeningArchive() -> Bool {
         guard isOpeningArchive else { return false }
-        diagnosticMessage = localized("archive.opening.wait")
+        diagnostic = .key("archive.opening.wait")
         return true
     }
 
@@ -124,7 +124,7 @@ extension MacViewerModel {
             return .opened
         }
         guard let index else {
-            diagnosticMessage = localized("error.archiveCorrupt")
+            diagnostic = .key("error.archiveCorrupt")
             reopenReturnedLocation()
             return .failed
         }
@@ -140,10 +140,10 @@ extension MacViewerModel {
         }
         leaveForArchive(url, entries: entries, currentIndex: landingIndex(in: entries, landing: landing, selectedItemID: selectedItemID),
                         replacesAccess: replacesAccess, access: access)
-        diagnosticMessage = nil
+        diagnostic = nil
         if index.hasEncryptedEntries {
             pendingEncryptedArchiveURL = url
-            archivePasswordError = nil
+            archivePasswordFailure = nil
         } else if let current = session.currentEntry {
             scheduleDecode(url: current.url, isSlideshowAdvance: false)
         }

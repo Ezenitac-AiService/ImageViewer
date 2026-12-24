@@ -39,15 +39,14 @@ public final class AppSettingsHub: ObservableObject {
         do {
             try save()
         } catch {
-            (messageTarget ?? allSessions.first)?.diagnosticMessage = Self.message(for: error, locale: settings.locale)
+            (messageTarget ?? allSessions.first)?.diagnostic = .settingsError(error)
         }
     }
 
     func save() throws { try store.save(settings) }
 
-    static func message(for error: Error, locale: AppLocale) -> String {
-        LocalizedStrings.message(for: error as? ViewerError ?? .settingsCorruptedOrOversized, locale: locale)
-    }
+    /// A text of the app in the language setting.
+    func text(_ key: String) -> String { AppLanguage.text(key, in: settings.locale) }
 
     /// Takes over `new` in memory. App-wide fields reach every session. A session's own fields stay
     /// with it, and the ones it changed become the defaults of new windows and tabs. The subfolder
@@ -67,6 +66,7 @@ public final class AppSettingsHub: ObservableObject {
             session?.viewOptions = newOptions
             return
         }
+        let old = settings
         let before = others.map(\.settings)
         allSessions.forEach { $0.objectWillChange.send() }
         settings = stored
@@ -78,8 +78,9 @@ public final class AppSettingsHub: ObservableObject {
                 other.viewOptions.isRecursive = newOptions.isRecursive
             }
         }
+        if stored.locale != old.locale { allSessions.forEach { $0.languageDidChange() } }
         // A filename sort order changed in one window's toolbar clears only that window's selection.
-        for (other, old) in zip(others, before) { other.settingsDidChange(from: old, clearsSelection: session == nil) }
+        for (other, previous) in zip(others, before) { other.settingsDidChange(from: previous, clearsSelection: session == nil) }
     }
 
     private static func sameAppWideFields(_ a: AppSettings, _ b: AppSettings) -> Bool {
@@ -110,16 +111,4 @@ public final class ViewerAppContext {
     func publish(_ change: FolderChange) {
         for session in settings.allSessions { session.receive(change) }
     }
-}
-
-/// A user-visible text in the app's language.
-func localizedText(_ key: String) -> String {
-    let bundle: Bundle
-    if Bundle.main.bundleURL.pathExtension == "app",
-       Bundle.main.path(forResource: "Localizable", ofType: "strings") != nil {
-        bundle = .main
-    } else {
-        bundle = .module
-    }
-    return NSLocalizedString(key, bundle: bundle, comment: "")
 }

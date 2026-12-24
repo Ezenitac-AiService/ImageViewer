@@ -10,34 +10,34 @@ struct GallerySettingsSection: View {
             row("settings.017.boundary") {
                 Picker("", selection: binding(\.containerBoundaryBehavior)) {
                     ForEach(ContainerBoundaryBehavior.allCases, id: \.self) { value in
-                        Text(localizedText("settings.017.boundary.\(value.rawValue)")).tag(value)
+                        Text(hub.text("settings.017.boundary.\(value.rawValue)")).tag(value)
                     }
                 }
             }
             row("settings.017.sideButtons") {
                 Picker("", selection: binding(\.mouseSideButtonAction)) {
                     ForEach(MouseSideButtonAction.allCases, id: \.self) { value in
-                        Text(localizedText("settings.017.sideButtons.\(value.rawValue)")).tag(value)
+                        Text(hub.text("settings.017.sideButtons.\(value.rawValue)")).tag(value)
                     }
                 }
             }
             row("settings.017.folderPreview") {
                 Picker("", selection: binding(\.folderPreviewStyle)) {
                     ForEach(FolderPreviewStyle.allCases, id: \.self) { value in
-                        Text(localizedText("settings.017.folderPreview.\(value.rawValue)")).tag(value)
+                        Text(hub.text("settings.017.folderPreview.\(value.rawValue)")).tag(value)
                     }
                 }
             }
-            Toggle(localizedText("settings.017.metadataLine"), isOn: binding(\.showCardMetadataLine))
-            Toggle(localizedText("settings.017.keepFilters"), isOn: binding(\.keepFiltersAcrossFolders))
-            Toggle(localizedText("settings.017.keepRecursive"), isOn: binding(\.keepRecursiveAcrossFolders))
-            Toggle(localizedText("settings.017.autoHideCursor"), isOn: binding(\.autoHideCursorInFullscreen))
+            Toggle(hub.text("settings.017.metadataLine"), isOn: binding(\.showCardMetadataLine))
+            Toggle(hub.text("settings.017.keepFilters"), isOn: binding(\.keepFiltersAcrossFolders))
+            Toggle(hub.text("settings.017.keepRecursive"), isOn: binding(\.keepRecursiveAcrossFolders))
+            Toggle(hub.text("settings.017.autoHideCursor"), isOn: binding(\.autoHideCursorInFullscreen))
         }
     }
 
     private func row<Content: View>(_ key: String, @ViewBuilder content: () -> Content) -> some View {
         HStack {
-            Text(localizedText(key))
+            Text(hub.text(key))
             Spacer()
             content().labelsHidden().frame(width: 220)
         }
@@ -58,18 +58,18 @@ struct TabSettingsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(localizedText("settings.019.finderOpen"))
+                Text(hub.text("settings.019.finderOpen"))
                 Spacer()
                 Picker("", selection: binding(\.finderOpenTarget)) {
                     ForEach(FinderOpenTarget.allCases, id: \.self) { value in
-                        Text(localizedText("settings.019.finderOpen.\(value.rawValue)")).tag(value)
+                        Text(hub.text("settings.019.finderOpen.\(value.rawValue)")).tag(value)
                     }
                 }
                 .labelsHidden()
                 .frame(width: 220)
             }
-            Toggle(localizedText("settings.019.restore"), isOn: binding(\.restoreWindowsAndTabs))
-            Text(localizedText("settings.019.restore.detail"))
+            Toggle(hub.text("settings.019.restore"), isOn: binding(\.restoreWindowsAndTabs))
+            Text(hub.text("settings.019.restore.detail"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -90,26 +90,26 @@ struct MouseSettingsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(localizedText("settings.018.mouse")).font(.headline)
-            Toggle(localizedText("settings.018.rightDragGestures"), isOn: binding(\.rightDragGesturesEnabled))
-            Text(localizedText("settings.018.rightDragGestures.detail"))
+            Text(hub.text("settings.018.mouse")).font(.headline)
+            Toggle(hub.text("settings.018.rightDragGestures"), isOn: binding(\.rightDragGesturesEnabled))
+            Text(hub.text("settings.018.rightDragGestures.detail"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 // The settings window compresses text to one line without this (T078).
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Text(localizedText("settings.018.wheelMode"))
+                Text(hub.text("settings.018.wheelMode"))
                 Spacer()
                 Picker("", selection: binding(\.wheelMode)) {
                     ForEach(WheelMode.allCases, id: \.self) { mode in
-                        Text(localizedText("settings.018.wheelMode.\(mode.rawValue)")).tag(mode)
+                        Text(hub.text("settings.018.wheelMode.\(mode.rawValue)")).tag(mode)
                     }
                 }
                 .labelsHidden()
                 .frame(width: 220)
             }
             HStack {
-                Text(localizedText("settings.018.wheelSensitivity"))
+                Text(hub.text("settings.018.wheelSensitivity"))
                 Spacer()
                 Stepper(
                     value: binding(\.wheelSensitivity),
@@ -120,8 +120,8 @@ struct MouseSettingsSection: View {
                 }
                 .accessibilityValue(Text("\(hub.settings.wheelSensitivity)"))
             }
-            Toggle(localizedText("settings.018.edgeClick"), isOn: binding(\.edgeClickNavigationEnabled))
-            Toggle(localizedText("settings.018.hoverTooltips"), isOn: binding(\.hoverTooltipsEnabled))
+            Toggle(hub.text("settings.018.edgeClick"), isOn: binding(\.edgeClickNavigationEnabled))
+            Toggle(hub.text("settings.018.hoverTooltips"), isOn: binding(\.hoverTooltipsEnabled))
         }
     }
 

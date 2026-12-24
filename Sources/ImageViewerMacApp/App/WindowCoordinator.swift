@@ -71,7 +71,7 @@ final class WindowCoordinator {
         }
         let left = targets.count - Self.maxItemsPerRequest
         if left > 0, let model = front.model {
-            model.gallery.post(.openLimit, String(format: model.localized("open.limit"), Self.maxItemsPerRequest, left))
+            model.gallery.post(.openLimit, .openLimit(Self.maxItemsPerRequest, left: left))
         }
     }
 
@@ -192,7 +192,7 @@ final class WindowCoordinator {
         case .available(let record): openTab(record)
         case .unavailable(let record):
             let model = front.model ?? openWindow()
-            model.gallery.post(.closedTabUnavailable, String(format: model.localized("tab.unavailable"), LogRedactor.sanitize(record.url.lastPathComponent)))
+            model.gallery.post(.closedTabUnavailable, .key("tab.unavailable", name: LogRedactor.sanitize(record.url.lastPathComponent)))
         case nil: break
         }
     }

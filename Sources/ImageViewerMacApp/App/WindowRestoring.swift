@@ -9,7 +9,7 @@ extension WindowCoordinator {
         restoreSavedWindows()
         openEmptyWindowIfNeeded()
         guard notRestoredCount > 0, let model = front.model else { return }
-        model.gallery.post(.tabsNotRestored, String(format: model.localized("tabs.notRestored"), notRestoredCount))
+        model.gallery.post(.tabsNotRestored, .tabsNotRestored(notRestoredCount))
         notRestoredCount = 0
     }
 

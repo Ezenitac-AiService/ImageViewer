@@ -99,7 +99,7 @@ extension MacViewerModel {
             try favoritesStore.add(folder, to: &updated)
             updateGallerySettings { $0 = updated }
         } catch {
-            gallery.post(.needsFolderAccess, localized("favorites.error.\(Self.favoritesErrorKey(error))"))
+            gallery.post(.needsFolderAccess, .key("favorites.error.\(Self.favoritesErrorKey(error))"))
         }
     }
 
@@ -136,7 +136,7 @@ extension MacViewerModel {
         var updated = settings
         guard let url = favoritesStore.resolve(id: id, in: &updated) else {
             settings.favoriteFolders = updated.favoriteFolders  // marks `.unresolvable`, keeps it
-            gallery.post(.needsFolderAccess, localized("favorites.unresolvable"))
+            gallery.post(.needsFolderAccess, .key("favorites.unresolvable"))
             return nil
         }
         if updated.favoriteFolders.map(\.bookmark) != settings.favoriteFolders.map(\.bookmark) {
@@ -165,7 +165,7 @@ extension MacViewerModel {
             try favoritesStore.reauthorize(id: id, with: folder, in: &updated)
             updateGallerySettings { $0 = updated }
         } catch {
-            gallery.post(.needsFolderAccess, localized("favorites.error.\(Self.favoritesErrorKey(error))"))
+            gallery.post(.needsFolderAccess, .key("favorites.error.\(Self.favoritesErrorKey(error))"))
         }
     }
 

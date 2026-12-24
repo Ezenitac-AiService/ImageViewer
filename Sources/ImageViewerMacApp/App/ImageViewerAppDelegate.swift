@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import ImageViewerCore
 
@@ -16,6 +17,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     private var moveMonitor: Any?
     private weak var pressedCard: WheelClickArea.AreaView?
     private let cursorHider = CursorAutoHider()
+    private var standardMenus: StandardMenuTranslator?
 
     private func refreshCursorHider() {
         guard let model = coordinator.front.model else { return cursorHider.stop() }
@@ -26,6 +28,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         coordinator.onFullscreenChange = { [weak self] in self?.refreshCursorHider() }
+        standardMenus = StandardMenuTranslator(locale: coordinator.context.settings.$settings.map(\.locale).eraseToAnyPublisher())
         coordinator.finishLaunching()
         NSApp.activate(ignoringOtherApps: true)
 

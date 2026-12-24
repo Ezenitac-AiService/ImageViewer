@@ -171,7 +171,10 @@ struct SidebarLayoutBoundsTests {
         // The explanation wraps instead of being cut off.
         let narrow = NSHostingView(rootView: TabSettingsSection(hub: hub).frame(width: inner)).fittingSize
         let wide = NSHostingView(rootView: TabSettingsSection(hub: hub).frame(width: 3_000)).fittingSize
-        #expect(narrow.width == inner && narrow.height > wide.height)
+        let caption = NSFont.preferredFont(forTextStyle: .caption1)
+        let detail = NSAttributedString(string: table["settings.019.restore.detail"] ?? "", attributes: [.font: caption]).size().width
+        #expect(narrow.width == inner && (detail > inner ? narrow.height > wide.height : narrow.height >= wide.height))
+        #expect(locale == .ko || detail > inner, "one language has to show the wrapping")
     }
 
     @Test("No tree in single-file mode (Q25)")
