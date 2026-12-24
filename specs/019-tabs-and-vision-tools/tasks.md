@@ -470,6 +470,14 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   the file dates after its windows had opened and gave the listing 150 ms. It now sets them before, still fails with the
   defect put back, and passed two more TSan runs of the app tests. No source or test file changed after this run.
 
+### PR ② Tabs, restoring, Always on Top (branch `019-tabs-restore-ontop`)
+
+- **Timing tests** (before T036, by the user's decision): one CI run of pull request ① failed because Undo of New Folder with
+  10,000 items blocked the main actor for 343 ms (CI limit 300 ms). Another run of the same commit passed with 88 ms, and an
+  idle Mac measures 51–58 ms, so the machine had stalled. `SelectionPerfTests` measured only once. It now repeats the whole
+  scenario with new files, up to three times, and judges the shortest block, as `FolderChangePerfTests` does. The limits and the
+  other checks are unchanged, and a test proves that code that blocks every time still fails.
+
 ## Phase 9: Convergence
 
 **Purpose**: Gaps found in pull request ①. Complete this phase before pull request ① merges and before T036.

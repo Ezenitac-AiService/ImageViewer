@@ -45,6 +45,33 @@ enum MainActorProbe {
     }
 }
 
+/// The shortest of up to three measurements for each name. A shared machine can stall for a moment and only
+/// make a run look slower; a limit that the code itself breaks is broken every time.
+@MainActor
+final class BlockTimings {
+    private(set) var best: [String: Duration] = [:]
+    private(set) var attempts = 0
+
+    /// Every name must be used once per attempt, otherwise the slower of its values would be lost.
+    func measure(_ name: String, _ body: @MainActor () async throws -> Void) async rethrows {
+        let blocked = try await MainActorProbe.longestBlock(during: body)
+        print("PERF 10k \(name): main actor blocked \(blocked) (attempt \(attempts))")
+        best[name] = min(best[name] ?? blocked, blocked)
+    }
+
+    /// Runs the whole scenario, with new files, until every name is within `limit`, at most three times.
+    static func run(limit: Duration, _ scenario: @MainActor (BlockTimings) async throws -> Void) async throws -> BlockTimings {
+        let timings = BlockTimings()
+        for attempt in 1...3 {
+            if attempt > 1 { await MainActorProbe.waitForQuiet() }
+            timings.attempts = attempt
+            try await scenario(timings)
+            if timings.best.values.allSatisfy({ $0 <= limit }) { break }
+        }
+        return timings
+    }
+}
+
 @MainActor
 extension MacViewerModel {
     /// The shown message, except the ones the test transport causes: it cannot decode pixels, so a
