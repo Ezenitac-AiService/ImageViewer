@@ -95,7 +95,7 @@ struct FilterBarFocusTests {
         // at once, but not later, when the menu is gone.
         try await Task.sleep(for: .milliseconds(40))
         let early = window.textFocusRequests
-        #expect(await waitUntil(timeout: .seconds(3)) { window.textFocusRequests > early })
+        #expect(await waitUntil { window.textFocusRequests > early })
     }
 
     @Test("Inside an archive every tag in the card menu is disabled; in a folder none is")

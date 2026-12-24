@@ -71,7 +71,7 @@ struct TabPerfTests {
             let previews = tabs.compactMap(\.whileHidden.preview).reduce(0) { $0 + $1.bytesPerRow * $1.height }
             return transport.livePictureBytes + previews - onePicture
         }
-        #expect(await waitUntil(timeout: .seconds(5)) { extra() <= 150_000_000 }, "\(extra()) bytes")
+        #expect(await waitUntil { extra() <= 150_000_000 }, "\(extra()) bytes")
         print("PERF tabs: slowest switch \(slowest), the pictures of 10 tabs need \(extra() / 1_000_000) MB more than one, the process \((footprint() - one) / 1_000_000) MB")
     }
 

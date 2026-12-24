@@ -517,6 +517,12 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   everything in one process failed on this Mac too (0.27–2.6 s). The three timing suites now take turns (`TimingTurn`) and wait for
   quiet before each measurement. No limit changed. Two such runs passed afterwards, with 0.076–0.078 s. TSan and ASan passed
   in the same way, each with all 630 tests in one process.
+- **Second CI run of pull request #33** (`7a14a14`): the timing suites passed. The T108 test about overlapping card listings failed
+  at one of its 32 steps, because it waited only 3 s instead of the usual 60 s. The cards are listed on a background thread, and
+  other tests can keep all of them busy on a small runner. Holding every background thread for 3.5 s at a time gave the same
+  failure, and the usual wait passed with the right cards. The code always starts a later listing after an Undo, so nothing in the
+  app changed. All waits of 3 to 20 s use the usual limit now. With six busy loops beside the tests, every functional test
+  passed, and only timing tests missed their limits.
 - **Timing and memory tests**: `TabPerfTests` counted the memory of the whole test process and failed once (264 MB) while other
   suites ran in it. It now counts the pictures that the tabs hold, and SC-003 is measured in the app (step 9). One boundary hint
   test used the real clock with a 2 s limit and failed once on a busy machine. It now uses the test clock.

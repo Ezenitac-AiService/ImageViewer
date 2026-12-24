@@ -1238,7 +1238,7 @@ struct SessionFileChangeTests {
             folder = "group"
         }
         let moved = items.map { "\(folder)/\($0.name)" }
-        #expect(await waitUntil(timeout: .seconds(10)) { Set(moved).isSubset(of: model.session.entries.map(\.id)) })
+        #expect(await waitUntil { Set(moved).isSubset(of: model.session.entries.map(\.id)) })
         func listsTheDisk() -> Bool {
             let ids = model.session.entries.map(\.id)
             return Set(ids).count == ids.count && model.session.entries.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) }
@@ -1248,7 +1248,7 @@ struct SessionFileChangeTests {
         #expect(model.canPerform(.undo))
         await model.undoAndWait()
         #expect(listsTheDisk())
-        #expect(await waitUntil(timeout: .seconds(10)) { model.relistTask == nil && model.session.entries.map(\.id) == before })
+        #expect(await waitUntil { model.relistTask == nil && model.session.entries.map(\.id) == before })
     }
 
     @Test("Without subfolders a move into one only takes the item out of the list (T106)")
@@ -1491,7 +1491,7 @@ struct SessionFileChangeTests {
         let start = ContinuousClock.now
         model.openSelectedURL(end == .failure ? damaged : f.archive)
         #expect(model.archiveOpeningNotice == nil)
-        #expect(await waitUntil(timeout: .seconds(20)) { model.archiveOpeningNotice != nil })
+        #expect(await waitUntil { model.archiveOpeningNotice != nil })
         #expect(start.duration(to: .now) >= .seconds(1))
         #expect(model.archiveOpeningNotice?.contains(end == .failure ? "damaged.zip" : "book.cbz") == true)
         model.diagnosticMessage = nil
@@ -1560,7 +1560,7 @@ struct SessionFileChangeTests {
             try await Task.sleep(for: .milliseconds(150))  // both listings have ended
             let expected = try onDiskFolders()
             for model in models {
-                #expect(await waitUntil(timeout: .seconds(3)) { Set(model.scanCoordinator.containers.map(\.name)) == expected }, "step \(step)")
+                #expect(await waitUntil { Set(model.scanCoordinator.containers.map(\.name)) == expected }, "step \(step)")
                 if change == .tag { #expect(model.items(second.lastPathComponent).first?.tags == [.red], "step \(step)") }
             }
         }
@@ -1643,7 +1643,7 @@ struct SessionFileChangeTests {
     private func seconds(_ id: String, in model: MacViewerModel) async -> Int? {
         guard let entry = model.session.entries.first(where: { $0.id == id }) else { return nil }
         model.scanCoordinator.requestDuration(for: entry)
-        _ = await waitUntil(timeout: .seconds(10)) { model.scanCoordinator.videoDurations[id] != nil }
+        _ = await waitUntil { model.scanCoordinator.videoDurations[id] != nil }
         return model.scanCoordinator.videoDurations[id].map { Int($0.rounded()) }
     }
 
@@ -1762,7 +1762,7 @@ struct SessionFileChangeTests {
         }
         defer { windows.forEach { $0.close() } }
         func shown() async -> Bool {
-            await waitUntil(timeout: .seconds(10)) {
+            await waitUntil {
                 windows.forEach { $0.layoutIfNeeded() }
                 return [one, two].allSatisfy { shownSeconds("one.mp4", in: $0) == 1 }
             }
@@ -1861,7 +1861,7 @@ struct SessionFileChangeTests {
         try await Task.sleep(for: .milliseconds(60))
         #expect(two.scanCoordinator.isReadingCaptureDates && two.captureDateResortCount == 0)
         dates.open()
-        #expect(await waitUntil(timeout: .seconds(5)) { two.captureDateResortCount == 1 })
+        #expect(await waitUntil { two.captureDateResortCount == 1 })
         try await Task.sleep(for: .milliseconds(60))
         #expect(two.captureDateResortCount == 1 && !two.scanCoordinator.isReadingCaptureDates)
         #expect(dates.askedCount == 6)
