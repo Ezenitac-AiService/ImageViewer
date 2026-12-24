@@ -49,6 +49,73 @@ struct ImageRecognizerTests {
         #expect(ImageRecognizer.fillingGaps([], in: line).isEmpty)
     }
 
+    // MARK: Through the call of the helper
+
+    /// What the helper answers for a file, in this process.
+    private func reply(_ url: URL, source: RecognitionSource = .frame(0), limits: ResourceLimits = .default) async throws -> RecognitionReply {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        return try await InProcessRecognitionTransport().recognizeText(generationID: 9, fileHandle: handle, source: source, limits: limits)
+    }
+
+    private func withFolder(_ body: (URL) async throws -> Void) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("iv-ocr-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await body(folder)
+    }
+
+    @Test("A photo that the camera stored turned is read upright, with places on the picture as it is shown")
+    func turnedPhoto() async throws {
+        try await withFolder { folder in
+            let page = Fixture.page(Fixture.english)
+            let url = try Fixture.write(Fixture.turnedLeft(page), to: folder.appendingPathComponent("turned.jpg"), orientation: .right)
+            let reply = try await reply(url)
+            #expect(reply.generationID == 9)
+            #expect(Fixture.accuracy(reply.text.fullText, Fixture.english.joined(separator: "\n")) >= 0.95, "\(reply.text.fullText)")
+            #expect(reply.text.lines.map { ($0.box.bounds.maxY * 4).rounded() } == [1, 2, 3])
+        }
+    }
+
+    @Test("Images in a plain and an encrypted archive are read as well")
+    func archives() async throws {
+        try await withFolder { folder in
+            try Fixture.write(Fixture.page(Fixture.mixed), to: folder.appendingPathComponent("a.png"))
+            for password in [nil, "pass 1"] as [String?] {
+                let archive = folder.appendingPathComponent(password == nil ? "plain.zip" : "locked.zip")
+                try Self.zip("a.png", in: folder, to: archive, password: password)
+                let handle = try FileHandle(forReadingFrom: archive)
+                defer { try? handle.close() }
+                let entry = try #require(try ZipArchiveReader.indexArchive(fileHandle: handle, maxEntries: 10, sortMode: .windowsCompatible).entries.first)
+                let reply = try await reply(archive, source: .archiveEntry(entry, password: password.map { Data($0.utf8) }))
+                #expect(Fixture.accuracy(reply.text.fullText, Fixture.mixed.joined(separator: "\n")) >= 0.95, "\(reply.text.fullText)")
+            }
+        }
+    }
+
+    /// Info-ZIP of macOS, as it makes real encrypted archives.
+    private static func zip(_ name: String, in folder: URL, to archive: URL, password: String?) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        process.currentDirectoryURL = folder
+        process.arguments = ["-q"] + (password.map { ["-P", $0] } ?? []) + [archive.path, name]
+        try process.run()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+    }
+
+    @Test("The limits for viewing hold, and a file that is no image gives an error")
+    func limitsOfViewing() async throws {
+        try await withFolder { folder in
+            let url = try Fixture.write(Fixture.blank(CGSize(width: 4_000, height: 3_000)), to: folder.appendingPathComponent("a.png"))
+            await #expect(throws: ViewerError.pixelLimitExceeded) { try await reply(url, limits: ResourceLimits(maxPixelCount: 10_000_000)) }
+            await #expect(throws: ViewerError.fileTooLarge) { try await reply(url, limits: ResourceLimits(maxCompressedFileBytes: 100)) }
+            let text = folder.appendingPathComponent("b.png")
+            try Data("not an image at all, only some text".utf8).write(to: text)
+            await #expect(throws: (any Error).self) { try await reply(text) }
+        }
+    }
+
     @Test("Blank images and extreme sizes give no text and do not crash",
           arguments: [CGSize(width: 640, height: 480), CGSize(width: 1, height: 1), CGSize(width: 2, height: 3_000), CGSize(width: 30_000, height: 40)])
     func nothingToRead(size: CGSize) async throws {

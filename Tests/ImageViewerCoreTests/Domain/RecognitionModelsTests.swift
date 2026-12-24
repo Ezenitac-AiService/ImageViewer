@@ -123,7 +123,10 @@ struct RecognitionModelsTests {
     @Test("Encoding and decoding keeps everything; a decoded reply above the limits is refused, not cut")
     func coding() throws {
         let copy = try JSONDecoder().decode(RecognizedText.self, from: JSONEncoder().encode(page))
-        #expect(copy == page && copy.isValid)
+        #expect(copy.fullText == page.fullText && copy.isValid && copy.lines.map(\.characterBoxes.count) == page.lines.map(\.characterBoxes.count))
+        // Places keep six decimals, and a second time changes nothing.
+        #expect(zip(copy.lines, page.lines).allSatisfy { abs($0.box.bounds.maxX - $1.box.bounds.maxX) < 0.000_002 })
+        #expect(try JSONDecoder().decode(RecognizedText.self, from: JSONEncoder().encode(copy)) == copy)
         struct Raw: Encodable { let lines: [RecognizedTextLine]; let isShortened = false }
         let many = try JSONEncoder().encode(Raw(lines: (0..<2_001).map { _ in line("x", x: 0.1, y: 0.1) }))
         #expect(try !JSONDecoder().decode(RecognizedText.self, from: many).isValid)

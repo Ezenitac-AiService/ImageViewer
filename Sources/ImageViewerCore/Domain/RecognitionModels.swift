@@ -30,6 +30,18 @@ public struct NormalizedQuad: Codable, Equatable, Sendable {
         return CGRect(x: minX, y: minY, width: (xs.max() ?? 0) - minX, height: (ys.max() ?? 0) - minY)
     }
 
+    /// Eight numbers, because a page can have thousands of these. Six decimals are finer than any pixel.
+    public init(from decoder: any Decoder) throws {
+        var values = try decoder.unkeyedContainer()
+        func point() throws -> CGPoint { CGPoint(x: try values.decode(Double.self), y: try values.decode(Double.self)) }
+        self.init(topLeft: try point(), topRight: try point(), bottomRight: try point(), bottomLeft: try point())
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.unkeyedContainer()
+        for value in corners.flatMap({ [$0.x, $0.y] }) { try values.encode((Double(value) * 1_000_000).rounded() / 1_000_000) }
+    }
+
     public var isValid: Bool {
         corners.allSatisfy { $0.x.isFinite && $0.y.isFinite && (0...1).contains($0.x) && (0...1).contains($0.y) }
     }
