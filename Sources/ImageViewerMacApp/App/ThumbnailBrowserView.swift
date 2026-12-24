@@ -199,6 +199,9 @@ public struct ThumbnailBrowserView: View {
         .onAppear {
             if let entry = item.entry { scan.requestDuration(for: entry) }
         }
+        .onChange(of: scan.durationEpoch) { _, _ in
+            if let entry = item.entry { scan.requestDuration(for: entry) }
+        }
     }
 }
 

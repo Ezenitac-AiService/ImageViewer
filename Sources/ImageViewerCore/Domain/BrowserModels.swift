@@ -83,6 +83,15 @@ public struct BrowserItem: Identifiable, Equatable, Sendable {
         self.entry = entry
     }
 
+    /// The same file under a new name in the same folder (`019` T109).
+    public func renamed(to id: String) -> BrowserItem {
+        let name = String(id[(id.lastIndex(of: "/").map { id.index(after: $0) } ?? id.startIndex)...])
+        let newURL = url.deletingLastPathComponent().appendingPathComponent(name, isDirectory: kind == .folder)
+        return BrowserItem(id: id, kind: kind, name: name, url: newURL, fileSize: fileSize, modifiedAt: modifiedAt, tags: tags,
+                           aspectRatio: aspectRatio, captureDate: captureDate, isEncryptedArchive: isEncryptedArchive,
+                           entry: entry?.relocated(to: newURL))
+    }
+
     public static func foldedSearchKey(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }

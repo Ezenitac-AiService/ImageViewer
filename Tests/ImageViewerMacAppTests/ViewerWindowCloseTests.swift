@@ -1,0 +1,135 @@
+import AppKit
+import Foundation
+import Testing
+@testable import ImageViewerCore
+@testable import ImageViewerMacApp
+
+/// `019` T020: closing a window during its own file operation. Replaces the `LastWindowGuard` tests
+/// of `018` T099 and T112 with the same guarantees.
+@Suite("019 Closing a viewer window (T020)", .serialized)
+@MainActor
+struct ViewerWindowCloseTests {
+    private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    @Test("The last viewer window stays open while its operation runs, then closes")
+    func lastWindowWaits() async throws {
+        let organizer = BlockingOrganizer()
+        let f = try WindowFixture(organizer: organizer)
+        defer { f.cleanUp() }
+        let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
+        f.coordinator.open([f.files.a, f.files.b])
+        let (first, second) = (f.coordinator.controllers[0], f.coordinator.controllers[1])
+        let model = first.model
+        let items = model.browserItems.filter { $0.entry != nil }
+        let batch = Task { await model.copyItems(items, to: dest) }
+        #expect(await waitUntil { organizer.hasStarted })
+        second.window.performClose(nil)
+        #expect(!second.window.isVisible)
+        #expect(model.batchRunner.isRunning)
+        first.window.performClose(nil)
+        #expect(first.window.isVisible)
+        first.window.performClose(nil)  // asking again changes nothing
+        #expect(first.window.isVisible)
+        #expect(f.coordinator.controllers.count == 1)
+        organizer.release.signal()
+        #expect(await waitUntil { !first.window.isVisible })
+        await batch.value
+        #expect(f.coordinator.controllers.isEmpty)
+        #expect(first.window.delegate === first)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dest.path).isEmpty)
+        #expect(f.files.context.fileLock.owner == nil)
+        for name in SessionFixture.names { #expect(exists(f.files.a.appendingPathComponent(name))) }
+    }
+
+    @Test("A window opened during an operation closes at once; the owner ends its operation first")
+    func windowOpenedMidBatch() async throws {
+        let organizer = BlockingOrganizer()
+        let f = try WindowFixture(organizer: organizer)
+        defer { f.cleanUp() }
+        let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
+        f.coordinator.open([f.files.a])
+        let owner = f.coordinator.controllers[0]
+        let items = owner.model.browserItems.filter { $0.entry != nil }
+        let batch = Task { await owner.model.copyItems(items, to: dest) }
+        #expect(await waitUntil { organizer.hasStarted })
+        f.coordinator.open([f.files.b, f.files.nested])
+        let (late, other) = (f.coordinator.controllers[1], f.coordinator.controllers[2])
+        #expect(!late.model.canPerform(.trash))
+        late.window.performClose(nil)
+        #expect(!late.window.isVisible)
+        #expect(owner.model.batchRunner.isRunning)
+        owner.window.performClose(nil)
+        #expect(owner.window.isVisible)
+        for _ in items { organizer.release.signal() }
+        #expect(await waitUntil { !owner.window.isVisible })
+        await batch.value
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dest.path).isEmpty)
+        #expect(other.window.isVisible)
+        #expect(f.files.context.fileLock.owner == nil)
+        #expect(f.coordinator.front.model === other.model)
+    }
+
+    @Test("When the rollback fails, the window stays open and shows the message")
+    func staysOpenAfterFailedRollback() async throws {
+        let organizer = BlockingOrganizer()
+        let trash = FolderTrashOperator(trash: FileManager.default.temporaryDirectory)
+        trash.failOn("img001.png")
+        let f = try WindowFixture(organizer: organizer, trash: trash)
+        defer { f.cleanUp() }
+        let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
+        f.coordinator.open([f.files.a])
+        let owner = f.coordinator.controllers[0]
+        let items = owner.model.browserItems.filter { $0.entry != nil }
+        let batch = Task { await owner.model.copyItems(items, to: dest) }
+        #expect(await waitUntil { organizer.hasStarted })
+        owner.window.performClose(nil)
+        organizer.release.signal()
+        await batch.value
+        #expect(await waitUntil { owner.model.fileActionMessage?.contains("img001.png") == true })
+        #expect(owner.window.isVisible)
+        owner.window.performClose(nil)
+        #expect(!owner.window.isVisible)
+    }
+
+    @Test("Quitting ends the operation of the window that runs it")
+    func quit() async throws {
+        let organizer = BlockingOrganizer()
+        let f = try WindowFixture(organizer: organizer)
+        defer { f.cleanUp() }
+        let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
+        f.coordinator.open([f.files.a, f.files.b])
+        let owner = f.coordinator.controllers[0].model
+        var replies: [Bool] = []
+        f.delegate.replyToTerminate = { replies.append($0) }
+        #expect(f.delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+        let items = owner.browserItems.filter { $0.entry != nil }
+        let batch = Task { await owner.copyItems(items, to: dest) }
+        #expect(await waitUntil { organizer.hasStarted })
+        #expect(f.delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        organizer.release.signal()
+        #expect(await waitUntil { replies == [true] })
+        await batch.value
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dest.path).isEmpty)
+    }
+
+    @Test("A closed window lets go of its model, and saves the locks it was about to save")
+    func closedWindowEnds() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.coordinator.open([f.files.a, f.files.b])
+        weak var model: MacViewerModel?
+        do {
+            let controller = f.coordinator.controllers[0]
+            model = controller.model
+            controller.model.toggleZoomLock()
+            controller.model.zoomBy(factor: 2)
+            let scale = controller.model.settings.lockedZoomScale
+            controller.model.toggleSlideshow()
+            controller.window.performClose(nil)
+            #expect(!controller.model.session.isSlideshowActive)
+            #expect(f.files.store.load().settings.lockedZoomScale == scale)
+        }
+        #expect(f.files.context.settings.allSessions.count == 1)
+        #expect(await waitUntil { model == nil })
+    }
+}
