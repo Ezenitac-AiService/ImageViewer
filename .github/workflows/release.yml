@@ -1,7 +1,8 @@
 name: Release
 
 # Builds the Apple Silicon (arm64) native macOS DMG, verifies Launch Services launch
-# on macos-26, and creates a DRAFT release (Constitution v5.0.0; macOS 15 is excluded).
+# on macos-26, runs the sanitizers, and creates a DRAFT release (Constitution v6.0.0; macOS 15 is excluded).
+# Every job checks out the tag, also when started by hand, so a tag that does not exist ends the run.
 
 on:
   push:
@@ -22,6 +23,8 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
       - name: Package Apple Silicon DMG
         env:
           MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
@@ -45,6 +48,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: asset-macos
@@ -64,16 +69,34 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
       - run: python3 packaging/verify/verify-repo-governance.py
 
+  sanitizers:
+    name: Sanitizer (${{ matrix.sanitizer }})
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [thread, address]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
+      - name: Functional tests with the sanitizer
+        run: swift test --no-parallel --skip PerfTests --scratch-path .build-${{ matrix.sanitizer }} -Xswiftc -swift-version -Xswiftc 6 --sanitize=${{ matrix.sanitizer }}
+
+  # Runs only when all of these passed. An `if` with `always()` would change that.
   publish-draft:
-    needs: [verify-macos, governance]
-    if: always() && needs.verify-macos.result == 'success' && needs.governance.result == 'success'
+    needs: [verify-macos, governance, sanitizers]
     runs-on: macos-26
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: asset-*

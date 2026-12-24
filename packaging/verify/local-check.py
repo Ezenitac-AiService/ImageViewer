@@ -194,15 +194,13 @@ def stop(process: subprocess.Popen) -> None:
 
 
 def run_together(steps: Sequence[Step], root: pathlib.Path) -> List[Result]:
-    # `CI` would widen the time limits of the tests.
-    environment = {key: value for key, value in os.environ.items() if key != "CI"}
     started = time.monotonic()
     running = []
     results: Dict[str, Result] = {}
     try:
         for step in steps:
             with step.log.open("wb") as log:
-                running.append((step, subprocess.Popen(step.command, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=environment)))
+                running.append((step, subprocess.Popen(step.command, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log)))
         while len(results) < len(running):
             for step, process in running:
                 if step.name in results:

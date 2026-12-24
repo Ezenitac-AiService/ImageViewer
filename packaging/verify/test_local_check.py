@@ -155,12 +155,6 @@ class LocalCheckTests(unittest.TestCase):
                 os.kill(child, 0)
                 __import__("time").sleep(0.05)
 
-    def test_the_wider_limits_of_ci_never_apply(self) -> None:
-        os.environ["CI"] = "true"
-        self.addCleanup(os.environ.pop, "CI", None)
-        self.checker.run_together([self.step("env", "import os; print('CI' in os.environ)")], self.root)
-        self.assertEqual((self.root / "env.log").read_text(encoding="utf-8").strip(), "False")
-
     # MARK: The record
 
     def record(self, results, rows=()):

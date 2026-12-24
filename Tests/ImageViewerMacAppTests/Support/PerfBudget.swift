@@ -2,9 +2,8 @@ import Darwin
 import Foundation
 import Testing
 
-/// Scales a spec budget for environments that cannot measure it: sanitizer builds (instrumented,
-/// ~10x slower) and shared CI runners. The spec figure applies to local, uninstrumented runs;
-/// every test prints the measured value so regressions stay visible everywhere.
+/// Widens a time limit of the spec for sanitizer builds only, because these tools slow the app down about 10 times.
+/// There is no wider limit for CI: timing tests do not run there (Constitution v6.0.0).
 enum PerfBudget {
     static var isSanitized: Bool {
         let handle = dlopen(nil, RTLD_NOW)
@@ -12,12 +11,8 @@ enum PerfBudget {
         return dlsym(handle, "__tsan_init") != nil || dlsym(handle, "__asan_init") != nil
     }
 
-    static var isCI: Bool { ProcessInfo.processInfo.environment["CI"] != nil }
-
     static func scaled(_ budget: Duration) -> Duration {
-        if isSanitized { return budget * 10 }
-        if isCI { return budget * 3 }
-        return budget
+        isSanitized ? budget * 10 : budget
     }
 
     /// Prints one measured value for the record of the local full run (`packaging/verify/local-check.py`).
