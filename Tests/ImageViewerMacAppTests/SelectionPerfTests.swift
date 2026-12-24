@@ -5,7 +5,7 @@ import Testing
 @testable import ImageViewerMacApp
 
 /// `018` T047 perf budgets (in the MacApp test target because they use app-layer types).
-@Suite("018 Show Info and New Folder from Selection perf (T047, SC-007, SC-008)", .serialized)
+@Suite("018 Show Info and New Folder from Selection perf (T047, SC-007, SC-008)", .serialized, .takesTurns)
 @MainActor
 struct SelectionPerfTests {
     @Test("Show Info over 1,000 files completes in ≤ 1 s (SC-007)")

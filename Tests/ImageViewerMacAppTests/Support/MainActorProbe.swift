@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
 
@@ -45,6 +46,41 @@ enum MainActorProbe {
     }
 }
 
+/// Lets the timing suites take turns. Swift Testing runs suites side by side in one process, and `.serialized`
+/// only orders the tests of one suite. Without this, a measurement also contains the 10,000 files that
+/// another timing test prepares on the main actor.
+struct TimingTurn: SuiteTrait, TestTrait, TestScoping {
+    var isRecursive: Bool { true }
+
+    /// Swift Testing can apply the trait of a suite more than once to the same test.
+    @TaskLocal private static var isMine = false
+    @MainActor private static var isTaken = false
+    @MainActor private static var waiting: [CheckedContinuation<Void, Never>] = []
+
+    @MainActor private static func take() async {
+        guard isTaken else { return isTaken = true }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    @MainActor private static func pass() {
+        if waiting.isEmpty { isTaken = false } else { waiting.removeFirst().resume() }
+    }
+
+    func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+        guard testCase != nil, !Self.isMine else { return try await function() }
+        await Self.take()
+        do { try await Self.$isMine.withValue(true) { try await function() } } catch {
+            await Self.pass()
+            throw error
+        }
+        await Self.pass()
+    }
+}
+
+extension Trait where Self == TimingTurn {
+    static var takesTurns: TimingTurn { TimingTurn() }
+}
+
 /// The shortest of up to three measurements for each name. A shared machine can stall for a moment and only
 /// make a run look slower; a limit that the code itself breaks is broken every time.
 @MainActor
@@ -63,7 +99,7 @@ final class BlockTimings {
     static func run(limit: Duration, _ scenario: @MainActor (BlockTimings) async throws -> Void) async throws -> BlockTimings {
         let timings = BlockTimings()
         for attempt in 1...3 {
-            if attempt > 1 { await MainActorProbe.waitForQuiet() }
+            await MainActorProbe.waitForQuiet()
             timings.attempts = attempt
             try await scenario(timings)
             if timings.best.values.allSatisfy({ $0 <= limit }) { break }

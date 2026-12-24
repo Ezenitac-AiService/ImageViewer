@@ -7,7 +7,7 @@ import Testing
 /// the main actor for more than 100 ms.
 /// Nested so that it never runs beside the other main-actor measurements.
 extension SelectionPerfTests {
-@Suite("019 Folder change budget Perf (T021)", .serialized)
+@Suite("019 Folder change budget Perf (T021)", .serialized, .takesTurns)
 @MainActor
 struct FolderChangePerfTests {
     @Test("Removing half of 10,000 items, and listing them again")

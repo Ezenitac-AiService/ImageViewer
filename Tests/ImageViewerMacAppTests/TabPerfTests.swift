@@ -5,7 +5,7 @@ import Testing
 @testable import ImageViewerMacApp
 
 /// `019` T044 (SC-002, SC-003, FR-004, Constitution "Responsiveness at scale").
-@Suite("019 Tab budgets (T044)", .serialized)
+@Suite("019 Tab budgets (T044)", .serialized, .takesTurns)
 @MainActor
 struct TabPerfTests {
     /// The memory that macOS charges to this process, as Activity Monitor shows it.

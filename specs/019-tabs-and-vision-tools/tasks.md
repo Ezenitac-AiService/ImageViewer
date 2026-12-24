@@ -510,6 +510,13 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   Window menus, and the new items at once. The Settings window fits the screen and scrolls. Always on Top covered every tab (level
   3) and was off after a restart. Restoring returned three of four tabs, and the notice named the one whose folder was gone. Ten
   tabs needed 113 MB more than one (179 MB to 292 MB).
+- **First CI run of pull request #33**: `TabPerfTests` failed in the normal test step: 0.93 s, 5.1 s, and 6.2 s for a change of 10,000
+  items with a hidden tab (CI limit 0.3 s). The code is not that slow (0.07–0.08 s alone). Swift Testing runs suites side by side in
+  one process, and the measurement also contained the files that the two other timing suites prepared on the main actor. T058 had
+  missed it, because it ran the timing suites in a process of their own, unlike CI and the commands of quickstart.md. One run of
+  everything in one process failed on this Mac too (0.27–2.6 s). The three timing suites now take turns (`TimingTurn`) and wait for
+  quiet before each measurement. No limit changed. Two such runs passed afterwards, with 0.076–0.078 s. TSan and ASan passed
+  in the same way, each with all 630 tests in one process.
 - **Timing and memory tests**: `TabPerfTests` counted the memory of the whole test process and failed once (264 MB) while other
   suites ran in it. It now counts the pictures that the tabs hold, and SC-003 is measured in the app (step 9). One boundary hint
   test used the real clock with a 2 s limit and failed once on a busy machine. It now uses the test clock.
