@@ -237,6 +237,8 @@ public final class MacViewerModel: ObservableObject {
     private(set) var activeAccess: FolderAccessGrant?
     /// The location that a new tab is going to show when it is first seen (`019` T048).
     @Published var madeFor: ClosedTabRecord?
+    /// Opens tabs behind this one, in the given order; the window coordinator sets it (`019` FR-006).
+    var openTabs: ([ClosedTabRecord]) -> Void = { _ in }
     /// Another tab of the window is in front (`019` FR-011).
     @Published var isTabHidden = false
     /// What a hidden tab goes on with when it is shown.

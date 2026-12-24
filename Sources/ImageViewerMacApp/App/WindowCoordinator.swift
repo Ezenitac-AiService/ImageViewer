@@ -16,7 +16,9 @@ final class WindowCoordinator {
     private let frameName: String?
     let allowsTabs: Bool
     /// The tabs closed in this run (FR-008).
-    private(set) var closedTabs = ClosedTabStack()
+    private(set) var closedTabs = ClosedTabStack() {
+        didSet { front.hasClosedTabs = !closedTabs.isEmpty }
+    }
 
     init(
         context: ViewerAppContext,
@@ -101,6 +103,11 @@ final class WindowCoordinator {
         }
         controller.onTabsChange = { [weak self] in self?.updateVisibility() }
         controller.onFullscreenChange = { [weak self] _ in self?.onFullscreenChange() }
+        controller.model.openTabs = { [weak self, weak controller] places in
+            guard let self, let controller else { return }
+            // Each one goes right behind this tab, so the last one first keeps their order.
+            for place in places.reversed() { openBackgroundTab(place, behind: controller) }
+        }
         controller.onClose = { [weak self] in self?.didClose($0, record: $1) }
         return controller
     }
@@ -121,8 +128,8 @@ final class WindowCoordinator {
 
     /// A tab for `place` right behind the front one, which stays in front. It loads when it is first shown.
     @discardableResult
-    func openBackgroundTab(_ place: ClosedTabRecord) -> ViewerWindowController? {
-        guard let host = frontController else { return openTab(place) }
+    func openBackgroundTab(_ place: ClosedTabRecord, behind host: ViewerWindowController? = nil) -> ViewerWindowController? {
+        guard allowsTabs, let host = host ?? frontController else { return openTab(place) }
         return addTab(place, behind: host)
     }
 
@@ -152,10 +159,14 @@ final class WindowCoordinator {
     }
 
     /// `⌘T`: the place of the front tab again, or an empty start view.
-    func newTab() { openTab(front.model?.place) }
+    func newTab() {
+        guard front.allowsTabCommands else { return }
+        openTab(front.model?.place)
+    }
 
     /// `⌘⇧T`: the tab that was closed last. One whose location is gone is reported and opens nothing.
     func reopenClosedTab() {
+        guard front.allowsTabCommands else { return }
         switch closedTabs.popFirstAvailable() {
         case .available(let record): openTab(record)
         case .unavailable(let record):

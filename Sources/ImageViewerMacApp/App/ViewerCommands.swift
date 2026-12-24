@@ -22,6 +22,13 @@ struct ViewerCommands: Commands {
                 }
             }
             .keyboardShortcut("o", modifiers: .command)
+            // Without a window they open one (C2).
+            Button(model.localized("menu.newTab")) { coordinator.newTab() }
+                .keyboardShortcut("t", modifiers: .command)
+                .disabled(!front.allowsTabCommands)
+            Button(model.localized("menu.reopenTab")) { coordinator.reopenClosedTab() }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
+                .disabled(!front.allowsTabCommands || !front.hasClosedTabs)
             Group {
                 Divider()
                 if let reason = model.fileCommandBlockedReason { Text(reason) }

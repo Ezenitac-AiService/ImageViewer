@@ -319,3 +319,6 @@
 "open.limit" = "한 번에 %1$d개까지 엽니다. %2$d개는 열지 않았습니다.";
 "tab.unavailable" = "“%@”을(를) 찾을 수 없어 탭을 다시 열지 못했습니다.";
 "tab.updating" = "목록을 새로 고치는 중입니다. 잠시 뒤 다시 시도하세요.";
+"menu.newTab" = "새 탭";
+"menu.reopenTab" = "닫은 탭 다시 열기";
+"tab.openInNewTab" = "새 탭에서 열기";

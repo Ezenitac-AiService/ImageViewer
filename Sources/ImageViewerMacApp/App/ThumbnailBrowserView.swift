@@ -167,6 +167,7 @@ public struct ThumbnailBrowserView: View {
         return Button {
             // C6: `⌘` toggles, `Shift` extends, a plain click clears and opens (`017` Q4).
             let flags = NSApp.currentEvent?.modifierFlags ?? []
+            if flags.isSuperset(of: [.command, .option]) { return model.openInNewTab([item]) }  // `019` FR-006
             Task {
                 await model.browserClick(item, command: flags.contains(.command), shift: flags.contains(.shift))
             }
@@ -181,6 +182,7 @@ public struct ThumbnailBrowserView: View {
             )
         }
         .buttonStyle(.plain)
+        .overlay(WheelClickArea { model.openInNewTab([item]) })
         .tooltip(LogRedactor.sanitize(item.name))
         .contextMenu { BrowserCardContextMenu(model: model, item: item) }
         .popover(

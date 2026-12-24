@@ -14,6 +14,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     private var mouseMonitor: Any?
     private var keyMonitor: Any?
     private var moveMonitor: Any?
+    private weak var pressedCard: WheelClickArea.AreaView?
     private let cursorHider = CursorAutoHider()
 
     private func refreshCursorHider() {
@@ -28,7 +29,9 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         coordinator.openEmptyWindowIfNeeded()
         NSApp.activate(ignoringOtherApps: true)
 
-        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .otherMouseDown) { [weak self] event in
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseUp]) { [weak self] event in
+            if self?.handleWheelClick(event) == true { return nil }
+            guard event.type == .otherMouseDown else { return event }
             guard let model = self?.coordinator.model(for: event.window) else { return event }
             if event.buttonNumber == 3 {
                 Task { @MainActor in await model.handleSideButton(.previous) }
@@ -64,6 +67,21 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return event }
             return self.handleKeyDown(event)
         }
+    }
+
+    /// A click with the mouse wheel on a card opens it in a new tab. Pressed and released on the same card
+    /// counts as a click; turning the wheel sends no button event at all (`019` FR-006).
+    func handleWheelClick(_ event: NSEvent) -> Bool {
+        guard event.buttonNumber == 2, let model = coordinator.model(for: event.window), model.viewMode == .browser else { return false }
+        let card = WheelClickArea.area(at: event.locationInWindow, in: event.window?.contentView)
+        if event.type == .otherMouseDown {
+            pressedCard = card
+            return card != nil
+        }
+        defer { pressedCard = nil }
+        guard let card, card === pressedCard else { return false }
+        card.action()
+        return true
     }
 
     /// Keys of a viewer window that no menu item owns. `nil` means handled. Settings and panels keep

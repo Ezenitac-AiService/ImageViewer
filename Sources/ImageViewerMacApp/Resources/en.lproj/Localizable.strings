@@ -319,3 +319,6 @@
 "open.limit" = "Up to %1$d items open at once. %2$d were not opened.";
 "tab.unavailable" = "The tab was not reopened because “%@” cannot be found.";
 "tab.updating" = "The list is being updated. Try again in a moment.";
+"menu.newTab" = "New Tab";
+"menu.reopenTab" = "Reopen Closed Tab";
+"tab.openInNewTab" = "Open in New Tab";

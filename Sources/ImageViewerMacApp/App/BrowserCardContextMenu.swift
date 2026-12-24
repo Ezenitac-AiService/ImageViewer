@@ -22,6 +22,9 @@ struct BrowserCardContextMenu: View {
         let mutable = model.isSelectionMutable && !blocked
         let validation = model.groupValidation(for: targets)
 
+        Button(model.localized("tab.openInNewTab")) { model.openInNewTab(targets) }
+            .disabled(!model.canOpenInNewTab(targets))
+        Divider()
         Button(model.localized("selection.menu.showInfo")) {
             let items = select()
             model.showInfo(for: items, anchorID: item.id)
