@@ -33,8 +33,9 @@ jobs:
       - name: Build (Swift 6 strict concurrency)
         run: swift build -Xswiftc -swift-version -Xswiftc 6
       # One test at a time: most app tests share the main actor, so side by side they only wait for each other.
+      # macOS cannot prepare the accurate text recognition on this image, so its suite runs in the local full run only (019 R17).
       - name: Functional tests
-        run: swift test --no-parallel --skip PerfTests -Xswiftc -swift-version -Xswiftc 6
+        run: swift test --no-parallel --skip PerfTests --skip AccurateImageRecognizerTests -Xswiftc -swift-version -Xswiftc 6
       - name: Package Apple Silicon bundle & verify entitlements
         run: |
           packaging/macos/package-macos.sh
@@ -60,4 +61,4 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Functional tests with the sanitizer
-        run: swift test --no-parallel --skip PerfTests --scratch-path .build-${{ matrix.sanitizer }} -Xswiftc -swift-version -Xswiftc 6 --sanitize=${{ matrix.sanitizer }}
+        run: swift test --no-parallel --skip PerfTests --skip AccurateImageRecognizerTests --scratch-path .build-${{ matrix.sanitizer }} -Xswiftc -swift-version -Xswiftc 6 --sanitize=${{ matrix.sanitizer }}

@@ -61,6 +61,11 @@ class LocalCheckTests(unittest.TestCase):
         parts = self.checker.split([RECOGNITION, TIMING, NESTED, OTHER])
         self.assertEqual(parts, {"recognition": [RECOGNITION], "timing": [TIMING, NESTED], "other": [OTHER]})
 
+    def test_the_tests_that_github_leaves_out_run_here(self) -> None:
+        """Constitution v6.1.0: the real text recognition is never skipped in the local full run."""
+        left_out = "ImageViewerMacAppTests.AccurateImageRecognizerTests/headline()"
+        self.assertEqual(self.checker.split([left_out])["recognition"], [left_out])
+
     def test_a_complete_run_has_no_problem(self) -> None:
         self.assertEqual(self.compare([TIMING, NESTED], xunit(NESTED, TIMING)), [])
 

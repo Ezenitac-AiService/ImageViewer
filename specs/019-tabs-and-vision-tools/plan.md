@@ -49,7 +49,7 @@ No open "NEEDS CLARIFICATION" items.
 
 ## Constitution Check
 
-*GATE: checked against `v5.1.0` before Phase 0 and again after Phase 1, and against `v6.0.0` on 2026-12-24. PASS means the design complies. OPEN means the design complies but the code or the checks do not yet; the named tasks close it.*
+*GATE: checked against `v5.1.0` before Phase 0 and again after Phase 1, against `v6.0.0` on 2026-12-24, and against `v6.1.0` on 2026-12-25 (only the tests of the real text recognition changed, T135). PASS means the design complies. OPEN means the design complies but the code or the checks do not yet; the named tasks close it.*
 
 | Principle / Gate | Status | Evidence / Notes |
 |------------------|--------|------------------|
@@ -68,7 +68,7 @@ No open "NEEDS CLARIFICATION" items.
 | Build, lint and test gate (`v6.0.0`) | PASS | Local full run and division of the CI checks: T123, T124 (PR ④), and T128 are done. T119 proved them on the last change of the code in PR ③, `c0ae1b7` (R16). For `macOS 27` they are proven by T134 (R17). |
 | Default behavior stability | PASS | Both new settings default to today's behavior (FR-024). Existing tests pass with one window and no weakened check (SC-011). Independent windows are a stated correction. |
 
-**Gate result**: The design passes `v6.0.0` without violations. Two rows are OPEN, both only for PR ⑤. Pull request ③ does not merge before T115–T118, T129, T123–T125, and T128 are done
+**Gate result**: The design passes `v6.1.0` without violations. Two rows are OPEN, both only for PR ⑤. Pull request ③ does not merge before T115–T118, T129, T123–T125, and T128 are done
 and T119 has proven them. That is the case since 2026-12-25. T114 and T130 are not part of it; the next release waits for T114, T130, and T127.
 
 **Post-design re-check**: PASS after one correction. The first design sent the decoded picture to the helper,
@@ -167,7 +167,7 @@ before PR ③.
 
 ### PR for `macOS 27` (FR-026, R17)
 
-The minimum of app and helper, the runner of every GitHub job, and the public documents change together (T131–T134). It changes no feature.
+The minimum of app and helper, the runner of every GitHub job, and the public documents change together (T131–T135). It changes no feature.
 It merges after PR ③ and before PR ⑤. The ruleset of `main` has to require the new names of the checks when it merges, which only the owner changes.
 
 ### PR ⑤ Locations that cannot be read or do not answer, and an old message over an empty folder (US1, US2, FR-008, FR-008a)
@@ -191,7 +191,7 @@ T114, T130, and their check T127. It starts from `main` after the pull request f
 | A location on a network volume or in iCloud Drive can take any time to answer ([Apple](https://developer.apple.com/documentation/foundation/improving-performance-and-stability-when-accessing-the-file-system)) | It never blocks the start: its tab stays and is checked when it is shown (C6, T114). Its check holds no thread that other tasks need, and the start connects no volume (R9) |
 | The call that names the browser may still open the app of the site (R13) | Checked in the packaged app (T125): the address opens in the browser. The app of the site opened only with the call used until T117 |
 | A stuck recognition could block all later ones until the app is started again (R12, reported for an older interface on `macOS 27`) | Accepted as a known limit and named in the pull request. Letting the helper end itself was rejected, because it can delay and break the decoding of healthy images (R12) |
-| Accurate recognition is reported to fail on the `macOS 27` image of GitHub (R16) | Tried first in the pull request for `macOS 27` (T132, R17). The tests are neither weakened nor skipped to pass |
+| Accurate recognition fails on the `macOS 27` image of GitHub (R16) | Tried first in the pull request for `macOS 27` (T132, R17). It fails there, on every compute device. GitHub leaves out exactly the 8 tests that need it (T135), and the local full run needs all of them in every variant |
 | The development Mac is faster than the daily-use Mac and has more memory, so a slow or large feature may go unnoticed | Limits are checked on the MacBook Neo (T119). What was not checked there is listed as unverified in the pull request |
 | The image of GitHub has an older `macOS 27` and Swift than the development Mac (R17) | The build and the functional tests of CI stay required before the merge |
 

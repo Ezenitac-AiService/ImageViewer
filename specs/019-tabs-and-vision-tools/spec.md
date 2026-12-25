@@ -34,6 +34,7 @@
 - Q: Where do the full checks of a pull request run, after GitHub runners were slow or missing for days? → A: **On the development Mac**. GitHub checks each pull request once with the build, the functional tests, packaging, and the launch check, and runs the sanitizers after the merge (Constitution `v6.0.0`, research R16).
 - Q: Which Mac decides whether the app is fast and small enough? → A: **The MacBook Neo**, on which the app is used most. The MacBook Pro 14-inch is the development Mac since 2026-12-24, and shortens builds and tests.
 - Q: Which `macOS` does the app support? → A: **`macOS 27` or later**, in a pull request of its own after pull request ③, which still merged on the `macOS 26` baseline (FR-026).
+- Q: The accurate text recognition gives an error on the `macOS 27` image of GitHub, on every compute device. What happens with its tests? → A: **GitHub leaves out exactly the 8 tests that need it** (Constitution `v6.1.0`, research R17). The local full run still needs all of them in every variant.
 - Q: Pull request ③ already has 56 files. Does it also carry the change of the checks and the correction to US2? → A: **No**. The checks and the correction get pull requests of their own (Delivery).
 
 ## User Scenarios & Testing *(mandatory)*

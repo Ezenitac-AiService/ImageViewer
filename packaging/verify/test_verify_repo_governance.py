@@ -303,6 +303,37 @@ class DivisionOfChecksTests(unittest.TestCase):
         for name in (self.CI, self.RELEASE):
             self.assert_error(self.errors_after(name, " --skip PerfTests", ""), name, "timing")
 
+    def test_detects_a_test_step_that_leaves_out_other_tests(self) -> None:
+        """019 T135 (Constitution v6.1.0): timing and the real text recognition, and nothing else."""
+        skips = "--skip PerfTests --skip AccurateImageRecognizerTests"
+        for name in (self.CI, self.RELEASE):
+            for other in ("--skip PerfTests", skips + " --skip SorterTests", "--skip PerfTests --skip ImageRecognizerTests",
+                          skips + " --filter CoreTests", skips + " --skip=SorterTests"):
+                with self.subTest(name=name, other=other):
+                    self.setUp()
+                    self.assert_error(self.errors_after(name, skips, other), name, "leave out")
+
+    def suite_errors(self, old: str, new: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            relative = "Tests/ImageViewerMacAppTests/AccurateImageRecognizerTests.swift"
+            text = (pathlib.Path(__file__).resolve().parents[2] / relative).read_text(encoding="utf-8")
+            self.assertIn(old, text)
+            _write(root, relative, text.replace(old, new, 1))
+            return self.verifier.check_tests_left_out(root)
+
+    def test_accepts_the_eight_tests_of_the_real_recognition(self) -> None:
+        self.assertEqual(self.suite_errors("func headline()", "func headline()"), [])
+
+    def test_detects_another_test_in_the_suite_that_github_leaves_out(self) -> None:
+        self.assert_error(self.suite_errors("func headline()", "func another() {}\n\n    @Test func headline()"), "another")
+
+    def test_detects_a_test_that_is_gone_from_the_suite(self) -> None:
+        self.assert_error(self.suite_errors("func headline()", "func title()"), "headline")
+
+    def test_detects_another_suite_with_the_name_that_github_leaves_out(self) -> None:
+        self.assert_error(self.suite_errors("struct AccurateImageRecognizerTests", "struct MoreAccurateImageRecognizerTests {}\nstruct AccurateImageRecognizerTests"), "suite")
+
 
 if __name__ == "__main__":
     unittest.main()

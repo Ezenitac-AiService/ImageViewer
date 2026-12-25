@@ -81,7 +81,7 @@ jobs:
         with:
           ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}
       - name: Functional tests with the sanitizer
-        run: swift test --no-parallel --skip PerfTests --scratch-path .build-${{ matrix.sanitizer }} -Xswiftc -swift-version -Xswiftc 6 --sanitize=${{ matrix.sanitizer }}
+        run: swift test --no-parallel --skip PerfTests --skip AccurateImageRecognizerTests --scratch-path .build-${{ matrix.sanitizer }} -Xswiftc -swift-version -Xswiftc 6 --sanitize=${{ matrix.sanitizer }}
 
   # Runs only when all of these passed. An `if` with `always()` would change that.
   publish-draft:

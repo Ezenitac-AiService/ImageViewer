@@ -376,4 +376,11 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   - **Another compute device is no way out either [MEASURED]**: a small program chose the device with `setComputeDevice(_:for:)` ([run
     51717516322](https://github.com/Ezenitac-AiService/ImageViewer/actions/runs/51717516322), temporary commit `36c80f0`, reverted). The image offers no Neural Engine, only a virtual
     GPU and the CPU. CPU, GPU, and the default failed with the same error in both attempts. On the development Mac all three read the same picture.
-  - **Consequence**: the required check fails, so the pull request does not merge until this is decided. No test was skipped or weakened.
+  - **Decision** (2026-12-25, by the owner): GitHub leaves out the 8 tests that need an answer of the accurate recognition, on pull requests, on `main`, and before a release
+    (T135, Constitution `v6.1.0` "Tests of the real text recognition"). They are the suite `AccurateImageRecognizerTests`, unchanged except that the two checks of
+    `sizeForReading` moved into a test of their own, which GitHub runs. The local full run needs all of them in all three variants. The governance check refuses
+    a step that leaves out anything else, and another test in that suite.
+  - **What is lost**: GitHub no longer shows that text recognition works on a clean machine. The test of a cancelled recognition still runs there, but any error
+    satisfies it, so on that image it proves only that nothing hangs or crashes.
+  - **Return**: when GitHub changes `macOS` in the image, or Apple corrects the error, try the suite there again and end the exception.
+  - **Rejected**: waiting for a corrected image, because nobody has announced one and every later change would wait for it.

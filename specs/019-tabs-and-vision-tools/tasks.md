@@ -14,7 +14,7 @@
 | ② Tabs, restoring, Always on Top | 4–5 | US2, US5 |
 | ③ Recognition | 6–8, 16 (T115–T122, T125, T128) | US3, US4 |
 | ④ Checks of a pull request | 16 (T123, T124) | none (Constitution `v6.0.0`) |
-| `macOS 27` as the minimum | 17 (T131–T134) | none (FR-026) |
+| `macOS 27` as the minimum | 17 (T131–T135) | none (FR-026) |
 | ⑤ Locations that cannot be read or do not answer, and an old message over an empty folder | 16 (T114, T130, T127) | US1, US2 |
 
 ## Format: `[ID] [P?] [Story] Description`
@@ -243,7 +243,7 @@
 ```text
 Phase 1 → Phase 2 → Phase 3 → Phases 9–15 (US1, PR ①)  ─┬→ Phase 4 (US2) → Phase 5 (US5)   PR ②
                                                         └→ Phase 6 (US3) → Phase 7 (US4) → Phase 8 → Phase 16   PR ③
-T123 → T124 (PR ④) → T128 (PR ③)        T131 → T132 → T133 → T134 (macOS 27) → T114 → T130 → T127 (PR ⑤)
+T123 → T124 (PR ④) → T128 (PR ③)        T131 → T132 → T133 → T135 → T134 (macOS 27) → T114 → T130 → T127 (PR ⑤)
 ```
 
 - **US1** blocks every other story.
@@ -765,6 +765,7 @@ code. Complete this phase before pull request ① merges and before T036. Write 
 **Purpose**: Move the app, packaging, checks, and public documents from `macOS 26` to `macOS 27` in one pull request (FR-026, research R17, Constitution "Current-Major OS Support Policy"). It comes after pull request ③ and before pull request ⑤. No feature changes. Write each test first and see it fail.
 
 - [X] T131 Require `macOS 27.0` in `Package.swift` (tools version `6.4`), `packaging/macos/Info.plist.in`, and `packaging/macos/DecoderService.Info.plist.in`. `packaging/verify/assert-macos-bundle.sh` expects `27.0`. `packaging/verify/verify-repo-governance.py` refuses another minimum, support claims for `macOS 15` or `26` in current documents and in the release notes, and availability checks at or below `27`. Tests in `packaging/verify/test_verify_repo_governance.py`. Per FR-026
-- [ ] T132 Run every GitHub job on `xcode-27` in `.github/workflows/ci.yml`, `.github/workflows/dependency-audit.yml`, and `.github/workflows/release.yml`. First try `ImageRecognizerTests` there and record the result in R17; do not weaken or skip a test to pass. Name the required checks "Build, Test & Package" and "Governance Audit". The governance check refuses every other runner. Tests in `packaging/verify/test_verify_repo_governance.py`. Per FR-026, R16, and R17 (depends on T131)
+- [ ] T132 Run every GitHub job on `xcode-27` in `.github/workflows/ci.yml`, `.github/workflows/dependency-audit.yml`, and `.github/workflows/release.yml`. First try `ImageRecognizerTests` there and record the result in R17; what fails there is decided in T135. Name the required checks "Build, Test & Package" and "Governance Audit". The governance check refuses every other runner. Tests in `packaging/verify/test_verify_repo_governance.py`. Per FR-026, R16, and R17 (depends on T131)
 - [X] T133 Name `macOS 27` in the Korean and English public documents, the issue template, and the release notes, and say there that `macOS 26` and earlier are no longer supported and what their users can keep. `packaging/verify/render-release-notes.py` reads the launch record under the name that `release.yml` writes. Test in `packaging/verify/test_render_release_notes.py`. Remove the item "Transition to `macOS 27`" from `.specify/memory/constitution.md`. Per FR-025 and FR-026 (depends on T132)
-- [ ] T134 After T131–T133 and the last edit, run the command of T123 on the last code commit and put its record into the pull request. See the checks of GitHub pass. Check in the packaged app that app and helper name `27.0`, that it starts and shows an image, and that text recognition works. Name what was not checked on the MacBook Neo. Record the results in the Verification log. Per Constitution VI (depends on T133)
+- [ ] T135 Leave out on GitHub the 8 tests that need an answer of the accurate text recognition, and no other, because `macOS` cannot prepare it on the image `xcode-27` (found in T132, R17). Move them unchanged into the suite `AccurateImageRecognizerTests` in `Tests/ImageViewerMacAppTests/AccurateImageRecognizerTests.swift`. The test steps of `.github/workflows/ci.yml` and `.github/workflows/release.yml` leave out this suite and the timing tests. `packaging/verify/verify-repo-governance.py` names each of the 8 tests and refuses any other that is left out. `packaging/verify/local-check.py` runs them in all three variants. Tests first, in `packaging/verify/test_verify_repo_governance.py` and `packaging/verify/test_local_check.py`. Per FR-013, FR-026, and Constitution "Tests of the real text recognition" (depends on T132)
+- [ ] T134 After T131–T133, T135, and the last edit, run the command of T123 on the last code commit and put its record into the pull request. See the checks of GitHub pass. Check in the packaged app that app and helper name `27.0`, that it starts and shows an image, and that text recognition works. Name what was not checked on the MacBook Neo. Record the results in the Verification log. Per Constitution VI (depends on T133, T135)

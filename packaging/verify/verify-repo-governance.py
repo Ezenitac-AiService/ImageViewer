@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repository governance verifier for macOS-native ImageViewer (Constitution v6.0.0).
+"""Repository governance verifier for macOS-native ImageViewer (Constitution v6.1.0).
 
 Checks:
 - SC-001: Zero retired Rust/Linux/Android/Intel paths on main.
@@ -11,7 +11,8 @@ Checks:
   `LSMinimumSystemVersion` 27.0 in both plist templates, `.macOS(.v27)` in Package.swift, no
   support claims for macOS 15 or 26 in current docs, and no `#available` guard at or below the baseline.
 - 019 FR-019, FR-021: no network entitlement for the app or the helper, and `Vision` only in the isolated helper.
-- 019 T124 (Constitution v6.0.0): which checks GitHub runs, and when. See `check_division_of_checks`.
+- 019 T124, T135 (Constitution v6.1.0): which checks GitHub runs, and when, and which tests it leaves out.
+  See `check_division_of_checks` and `check_tests_left_out`.
 """
 
 from __future__ import annotations
@@ -264,6 +265,13 @@ REQUIRED_JOBS = {
     "dependency-audit.yml": "Governance Audit",
 }
 SANITIZERS = ("thread", "address")
+
+# What GitHub leaves out (Constitution v6.1.0): timing tests, and the tests that need an answer of the accurate text
+# recognition, because macOS cannot prepare it on the image `xcode-27` (019 T135, R17). All of them run in local-check.py.
+# Try them again there when GitHub changes the image, and take the suite out of this list when they pass.
+LEFT_OUT = ("PerfTests", "AccurateImageRecognizerTests")
+RECOGNITION_SUITE = pathlib.PurePosixPath("Tests/ImageViewerMacAppTests/AccurateImageRecognizerTests.swift")
+RECOGNITION_TESTS = ("archives", "headline", "languages", "nothingToRead", "places", "reducedCopy", "smallText", "turnedPhoto")
 RELEASE_TAG_REF = "ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}"
 ONLY_PULL_REQUESTS = "${{ github.event_name == 'pull_request' }}"
 
@@ -314,6 +322,8 @@ def check_division_of_checks(root: pathlib.Path) -> list[str]:
         for line in text.splitlines():
             if "swift test" in line and "--skip PerfTests" not in line:
                 errors.append(f"{name} runs timing tests; they belong to packaging/verify/local-check.py")
+            if "swift test" in line and (sorted(re.findall(r"--skip[ =](\S+)", line)) != sorted(LEFT_OUT) or "--filter" in line):
+                errors.append(f"{name}: a test step must leave out {' and '.join(LEFT_OUT)}, and nothing else")
 
     for name, required in REQUIRED_JOBS.items():
         if name not in workflows:
@@ -358,6 +368,22 @@ def check_division_of_checks(root: pathlib.Path) -> list[str]:
     return errors
 
 
+def check_tests_left_out(root: pathlib.Path) -> list[str]:
+    """019 T135 (Constitution v6.1.0 "Tests of the real text recognition"): GitHub leaves out exactly the named tests."""
+    errors: list[str] = []
+    path = root / RECOGNITION_SUITE
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    found = re.findall(r"@Test\b.*?\bfunc (\w+)", text, re.DOTALL)
+    for name in sorted(set(found) ^ set(RECOGNITION_TESTS)):
+        where = "is not one of the tests that GitHub may leave out" if name in found else "is missing"
+        errors.append(f"{RECOGNITION_SUITE}: test '{name}' {where}")
+    suites = [name for file in sorted((root / "Tests").rglob("*.swift"))
+              for name in re.findall(r"\b(?:struct|class|enum|actor|extension) (\w*AccurateImageRecognizerTests\w*)", file.read_text(encoding="utf-8"))]
+    if suites != ["AccurateImageRecognizerTests"]:
+        errors.append(f"GitHub would leave out more or less than one suite: {suites}")
+    return errors
+
+
 def run_all(root: pathlib.Path) -> list[str]:
     errors: list[str] = []
     errors.extend(check_retired_paths(root))
@@ -369,6 +395,7 @@ def run_all(root: pathlib.Path) -> list[str]:
     errors.extend(check_release_version(root))
     errors.extend(check_recognition_boundary(root))
     errors.extend(check_division_of_checks(root))
+    errors.extend(check_tests_left_out(root))
     return errors
 
 

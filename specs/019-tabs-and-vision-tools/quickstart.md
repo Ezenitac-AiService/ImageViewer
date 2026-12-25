@@ -22,7 +22,7 @@ It works in this order. The separation matters: recognition can fail when severa
 | Part | How |
 |------|-----|
 | 1. Build: normal, TSan, ASan | side by side, each with its own scratch path |
-| 2. `ImageRecognizerTests` in all three variants | one after another |
+| 2. `ImageRecognizerTests` and `AccurateImageRecognizerTests` in all three variants | one after another. GitHub leaves out the second one (R17), so only this run proves it |
 | 3. Timing suites (`*PerfTests`, every test with a limit) in all three variants | one after another, nothing else running |
 | 4. All other tests in all three variants | side by side |
 | 5. Governance tests and checks, packaging, bundle and launch check | one after another |

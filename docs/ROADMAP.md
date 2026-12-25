@@ -2,7 +2,7 @@
 
 # ImageViewer 로드맵 · 분석 · 리서치 기록
 
-> 마지막 갱신: `2026-12-25` (`main` @ `b72d5aa`, 헌장 `v6.0.1`)
+> 마지막 갱신: `2026-12-25` (`main` @ `b72d5aa`, 헌장 `v6.1.0`)
 > 새 세션에서 프로젝트 현황, 리서치 근거, 미뤄진 마일스톤을 즉시 복원하기 위한 기준 문서입니다.
 
 ---
@@ -75,6 +75,6 @@
 - **ISO BMFF `ftyp` 충돌 방지**: `HEIC`/`HEICS`/`AVIF`도 `offset 4`의 `ftyp`를 사용함. `VideoMagicByteSniffer`는 스크립트 거부 우선 검사 후 비디오 브랜드(`isom`, `mp42`, `qt  `, `M4V ` 등)만 허용해야 하며, `videoExtensions`는 `candidateExtensions`(압축 파일용)와 엄격 분리.
 - **(과거 기록, `macos-15` CI 제외 전) Xcode 16.4 SILGen 크래시 회피**: `@StateObject` 생성 경로에서 `MacViewerModel.init`에 `@MainActor` 기본 인자를 두면 컴파일러가 크래시(`signal 11/10`)함 → 항상 옵셔널 `= nil` 기본값 사용.
 - **CLT 전용 로컬 환경 `SwiftUIMacros` 제약**: SwiftUI 뷰에서 `@State` 사용 시 컴파일 실패 → `ObservableObject`의 `@Published` 사용. 현재 개발 Mac(MacBook Pro 14인치, M5, 32GB)에는 전체 Xcode 27.3이 있어 이 제약이 없지만, CLT만 있는 기여자를 위해 규칙은 유지함.
-- **PR 검사 분담 (헌장 `v6.0.0`)**: 전체 검사(일반·TSan·ASan·속도)는 개발 Mac에서 실행하고, GitHub CI는 `macOS 27`(`xcode-27` 러너) 빌드·기능 테스트·패키징을 확인함. 로컬 전체 검사 명령과 CI 설정 변경은 `019` 작업 T123, T124(PR ④)로 구현함. 읽을 수 없거나 응답하지 않는 위치 수정(T114, PR ⑤)은 `macOS 27` 전환 PR 다음에 진행함. 근거: `specs/019-tabs-and-vision-tools/research.md` R16.
+- **PR 검사 분담 (헌장 `v6.0.0`)**: 전체 검사(일반·TSan·ASan·속도)는 개발 Mac에서 실행하고, GitHub CI는 `macOS 27`(`xcode-27` 러너) 빌드·기능 테스트·패키징을 확인함. 실제 텍스트 인식 테스트 8개는 GitHub 이미지에서 macOS가 인식 모델을 준비하지 못해 로컬 전체 검사에서만 실행함(`019` T135). 로컬 전체 검사 명령과 CI 설정 변경은 `019` 작업 T123, T124(PR ④)로 구현함. 읽을 수 없거나 응답하지 않는 위치 수정(T114, PR ⑤)은 `macOS 27` 전환 PR 다음에 진행함. 근거: `specs/019-tabs-and-vision-tools/research.md` R16.
 - **GitHub Ruleset**: 저장소 Ruleset은 `--admin` 우회까지 차단하며 필수 체크 `Build, Test & Package`와 `Governance Audit`가 `SUCCESS`여야 머지 가능.
 - **파일 정렬 5원칙 (`012`)**: CP949/CP932 폴백 → NFC/전각→반각(한글 자소 분해 방지 위해 순수 Swift ASCII 매핑) → 경로 세그먼트 분리 → 본문/확장자 분리 → 숫자 토큰 + 지연 선행 0 타이브레이커.
