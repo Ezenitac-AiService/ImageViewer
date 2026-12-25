@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repository governance verifier for macOS-native ImageViewer (Constitution v6.0.0).
+"""Repository governance verifier for macOS-native ImageViewer (Constitution v6.1.0).
 
 Checks:
 - SC-001: Zero retired Rust/Linux/Android/Intel paths on main.
@@ -7,11 +7,12 @@ Checks:
   (excluding historical CHANGELOG*, NOTICE*, and archived specs/001-*..006-*).
 - SC-006: Synchronized Korean/English root doc pairs with bidirectional links and ko/en string parity.
 - SC-007: Zero external Swift package dependencies in Package.swift / Package.resolved.
-- 018 US1 (Constitution v5.0.0): macOS 26+ platform baseline. No `macos-15` runners in workflows,
-  `LSMinimumSystemVersion` 26.0 in both plist templates, `.macOS(.v26)` in Package.swift, no
-  macOS 15 support claims in current docs, and no `#available` guard at or below the baseline.
+- 018 US1, 019 T131 (Constitution v6.0.0): macOS 27+ platform baseline. Only `xcode-27` runners in workflows,
+  `LSMinimumSystemVersion` 27.0 in both plist templates, `.macOS(.v27)` in Package.swift, no
+  support claims for macOS 15 or 26 in current docs, and no `#available` guard at or below the baseline.
 - 019 FR-019, FR-021: no network entitlement for the app or the helper, and `Vision` only in the isolated helper.
-- 019 T124 (Constitution v6.0.0): which checks GitHub runs, and when. See `check_division_of_checks`.
+- 019 T124, T135 (Constitution v6.1.0): which checks GitHub runs, and when, and which tests it leaves out.
+  See `check_division_of_checks` and `check_tests_left_out`.
 """
 
 from __future__ import annotations
@@ -67,21 +68,23 @@ STALE_ACTIVE_PATTERNS = (
 )
 
 # 018 US1: platform baseline (data-model.md §8 `PlatformBaseline`).
-BASELINE_MAJOR = 26
-BASELINE_MIN_OS = "26.0"
+BASELINE_MAJOR = 27
+BASELINE_MIN_OS = "27.0"
 BASELINE_PLIST_TEMPLATES = (
     "packaging/macos/Info.plist.in",
     "packaging/macos/DecoderService.Info.plist.in",
 )
-MACOS15_RUNNER_RE = re.compile(r"\bmacos-15\b")
+# The image of GitHub that runs on macOS 27. A label such as `macos-27` does not exist there, so a job with it would wait forever.
+BASELINE_RUNNER = "xcode-27"
+RUNS_ON_RE = re.compile(r"^\s*runs-on:\s*([^#]*?)\s*(?:#.*)?$")
 PLIST_MIN_OS_RE = re.compile(r"<key>LSMinimumSystemVersion</key>\s*<string>([^<]*)</string>")
 PACKAGE_MACOS_PLATFORM_RE = re.compile(r"\.macOS\(\s*\.v(\d+)")
-# Claims that macOS 15 is *supported*. Statements that it is excluded ("macOS 15 ... 이하",
+# Claims that an older version is *supported*. Statements that it is excluded ("macOS 26 ... 이하",
 # "and earlier") do not match.
-MACOS15_SUPPORT_CLAIM_RES = (
-    re.compile(r"macOS 15\s*(?:\(Sequoia\)\s*)?\+"),
-    re.compile(r"macOS 15 Sequoia\s*(?:\+|이상|or later)"),
+OLD_SUPPORT_CLAIM_RE = re.compile(
+    r"macOS (?:15|26)\s*(?:\(?(?:Sequoia|Tahoe)\)?)?`?\s*(?:\(`?arm64`?\)\s*)?(?:\+|이상|or later|를 최소|을 최소|is the minimum)"
 )
+PLATFORM_CLAIM_DOCS = (*ACTIVE_CLAIM_DOCS, "packaging/release-notes.md.in")
 AVAILABLE_MACOS_RE = re.compile(r"#available\(\s*macOS\s+(\d+)")
 
 STRINGS_KEY_RE = re.compile(r'^\s*"([^"]+)"\s*=\s*"((?:\\.|[^"\\])*)"\s*;')
@@ -171,16 +174,17 @@ def check_stale_active_claims(root: pathlib.Path) -> list[str]:
 
 
 def check_platform_baseline(root: pathlib.Path) -> list[str]:
-    """018 US1 / FR-001–FR-004: enforce the macOS 26+ baseline (contract C10)."""
+    """018 US1 / FR-001–FR-004: enforce the macOS 27+ baseline (contract C10, 019 T131)."""
     errors: list[str] = []
 
     workflows = root / ".github/workflows"
     if workflows.is_dir():
         for path in sorted(workflows.glob("*.y*ml")):
             for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                if MACOS15_RUNNER_RE.search(line):
+                match = RUNS_ON_RE.match(line)
+                if match and match.group(1) != BASELINE_RUNNER:
                     rel = path.relative_to(root)
-                    errors.append(f"{rel}:{lineno} references a macos-15 runner (baseline is macOS {BASELINE_MAJOR})")
+                    errors.append(f"{rel}:{lineno} runs on '{match.group(1)}'; only {BASELINE_RUNNER} runs on macOS {BASELINE_MAJOR}")
 
     for rel in BASELINE_PLIST_TEMPLATES:
         path = root / rel
@@ -198,15 +202,12 @@ def check_platform_baseline(root: pathlib.Path) -> list[str]:
         if versions != [str(BASELINE_MAJOR)]:
             errors.append(f"Package.swift must declare platforms [.macOS(.v{BASELINE_MAJOR})], found {versions or 'none'}")
 
-    for rel in ACTIVE_CLAIM_DOCS:
+    for rel in PLATFORM_CLAIM_DOCS:
         path = root / rel
         if not path.exists():
             continue
-        text = path.read_text(encoding="utf-8")
-        for pat in MACOS15_SUPPORT_CLAIM_RES:
-            match = pat.search(text)
-            if match:
-                errors.append(f"Stale macOS 15 support claim in {rel}: '{match.group(0)}'")
+        for match in OLD_SUPPORT_CLAIM_RE.finditer(path.read_text(encoding="utf-8")):
+            errors.append(f"Stale support claim in {rel}: '{match.group(0)}' (baseline is macOS {BASELINE_MAJOR})")
 
     sources = root / "Sources"
     if sources.is_dir():
@@ -260,10 +261,17 @@ def check_recognition_boundary(root: pathlib.Path) -> list[str]:
 
 # 019 T124: the ruleset of `main` requires these names.
 REQUIRED_JOBS = {
-    "ci.yml": "Build, Test & Sanitizers (macos-26)",
-    "dependency-audit.yml": "Governance Audit (macos-26)",
+    "ci.yml": "Build, Test & Package",
+    "dependency-audit.yml": "Governance Audit",
 }
 SANITIZERS = ("thread", "address")
+
+# What GitHub leaves out (Constitution v6.1.0): timing tests, and the tests that need an answer of the accurate text
+# recognition, because macOS cannot prepare it on the image `xcode-27` (019 T135, R17). All of them run in local-check.py.
+# Try them again there when GitHub changes the image, and take the suite out of this list when they pass.
+LEFT_OUT = ("PerfTests", "AccurateImageRecognizerTests")
+RECOGNITION_SUITE = pathlib.PurePosixPath("Tests/ImageViewerMacAppTests/AccurateImageRecognizerTests.swift")
+RECOGNITION_TESTS = ("archives", "headline", "languages", "nothingToRead", "places", "reducedCopy", "smallText", "turnedPhoto")
 RELEASE_TAG_REF = "ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}"
 ONLY_PULL_REQUESTS = "${{ github.event_name == 'pull_request' }}"
 
@@ -314,6 +322,8 @@ def check_division_of_checks(root: pathlib.Path) -> list[str]:
         for line in text.splitlines():
             if "swift test" in line and "--skip PerfTests" not in line:
                 errors.append(f"{name} runs timing tests; they belong to packaging/verify/local-check.py")
+            if "swift test" in line and (sorted(re.findall(r"--skip[ =](\S+)", line)) != sorted(LEFT_OUT) or "--filter" in line):
+                errors.append(f"{name}: a test step must leave out {' and '.join(LEFT_OUT)}, and nothing else")
 
     for name, required in REQUIRED_JOBS.items():
         if name not in workflows:
@@ -358,6 +368,22 @@ def check_division_of_checks(root: pathlib.Path) -> list[str]:
     return errors
 
 
+def check_tests_left_out(root: pathlib.Path) -> list[str]:
+    """019 T135 (Constitution v6.1.0 "Tests of the real text recognition"): GitHub leaves out exactly the named tests."""
+    errors: list[str] = []
+    path = root / RECOGNITION_SUITE
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    found = re.findall(r"@Test\b.*?\bfunc (\w+)", text, re.DOTALL)
+    for name in sorted(set(found) ^ set(RECOGNITION_TESTS)):
+        where = "is not one of the tests that GitHub may leave out" if name in found else "is missing"
+        errors.append(f"{RECOGNITION_SUITE}: test '{name}' {where}")
+    suites = [name for file in sorted((root / "Tests").rglob("*.swift"))
+              for name in re.findall(r"\b(?:struct|class|enum|actor|extension) (\w*AccurateImageRecognizerTests\w*)", file.read_text(encoding="utf-8"))]
+    if suites != ["AccurateImageRecognizerTests"]:
+        errors.append(f"GitHub would leave out more or less than one suite: {suites}")
+    return errors
+
+
 def run_all(root: pathlib.Path) -> list[str]:
     errors: list[str] = []
     errors.extend(check_retired_paths(root))
@@ -369,6 +395,7 @@ def run_all(root: pathlib.Path) -> list[str]:
     errors.extend(check_release_version(root))
     errors.extend(check_recognition_boundary(root))
     errors.extend(check_division_of_checks(root))
+    errors.extend(check_tests_left_out(root))
     return errors
 
 
@@ -379,7 +406,7 @@ def main() -> int:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
-    print("OK: Repository governance checks passed (SC-001, SC-002, SC-006, SC-007, 018 macOS 26 baseline, 019 recognition boundary and division of checks).")
+    print("OK: Repository governance checks passed (SC-001, SC-002, SC-006, SC-007, macOS 27 baseline, 019 recognition boundary and division of checks).")
     return 0
 
 

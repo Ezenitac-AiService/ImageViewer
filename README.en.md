@@ -4,7 +4,7 @@
 
 ![ImageViewer app icon and horizontal banner on a dark slate-indigo background](docs/assets/github-banner.png)
 
-`macOS 26+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.1`
+`macOS 27+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.1`
 
 A fast, secure native Apple Silicon macOS viewer for images, comic archives, and videos.
 
@@ -41,7 +41,7 @@ See [Capabilities](docs/CAPABILITIES.en.md) for the complete supported-format ma
 
 ### Requirements & Platforms
 
-- **Supported**: Apple Silicon (`arm64`), **macOS 26 or later** (`macOS 15 Sequoia` and earlier are not supported), Swift 6.2+ toolchain (Xcode or Command Line Tools)
+- **Supported**: Apple Silicon (`arm64`), **macOS 27 or later** (`macOS 26 Tahoe` and earlier are not supported), Swift 6.4+ toolchain (Xcode or Command Line Tools)
 - **Excluded / Unsupported**: `iOS` (currently unsupported), `Linux`, `Android`, Intel `x86_64`, and `Windows`
 
 ### Build & Run
