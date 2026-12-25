@@ -18,6 +18,9 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 | Menu command, shortcut | `FrontSession` |
 | Key, mouse button, wheel click | session of the event's window; none for Settings and panels |
 | Fullscreen notification | session of that window |
+| Command that changes what the tab shows or changes files, while a prompt is open in the front tab; also New Tab and Reopen Closed Tab | nothing: its menu item is disabled, and its shortcut does nothing, whatever has the keyboard focus. `Esc` cancels the prompt in any case; its other keys work while it has the focus |
+| Control behind an open prompt (toolbar, filter bar, sidebar, cards, thumbnail strip, message bar, recognized text and codes on the picture), with the pointer, the keyboard, or an assistive technology | nothing: it is disabled, and assistive technologies reach only the prompt in that tab. The tabs of the window stay usable. After the prompt has closed, everything is reachable as before |
+| Open…, dropping something, or opening from Finder, while a prompt is open | opens as usual; a prompt of a tab that then shows something else closes (C4) |
 | No viewer window open | only Open…, New Tab, Reopen Closed Tab, Settings, and Quit are enabled |
 
 ## C3. Opening (FR-003)
@@ -33,7 +36,7 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 | App not running | exactly the requested windows, no empty one |
 | `Open…`, drop into a window | replaces the front tab's content |
 
-## C4. File operations (FR-004, FR-005)
+## C4. File operations (FR-004, FR-005, FR-027)
 
 - While the lock is held, `canPerform` of every file-changing command is `false` in other sessions, and a
   localized reason is available. Browsing commands stay enabled.
@@ -77,7 +80,20 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 - An archive that is still being read after `1 s` shows a localized notice with a Cancel button, announced by VoiceOver. It covers no
   control and blocks no browsing. It disappears when the opening ends in any way.
 - An opening that fails or is cancelled leaves content, folder access, password, Undo step, and file details as they were, for a folder
-  and for an archive.
+  and for an archive. The notice that a folder or an archive was opened appears only when the session shows it. An archive that
+  asks for its password counts as shown.
+- A refused file command shows the reason that holds: another window changes files, an archive is being opened, or the list is being
+  updated. It can be read in fullscreen too, also while the toolbar is hidden.
+- The text of the message bar has a contrast of at least `4.5:1` in both appearances, in the window and over any picture in fullscreen. A message stays
+  until it is closed with its button or replaced, or until another picture or a later command takes it away, as before. In fullscreen it lies below the `12 pt` at the top edge that show the
+  toolbar, covers neither the lock indicator nor the Info HUD, and lets the pointer through beside it.
+- Every message of the message bar is announced by VoiceOver once each time an action causes it, also when the text is the same as before.
+  Drawing it again or changing the language announces nothing, and neither does a picture that the slideshow shows by itself. A message of a hidden tab is announced when the tab is shown, if it is still there.
+- A message that is shown or announced contains no full path of this Mac, whatever letters and spaces the path has: everything up to its last `/` is replaced. If a
+  message has several paths, the text between them may go too. A counter such as `3 / 10` stays.
+- A name from the disk, an archive, or a saved file that is shown or announced contains no control character (U+0000–U+001F, U+007F–U+009F), no line or paragraph
+  separator (U+2028, U+2029), and no explicit directional formatting character (U+202A–U+202E, U+2066–U+2069), so it can neither break a message nor
+  change the order in which its text is shown. Everything else stays, also U+200E, U+200F, and the joiners that emoji and some scripts need. The name on the disk does not change.
 - When a session's own folder, archive, or single file goes away, every open prompt of that session closes,
   including the archive password prompt, and a typed password is forgotten.
 - When a session starts to open another folder, archive, or file, every open prompt closes and nothing is done, also
@@ -121,6 +137,9 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   stays and shows the missing-folder state when it is shown. When it exists but cannot be read any more, the same view says that it cannot
   be opened, not that it was moved or is missing (Constitution VII "Honest Outcomes"). A location that cannot be read at the start is skipped and counted.
 - A location that does not answer blocks neither the start nor the controls. Its tab stays, is not counted, and is checked again when it is shown. The same holds for a location on a volume that is not connected; the start never connects one. If it is still not reachable when it is shown, the tab says so, and not that it is missing or cannot be opened. It opens the location when a late answer comes, or when it is shown again and the location is there (data-model.md §3).
+- While a shown tab waits for its location, a text names the location (from `200 ms` on). VoiceOver announces it after `1 s`, once for each wait, with low
+  priority like every announcement of work that is still running (an archive being opened, a recognition), so that it never holds back the result. When the missing-folder state is
+  already shown and the location is checked again, that state stays, without the text and its announcement.
 - Items opened from Finder during restoring open in addition and come to the front.
 - After start the stored list is empty until the next normal quit, so a crash restores nothing.
 - Hostile files (over `256 KB`, wrong version, bad JSON, symlink, `..` paths, absolute paths, index out of

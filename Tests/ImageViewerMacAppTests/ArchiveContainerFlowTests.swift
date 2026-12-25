@@ -132,6 +132,84 @@ struct ArchiveContainerFlowTests {
         #expect(model.session.currentEntry?.id == "a2.png")
     }
 
+    enum NotOpened: CaseIterable, Sendable { case cancelled, damaged, overtaken, unreadable, operationEnding }
+
+    /// Lists folders as the app does, but takes the right to read `folder` away just before, as if that
+    /// happened between the look for the next folder and the opening.
+    private struct LockingEnumerator: DirectoryEnumerating {
+        let folder: URL?
+
+        func enumerateImages(in rootURL: URL) throws -> [ImageEntry] {
+            if let folder, folder.lastPathComponent == rootURL.lastPathComponent {
+                try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+            }
+            return try DirectoryEnumerator().enumerateImages(in: rootURL)
+        }
+    }
+
+    @Test("Nothing is said to be opened that is not shown, for the jump and the boundary (`019` T138)", arguments: NotOpened.allCases, [true, false])
+    func saysOpenedOnlyWhenShown(reason: NotOpened, isJump: Bool) async throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tree.folderA.path)
+            try? FileManager.default.removeItem(at: tree.root)
+        }
+        let gate = ArchiveGate()
+        let model = MacViewerModel(
+            settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
+            enumerator: LockingEnumerator(folder: reason == .unreadable ? tree.folderA : nil),
+            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate) })
+        )
+        model.gallery.arbiter = BoundaryAdvanceArbiter(clock: ManualClock())
+        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        // B.zip lies after A, so an unreadable A is reached backwards.
+        let direction: FolderNavigationDirection = reason == .unreadable ? .previous : .next
+        let archive = ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)
+        let folder = ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent)
+        let start = try #require(reason == .unreadable ? archive : folder)
+        await model.openContainer(start, origin: .user)
+        try #require(model.currentContainer == start)
+        // The app looks at the target here, so that only the opening itself can fail afterwards.
+        if isJump {
+            _ = await model.gallery.navigator.adjacent(from: start, root: tree.parent, direction: direction, naturalSortMode: model.settings.naturalSortMode)
+        } else {
+            model.selectEntry(at: direction == .next ? model.session.entries.count - 1 : 0)
+            await model.navigateItem(direction)
+            try #require(model.gallery.arbiter.isArmed)
+        }
+        var spoken: [String] = []
+        model.gallery.announce = { spoken.append($0) }
+        model.gallery.clearNotice()
+        model.diagnosticMessage = nil
+
+        switch reason {
+        case .damaged: try GalleryFixtureBuilder.corruptZip().write(to: tree.archiveB)
+        case .operationEnding: model.isFinishingOperation = true
+        case .cancelled, .overtaken: gate.close()
+        case .unreadable: break
+        }
+        let opening = Task { if isJump { await model.jumpContainer(direction) } else { await model.navigateItem(direction) } }
+        if reason == .cancelled || reason == .overtaken {
+            #expect(await waitUntil { gate.waitingCount > 0 })
+            if reason == .cancelled { model.cancelArchiveOpening() }
+            else { model.openFolder(url: tree.folderF, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent) }
+            gate.open()
+        }
+        await opening.value
+
+        #expect(model.gallery.notice == nil && spoken.isEmpty, "\(spoken)")
+        let other = try #require(ContainerLocation.folder(tree.folderF, authorizedRoot: tree.parent))
+        let expected: ContainerLocation = reason == .overtaken ? other : start
+        #expect(model.currentContainer == expected)
+        let message: String? = switch reason {
+        case .cancelled, .overtaken: nil
+        case .damaged: model.localized("error.archiveCorrupt")
+        case .unreadable: LocalizedStrings.message(for: .sandboxAccessDenied, locale: model.settings.locale)
+        case .operationEnding: model.localized("batch.busy")
+        }
+        #expect(model.diagnosticMessage == message)
+    }
+
     @Test("Side buttons follow mouseSideButtonAction (Q18)")
     func sideButtons() async throws {
         let (tree, model) = try setUp()

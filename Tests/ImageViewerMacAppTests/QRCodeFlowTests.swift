@@ -222,6 +222,184 @@ struct QRCodeFlowTests {
         #expect(clipboard.copiedTexts == ["two"])
     }
 
+    // MARK: An open prompt (T137, contract C2)
+
+    enum Prompt: CaseIterable, Sendable {
+        case question, rename, newFolder, trash, batchTrash, password
+
+        /// The keys of a control that only this prompt has, and of the label of its field.
+        var control: String {
+            switch self {
+            case .question: "qr.confirm.open"
+            case .rename: "rename.confirm"
+            case .newFolder: "group.prompt.create"
+            case .trash: "trash.confirm.move"
+            case .batchTrash: "batch.trash.confirm"
+            case .password: "archive.password.unlock"
+            }
+        }
+
+        var field: String? {
+            switch self {
+            case .rename: "rename.placeholder"
+            case .newFolder: "group.prompt.placeholder"
+            case .password: "archive.password.placeholder"
+            case .question, .trash, .batchTrash: nil
+            }
+        }
+
+        @MainActor func open(in model: MacViewerModel) async {
+            switch self {
+            case .question: model.askToOpenChosenCode()
+            case .rename: model.requestRename(model.session.currentEntry)
+            case .newFolder: model.requestNewFolderFromSelection(model.items("img001.png", "img002.png"))
+            case .trash: await model.perform(.trash)
+            case .batchTrash: await model.requestBatchTrash(model.items("img001.png", "img002.png"))
+            case .password: model.pendingEncryptedArchiveURL = URL(fileURLWithPath: "/tmp/locked.cbz")
+            }
+            #expect(model.hasOpenPrompt, "\(self)")
+        }
+
+        @MainActor func cancel(in model: MacViewerModel) {
+            switch self {
+            case .question: model.cancelOpeningAddress()
+            case .rename: model.cancelRename()
+            case .newFolder: model.cancelNewFolderPrompt()
+            case .trash: model.cancelTrashConfirmation()
+            case .batchTrash: model.cancelBatchTrash()
+            case .password: model.cancelArchivePasswordPrompt()
+            }
+            #expect(!model.hasOpenPrompt, "\(self)")
+        }
+    }
+
+    @Test("While a prompt is open every menu item that changes the tab waits, and so do Space and the browser", arguments: Prompt.allCases)
+    func commandsWait(prompt: Prompt) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com", "two")
+        func allowed() -> [ViewerMenuItem] { ViewerMenuItem.allCases.filter(model.allows) }
+        let all = ViewerMenuItem.allCases.filter { $0 != .clearTagFilter }
+        #expect(allowed() == all && model.viewMode == .singleImage)
+        await prompt.open(in: model)
+        #expect(allowed().isEmpty)
+        model.toggleSpaceAction()
+        model.toggleBrowserMode()
+        #expect(!model.session.isSlideshowActive && model.viewMode == .singleImage && model.hasOpenPrompt)
+        prompt.cancel(in: model)
+        #expect(allowed() == all)
+        model.toggleUntaggedFilter()
+        #expect(model.allows(.clearTagFilter))
+        await prompt.open(in: model)
+        #expect(!model.allows(.clearTagFilter))
+        prompt.cancel(in: model)
+        model.clearTagFilter()
+        model.toggleBrowserMode()
+        #expect(model.viewMode == .browser)
+        model.toggleSpaceAction()
+        #expect(model.session.isSlideshowActive)
+        model.stopSlideshow()
+    }
+
+    @Test("VoiceOver reaches only the prompt while it is open, and everything again afterwards", arguments: Prompt.allCases, [AppLocale.ko, .en])
+    func onlyThePromptIsReachable(prompt: Prompt, locale: AppLocale) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        f.context.settings.update { $0.locale = locale }
+        let model = await showing(f, "https://example.com", "two")
+        let hosted = Hosted(MainViewerView(model: model), size: CGSize(width: 1_100, height: 700))
+        defer { hosted.window.close() }
+        hosted.window.orderFrontRegardless()
+        let behind = ["toolbar.sidebar", "toolbar.browserToggle", "toolbar.strip"].map(model.localized) + [String(format: model.localized("qr.codeName"), 2)]
+        try await AccessibilityTree.enabled {
+            @MainActor func labels() async -> [String] {
+                await hosted.layout()
+                return AccessibilityTree.elements(in: hosted.host).map(\.label)
+            }
+            let before = await labels()
+            try #require(behind.allSatisfy(before.contains), "no tree: \(before)")
+            await prompt.open(in: model)
+            let during = await labels()
+            #expect(during.contains(model.localized(prompt.control)))
+            #expect(!behind.contains(where: during.contains), "\(during)")
+            if let field = prompt.field {
+                let fields = AccessibilityTree.elements(in: hosted.host).filter { $0.role == .textField }
+                #expect(fields.map(\.label) == [model.localized(field)])
+            }
+            prompt.cancel(in: model)
+            let after = await labels()
+            #expect(behind.allSatisfy(after.contains), "\(after)")
+        }
+    }
+
+    @Test("The arrow keys belong to the pictures again after a prompt, also after one with a field", arguments: Prompt.allCases)
+    func arrowKeysAfterwards(prompt: Prompt) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com")
+        let delegate = ImageViewerAppDelegate()
+        delegate.coordinator = WindowCoordinator(context: f.context, makeModel: { model }, makeWindow: { OffscreenWindow() }, frameName: nil)
+        delegate.coordinator.openWindow()
+        let window = try #require(delegate.coordinator.controllers.first?.window)
+        defer { window.close() }
+        func settle() async throws {
+            for _ in 0..<15 {
+                window.contentView?.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(40))
+            }
+        }
+        try await settle()
+        await prompt.open(in: model)
+        try await settle()
+        if prompt.field != nil { try #require(window.firstResponder is NSText, "the field has the focus") }
+        prompt.cancel(in: model)
+        try await settle()
+        #expect(!(window.firstResponder is NSText))
+        #expect(ShortcutGate.allows(.nextItem, context: model.shortcutContext) && ShortcutGate.allows(.previousItem, context: model.shortcutContext))
+        model.toggleBrowserMode()
+        model.browserSelectedID = nil
+        let down = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125))
+        #expect(delegate.handleKeyDown(down) == nil)
+        #expect(model.browserSelectedID != nil)
+    }
+
+    @Test("Esc cancels every prompt, also when the window has taken the focus, and nothing behind it", arguments: Prompt.allCases, [true, false])
+    func escape(prompt: Prompt, hasFocus: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com")
+        let hosted = Hosted(MainViewerView(model: model), size: CGSize(width: 1_100, height: 700))
+        defer { hosted.window.close() }
+        hosted.window.makeKeyAndOrderFront(nil)
+        await hosted.layout()
+        await prompt.open(in: model)
+        await hosted.layout()
+        try await Task.sleep(for: .milliseconds(600))  // `promptFocus` asks for the focus until then
+        if !hasFocus { hosted.window.makeFirstResponder(nil) }
+        await hosted.layout()
+        let escape = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: hosted.window.windowNumber,
+            context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
+        NSApplication.shared.sendEvent(escape)
+        #expect(await waitUntil { !model.hasOpenPrompt })
+        #expect(model.chosenCode != nil && opener.opened.isEmpty && f.trash.trashedNames.isEmpty)
+    }
+
+    @Test("A folder dropped while a prompt is open opens, and the prompt closes without doing anything")
+    func dropDuringPrompt() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com")
+        await Prompt.rename.open(in: model)
+        model.renameBaseNameInput = "other"
+        #expect(model.handleDroppedURLs([f.b]))
+        await model.scanCoordinator.waitUntilIdle()
+        #expect(!model.hasOpenPrompt && model.session.entries.first?.url.deletingLastPathComponent().lastPathComponent == "B")
+        #expect(FileManager.default.fileExists(atPath: f.a.appendingPathComponent("img001.png").path))
+    }
+
     // MARK: On the screen
 
     private func window(_ content: NSView) -> NSWindow {
