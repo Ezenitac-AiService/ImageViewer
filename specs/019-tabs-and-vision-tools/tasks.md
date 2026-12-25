@@ -623,8 +623,8 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
   - T118: the test holds the loop exactly between its two last steps. Before the change the next frame appeared under the marks of the one that was read.
   - Full run on `f96e82f`: PASS in 10.1 min, 717 tests (recognition 20, timing 30, others 667) once in each of the three variants, every limit met at the first attempt. A 12 MP page took `895 ms` (limit `3 s`), and restoring 20 tabs `358 ms` (limit `500 ms`).
   - Not checked: the packaged app (quickstart PR ③, steps 9–12) and the MacBook Neo. Both belong to T119.
-- **T119, the part on the MacBook Neo** (2026-12-25): every time and memory limit met at the first attempt in both runs, 717 tests passed. Values, the six
-  steps in the packaged app, and what was not checked are in [measurements/](./measurements/). Least reserve: restoring 20 tabs `403` and `463` of
+- **T119, the part on the MacBook Neo** (2026-12-25): every time and memory limit met at the first attempt in all three runs, 717 tests passed, and 719 with T129 (`732dae0`). Values, the six
+  steps in the packaged app, and what was not checked are in [measurements/](./measurements/). Least reserve: restoring 20 tabs `403–463` of
   `500 ms`, ten tabs of large photos `141–147` of `150 MB`. The full run on the development Mac is still open.
 - **T129** (2026-12-25, MacBook Neo): the test failed first with a contrast of `1.0` to 1 in the light appearance. After the change the message of an empty folder was
   seen in the packaged app in the light appearance.
