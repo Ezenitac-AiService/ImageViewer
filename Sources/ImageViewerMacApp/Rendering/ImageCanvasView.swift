@@ -131,17 +131,21 @@ public struct CanvasMouseOptions: Equatable, Sendable {
     public var wheelMode: WheelMode
     public var wheelSensitivity: Int
     public var edgeClickNavigationEnabled: Bool
+    /// `020` reading direction for RTL-aware edge clicks and horizontal wheel routing.
+    public var readingDirection: ReadingDirection
 
     public init(
         rightDragGesturesEnabled: Bool = false,
         wheelMode: WheelMode = .navigate,
         wheelSensitivity: Int = AppSettings.defaultWheelSensitivity,
-        edgeClickNavigationEnabled: Bool = false
+        edgeClickNavigationEnabled: Bool = false,
+        readingDirection: ReadingDirection = .leftToRight
     ) {
         self.rightDragGesturesEnabled = rightDragGesturesEnabled
         self.wheelMode = wheelMode
         self.wheelSensitivity = wheelSensitivity
         self.edgeClickNavigationEnabled = edgeClickNavigationEnabled
+        self.readingDirection = readingDirection
     }
 
     public init(settings: AppSettings) {
@@ -149,7 +153,8 @@ public struct CanvasMouseOptions: Equatable, Sendable {
             rightDragGesturesEnabled: settings.rightDragGesturesEnabled,
             wheelMode: settings.wheelMode,
             wheelSensitivity: settings.wheelSensitivity,
-            edgeClickNavigationEnabled: settings.edgeClickNavigationEnabled
+            edgeClickNavigationEnabled: settings.edgeClickNavigationEnabled,
+            readingDirection: settings.readingDirection
         )
     }
 }
@@ -322,7 +327,8 @@ public final class CanvasHostNSView: NSView {
         let rect = ViewportGeometry.centeredRect(contentSize: fitted, viewportSize: bounds.size, panOffset: lastTransform.panOffset)
         return EdgeClickZone.action(
             for: point, in: rect, isAtFit: lastTransform.fitMode == .fitToWindow,
-            isEnabled: mouseOptions.edgeClickNavigationEnabled, viewMode: .single
+            isEnabled: mouseOptions.edgeClickNavigationEnabled, viewMode: .single,
+            readingDirection: mouseOptions.readingDirection
         )
     }
 
@@ -462,6 +468,19 @@ public final class CanvasHostNSView: NSView {
             // `018` mouse wheel: mode, sensitivity, and `⌥` inversion (FR-011, contract C5).
             if isZoomedIn, wheelRouter.effectiveMode(optionDown: optionDown) == .navigate {
                 onPanDelta?(CGPoint(x: event.scrollingDeltaX, y: -event.scrollingDeltaY))
+                return
+            }
+            if wheelRouter.effectiveMode(optionDown: optionDown) == .navigate,
+               abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
+                let action = wheelRouter.routeHorizontal(
+                    deltaX: Double(event.scrollingDeltaX),
+                    readingDirection: mouseOptions.readingDirection,
+                    hasPreciseDeltas: event.hasPreciseScrollingDeltas,
+                    isPhased: isPhased,
+                    isMomentum: isMomentumEvent,
+                    now: event.timestamp
+                )
+                if action != .none { onWheelNavigate?(action) }
                 return
             }
             let route = wheelRouter.route(
