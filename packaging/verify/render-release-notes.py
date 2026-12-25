@@ -42,6 +42,10 @@ def main() -> int:
         return 2
     version, records_dir, output = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
     records = load_records(records_dir)
+    signing = {record.get("signing_mode", "ad-hoc") for record in records.values()}
+    if signing - {"ad-hoc"}:
+        print(f"FAIL: release-notes.md.in and FIRST_LAUNCH describe an ad-hoc app, but the record says {sorted(signing)}. Correct them first.", file=sys.stderr)
+        return 1
     fills = {
         "@VERSION@": version,
         "@MACOS_27_STATUS@": status_label(records, "macos-27-arm64"),

@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the Apple Silicon (arm64) native macOS DMG, verifies Launch Services launch
-# on macOS 27 (`xcode-27`), runs the sanitizers, and creates a DRAFT release (Constitution v6.0.0).
+# on macOS 27 (`xcode-27`), runs the sanitizers, and creates a DRAFT release (Constitution v6.1.0).
 # Every job checks out the tag, also when started by hand, so a tag that does not exist ends the run.
 
 on:
@@ -29,7 +29,7 @@ jobs:
         env:
           MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
-        # The bundle version comes from the tag (v2.0.0-alpha.1 -> 2.0.0-alpha.1), research R5.
+        # The bundle version comes from the tag (v2.0.0-alpha.1 -> 2.0.0, build 2.0.101), 018 research R5.
         run: IMAGEVIEWER_VERSION="${TAG#v}" packaging/macos/package-macos.sh
       - name: Assert bundle & entitlements
         run: packaging/verify/assert-macos-bundle.sh dist/ImageViewer.app

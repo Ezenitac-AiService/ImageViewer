@@ -5,6 +5,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 VERSION="${IMAGEVIEWER_VERSION:-2.0.0-alpha.1}"
+BUNDLE_VERSIONS="$("${REPO_ROOT}/packaging/macos/bundle-version.sh" "${VERSION}")"
 SIGN_IDENTITY="${MACOS_SIGNING_IDENTITY:--}"
 BUILD_DIR="${REPO_ROOT}/dist"
 APP_DIR="${BUILD_DIR}/ImageViewer.app"
@@ -39,8 +40,10 @@ if [[ -f "${REPO_ROOT}/packaging/macos/AppIcon.icns" ]]; then
   cp "${REPO_ROOT}/packaging/macos/AppIcon.icns" "${APP_DIR}/Contents/Resources/AppIcon.icns"
 fi
 
-sed "s/@VERSION@/${VERSION}/g" "${PLIST_IN}" > "${APP_DIR}/Contents/Info.plist"
+sed -e "s/@SHORT_VERSION@/${BUNDLE_VERSIONS% *}/" -e "s/@BUILD_VERSION@/${BUNDLE_VERSIONS#* }/" "${PLIST_IN}" > "${APP_DIR}/Contents/Info.plist"
 cp "${XPC_PLIST_IN}" "${XPC_DIR}/Contents/Info.plist"
+# The About window shows this file. It is the only place in the app with the full name of the release ("릴리스 / Release").
+printf '{\\rtf1\\ansi\\uc1\\qc\\fs22 \\u-17996?\\u-18004?\\u-15708? / Release %s}\n' "${VERSION}" > "${APP_DIR}/Contents/Resources/Credits.rtf"
 printf 'APPL????' > "${APP_DIR}/Contents/PkgInfo"
 
 plutil -lint "${APP_DIR}/Contents/Info.plist"

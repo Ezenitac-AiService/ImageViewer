@@ -1,27 +1,48 @@
-# ImageViewer @VERSION@ (Draft)
+# ImageViewer @VERSION@
 
-**언어 / Language**: Apple Silicon (`arm64`) **macOS 27 이상** 네이티브 Swift 릴리즈 / Native Swift release for Apple Silicon (`arm64`) **macOS 27 or later**.
+Apple Silicon Mac용 이미지·만화 압축 파일·동영상 뷰어입니다. **macOS 27 이상**이 필요합니다. 네이티브 Swift로 새로 만든 앱의 시험판이므로, 중요한 파일은 백업해 두고 사용해 주세요.
 
-## 검증 및 지원 상태 / Verification & Support Status
+An image, comic archive, and video viewer for Apple Silicon Macs. It needs **macOS 27 or later**. This is a test version of the app rewritten in native Swift, so keep a backup of files that matter to you.
+
+## 처음 여는 방법 / Opening it the first time
+
+이 앱은 Apple에서 공증하지 않았습니다. 그래서 macOS가 처음에 열기를 막습니다. 앱을 한 번 연 다음 **시스템 설정 > 개인정보 보호 및 보안**에서 **그래도 열기**를 누르고, 다시 나오는 창에서 **열기**를 누르세요. 자세한 순서는 [첫 실행 안내](https://github.com/Ezenitac-AiService/ImageViewer/blob/v@VERSION@/docs/FIRST_LAUNCH.md)에 있습니다.
+
+This app is not notarized by Apple, so macOS blocks it at first. Try to open it once, then click **Open Anyway** in **System Settings > Privacy & Security**, and **Open** in the prompt that follows. The [First Launch Guide](https://github.com/Ezenitac-AiService/ImageViewer/blob/v@VERSION@/docs/FIRST_LAUNCH.en.md) has all steps.
+
+## 주요 기능 / What it does
+
+- 폴더와 `.zip`·`.cbz` 압축 파일 탐색, 탭과 독립된 창, 윈도우와 탭 복원 / Browsing folders and `.zip`/`.cbz` archives, tabs and independent windows, restoring windows and tabs
+- 이미지, HDR, 동영상(`.mp4`·`.mov`·`.m4v`) 보기 / Viewing images, HDR, and videos (`.mp4`, `.mov`, `.m4v`)
+- 이름 변경, 이동, 복사, 휴지통, Finder 태그와 실행 취소 / Rename, move, copy, Trash, Finder tags, and undo
+- Mac 안에서만 처리하는 텍스트 인식과 QR 코드 읽기 / Text recognition and QR code reading that stay on the Mac
+
+전체 목록 / Full list: [변경 이력](https://github.com/Ezenitac-AiService/ImageViewer/blob/v@VERSION@/CHANGELOG.md) · [Changelog](https://github.com/Ezenitac-AiService/ImageViewer/blob/v@VERSION@/CHANGELOG.en.md)
+
+## 확인한 것과 확인하지 않은 것 / Checked and not checked
 
 - **macOS 27 (`arm64`)**: `@MACOS_27_STATUS@`
-- **iOS (`arm64`)**: 공유 코어 레이아웃 준비 완료 — **후순위·미검증(Pending / Unverified)**입니다.
-- **macOS 26 Tahoe 이하 / macOS 26 Tahoe and earlier**: 지원하지 않습니다(헌장 `v6.0.0`). 이 네이티브 앱은 이 버전용으로 배포된 적이 없으며, 마지막 공개 릴리스는 이전 Rust 앱의 사전 릴리스 `v1.1.0-alpha.1`입니다. 이 앱은 더 이상 업데이트하지 않습니다. / Not supported (Constitution `v6.0.0`). This native app was never released for them. Their last published release is the pre-release `v1.1.0-alpha.1` of the former Rust app, which gets no updates.
-- **은퇴/제외된 플랫폼 / Retired Targets**: `Linux Ubuntu Desktop`, `Android`, Intel `x86_64` `macOS`, `Windows`, 및 이전 Rust 워크스페이스(`legacy-rust-v1.1.0-alpha.2` 태그에 보존).
+- **사람이 확인하지 않은 것**: 이 앱을 연 적이 없는 깨끗한 Mac에서의 첫 실행, VoiceOver, 실제 HDR 화면의 밝기, 실제 네트워크 볼륨.
+- **Not checked by a person**: the first launch on a clean Mac that never ran this app, VoiceOver, the brightness on a real HDR display, and a real network volume.
 
-## 서명 및 샌드박스 고지 / Signing & Sandbox Notice
+## 서명과 보안 / Signing and security
 
-- 최소 권한 App Sandbox (`read-only` 사용자 선택 파일, `bookmarks.app-scope`, 네트워크 권한 없음) + Hardened Runtime 적용.
-- **Ad-hoc 서명 빌드**는 재빌드 시 CDHash가 변경되어 업데이트 간 폴더 북마크가 유지되지 않습니다. 영속적 북마크에는 안정적인 Developer ID 서명이 필요합니다.
-- 외부 Swift 패키지 의존성: **0개** (Apple 시스템 프레임워크 전용).
-- 인프로세스 `ImageIO` 파싱은 심층 방어(`CGImageSourceSetAllowableTypes`, `ShouldCache: false`, 바이트/픽셀 상한)로 완화되며, 전용 XPC 헬퍼 격리는 후속 보안 강화 마일스톤으로 예정되어 있습니다.
+- **서명**: Developer ID가 아닌 ad-hoc 서명입니다. 업데이트하면 macOS가 다른 앱으로 보므로 폴더 접근을 다시 허용해야 합니다. / **Signing**: signed ad hoc, not with a Developer ID. macOS takes an update for a different app, so you must allow access to your folders again.
+- **권한**: App Sandbox와 Hardened Runtime을 사용합니다. 앱은 사용자가 고른 파일만 읽고, 사용자가 요청한 파일 작업에서만 씁니다. 네트워크 권한은 없습니다. / **Permissions**: the app uses App Sandbox and Hardened Runtime. It reads only the files you choose and writes only for the file operations you ask for. It has no network permission.
+- **격리**: 이미지와 압축 파일은 쓰기 권한이 없는 별도 프로세스(`DecoderService.xpc`)에서 해석합니다. / **Isolation**: images and archives are decoded in a separate process without write permission (`DecoderService.xpc`).
+- **외부 라이브러리**: 없습니다. / **External libraries**: none.
 
-## 아티팩트 / Artifacts
+## 지원하지 않는 시스템 / Systems not supported
 
-- `ImageViewer-macos-arm64.dmg`
-- `SHA256SUMS.txt`
-- `launch-verification-*.json`
+- **macOS 26 Tahoe 이하 / macOS 26 Tahoe and earlier**: 이 네이티브 앱은 이 버전용으로 배포된 적이 없습니다. 마지막 공개 릴리스는 이전 Rust 앱의 사전 릴리스 `v1.1.0-alpha.1`이며 더 이상 업데이트하지 않습니다. / This native app was never released for them. Their last published release is the pre-release `v1.1.0-alpha.1` of the former Rust app, which gets no updates.
+- `iOS`, `Linux`, `Android`, Intel `x86_64` Mac, `Windows`
+
+## 파일 / Files
+
+- `ImageViewer-macos-arm64.dmg`: 앱 / the app
+- `SHA256SUMS.txt`: 내려받은 파일을 확인하는 체크섬 / checksums for the downloads
+- `launch-verification-*.json`: 자동 실행 확인 기록 / the record of the automated launch check
 
 ## 라이선스 / License
 
-GNU GPLv3 (`GPL-3.0-only`). 원작자 `edith2580` (`v1.0.6`) 저작권 및 `Ezenitac-AiService` 독립 포크 수정 사항이 보존됩니다.
+GNU GPLv3 (`GPL-3.0-only`). `edith2580`의 `ImageViewer`(`v1.0.6`)를 `Ezenitac-AiService`가 수정한 독립 포크입니다. / An independent fork of `ImageViewer` (`v1.0.6`) by `edith2580`, modified by `Ezenitac-AiService`.

@@ -4,9 +4,9 @@
 
 All notable changes to this project are documented in this file.
 
-## [2.0.0-alpha.1] - Unreleased (Apple Silicon macOS-native Swift 6 cutover & features `008`–`016`)
+## [2.0.0-alpha.1] - Unreleased (Apple Silicon macOS-native Swift 6 cutover & features `008`–`019`)
 
-Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026-12-23 under Constitution `v4.1.0`–`v5.1.0`.
+Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-25 under Constitution `v4.1.0`–`v6.1.0`.
 
 ### Added
 - **Isolated XPC decoder (`009`)**: Standalone minimal-sandbox `DecoderService.xpc` (`app-sandbox` only) with zero-CPU-copy `IOSurface` handoff, kernel-property cross-check, `15s` timeout, and `0` same-file retries.
@@ -77,6 +77,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - **Sort, layout, card size, and view locks (`019`)**: These now apply only to the window they are changed in, and the last choice is the starting value of a new window. Changes in the Settings window, and the thumbnail strip, HDR, and filename sort order, apply to every window.
 - **Native macOS Swift 6 cutover**: Archived the prior Rust workspace under immutable tag `legacy-rust-v1.1.0-alpha.2`, removed it from `main`, and cut over to a zero-external-dependency `SwiftPM` architecture (`ImageViewerCore` + `ImageViewerMacApp` + `ImageViewerDecoderService`).
 - **Target platform retirement**: Removed `Linux Ubuntu Desktop`, `Android`, and Intel `x86_64` `macOS` from `main` to focus on **Apple Silicon `arm64` `macOS 27+`** (`iOS` remains unsupported).
+- **Version of the app**: The bundle uses only numbers, as Apple requires (`2.0.0`, build `2.0.101`). The About window shows the name of the release, such as `2.0.0-alpha.1`.
 - **Minimum OS `macOS 27` (`018`, `019`, Constitution `v6.0.0`)**: Dropped `macOS 26 Tahoe` and `macOS 15 Sequoia`. Raised `LSMinimumSystemVersion` and `Package.swift` to `27.0`, and moved CI and release workflows to the `xcode-27` runner only, which runs on `macOS 27`. Building it yourself needs Swift 6.4 or later. The release bundle version now comes from the tag.
 - **Security hardening (`v4.4.0`)**: Enforced least-privilege App Sandbox (`user-selected.read-write` restricted to explicit user-initiated Trash movement, Rename/Move/Copy, and Finder color tag writes; `DecoderService.xpc` remains strictly zero-write; `bookmarks.app-scope`; no network entitlement) + Hardened Runtime, one-shot concrete leaf-UTI `CGImageSourceSetAllowableTypes`, `kCGImageSourceShouldCache: false`, and atomic bounded `64 KB` JSON settings in `Application Support`.
 

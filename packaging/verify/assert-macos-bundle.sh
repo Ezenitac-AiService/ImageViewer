@@ -24,6 +24,16 @@ if [[ "${MIN_OS}" != "${EXPECTED_MIN_OS}" ]]; then
   exit 1
 fi
 
+# Apple allows only numbers and periods here. The full name of the release is in the About window.
+for key in CFBundleShortVersionString CFBundleVersion; do
+  VALUE="$(/usr/libexec/PlistBuddy -c "Print :${key}" "${PLIST_PATH}")"
+  if [[ ! "${VALUE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "FAIL: ${key} must be three numbers, got '${VALUE}'" >&2
+    exit 1
+  fi
+done
+[[ -s "${APP_PATH}/Contents/Resources/Credits.rtf" ]] || { echo "FAIL: missing Credits.rtf with the name of the release" >&2; exit 1; }
+
 codesign --verify --deep --strict "${APP_PATH}"
 
 # Verify zero non-system dynamic library links (e.g. Homebrew /opt/homebrew).
