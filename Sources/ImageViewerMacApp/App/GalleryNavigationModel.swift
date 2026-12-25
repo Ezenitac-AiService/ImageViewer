@@ -334,9 +334,15 @@ extension MacViewerModel {
         gallery.arbiter.disarm()
         guard let target = await gallery.navigator.adjacent(
             from: current, root: root, direction: direction, naturalSortMode: settings.naturalSortMode
-        ) else { return }
+        ), isStillWanted(command, from: current) else { return }
         await openContainer(target, origin: .jump, landing: .first)
         sayOpened(target)
+    }
+
+    /// Asked again after the look for the next folder, which reads archives and can take long. A prompt that opened
+    /// meanwhile stays, and so does another location: the next key must not reach a file that nobody chose (`019` T170).
+    private func isStillWanted(_ command: GalleryCommand, from location: ContainerLocation) -> Bool {
+        currentContainer == location && ShortcutGate.allows(command, context: shortcutContext)
     }
 
     /// Only when the window shows it: an opening can fail, be cancelled, refused, or overtaken (`019` T138).
@@ -383,6 +389,7 @@ extension MacViewerModel {
             target = await gallery.navigator.adjacent(
                 from: current, root: root, direction: direction, naturalSortMode: settings.naturalSortMode
             )
+            guard isStillWanted(command, from: current) else { return }
         }
 
         switch gallery.arbiter.handlePress(direction, isAtBoundary: true, target: target, behavior: behavior) {

@@ -212,6 +212,77 @@ struct ArchiveContainerFlowTests {
         #expect(model.diagnosticMessage == message)
     }
 
+    enum Waiting: CaseIterable, Sendable { case jump, boundary, sideButton }
+    enum Meanwhile: CaseIterable, Sendable { case rename, trash, batchTrash, newFolder, otherFolder, nothing }
+
+    @Test("A jump that waits for an archive is given up when a prompt or another folder opens meanwhile (`019` T170)", arguments: Waiting.allCases, Meanwhile.allCases)
+    func waitingJump(waiting: Waiting, meanwhile: Meanwhile) async throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let gate = ArchiveGate()
+        let model = MacViewerModel(
+            settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
+            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate) })
+        )
+        model.settings.containerBoundaryBehavior = .autoAdvance
+        let folder = try #require(ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent))
+        let archive = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+        let other = try #require(ContainerLocation.folder(tree.folderF, authorizedRoot: tree.parent))
+        model.openFolder(url: tree.folderA, persistBookmark: false, authorizedParentRoot: tree.parent)
+        model.selectEntry(at: 1)
+        try #require(model.currentContainer == folder)
+        gate.close()
+        let jump = Task {
+            switch waiting {
+            case .jump: await model.jumpContainer(.next)
+            case .boundary: await model.navigateItem(.next)
+            case .sideButton: await model.handleSideButton(.next)
+            }
+        }
+        #expect(await waitUntil { gate.waitingCount == 1 })
+        let asked = meanwhile != .nothing && meanwhile != .otherFolder
+        switch meanwhile {
+        case .rename: model.requestRename()
+        case .trash: model.requestMoveToTrash()
+        case .batchTrash: await model.requestBatchTrash(model.browserItems)
+        case .newFolder: model.requestNewFolderFromSelection(model.browserItems)
+        case .otherFolder: await model.openContainer(other, origin: .user)
+        case .nothing: break
+        }
+        try #require(model.hasOpenPrompt == asked)
+        // The next key belongs to the prompt. It must not find another folder and no prompt.
+        model.settings.confirmBeforeTrash = false
+        gate.open()
+        await jump.value
+        #expect(model.currentContainer == (meanwhile == .nothing ? archive : meanwhile == .otherFolder ? other : folder))
+        #expect(model.hasOpenPrompt == asked && !model.gallery.arbiter.isArmed)
+        #expect((model.gallery.notice?.kind == .jumped) == (meanwhile == .nothing))
+        if asked {
+            #expect(model.session.currentIndex == 1 && !model.handleDeleteKey())
+            #expect(try FileManager.default.contentsOfDirectory(atPath: tree.folderA.path).sorted() == ["a1.png", "a2.png"])
+        }
+    }
+
+    @Test("The first press at the boundary gives no hint behind a prompt, so no later press goes on (`019` T170)")
+    func waitingHint() async throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let gate = ArchiveGate()
+        let model = MacViewerModel(
+            settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
+            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate) })
+        )
+        model.openFolder(url: tree.folderA, persistBookmark: false, authorizedParentRoot: tree.parent)
+        model.selectEntry(at: 1)
+        gate.close()
+        let press = Task { await model.navigateItem(.next) }
+        #expect(await waitUntil { gate.waitingCount == 1 })
+        model.requestRename()
+        gate.open()
+        await press.value
+        #expect(!model.gallery.arbiter.isArmed && model.gallery.notice == nil && model.isRenamePresented)
+    }
+
     @Test("Side buttons follow mouseSideButtonAction (Q18)")
     func sideButtons() async throws {
         let (tree, model) = try setUp()

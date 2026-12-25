@@ -543,19 +543,19 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func nextImage(isSlideshowAdvance: Bool = false) {
-        guard !isTrashConfirmationPresented else { return }
+        guard !hasOpenPrompt else { return }
         guard session.nextImage(), let entry = session.currentEntry else { return }
         scheduleDecode(url: entry.url, isSlideshowAdvance: isSlideshowAdvance)
     }
 
     public func previousImage() {
-        guard !isTrashConfirmationPresented else { return }
+        guard !hasOpenPrompt else { return }
         guard session.previousImage(), let entry = session.currentEntry else { return }
         scheduleDecode(url: entry.url, isSlideshowAdvance: false)
     }
 
     public func selectEntry(at index: Int) {
-        guard !isTrashConfirmationPresented else { return }
+        guard !hasOpenPrompt else { return }
         guard session.selectIndex(index), let entry = session.currentEntry else { return }
         scheduleDecode(url: entry.url, isSlideshowAdvance: false)
     }
@@ -630,7 +630,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func openEntryFromBrowser(at index: Int) {
-        guard !isTrashConfirmationPresented, !isArchivePasswordPresented else { return }
+        guard !hasOpenPrompt else { return }
         guard session.selectIndex(index), let entry = session.currentEntry else { return }
         viewMode = .singleImage
         scheduleDecode(url: entry.url, isSlideshowAdvance: false)
@@ -1255,7 +1255,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func toggleSlideshow() {
-        guard !isTrashConfirmationPresented else { return }
+        guard !hasOpenPrompt else { return }
         if session.isSlideshowActive {
             stopSlideshow()
             return
@@ -1504,6 +1504,7 @@ public final class MacViewerModel: ObservableObject {
                 self?.currentSurface = nil
                 self?.currentInfo = nil
                 if let desc = activeEntryDescriptor, desc.isEncrypted, err == .decodeFailed {
+                    self?.stopSlideshow()
                     self?.pendingEncryptedArchiveURL = url
                     self?.archivePasswordFailure = .key("error.archiveWrongPassword")
                 } else if !keepsMessage {

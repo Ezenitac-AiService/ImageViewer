@@ -369,6 +369,7 @@ extension MacViewerModel {
     public func requestNewFolderFromSelection(_ items: [BrowserItem]) {
         guard !isBrowserInputBlocked, !refuseWhileOthersWork(), groupValidation(for: items) == .ok, let parent = currentFolderURL else { return }
         let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [])
+        stopSlideshow()
         promptFiles = WatchedFiles(items.map(\.url))
         newFolderPrompt = NewFolderPromptState(
             name: GroupIntoFolderPlan.uniqueFolderName(base: localized("group.defaultName"), existing: existing),

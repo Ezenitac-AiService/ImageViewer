@@ -469,6 +469,7 @@ extension MacViewerModel {
         batchTrashConfirmation = nil
         newFolderPrompt = nil
         promptFiles = WatchedFiles()
+        cancelOpeningAddress()
         cancelRename()
         if pendingEncryptedArchiveURL != nil { clearActiveArchivePassword() }
     }
