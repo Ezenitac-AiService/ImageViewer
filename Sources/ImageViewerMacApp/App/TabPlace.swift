@@ -7,11 +7,20 @@ final class TabAccess: Sendable {
     let grant: FolderAccessGrant?
     /// The allowed folder; `nil` for an archive or a file that was opened alone.
     let root: URL?
+    /// Set as long as nobody knows whether a saved tab can be opened. The tab is saved again with it.
+    let stored: StoredTab?
 
-    init(grant: FolderAccessGrant?, root: URL?) {
+    init(grant: FolderAccessGrant?, root: URL?, stored: StoredTab? = nil) {
         self.grant = grant
         self.root = root
+        self.stored = stored
     }
+}
+
+/// A tab of the last run as it was saved (`019` FR-008a).
+struct StoredTab: Sendable {
+    let bookmark: Data
+    let tab: SavedWindowList.Tab
 }
 
 /// What a tab shows, in one form for `⌘T`, background tabs, `⌘⇧T`, and restoring (`019` FR-007–FR-008a).
@@ -19,11 +28,12 @@ extension MacViewerModel {
     /// The location that this tab shows, never one that is still being opened. A tab that has shown nothing
     /// yet counts with the one that it was made for; an empty tab has none.
     var place: ClosedTabRecord? {
+        if let madeFor { return madeFor }
         let access = TabAccess(grant: activeAccess, root: authorizedParentRootURL)
         let item = missingLocation?.currentItemID ?? session.currentEntry?.id
         switch session.accessMode {
         case .folder(let url, _):
-            guard url.path != "/" else { return madeFor }
+            guard url.path != "/" else { return nil }
             return ClosedTabRecord(location: .folder(ContainerLocation.canonicalize(url)), currentItemID: item, viewMode: viewMode, grant: access)
         case .archive(let url, _):
             let archive = ContainerLocation.canonicalize(url)
@@ -35,34 +45,86 @@ extension MacViewerModel {
         }
     }
 
-    /// Shows the location that a new tab was made for.
+    /// Shows the location that a tab was made for once it answers. Until then, and when it cannot be opened, the
+    /// tab keeps it, so it is tried again whenever the tab is shown (`019` data-model §3).
     func openMadeForPlace() {
         guard let place = madeFor else { return }
+        let check = UUID()
+        placeCheck = check
+        context.locations.check(place, connectsVolume: true) { [weak self] answer in
+            // Also after the limit, unless the tab is hidden or the user has opened something else in it.
+            guard let self, placeCheck == check, !isTabHidden, !isOpeningArchive else { return }
+            stopWaitingForPlace()
+            switch answer {
+            case .available(let place): showPlace(place)
+            case .missing(let reason, let parent): showMissingPlace(place, reason: reason, nearestParent: parent)
+            }
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: LocationChecks.startLimit)
+            guard let self, placeCheck == check else { return }
+            isWaitingForPlace = missingLocation == nil
+            try? await Task.sleep(for: LocationChecks.shownLimit - LocationChecks.startLimit)
+            guard placeCheck == check, !isTabHidden, !isOpeningArchive else { return }
+            showMissingPlace(place, reason: .noAnswer, nearestParent: nil)
+        }
+    }
+
+    private func stopWaitingForPlace() {
+        placeCheck = nil
+        isWaitingForPlace = false
+    }
+
+    /// The window shows something now, or starts to: what it was made for or waited for does not matter any more.
+    func leavePlace() {
+        stopWaitingForPlace()
+        missingLocation = nil
         madeFor = nil
+    }
+
+    /// Opens a location that has just answered.
+    func showPlace(_ place: ClosedTabRecord) {
+        leavePlace()
         let access = place.grant as? TabAccess
         replaceAccess(with: access?.grant)
         viewMode = place.viewMode
-        guard ClosedTabStack.exists(place) else {
-            // It went away after the tab was made. The tab stays and says so.
-            authorizedParentRootURL = access?.root
-            let mode: AccessMode = place.openedAsSingleFile ? .singleFile(url: place.url)
-                : place.location.isArchive ? .archive(archiveURL: place.url, entryCount: 0) : .folder(rootURL: place.url, bookmarkState: .none)
-            session = ViewerSession(accessMode: mode, entries: [], currentIndex: nil, slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
-                                    localePreference: settings.locale, isSidebarVisible: session.isSidebarVisible)
-            return showMissing(place.url, watch: FileWatch(path: FolderChange.path(of: place.url)), currentItemID: place.currentItemID)
-        }
-        if place.openedAsSingleFile {
+        switch place.kind {
+        case .file:
             if DirectoryEnumerator.videoExtensions.contains(place.url.pathExtension.lowercased()) {
                 openSingleVideo(url: place.url, keepsAccess: true)
             } else {
                 openSingleFile(url: place.url, keepsAccess: true)
             }
-        } else if place.location.isArchive {
+        case .archive:
             authorizedParentRootURL = access?.root
             // Outside an allowed folder the archive has its own grant, which the registry finds again.
             openArchive(url: place.url, acquireSecurityScope: access?.grant != nil, authorizedRoot: access?.root, selectedItemID: place.currentItemID)
-        } else {
-            openFolder(url: place.url, persistBookmark: false, authorizedParentRoot: access?.root ?? place.url, selectedItemID: place.currentItemID)
+        case .folder:
+            guard !openFolder(url: place.url, persistBookmark: false, authorizedParentRoot: access?.root ?? place.url,
+                              selectedItemID: place.currentItemID) else { return }
+            // It answered, but its content cannot be listed.
+            madeFor = place
+            showMissingPlace(place, reason: .unreadable, nearestParent: place.url.deletingLastPathComponent())
         }
+    }
+
+    /// The tab stays and says what is known about its location.
+    private func showMissingPlace(_ place: ClosedTabRecord, reason: MissingLocation.Reason, nearestParent: URL?) {
+        isWaitingForPlace = false
+        viewMode = place.viewMode
+        let access = place.grant as? TabAccess
+        replaceAccess(with: access?.grant)
+        authorizedParentRootURL = reason == .noAnswer ? nil : access?.root
+        // Views look at the folder of the session. One that does not answer would stop the whole app.
+        let folder = reason == .noAnswer ? URL(fileURLWithPath: "/") : place.url
+        let mode: AccessMode = switch reason == .noAnswer ? .folder : place.kind {
+        case .file: .singleFile(url: folder)
+        case .archive: .archive(archiveURL: folder, entryCount: 0)
+        case .folder: .folder(rootURL: folder, bookmarkState: .none)
+        }
+        session = ViewerSession(accessMode: mode, entries: [], currentIndex: nil, slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
+                                localePreference: settings.locale, isSidebarVisible: session.isSidebarVisible)
+        show(MissingLocation(name: LogRedactor.sanitize(place.url.lastPathComponent), reason: reason, watch: FileWatch(path: place.url.path),
+                             nearestParent: nearestParent, currentItemID: place.currentItemID))
     }
 }

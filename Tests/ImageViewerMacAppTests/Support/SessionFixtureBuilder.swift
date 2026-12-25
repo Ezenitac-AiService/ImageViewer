@@ -17,7 +17,7 @@ struct SessionFixture {
 
     nonisolated static let names = (1...6).map { String(format: "img%03d.png", $0) }
 
-    static func build(count: Int = 6, access: FolderAccessRegistry? = nil) throws -> SessionFixture {
+    static func build(count: Int = 6, access: FolderAccessRegistry? = nil, locations: LocationAccess = LocationAccess()) throws -> SessionFixture {
         let root = try GalleryFixtureBuilder.makeTempRoot("iv-019")
         let a = try GalleryFixtureBuilder.makeFolder("A", in: root)
         let b = try GalleryFixtureBuilder.makeFolder("B", in: root)
@@ -31,7 +31,7 @@ struct SessionFixture {
         let trash = FolderTrashOperator(trash: try GalleryFixtureBuilder.makeFolder("FakeTrash", in: root))
         let store = SettingsStore(fileURL: root.appendingPathComponent("settings.json"))
         return SessionFixture(root: root, a: a, b: b, nested: nested, archive: archive, trash: trash, store: store,
-                              context: access.map { ViewerAppContext(settingsStore: store, access: $0) } ?? ViewerAppContext(settingsStore: store))
+                              context: ViewerAppContext(settingsStore: store, access: access ?? FolderAccessRegistry(), locationAccess: locations))
     }
 
     /// An archive with these files of folder A, made by the system's own tool.

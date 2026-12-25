@@ -1123,7 +1123,7 @@ struct SessionFileChangeTests {
     @Test("The missing-folder text fits in both languages", arguments: ["ko", "en"])
     func missingFolderText(language: String) throws {
         let path = try #require(Bundle.module(forLocalization: language))
-        for key in ["missing.message", "missing.openParent", "batch.busyElsewhere"] {
+        for key in ["missing.message", "missing.notFound", "missing.unreadable", "missing.noAnswer", "missing.openParent", "batch.busyElsewhere"] {
             let text = path.localizedString(forKey: key, value: "?", table: nil)
             #expect(text != "?")
             let host = NSHostingView(rootView: Text(text).fixedSize(horizontal: false, vertical: true).frame(width: 420))

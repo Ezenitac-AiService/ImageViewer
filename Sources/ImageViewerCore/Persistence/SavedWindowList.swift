@@ -113,20 +113,38 @@ public struct SavedWindowList: Equatable, Sendable, Codable {
         return result
     }
 
-    /// The item of a saved tab, or `nil` when it is missing, of another kind, reached through a symlink, or
-    /// not inside `root` (CWE-22).
-    public static func resolve(_ tab: Tab, root: URL) -> URL? {
-        let parts = tab.relativePath.isEmpty ? [] : tab.relativePath.split(separator: "/", omittingEmptySubsequences: false)
+    /// The names below the folder of the grant, or `nil` when the path cannot come from this app.
+    private static func parts(of tab: Tab) -> [String]? {
+        let parts = tab.relativePath.isEmpty ? [] : tab.relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard !tab.relativePath.contains("\0"), parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+        return parts
+    }
+
+    /// Where the item of a saved tab should be, without a look at the disk. It is only good for a name on screen:
+    /// `resolve` decides what may be opened. `nil` when the path cannot come from this app.
+    public static func expectedURL(_ tab: Tab, root: URL) -> URL? {
+        parts(of: tab)?.reduce(root) { $0.appendingPathComponent($1, isDirectory: false) }
+    }
+
+    /// The item of a saved tab when it can be opened, and what is known about it. An item that is reached through a
+    /// symlink, or is not inside `root`, counts as not found (CWE-22). This can take any time on a network volume.
+    public static func resolve(_ tab: Tab, root: URL) -> (url: URL?, state: LocationState) {
+        guard let parts = parts(of: tab) else { return (nil, .notFound) }
         var url = root
         for part in parts {
-            url.appendPathComponent(String(part), isDirectory: false)
-            guard (try? PathGuard.validateContainedItem(url, inside: root)) != nil else { return nil }
+            url.appendPathComponent(part, isDirectory: false)
+            do {
+                try PathGuard.validateContainedItem(url, inside: root)
+            } catch ViewerError.symlinkRejected {
+                return (nil, .notFound)
+            } catch {
+                let state = LocationState.of(url, isFolder: tab.kind == .folder)
+                return (nil, state == .available ? .notFound : state)
+            }
         }
-        var isFolder: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue == (tab.kind == .folder) else { return nil }
-        if tab.kind == .archive, !DirectoryEnumerator.archiveExtensions.contains(url.pathExtension.lowercased()) { return nil }
-        return url
+        if tab.kind == .archive, !DirectoryEnumerator.archiveExtensions.contains(url.pathExtension.lowercased()) { return (nil, .notFound) }
+        let state = LocationState.of(url, isFolder: tab.kind == .folder)
+        return (state == .available ? url : nil, state)
     }
 }
 

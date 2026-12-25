@@ -18,6 +18,12 @@ final class WindowCoordinator {
     let allowsTabs: Bool
     private var restoreSetting: AnyCancellable?
     var hasRestored = false
+    /// The tabs of the last run whose locations are still being checked.
+    var restoring: RestoringWindows?
+    /// Items from Finder that came before the first restored windows were there.
+    var waitingOpens: [[URL]] = []
+    var hasLaunched = false
+    private(set) var reopening: Task<Void, Never>?
     var notRestoredCount = 0
     /// The tabs closed in this run (FR-008).
     private(set) var closedTabs = ClosedTabStack() {
@@ -63,6 +69,7 @@ final class WindowCoordinator {
     /// Opens every folder and archive in its own window or tab, and the images of one folder in one.
     func open(_ urls: [URL]) {
         restoreSavedWindows()  // what the user opens now comes to the front of it
+        if restoring?.isInFirstStep == true { return waitingOpens.append(urls) }
         let targets = Self.targets(in: urls)
         for url in targets.prefix(Self.maxItemsPerRequest) {
             let opensTab = context.settings.settings.finderOpenTarget == .newTab
@@ -81,7 +88,7 @@ final class WindowCoordinator {
     }
 
     func openEmptyWindowIfNeeded() {
-        if controllers.isEmpty { openWindow() }
+        if controllers.isEmpty, restoring == nil { openWindow() }
     }
 
     static func targets(in urls: [URL]) -> [URL] {
@@ -97,14 +104,19 @@ final class WindowCoordinator {
         }
     }
 
+    /// A new window in front, or right behind `neighbor`.
     @discardableResult
-    func openWindow() -> MacViewerModel {
+    func openWindow(behind neighbor: ViewerWindowController? = nil) -> MacViewerModel {
         let controller = makeController()
         controller.loadContentIfNeeded()
         place(controller.window)
         controllers.append(controller)
-        setFront(controller.model)
-        controller.window.makeKeyAndOrderFront(nil)
+        if let neighbor {
+            controller.window.order(.below, relativeTo: neighbor.window.windowNumber)
+        } else {
+            setFront(controller.model)
+            controller.window.makeKeyAndOrderFront(nil)
+        }
         return controller.model
     }
 
@@ -185,17 +197,32 @@ final class WindowCoordinator {
         openTab(front.model?.place)
     }
 
-    /// `⌘⇧T`: the tab that was closed last. One whose location is gone is reported and opens nothing.
+    /// `⌘⇧T`: the tab that was closed last. One whose location cannot be opened is reported and opens nothing.
+    /// Several requests are answered one after another, so the tabs return in their order.
     func reopenClosedTab() {
         guard front.allowsTabCommands else { return }
-        switch closedTabs.popFirstAvailable() {
-        case .available(let record): openTab(record)
-        case .unavailable(let record):
-            let model = front.model ?? openWindow()
-            model.gallery.post(.closedTabUnavailable, .key("tab.unavailable", name: LogRedactor.sanitize(record.url.lastPathComponent)))
-        case nil: break
+        let before = reopening
+        reopening = Task { [weak self] in
+            await before?.value
+            await self?.reopenNewestClosedTab()
         }
     }
+
+    private func reopenNewestClosedTab() async {
+        guard front.allowsTabCommands, let record = closedTabs.takeNewest() else { return }
+        switch await context.locations.answer(for: record, connectsVolume: true, within: LocationChecks.shownLimit) {
+        case .available(let place):
+            // A prompt may have opened meanwhile.
+            guard front.allowsTabCommands else { return closedTabs.push(record) }
+            openTab(place)
+        case .missing(let reason, _):
+            if reason == .noAnswer { closedTabs.keepAsOldest(record) }
+            let model = front.model ?? openWindow()
+            model.gallery.post(.closedTabUnavailable, .key(reason.textKey, name: LogRedactor.sanitize(record.url.lastPathComponent)))
+        }
+    }
+
+    func rememberClosed(_ record: ClosedTabRecord) { closedTabs.push(record) }
 
     // MARK: Always on Top (FR-022, contract C10)
 

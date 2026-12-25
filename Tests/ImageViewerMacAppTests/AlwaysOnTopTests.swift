@@ -43,7 +43,7 @@ struct AlwaysOnTopTests {
     }
 
     @Test("New and reopened tabs take the state of their window, and new windows start with it off")
-    func newTabs() throws {
+    func newTabs() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
@@ -51,7 +51,7 @@ struct AlwaysOnTopTests {
         c.toggleAlwaysOnTop()
         c.newTab()
         c.front.model?.window?.close()
-        c.reopenClosedTab()
+        await f.reopen()
         c.openBackgroundTab(try #require(c.front.model?.place))
         #expect(c.tabGroups.count == 1 && c.tabGroups[0].count == 3 && levels(c.controllers) == onTop && c.front.isAlwaysOnTop)
         c.open([f.files.b])

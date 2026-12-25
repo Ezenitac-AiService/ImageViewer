@@ -66,4 +66,24 @@ struct FolderAccessGrantTests {
         two.releaseActiveSecurityScope()
         #expect(log.events == ["start A", "stop A"])
     }
+
+    @Test("A stored bookmark leads to its folder, and one of a deleted or trashed folder, or junk, leads nowhere (T114)")
+    func storedFolders() throws {
+        let root = try GalleryFixtureBuilder.makeTempRoot("iv-019")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MacBookmarkStore()
+        let folder = try GalleryFixtureBuilder.makeFolder("a", in: root), trash = try GalleryFixtureBuilder.makeFolder(".Trash", in: root)
+        let bookmark = try store.createBookmark(for: folder)
+        #expect(MacBookmarkStore.expectedURL(of: bookmark)?.lastPathComponent == "a")
+        for connects in [false, true] {
+            guard case .found(let url) = store.folder(of: bookmark, connectsVolume: connects) else { return #expect(Bool(false)) }
+            #expect(url.lastPathComponent == "a")
+        }
+        func isGone(_ data: Data) -> Bool { if case .gone = store.folder(of: data, connectsVolume: false) { true } else { false } }
+        let trashed = trash.appendingPathComponent("a")
+        try FileManager.default.moveItem(at: folder, to: trashed)
+        #expect(isGone(bookmark))
+        try FileManager.default.removeItem(at: trashed)
+        #expect(isGone(bookmark) && isGone(Data("junk".utf8)))
+    }
 }

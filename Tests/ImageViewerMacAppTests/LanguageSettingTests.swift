@@ -140,7 +140,7 @@ struct LanguageSettingTests {
         let en = try table("en"), ko = try table("ko")
         try await withModel { model, _ in
             for (message, key, value) in [(LocalizedMessage.tabsNotRestored(3), "tabs.notRestored", 3 as CVarArg),
-                                          (.key("tab.unavailable", name: "gone"), "tab.unavailable", "gone" as CVarArg)] {
+                                          (.key("missing.notFound", name: "gone"), "missing.notFound", "gone" as CVarArg)] {
                 model.updateGallerySettings { $0.locale = .ko }
                 model.gallery.post(.tabsNotRestored, message)
                 #expect(model.gallery.notice?.text == String(format: ko[key]!, value))
