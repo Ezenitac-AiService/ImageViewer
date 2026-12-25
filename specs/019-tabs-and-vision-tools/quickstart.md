@@ -5,7 +5,7 @@ Data: [data-model.md](./data-model.md).
 
 ## Prerequisites
 
-- Apple Silicon Mac with `macOS 26` or later and full Xcode. The full run happens on the development Mac.
+- Apple Silicon Mac with `macOS 27` or later and full Xcode (Swift 6.4 or later). The full run happens on the development Mac.
 - For time and memory limits also the daily-use Mac, the MacBook Neo (section "Daily-use Mac"). The Swift toolchain of the Command Line Tools is enough there.
 - Use disposable copies of files only. The app checks move files to the Trash.
 
@@ -22,7 +22,7 @@ It works in this order. The separation matters: recognition can fail when severa
 | Part | How |
 |------|-----|
 | 1. Build: normal, TSan, ASan | side by side, each with its own scratch path |
-| 2. `ImageRecognizerTests` in all three variants | one after another |
+| 2. `ImageRecognizerTests` and `AccurateImageRecognizerTests` in all three variants | one after another. GitHub leaves out the second one (R17), so only this run proves it |
 | 3. Timing suites (`*PerfTests`, every test with a limit) in all three variants | one after another, nothing else running |
 | 4. All other tests in all three variants | side by side |
 | 5. Governance tests and checks, packaging, bundle and launch check | one after another |

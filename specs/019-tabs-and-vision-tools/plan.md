@@ -10,7 +10,7 @@ moves out of the model, and the app creates its own windows instead of leaving t
 reopening, optional restoring, and Always on Top build on this. Text and QR recognition use the system's
 on-device recognition inside the isolated decoder helper.
 
-Delivery is in three pull requests, with two smaller ones for gaps found afterwards (④ checks, ⑤ locations): ① independent windows, ② tabs, restoring, and Always on Top, ③
+Delivery is in three pull requests, with three smaller ones afterwards (④ checks, `macOS 27` as the minimum, ⑤ locations): ① independent windows, ② tabs, restoring, and Always on Top, ③
 recognition. Evidence is in [research.md](./research.md).
 
 ## Technical Context
@@ -30,10 +30,9 @@ packaged-app checks from [quickstart.md](./quickstart.md). The full run happens 
 and runs `macOS 27.3.1` since 2026-12-24. The numbers of R1–R15 come from `macOS 27.3` on it
 
 **Development Mac**: MacBook Pro 14-inch, M5 (10 cores), 32 GB, `macOS 27.3.1`, Xcode 27.3, Swift 6.4.4. Runs the local full run. GitHub CI
-adds `macOS 26` with Swift 6.3. The installed iOS simulators are not used, because the app is for macOS only
+runs on `macOS 27` too (image `xcode-27`, R17). The installed iOS simulators are not used, because the app is for macOS only
 
-**Target Platform**: `macOS 26` or later, Apple Silicon. `macOS 27` becomes the minimum in a pull request of its own after pull request ③
-(Constitution "Transition to `macOS 27`")
+**Target Platform**: `macOS 27` or later, Apple Silicon (FR-026, R17). Pull requests ① to ④ merged while the minimum was `macOS 26`
 
 **Project Type**: Desktop app with an isolated XPC decoder helper
 
@@ -50,7 +49,7 @@ No open "NEEDS CLARIFICATION" items.
 
 ## Constitution Check
 
-*GATE: checked against `v5.1.0` before Phase 0 and again after Phase 1, and against `v6.0.0` on 2026-12-24. PASS means the design complies. OPEN means the design complies but the code or the checks do not yet; the named tasks close it.*
+*GATE: checked against `v5.1.0` before Phase 0 and again after Phase 1, against `v6.0.0` on 2026-12-24, and against `v6.1.0` on 2026-12-25 (only the tests of the real text recognition changed, T135). PASS means the design complies. OPEN means the design complies but the code or the checks do not yet; the named tasks close it.*
 
 | Principle / Gate | Status | Evidence / Notes |
 |------------------|--------|------------------|
@@ -66,10 +65,10 @@ No open "NEEDS CLARIFICATION" items.
 | VIII. License, clean-room | PASS | System frameworks and common conventions only. |
 | Safety caps, responsiveness at scale | PASS | New caps in data-model §3–§4. Budget tests for `FolderChange` with 10,000 items, tab switching, and memory. |
 | Target devices (`v6.0.0`) | OPEN | The time and memory limits were measured on the MacBook Neo (R1–R15 and the Verification log up to `aea562a`). T119 checked there what T115–T118 affect, and every limit was met. T127 checks what T114 affects. |
-| Build, lint and test gate (`v6.0.0`) | PASS | Local full run and division of the CI checks: T123, T124 (PR ④), and T128 are done. T119 proved them on the last change of the code in PR ③, `c0ae1b7` (R16). |
+| Build, lint and test gate (`v6.0.0`) | PASS | Local full run and division of the CI checks: T123, T124 (PR ④), and T128 are done. T119 proved them on the last change of the code in PR ③, `c0ae1b7` (R16). For `macOS 27` they are proven by T134 (R17). |
 | Default behavior stability | PASS | Both new settings default to today's behavior (FR-024). Existing tests pass with one window and no weakened check (SC-011). Independent windows are a stated correction. |
 
-**Gate result**: The design passes `v6.0.0` without violations. Two rows are OPEN, both only for PR ⑤. Pull request ③ does not merge before T115–T118, T129, T123–T125, and T128 are done
+**Gate result**: The design passes `v6.1.0` without violations. Two rows are OPEN, both only for PR ⑤. Pull request ③ does not merge before T115–T118, T129, T123–T125, and T128 are done
 and T119 has proven them. That is the case since 2026-12-25. T114 and T130 are not part of it; the next release waits for T114, T130, and T127.
 
 **Post-design re-check**: PASS after one correction. The first design sent the decoded picture to the helper,
@@ -163,8 +162,13 @@ merged, the branch takes over the new checks (T128). The packaged-app check and 
 ### PR ④ Checks of a pull request (Constitution `v6.0.0`, R16)
 
 The local full run as one command (T123) and the shorter CI (T124). It changes no code of the app. It starts from `main` and carries the
-constitution, the public documents, and the documents of `019` in their present state, so that PR ③ gets the same files back from `main`. It merges
-before PR ③. It has to be opened before 2026-12-25, also as a draft; otherwise T123 and T124 are done in PR ③ (Constitution "Transition to `macOS 27`").
+constitution, the public documents, and the documents of `019` in their present state, so that PR ③ gets the same files back from `main`. It merged
+before PR ③.
+
+### PR for `macOS 27` (FR-026, R17)
+
+The minimum of app and helper, the runner of every GitHub job, and the public documents change together (T131–T135). It changes no feature.
+It merges after PR ③ and before PR ⑤. The ruleset of `main` has to require the new names of the checks when it merges, which only the owner changes.
 
 ### PR ⑤ Locations that cannot be read or do not answer, and an old message over an empty folder (US1, US2, FR-008, FR-008a)
 
@@ -187,10 +191,9 @@ T114, T130, and their check T127. It starts from `main` after the pull request f
 | A location on a network volume or in iCloud Drive can take any time to answer ([Apple](https://developer.apple.com/documentation/foundation/improving-performance-and-stability-when-accessing-the-file-system)) | It never blocks the start: its tab stays and is checked when it is shown (C6, T114). Its check holds no thread that other tasks need, and the start connects no volume (R9) |
 | The call that names the browser may still open the app of the site (R13) | Checked in the packaged app (T125): the address opens in the browser. The app of the site opened only with the call used until T117 |
 | A stuck recognition could block all later ones until the app is started again (R12, reported for an older interface on `macOS 27`) | Accepted as a known limit and named in the pull request. Letting the helper end itself was rejected, because it can delay and break the decoding of healthy images (R12) |
-| PR ④ is not opened before 2026-12-25 | T123 and T124 stay in PR ③, which may merge on `macOS 26` |
-| Accurate recognition is reported to fail on the `macOS 27` image of GitHub (R16) | Not part of `019`. It is tried first in the pull request for `macOS 27`, before the runner changes |
+| Accurate recognition fails on the `macOS 27` image of GitHub (R16) | Tried first in the pull request for `macOS 27` (T132, R17). It fails there, on every compute device. GitHub leaves out exactly the 8 tests that need it (T135), and the local full run needs all of them in every variant |
 | The development Mac is faster than the daily-use Mac and has more memory, so a slow or large feature may go unnoticed | Limits are checked on the MacBook Neo (T119). What was not checked there is listed as unverified in the pull request |
-| `macOS 26` and Swift 6.3 cannot be checked on the development Mac | The build and the functional tests of CI stay required before the merge |
+| The image of GitHub has an older `macOS 27` and Swift than the development Mac (R17) | The build and the functional tests of CI stay required before the merge |
 
 ## Complexity Tracking
 

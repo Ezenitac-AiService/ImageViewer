@@ -6,7 +6,7 @@
 
 **Tests**: REQUIRED (Constitution III). Every test task is written first and MUST fail for the expected reason before its implementation task starts.
 
-**Organization**: Tasks are grouped by user story. The stories ship in three pull requests, and two smaller ones follow from Phase 16 (spec, Delivery):
+**Organization**: Tasks are grouped by user story. The stories ship in three pull requests, and three smaller ones follow from Phases 16 and 17 (spec, Delivery):
 
 | Pull request | Phases | Stories |
 |--------------|--------|---------|
@@ -14,6 +14,7 @@
 | ② Tabs, restoring, Always on Top | 4–5 | US2, US5 |
 | ③ Recognition | 6–8, 16 (T115–T122, T125, T128) | US3, US4 |
 | ④ Checks of a pull request | 16 (T123, T124) | none (Constitution `v6.0.0`) |
+| `macOS 27` as the minimum | 17 (T131–T135) | none (FR-026) |
 | ⑤ Locations that cannot be read or do not answer, and an old message over an empty folder | 16 (T114, T130, T127) | US1, US2 |
 
 ## Format: `[ID] [P?] [Story] Description`
@@ -242,7 +243,7 @@
 ```text
 Phase 1 → Phase 2 → Phase 3 → Phases 9–15 (US1, PR ①)  ─┬→ Phase 4 (US2) → Phase 5 (US5)   PR ②
                                                         └→ Phase 6 (US3) → Phase 7 (US4) → Phase 8 → Phase 16   PR ③
-T123 → T124 (PR ④) → T128 (PR ③)        macOS 27 → T114 → T130 → T127 (PR ⑤)
+T123 → T124 (PR ④) → T128 (PR ③)        T131 → T132 → T133 → T135 → T134 (macOS 27) → T114 → T130 → T127 (PR ⑤)
 ```
 
 - **US1** blocks every other story.
@@ -298,7 +299,7 @@ Task: "FileOperationLock in Sources/ImageViewerMacApp/Platform/FileOperationLock
 
 ## Verification log
 
-Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T102, T107, T113, T115–T118, T119, T123, T124, T125, T127, T128, T129, and T130.
+Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T102, T107, T113, T115–T118, T119, T123, T124, T125, T127, T128, T129, T130, T132, T134, and T135.
 
 ### PR ① Independent windows (2026-12-23, Apple Silicon, macOS 27.3)
 
@@ -649,6 +650,21 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
 - **T129** (2026-12-25, MacBook Neo): the test failed first with a contrast of `1.0` to 1 in the light appearance. After the change the message of an empty folder was
   seen in the packaged app in the light appearance.
 
+### PR for `macOS 27` (2026-12-25, development Mac, `macOS 27.3.1`)
+
+- **T131–T133**: against the old state (`b72d5aa`) nine tests of `test_verify_repo_governance.py` and all three of `test_render_release_notes.py` failed, and the bundle check refused
+  the old package (`26.0`). The release notes were changed before their test had run, so its failure was confirmed afterwards on a copy of the old state. After the change all 65 tests of the checks pass.
+- **T134**, commit `a59a1ae`: the full run passes in 10.5 min. 719 tests ran once in each of the three variants, and every limit was met at the first attempt. Restoring 20 tabs
+  delays the first image by `371 ms` (limit `500 ms`). In the packaged app, `LSMinimumSystemVersion` and the `minos` of the binary are `27.0` for app and helper. It opened a
+  picture, and text recognition found both of its lines, one Korean and one English.
+- **T132**: every GitHub job runs on `xcode-27`. There the 8 tests that need the accurate text recognition failed, because `macOS` cannot prepare it on that image. Choosing the CPU
+  or the GPU gives the same error (R17). T135 decides what follows.
+- **T135**: the new tests of the checks failed first. The 8 tests moved without a change of what they check. On commit `a98b75d` GitHub passes the build, 682 functional tests, packaging, and the
+  launch check ([run 51718639852](https://github.com/Ezenitac-AiService/ImageViewer/actions/runs/51718639852)). With the 8 tests and the 30 timing tests that are all 720.
+- **T134, repeated after T135**, commit `a98b75d`: the full run passes in 9.7 min. 720 tests ran once in each of the three variants, also the 8 that GitHub leaves out, and every limit was met at
+  the first attempt. Restoring 20 tabs delays the first image by `401 ms` (limit `500 ms`). T135 changed no code of the app, so the check of the packaged app above stays valid.
+- **Not checked**: the MacBook Neo, and the refusal to start on `macOS 26`, because no such Mac is available.
+
 ## Phase 9: Convergence
 
 **Purpose**: Gaps found in pull request ①. Complete this phase before pull request ① merges and before T036.
@@ -748,3 +764,13 @@ code. Complete this phase before pull request ① merges and before T036. Write 
 - [ ] T114 [US2] Open no tab for a closed or saved location that exists but cannot be read. Today `ClosedTabStack.exists` in `Sources/ImageViewerCore/Session/ClosedTabStack.swift` and `SavedWindowList.resolve` in `Sources/ImageViewerCore/Persistence/SavedWindowList.swift` only check that the item is there. For a folder without read permission `⌘⇧T` therefore leaves an empty tab without a location, and the closed-tab notice does not appear; restoring neither skips nor counts such a tab. Use the rule for an available location in data-model.md §3 `ClosedTabStack`: open the location once for reading, with the access of the record held, and neither list nor read its content, so that 40 saved tabs keep the start within SC-004a. Do this side by side on threads of its own, not on the main actor and not in tasks of Swift's shared thread pool, with the rules and time limits of data-model.md §3 (R9), because today `restoreSavedWindows` in `Sources/ImageViewerMacApp/App/WindowRestoring.swift` resolves bookmarks and looks for every location on the main actor. No front tab waits for the check of another location. A location without an answer at the start, or on a volume that is not connected, keeps its tab and its stored bookmark. Resolve bookmarks at the start with `withoutMounting` and `withoutUI` in `Sources/ImageViewerMacApp/Platform/MacPlatformAdapters.swift`; only a tab that is shown and `⌘⇧T` may connect a volume. An answer that comes late still opens the tab. Measure the restore test of `Tests/ImageViewerMacAppTests/WindowRestoreTests.swift` (or its `*PerfTests` suite after T123) three times before and three times after the change, and record the values: before it, the development Mac needs `410–489 ms` of `500 ms` (R16). Do not raise the limit. Do not say that such a location was not found, moved, or trashed, as `tab.unavailable` and `missing.message` do today: add data-model.md `MissingLocation.reason` in `Sources/ImageViewerMacApp/App/SharedFileChanges.swift` and a localized text in `ko` and `en` for each reason, and use the texts for `notFound`, `unreadable`, and `noAnswer` for the notice of `⌘⇧T` in `Sources/ImageViewerMacApp/App/WindowCoordinator.swift` as well. This covers a restored tab whose location goes away or becomes unreadable before it is first shown. That tab stays. Restoring counts such a location in its existing notice. Let the next `⌘⇧T` try the one before it, and keep a record without an answer as the oldest one. Test first with real files without permission in `Tests/ImageViewerCoreTests/Session/ClosedTabStackTests.swift`, `Tests/ImageViewerCoreTests/Persistence/SavedWindowListTests.swift`, `Tests/ImageViewerMacAppTests/TabFlowTests.swift`, and `Tests/ImageViewerMacAppTests/WindowRestoreTests.swift`, for a folder, an archive, and a single file, and with 40 locations that never answer, injected at the system boundary: the start stays within SC-004a, controls respond, and other tasks of the app still run. Also test a front tab without an answer, an answer after the limit, a location that is asked for twice, a deleted folder beside a volume that is not connected, and a quit while a location is still unknown. Add the fix to `CHANGELOG.md` and `CHANGELOG.en.md` (FR-025). Per US2/AC5, FR-008, FR-008a, FR-023, SC-004, SC-004a, C5, C6, R9, spec Edge Case "Restoring at start", and Constitution VII "Honest Outcomes" (partial; depends on T123, T124, and the pull request for `macOS 27`)
 - [ ] T130 [US1] Take the message of an earlier failure away when a folder without images is opened. Today `openFolder` in `Sources/ImageViewerMacApp/App/ImageViewerApp.swift` clears `diagnostic` only through `scheduleDecode`, so when the folder has no image, for example "The archive is corrupted or unsupported." of an archive refused before stays over the empty folder. This is so since before `019`. Keep the message when the opening itself fails. Test first in `Tests/ImageViewerMacAppTests/RecognitionFlowTests.swift`: a refused archive and then an empty folder, and a folder that cannot be read. Per Constitution VII "Honest outcomes" (contradicts; found in T119)
 - [ ] T127 [US2] After T114, T130, and the last edit, run the command of T123 on the last commit, put its record into the pull request, and see the checks of GitHub pass on the same commit. Record the delay of restoring 20 tabs on the MacBook Neo, together with the user (SC-004a); if it is over `500 ms`, add a task that makes the start faster, and do not raise the limit. Check steps 2, 5, 10, 12, and 15–17 of "PR ②" in `specs/019-tabs-and-vision-tools/quickstart.md` in the packaged app on disposable files, and every other step that the change turns out to affect. Name a real network volume as unverified if none is available. Record the results in the Verification log of `specs/019-tabs-and-vision-tools/tasks.md`, per Constitution VI "Packaged-App Check Before Merge" and "Traceability & Convergence Gate" (missing; depends on T114, T130)
+
+## Phase 17: `macOS 27` as the minimum
+
+**Purpose**: Move the app, packaging, checks, and public documents from `macOS 26` to `macOS 27` in one pull request (FR-026, research R17, Constitution "Current-Major OS Support Policy"). It comes after pull request ③ and before pull request ⑤. No feature changes. Write each test first and see it fail.
+
+- [X] T131 Require `macOS 27.0` in `Package.swift` (tools version `6.4`), `packaging/macos/Info.plist.in`, and `packaging/macos/DecoderService.Info.plist.in`. `packaging/verify/assert-macos-bundle.sh` expects `27.0`. `packaging/verify/verify-repo-governance.py` refuses another minimum, support claims for `macOS 15` or `26` in current documents and in the release notes, and availability checks at or below `27`. Tests in `packaging/verify/test_verify_repo_governance.py`. Per FR-026
+- [X] T132 Run every GitHub job on `xcode-27` in `.github/workflows/ci.yml`, `.github/workflows/dependency-audit.yml`, and `.github/workflows/release.yml`. First try `ImageRecognizerTests` there and record the result in R17; what fails there is decided in T135. Name the required checks "Build, Test & Package" and "Governance Audit". The governance check refuses every other runner. Tests in `packaging/verify/test_verify_repo_governance.py`. Per FR-026, R16, and R17 (depends on T131)
+- [X] T133 Name `macOS 27` in the Korean and English public documents, the issue template, and the release notes, and say there that `macOS 26` and earlier are no longer supported and what their users can keep. `packaging/verify/render-release-notes.py` reads the launch record under the name that `release.yml` writes. Test in `packaging/verify/test_render_release_notes.py`. Remove the item "Transition to `macOS 27`" from `.specify/memory/constitution.md`. Per FR-025 and FR-026 (depends on T132)
+- [X] T135 Leave out on GitHub the 8 tests that need an answer of the accurate text recognition, and no other, because `macOS` cannot prepare it on the image `xcode-27` (found in T132, R17). Move them unchanged into the suite `AccurateImageRecognizerTests` in `Tests/ImageViewerMacAppTests/AccurateImageRecognizerTests.swift`. The test steps of `.github/workflows/ci.yml` and `.github/workflows/release.yml` leave out this suite and the timing tests. `packaging/verify/verify-repo-governance.py` names each of the 8 tests and refuses any other that is left out. `packaging/verify/local-check.py` runs them in all three variants. Tests first, in `packaging/verify/test_verify_repo_governance.py` and `packaging/verify/test_local_check.py`. Per FR-013, FR-026, and Constitution "Tests of the real text recognition" (depends on T132)
+- [X] T134 After T131–T133, T135, and the last edit, run the command of T123 on the last code commit and put its record into the pull request. See the checks of GitHub pass. Check in the packaged app that app and helper name `27.0`, that it starts and shows an image, and that text recognition works. Name what was not checked on the MacBook Neo. Record the results in the Verification log. Per Constitution VI (depends on T133, T135)

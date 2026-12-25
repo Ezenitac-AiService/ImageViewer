@@ -1,7 +1,7 @@
 name: Governance & Zero-Dependency Audit
 
 # Enforces zero external Swift packages, retired-path removal, ko/en string parity,
-# bidirectional bilingual doc links, the macOS 26 platform baseline, and the division of the checks (Constitution v6.0.0).
+# bidirectional bilingual doc links, the macOS 27 platform baseline, and the division of the checks (Constitution v6.0.0).
 
 on:
   push:
@@ -14,8 +14,8 @@ permissions:
 
 jobs:
   audit:
-    name: Governance Audit (macos-26)
-    runs-on: macos-26
+    name: Governance Audit
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Run the tests of the checks

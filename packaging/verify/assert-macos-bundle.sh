@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Asserts arm64-only architecture, LSMinimumSystemVersion=26.0, strict codesign,
-# and least-privilege App Sandbox entitlements (Constitution v5.0.0, macOS 26+ baseline).
+# Asserts arm64-only architecture, LSMinimumSystemVersion=27.0, strict codesign,
+# and least-privilege App Sandbox entitlements (Constitution v6.0.0, macOS 27+ baseline).
 set -euo pipefail
 
-EXPECTED_MIN_OS="26.0"
+EXPECTED_MIN_OS="27.0"
 
 APP_PATH="${1:?Usage: assert-macos-bundle.sh <path-to-ImageViewer.app>}"
 BIN_PATH="${APP_PATH}/Contents/MacOS/ImageViewerMacApp"
@@ -106,4 +106,4 @@ for xpc_forbidden in \
   fi
 done
 
-echo "OK: bundle verified (arm64, macOS 26.0+, least-privilege App Sandbox + standalone XPC helper)."
+echo "OK: bundle verified (arm64, macOS 27.0+, least-privilege App Sandbox + standalone XPC helper)."

@@ -275,10 +275,6 @@ third-party attribution, and courteous upstream boundaries at all times.
     that no longer receives Apple security updates, so untrusted image parsing never depends on EOL
     OS codecs. Users on excluded OS versions keep the last release that supported them, and release
     notes MUST say so.
-  - **Transition to `macOS 27`**: The code, packaging, CI, and public documents move from `macOS 26`
-    together in a pull request of their own, before the next release. Until it merges, public
-    documents MUST keep naming `macOS 26`, and pull requests opened before 2026-12-25 MAY merge on
-    that baseline with the `macos-26` runner. That pull request removes this item.
   - **Excluded / Unsupported Platforms**: **`iOS`** (currently unsupported; no active target or CI),
     **`Linux Ubuntu Desktop`**, **`Android`**, **Intel `x86_64` `macOS`**,
     **`macOS 26 Tahoe` and earlier**, and **`Windows`** are excluded from active
@@ -384,7 +380,8 @@ third-party attribution, and courteous upstream boundaries at all times.
   - **GitHub CI (merge gate)**: Official GitHub Actions Apple Silicon runners with the image for the
     supported `macOS` ([`xcode-27`](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
     which runs on `macOS 27`) MUST pass the build, the functional
-    tests, packaging, the launch check, and the governance checks once per pull request commit. They
+    tests (except those of the real text recognition below), packaging, the launch check, and the
+    governance checks once per pull request commit. They
     prove that the project builds and starts on a clean machine and not only on the development Mac.
     A self-hosted runner MUST NOT be connected while the repository is public, because a pull request
     could run foreign code on it ([GitHub](https://docs.github.com/en/actions/reference/security/secure-use)).
@@ -398,6 +395,12 @@ third-party attribution, and courteous upstream boundaries at all times.
     limit for CI or a virtual machine MUST NOT exist. A wider limit for a sanitizer MAY exist, because
     the tool itself slows the app down, but MUST NOT be cited as proof that the real one is met. A
     missed limit MUST be answered by a faster app, not by a higher limit (Principle IV).
+  - **Tests of the real text recognition**: They MUST pass in the local full run in every variant and
+    MUST NOT be skipped there. GitHub CI, also after the merge and before a release, does not run them
+    while the accurate recognition of `macOS` gives an error on its image (`019` research R17). Only
+    tests that need its answer MAY be left out. The governance check MUST name them, and they MUST
+    return to GitHub CI when an image can run them. This is the only exception of its kind and no
+    precedent for a test that fails because of the app (Principles III and IV).
   - **Daily-use check**: Every time and memory limit of a success criterion MUST be met by the
     packaged app or the timing tests on the daily-use Mac before a release. A pull request that
     affects such a limit MUST record this check, or list it as unverified.
@@ -445,4 +448,4 @@ third-party attribution, and courteous upstream boundaries at all times.
   `/speckit-tasks`, `/speckit-analyze`, `/speckit-implement`) and code review MUST verify
   adherence to Principles I–VIII and record verification evidence explicitly.
 
-**Version**: 6.0.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-24
+**Version**: 6.1.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-25

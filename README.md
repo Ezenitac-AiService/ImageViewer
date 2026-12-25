@@ -4,7 +4,7 @@
 
 ![어두운 슬레이트 인디고 배경 위 ImageViewer 앱 아이콘과 가로형 배너](docs/assets/github-banner.png)
 
-`macOS 26+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.1`
+`macOS 27+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.1`
 
 빠르고 안전하게 사진·만화 압축 파일·동영상을 탐색하는 Apple Silicon macOS 네이티브 뷰어입니다.
 
@@ -41,7 +41,7 @@
 
 ### 지원 환경 및 요구 사항
 
-- **지원**: Apple Silicon(`arm64`), **macOS 26 이상**(`macOS 15 Sequoia` 이하는 지원하지 않음), Swift 6.2 이상 도구체인(Xcode 또는 Command Line Tools)
+- **지원**: Apple Silicon(`arm64`), **macOS 27 이상**(`macOS 26 Tahoe` 이하는 지원하지 않음), Swift 6.4 이상 도구체인(Xcode 또는 Command Line Tools)
 - **지원 제외**: `iOS`(현재 미지원), `Linux`, `Android`, Intel `x86_64`, `Windows`
 
 ### 빌드 및 실행
