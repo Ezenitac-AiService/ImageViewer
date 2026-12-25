@@ -45,7 +45,9 @@ public final class MacViewerModel: ObservableObject {
     var recognitionKind = RecognitionKind.text
     var recognitionDelays = RecognitionDelays()
     @Published public var currentInfo: ImageInfoSnapshot?
-    @Published var diagnostic: LocalizedMessage?
+    @Published var diagnostic: LocalizedMessage? {
+        didSet { saysGivenUp = false }  // `makeWayForPrompt` sets it after its message
+    }
     /// `diagnostic` in the current language. The app itself sets `diagnostic`.
     public var diagnosticMessage: String? {
         get { diagnostic?.text(in: settings.locale) }
@@ -207,7 +209,8 @@ public final class MacViewerModel: ObservableObject {
     @Published var archivePasswordFailure: LocalizedMessage?
     /// The archive whose password was wrong for the current item, until the prompt opens.
     var waitingPasswordURL: URL?
-    /// A prompt has given up a move or an opening since the picture began to be decoded. The picture keeps its message.
+    /// The shown message says that a prompt has given up a move or an opening, and came after the picture began to be
+    /// decoded. The picture keeps it.
     var saysGivenUp = false
     public var archivePasswordError: String? { archivePasswordFailure?.text(in: settings.locale) }
     @Published public var archivePasswordInput: String = ""

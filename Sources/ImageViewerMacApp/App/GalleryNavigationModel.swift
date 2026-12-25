@@ -98,10 +98,11 @@ public final class GalleryNavigationModel: ObservableObject {
         }
     }
 
-    /// A second look in the same direction leads there too: it confirms the hint that the first one is about to show.
-    func beginLook(_ direction: FolderNavigationDirection, leadsThere: Bool) -> UUID {
+    /// With `confirmsHint`, a second look in the same direction leads there too: it confirms the hint that the first one is
+    /// about to show.
+    func beginLook(_ direction: FolderNavigationDirection, leadsThere: Bool, confirmsHint: Bool) -> UUID {
         let id = UUID()
-        looks[id] = Look(direction: direction, leadsThere: leadsThere || looks.values.contains { $0.direction == direction })
+        looks[id] = Look(direction: direction, leadsThere: leadsThere || (confirmsHint && looks.values.contains { $0.direction == direction }))
         return id
     }
 
@@ -371,7 +372,7 @@ extension MacViewerModel {
     private func look(
         _ command: GalleryCommand, leadsThere: Bool, from location: ContainerLocation, root: URL, direction: FolderNavigationDirection
     ) async -> (target: ContainerLocation?, isWanted: Bool) {
-        let id = gallery.beginLook(direction, leadsThere: leadsThere)
+        let id = gallery.beginLook(direction, leadsThere: leadsThere, confirmsHint: settings.containerBoundaryBehavior == .confirmThenAdvance)
         let target = await gallery.navigator.adjacent(
             from: location, root: root, direction: direction, naturalSortMode: settings.naturalSortMode
         )

@@ -345,7 +345,7 @@ struct ArchiveContainerFlowTests {
         #expect(model.currentContainer == start && model.session.currentIndex == 0)
     }
 
-    enum Press: CaseIterable, Sendable { case first, twoAtOnce, second, secondTooLate }
+    enum Press: CaseIterable, Sendable { case first, twoAtOnce, twoWithStop, second, secondTooLate }
 
     @Test("A press at the last picture that a prompt gives up says so only when it would have gone on", arguments: Press.allCases)
     func waitingHint(press: Press) async throws {
@@ -353,7 +353,7 @@ struct ArchiveContainerFlowTests {
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let clock = ManualClock()
         model.gallery.arbiter = BoundaryAdvanceArbiter(clock: clock)
-        model.settings.containerBoundaryBehavior = .confirmThenAdvance
+        model.settings.containerBoundaryBehavior = press == .twoWithStop ? .stop : .confirmThenAdvance
         let start = model.currentContainer
         if press == .second || press == .secondTooLate {
             gate.open()
@@ -364,7 +364,7 @@ struct ArchiveContainerFlowTests {
             if press == .secondTooLate { clock.advance(by: .seconds(3)) }
             gate.close()
         }
-        let presses = (0..<(press == .twoAtOnce ? 2 : 1)).map { _ in Task { await model.navigateItem(.next) } }
+        let presses = (0..<([.twoAtOnce, .twoWithStop].contains(press) ? 2 : 1)).map { _ in Task { await model.navigateItem(.next) } }
         #expect(await waitUntil { gate.waitingCount == presses.count })
         await model.decodeTask?.value
         model.diagnosticMessage = nil
@@ -478,6 +478,34 @@ struct ArchiveContainerFlowTests {
         pictures.open()
         await model.decodeTask?.value
         #expect(model.isArchivePasswordPresented)
+        gate.open()
+        await opening.value
+    }
+
+    @Test("The error of a picture is shown when the message of a given-up move is gone by the time it cannot be decoded")
+    func errorAfterMessage() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let (gate, pictures) = (ArchiveGate(), ArchiveGate())
+        let transport = GatedArchiveTransport(gate: gate, pictures: pictures)
+        let model = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { transport }),
+                                   trashOperator: f.trash, clipboardPresenter: RevealRecorder())
+        gate.close()
+        pictures.close()
+        model.openFolder(url: f.a, persistBookmark: false)
+        #expect(await waitUntil { pictures.waitingCount == 1 })
+        let opening = Task { await model.openContainer(ContainerLocation.archive(f.archive, authorizedRoot: f.a)!, origin: .user) }
+        #expect(await waitUntil { model.isOpeningArchive })
+        let other = try #require(model.session.entries.last)
+        #expect(other.id != model.session.currentEntry?.id)
+        model.requestRename(other)
+        #expect(model.diagnosticMessage != nil)
+        model.renameBaseNameInput = "renamed"
+        model.confirmRename()  // takes the message away and does not decode the picture again
+        #expect(!model.isRenamePresented && model.diagnosticMessage == nil)
+        pictures.open()
+        await model.decodeTask?.value
+        #expect(model.diagnosticMessage == LocalizedStrings.message(for: .helperUnavailable, locale: model.settings.locale))
         gate.open()
         await opening.value
     }
