@@ -241,7 +241,7 @@ public final class MacViewerModel: ObservableObject {
     private let enumerator: DirectoryEnumerating
     private let decoder: ImageDecoding
     let filePanel: FilePanelPresenting?
-    private let generationCoordinator = GenerationCoordinator()
+    let generationCoordinator = GenerationCoordinator()
     let isolatedDecoderClient: IsolatedDecoderClient
     let trashOperator: TrashFileOperator
     let fileOrganizer: FileOrganizing
@@ -1479,8 +1479,12 @@ public final class MacViewerModel: ObservableObject {
                             frameIndex: nextIndex,
                             limits: limits
                         )
-                        await self?.waitForRecognitionToEnd()
-                        guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
+                        // Asking the coordinator takes a moment, in which a recognition of the old frame can start.
+                        // Nothing may wait between the last look at it and the change of the frame.
+                        repeat {
+                            await self?.waitForRecognitionToEnd()
+                            guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
+                        } while self.map { $0.recognition != .idle } == true
                         self?.currentSurface = nextFrame
                         delaySeconds = AnimationTiming.normalizedDuration(nextFrame.metadata.frameDurationSeconds, fallback: 0.1)
                         nextIndex = (nextIndex + 1) % meta.frameCount

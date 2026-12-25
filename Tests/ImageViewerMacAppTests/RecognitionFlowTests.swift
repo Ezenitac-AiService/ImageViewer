@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ImageIO
+import os
 import Testing
 import UniformTypeIdentifiers
 @testable import ImageViewerCore
@@ -281,13 +282,7 @@ struct RecognitionFlowTests {
     func animation() async throws {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
-        let url = f.b.appendingPathComponent("moving.gif")
-        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, 4, nil))
-        for index in 0..<4 {
-            CGImageDestinationAddImage(destination, RecognitionFixtureBuilder.page(["Frame \(index)"], size: CGSize(width: 300, height: 100), fontSize: 30),
-                                       [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.1]] as CFDictionary)
-        }
-        #expect(CGImageDestinationFinalize(destination))
+        let url = try movingImage(f)
         let model = model(f)
         model.openSingleFile(url: url)
         #expect(await waitUntil { (model.currentSurface?.frameIndex ?? 0) > 0 })
@@ -302,6 +297,50 @@ struct RecognitionFlowTests {
         #expect(model.currentSurface?.frameIndex == index && model.recognizedText != nil)
         model.endRecognition()
         #expect(await waitUntil { model.currentSurface?.frameIndex != index })
+    }
+
+    @Test("A recognition that starts while the next frame is about to be shown keeps the frame it reads")
+    func recognitionBetweenFrames() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = model(f)
+        let (arrived, free) = (DispatchSemaphore(value: 0), DispatchSemaphore(value: 0))
+        let isWaiting = OSAllocatedUnfairLock(initialState: false)
+        defer { free.signal() }
+        // The next frame arrives, and the question whether it is still wanted has to wait.
+        desk.afterDecoding = { [coordinator = model.generationCoordinator] index in
+            guard index == 1 else { return }
+            Task { await coordinator.keepBusy(until: free) { arrived.signal() } }
+            await withCheckedContinuation { continuation in DispatchQueue.global().async { arrived.wait(); continuation.resume() } }
+            isWaiting.withLock { $0 = true }
+        }
+        model.openSingleFile(url: try movingImage(f))
+        #expect(await waitUntil { isWaiting.withLock { $0 } })
+        desk.afterDecoding = nil
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.currentSurface?.frameIndex == 0)
+        await start(model)
+        free.signal()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(model.currentSurface?.frameIndex == 0 && desk.questions[0].source == .frame(0))
+        desk.questions[0].answer(.success(.sample("Frame")))
+        #expect(await waitUntil { model.recognizedText != nil })
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(model.currentSurface?.frameIndex == 0 && model.recognizedText != nil)
+        model.endRecognition()
+        #expect(await waitUntil { model.currentSurface?.frameIndex != 0 })
+    }
+
+    /// Four frames that follow each other after `0.1 s`.
+    private func movingImage(_ f: SessionFixture) throws -> URL {
+        let url = f.b.appendingPathComponent("moving.gif")
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.gif.identifier as CFString, 4, nil))
+        for index in 0..<4 {
+            CGImageDestinationAddImage(destination, RecognitionFixtureBuilder.page(["Frame \(index)"], size: CGSize(width: 300, height: 100), fontSize: 30),
+                                       [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.1]] as CFDictionary)
+        }
+        #expect(CGImageDestinationFinalize(destination))
+        return url
     }
 
     @Test("An image in an archive is read from the archive, with the password that opened it", arguments: [nil, "pass 1"] as [String?])
@@ -390,5 +429,13 @@ private extension RecognizedText {
             return RecognizedTextLine(text: text, box: NormalizedQuad(x: 0.1, y: y, width: 0.8, height: 0.05),
                                       characterBoxes: (0..<text.count).map { NormalizedQuad(x: 0.1 + width * Double($0), y: y, width: width, height: 0.05) })
         }
+    }
+}
+
+extension GenerationCoordinator {
+    /// Answers nobody until the semaphore is signalled.
+    fileprivate func keepBusy(until free: DispatchSemaphore, _ started: @Sendable () -> Void) {
+        started()
+        free.wait()
     }
 }

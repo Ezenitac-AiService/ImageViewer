@@ -26,6 +26,9 @@ final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
         /// How long a connection needs until it is closed.
         var closingTime: Duration { get { lock.withLock { _closingTime } } set { lock.withLock { _closingTime = newValue } } }
         var questions: [Question] { lock.withLock { _questions } }
+        private var _afterDecoding: (@Sendable (Int) async -> Void)?
+        /// Runs after a frame was decoded and before the app gets it.
+        var afterDecoding: (@Sendable (_ frameIndex: Int) async -> Void)? { get { lock.withLock { _afterDecoding } } set { lock.withLock { _afterDecoding = newValue } } }
         /// How many recognitions were given up by closing their connection.
         var closed: Int { lock.withLock { _closed } }
         fileprivate func ask(_ question: Question) { lock.withLock { _questions.append(question) } }
@@ -94,10 +97,12 @@ final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
         return .success(IsolatedDecodedFrame(surface: surface, metadata: metadata))
     }
     func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
-        try await withCheckedThrowingContinuation { continuation in
+        let frame = try await withCheckedThrowingContinuation { continuation in
             decoder.decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, maxPixelCount: limits.maxPixelCount,
                                 maxCompressedBytes: limits.maxCompressedFileBytes, maxOutputBytes: limits.maxAnimationStreamBytes) { continuation.resume(with: Self.frame($0, $1, $2)) }
         }
+        await desk.afterDecoding?(frameIndex)
+        return frame
     }
     func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
         let data = try JSONEncoder().encode(descriptor)
