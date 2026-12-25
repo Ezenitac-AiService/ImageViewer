@@ -13,11 +13,19 @@ from typing import Dict, List, Optional
 TESTS = ["AppTests.ImageRecognizerTests/reads()", "AppTests.TabPerfTests/switches()", "CoreTests.SorterTests/sorts()"]
 
 SWIFT = r'''
-import os, pathlib, re, sys
+import os, pathlib, re, subprocess, sys
 arguments = sys.argv[1:]
 with open(os.environ["STAND_IN_CALLS"], "a") as calls:
     print(os.getcwd(), *arguments, file=calls)
 tests = os.environ["STAND_IN_TESTS"].split(",")
+if "--sanitize=thread" in arguments:
+    tests = [test for test in tests if test != os.environ.get("STAND_IN_TSAN_LACKS")]
+if os.environ.get("STAND_IN_WAITS") and arguments[0] == "build":
+    # A child in a process group of its own, as the test tool starts them.
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    with open(os.environ["STAND_IN_WAITS"], "a") as waiting:
+        print(child.pid, file=waiting)
+    child.wait()
 if arguments[0] == "build":
     # What a project does that needs a file which nobody committed.
     needed = pathlib.Path("needs")
@@ -31,10 +39,12 @@ left_out = [pattern for option, pattern in pairs if option == "--skip"]
 chosen = [test for test in tests if all(re.search(w, test) for w in wanted) and not any(re.search(s, test) for s in left_out)]
 cases = ""
 for test in chosen:
+    if test == os.environ.get("STAND_IN_OMITS"):
+        continue
     suite, _, name = test.rpartition("/")
     failed = '<failure message="no"/>' if test == os.environ.get("STAND_IN_FAILS") else ""
     cases += f'<testcase classname="{suite}" name="{name}" time="0.1">{failed}</testcase>'
-    if "PerfTests" in test:
+    if "PerfTests" in test and not os.environ.get("STAND_IN_SILENT"):
         print(f"PERF | {test} | switch | 90.0 | 100.0 | ms | 1")
 report = next(path for option, path in pairs if option == "--xunit-output")
 pathlib.Path(report).write_text(f"<testsuites><testsuite>{cases}</testsuite></testsuites>")
@@ -140,10 +150,11 @@ class Project:
         self.change(answers={**self.known()["answers"], f"repos/{SLUG}/{path}": answer})
 
     def push(self, *commits: str) -> None:
-        """GitHub knows these commits, each as the last one of a branch, without a status."""
+        """GitHub knows these commits, each as the last one of a branch, without a status or a pull request."""
         for commit in commits or [self.git("rev-parse", "HEAD")]:
             self.answer(f"commits/{commit}/branches-where-head", [{"name": "work", "commit": {"sha": commit}}])
             self.answer(f"commits/{commit}/statuses?per_page=100", [])
+            self.answer(f"commits/{commit}/pulls", [])
 
     def statuses(self, commit: str) -> List[dict]:
         return self.known()["answers"].get(f"repos/{SLUG}/commits/{commit}/statuses?per_page=100", [])

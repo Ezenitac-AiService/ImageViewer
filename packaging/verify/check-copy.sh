@@ -13,7 +13,9 @@ PLIST="${COPY_PATH}/Contents/Info.plist"
 codesign --verify --deep --strict "${APP_PATH}"
 
 RIGHTS="$(mktemp)"
-trap 'rm -f "${RIGHTS}"' EXIT
+DONE="no"
+# A copy that is not finished can still have the identifier of the app in daily use, so nobody may find and start it.
+trap 'rm -f "${RIGHTS}"; [[ "${DONE}" == "yes" ]] || rm -rf "${COPY_PATH}"' EXIT
 codesign -d --entitlements - --xml "${APP_PATH}" > "${RIGHTS}" 2>/dev/null
 [[ -s "${RIGHTS}" ]] || { echo "FAIL: ${APP_PATH} has no entitlements" >&2; exit 1; }
 IDENTIFIER="$(plutil -extract CFBundleIdentifier raw -o - "${APP_PATH}/Contents/Info.plist")"
@@ -23,4 +25,5 @@ plutil -replace CFBundleIdentifier -string "${IDENTIFIER}.check" "${PLIST}"
 plutil -replace CFBundleName -string "ImageViewer Check" "${PLIST}"
 codesign --force --options runtime --sign "${MACOS_SIGNING_IDENTITY:--}" --entitlements "${RIGHTS}" "${COPY_PATH}"
 codesign --verify --deep --strict "${COPY_PATH}"
+DONE="yes"
 echo "Made ${COPY_PATH} (${IDENTIFIER}.check)"

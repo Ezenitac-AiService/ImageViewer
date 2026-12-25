@@ -5,9 +5,12 @@ from __future__ import annotations
 import importlib.util
 import os
 import pathlib
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -110,6 +113,8 @@ class LocalCheckTests(unittest.TestCase):
     def test_no_report_at_all_is_a_failure(self) -> None:
         problems = self.checker.compare([OTHER], self.reports())
         self.assertTrue(len(problems) == 1 and "no usable test report" in problems[0], problems)
+        # The record goes into a public pull request.
+        self.assertNotIn(str(self.root), problems[0])
 
     def test_a_run_without_a_report_is_a_failure(self) -> None:
         self.assertTrue(self.checker.compare([OTHER], self.root / "none.xml"))
@@ -211,6 +216,12 @@ class LocalCheckTests(unittest.TestCase):
         results = self.checks(test_a="import unittest\nclass A(unittest.TestCase):\n    def test_a(self): pass\n")
         self.assertEqual([(r.ok, r.empty) for r in results.values()], [(True, False), (True, True)])
 
+    def test_a_test_that_did_not_count_is_a_failure(self) -> None:
+        for mark in ("@unittest.skip('x')", "@unittest.expectedFailure"):
+            with self.subTest(mark):
+                text = f"import unittest\nclass A(unittest.TestCase):\n    def test_a(self): pass\n    {mark}\n    def test_b(self): self.fail()\n"
+                self.assertFalse(list(self.checks(test_a=text).values())[0].ok)
+
     def test_without_any_test_of_the_checks_the_part_fails(self) -> None:
         self.assertFalse(list(self.checks().values())[0].ok)
 
@@ -274,6 +285,13 @@ class ProjectTests(unittest.TestCase):
     def head(self) -> str:
         return self.project.git("rev-parse", "HEAD")
 
+    def stand_in(self, name: str, value: str) -> None:
+        os.environ[f"STAND_IN_{name}"] = value
+        self.addCleanup(os.environ.pop, f"STAND_IN_{name}", None)
+
+    def record(self) -> str:
+        return (self.root / ".build/local-check/record.md").read_text(encoding="utf-8")
+
     def full_run(self, sign_off: bool = False) -> int:
         with mock.patch("builtins.print"):
             return self.checker.full_run(self.root, {"Commit": self.head(), **MAC}, sign_off)
@@ -285,7 +303,125 @@ class ProjectTests(unittest.TestCase):
     def calls(self) -> list[str]:
         return self.project.calls.read_text(encoding="utf-8").splitlines()
 
+    # MARK: What belongs to a full run
+
+    def test_the_run_has_exactly_these_parts_in_this_order(self) -> None:
+        """What is taken away, changed, or moved beside something else changes this list."""
+        together, steps = [], []
+
+        def watch(chosen, root, real=self.checker.run_together):
+            together.append([step.name for step in chosen])
+            steps.extend(chosen)
+            return real(chosen, root)
+
+        with mock.patch.object(self.checker, "run_together", side_effect=watch):
+            self.assertEqual(self.full_run(), 0)
+        swift_6 = "-Xswiftc -swift-version -Xswiftc 6"
+        options = {"normal": "", "TSan": "--scratch-path .build-tsan --sanitize=thread ", "ASan": "--scratch-path .build-asan --sanitize=address "}
+        recognition, timing = "ImageRecognizerTests", "PerfTests"
+        parts = {"Text recognition": f"--filter {recognition}", "Timing tests": f"--filter {timing} --skip {recognition}",
+                 "All other tests": f"--skip {recognition} --skip {timing}"}
+        checks = ["Tests of the checks", "Governance", "Packaging", "Bundle and entitlements", "Copy for the launch", "Launch", "Launch record"]
+        self.assertEqual(together, [[f"Build, {name}" for name in options],
+                                    *[[f"{part}, {name}"] for part in ("Text recognition", "Timing tests") for name in options],
+                                    [f"All other tests, {name}" for name in options], *[[name] for name in checks]])
+        commands = {step.name: " ".join(step.command) for step in steps}
+        for name, option in options.items():
+            self.assertEqual(commands[f"Build, {name}"], f"swift build --build-tests {option}{swift_6}")
+            for part, selection in parts.items():
+                report = next(step.log for step in steps if step.name == f"{part}, {name}").with_suffix(".xml")
+                self.assertEqual(commands[f"{part}, {name}"], f"swift test --skip-build --no-parallel {selection} --xunit-output {report} {option}{swift_6}")
+        self.assertTrue(commands["Governance"].endswith(" packaging/verify/verify-repo-governance.py"))
+        self.assertTrue(commands["Launch record"].endswith(f" packaging/verify/e2e-acceptance-check.py {self.checker.LAUNCH}"))
+
+    def test_a_test_that_did_not_run_fails_the_run(self) -> None:
+        self.stand_in("OMITS", stand_ins.TESTS[2])
+        self.assertEqual(self.full_run(), 1)
+        self.assertIn(f"did not run: {stand_ins.TESTS[2]}", self.record())
+
+    def test_a_variant_that_lacks_a_test_fails_the_run(self) -> None:
+        self.stand_in("TSAN_LACKS", stand_ins.TESTS[2])
+        self.assertEqual(self.full_run(), 1)
+        self.assertIn("different ones", self.record())
+
+    def test_a_timing_test_without_a_value_fails_the_run(self) -> None:
+        self.stand_in("SILENT", "1")
+        self.assertEqual(self.full_run(), 1)
+        self.assertIn("left no measured value", self.record())
+
+    def test_a_copy_at_another_commit_fails_the_run(self) -> None:
+        self.project.commit({"packaging/verify/test_a.py": "import subprocess, unittest\nclass A(unittest.TestCase):\n    def test_a(self):\n"
+                             "        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false',\n"
+                             "                        'commit', '--quiet', '--allow-empty', '-m', 'x'], check=True)\n"})
+        self.assertEqual(self.full_run(), 1)
+        self.assertIn("the commit changed", self.record())
+
+    def test_nothing_is_started_whose_part_before_has_failed(self) -> None:
+        """A copy that could not be signed may still have the identifier of the app in daily use."""
+        self.project.commit({"packaging/verify/check-copy.sh": 'cp -R "$1" "$2"\nexit 1\n'})
+        self.assertEqual(self.full_run(), 1)
+        self.assertFalse(any(call.startswith("launch-check.sh") for call in self.calls()))
+        self.assertIn("not started", self.record())
+
     # MARK: The new copy and the app that stays
+
+    def test_an_older_app_is_gone_before_the_run_and_replaced_after_it(self) -> None:
+        old = self.dist / "ImageViewer.app/old"
+        old.parent.mkdir(parents=True)
+        old.write_text("old", encoding="utf-8")
+        for name in ("ImageViewer-macos-arm64.dmg", pathlib.Path(self.checker.LAUNCH).name, self.checker.COMMIT_FILE):
+            (self.dist / name).write_text("old", encoding="utf-8")
+        run = self.checker.Run.all
+
+        def watch(this):
+            self.assertEqual(list(self.dist.iterdir()), [])
+            run(this)
+
+        with mock.patch.object(self.checker.Run, "all", watch):
+            self.assertEqual(self.full_run(), 0)
+        self.assertEqual([path.name for path in (self.dist / "ImageViewer.app").iterdir()], ["program"])
+
+    def test_an_app_that_somebody_packages_meanwhile_does_not_get_the_commit(self) -> None:
+        run = self.checker.Run.all
+
+        def package(this):
+            run(this)
+            (self.dist / "ImageViewer.app").mkdir(parents=True)
+            (self.dist / "ImageViewer.app/program").write_text("another\n", encoding="utf-8")
+
+        with mock.patch.object(self.checker.Run, "all", package):
+            self.assertEqual(self.full_run(), 0)
+        self.assertEqual((self.dist / "ImageViewer.app/program").read_text(encoding="utf-8"), "one\n")
+        self.assertEqual([path.name for path in (self.dist / "ImageViewer.app").iterdir()], ["program"])
+
+    def test_packaging_by_hand_takes_the_commit_of_the_older_app_away(self) -> None:
+        """With the real script, which ends here right after that, because the stand-in for `swift` builds nothing."""
+        macos = pathlib.Path(__file__).resolve().parents[1] / "macos"
+        for name in ("package-macos.sh", "bundle-version.sh"):
+            shutil.copy(macos / name, self.root / "packaging/macos" / name)
+        self.dist.mkdir()
+        for name in (self.checker.COMMIT_FILE, pathlib.Path(self.checker.LAUNCH).name):
+            (self.dist / name).write_text("old", encoding="utf-8")
+        (self.root / "swift-output").mkdir()
+        (self.project.programs / "swift").write_text("#!/bin/sh\necho swift-output\n", encoding="utf-8")
+        subprocess.run(["bash", "packaging/macos/package-macos.sh"], cwd=self.root, capture_output=True)
+        self.assertEqual([path.name for path in self.dist.iterdir()], ["ImageViewer.app"])
+
+    def test_refuses_to_write_through_a_link(self) -> None:
+        """`dist/` in .gitignore means a folder, so a commit can hold a link of this name, and Git shows no change."""
+        other = self.folder / "other"
+        (other / "ImageViewer.app").mkdir(parents=True)
+        self.signed()
+        for name in ("dist", ".build"):
+            with self.subTest(name):
+                shutil.rmtree(self.root / name, ignore_errors=True)
+                (self.root / name).symlink_to(other)
+                self.assertEqual(self.full_run(), 2)
+                self.assertEqual([path.name for path in other.iterdir()], ["ImageViewer.app"])
+                if name == ".build":
+                    self.assertEqual(self.documents(), 2)
+                (self.root / name).unlink()
+        self.assertEqual(self.calls(), [])
 
     def test_the_run_builds_a_new_copy_and_leaves_the_app_of_the_commit(self) -> None:
         self.assertEqual(self.full_run(), 0)
@@ -327,6 +463,16 @@ class ProjectTests(unittest.TestCase):
         record = (self.root / ".build/local-check/record.md").read_text(encoding="utf-8")
         self.assertIn("FAIL", record.splitlines()[0])
         self.assertNotIn(str(self.folder), record)
+
+    def test_a_program_that_was_started_from_the_copy_does_not_stay(self) -> None:
+        """Launch Services starts the app, so it is no child of the run."""
+        note = self.folder / "left"
+        self.project.commit({"packaging/verify/launch-check.sh": f'(exec -a "$PWD/dist/app" sleep 60) >/dev/null 2>&1 &\necho $! > "{note}"\nexit 1\n'})
+        self.assertEqual(self.full_run(), 1)
+        with self.assertRaises(ProcessLookupError):
+            for _ in range(100):
+                os.kill(int(note.read_text(encoding="utf-8")), 0)
+                time.sleep(0.05)
 
     def test_an_error_removes_the_copy_too(self) -> None:
         for error in (KeyboardInterrupt, OSError):
@@ -401,7 +547,91 @@ class ProjectTests(unittest.TestCase):
                 with self.assertRaises(self.checker.GitHubError):
                     self.checker.set_status(self.root, stand_ins.SLUG, self.head(), "success", "Full run: 3 tests")
         self.project.change(changes={}, refuses=99)
-        self.assertEqual(self.full_run(sign_off=True), 1)
+        self.assertEqual(self.full_run(sign_off=True), 2)
+        self.assertEqual(self.calls(), [])
+
+    def test_an_earlier_sign_off_is_taken_back_before_the_run(self) -> None:
+        """Nothing can take it back after a crash or without a network."""
+        self.signed()
+        run = self.checker.Run.all
+
+        def ends_without_network(this):
+            self.assertEqual(self.project.statuses(self.head())[0]["state"], "failure")
+            self.project.change(refuses=99)
+            run(this)
+
+        with mock.patch.object(self.checker.Run, "all", ends_without_network):
+            self.assertEqual(self.full_run(sign_off=True), 1)
+        status = self.project.statuses(self.head())[0]
+        self.assertEqual((status["state"], status["description"]), ("failure", "Full run failed: it did not end"))
+
+    def test_a_failed_run_without_the_option_says_that_a_sign_off_stays(self) -> None:
+        self.stand_in("FAILS", stand_ins.TESTS[2])
+        with mock.patch("builtins.print") as said:
+            self.checker.full_run(self.root, {"Commit": self.head(), **MAC})
+        self.assertTrue(any("sign-off" in str(call) for call in said.call_args_list))
+
+    # MARK: The command itself
+
+    def command(self, *options: str) -> subprocess.Popen:
+        """The real `main`, on any system."""
+        script = self.root / "packaging/verify/local-check.py"
+        if not script.exists():
+            shutil.copy(pathlib.Path(__file__).with_name("local-check.py"), script)
+            self.project.commit()
+            self.project.push()
+        code = ("import importlib.util, sys\nspec = importlib.util.spec_from_file_location('local_check', sys.argv[1])\n"
+                "module = importlib.util.module_from_spec(spec)\nsys.modules['local_check'] = module\nspec.loader.exec_module(module)\n"
+                "module.platform.system, module.platform.machine = lambda: 'Darwin', lambda: 'arm64'\n"
+                f"module.machine = lambda root: {{'Commit': module.output(['git', 'rev-parse', 'HEAD'], root), **{MAC!r}}}\n"
+                "sys.argv = sys.argv[1:]\nsys.exit(module.main())\n")
+        return subprocess.Popen([sys.executable, "-c", code, str(script), *options], cwd=self.root, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def test_an_end_from_outside_leaves_no_sign_off_no_copy_and_no_program(self) -> None:
+        """SIGHUP comes when the window of the terminal is closed."""
+        waits = self.folder / "waits"
+        self.stand_in("WAITS", str(waits))
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(number):
+                waits.write_text("", encoding="utf-8")
+                process = self.command("--sign-off")
+                for _ in range(600):
+                    if len(waits.read_text(encoding="utf-8").splitlines()) == 3 or process.poll() is not None:
+                        break
+                    time.sleep(0.05)
+                process.send_signal(number)
+                process.communicate(timeout=30)
+                self.assertEqual(process.returncode, 1)
+                self.assertEqual(self.project.statuses(self.head())[0]["state"], "failure")
+                self.assertEqual(list(self.temporary.iterdir()), [])
+                children = [int(line) for line in waits.read_text(encoding="utf-8").splitlines()]
+                self.assertEqual(len(children), 3)
+                for child in children:
+                    with self.assertRaises(ProcessLookupError):
+                        for _ in range(100):
+                            os.kill(child, 0)
+                            time.sleep(0.05)
+
+    def test_the_command_stops_at_uncommitted_files(self) -> None:
+        self.command().communicate(timeout=60)
+        self.project.calls.write_text("", encoding="utf-8")
+        (self.root / "new").write_text("1", encoding="utf-8")
+        process = self.command()
+        _, problem = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 2, problem)
+        self.assertIn("new", problem)
+        self.assertEqual(self.calls(), [])
+
+    def test_settings_of_the_shell_do_not_change_the_run(self) -> None:
+        """Git sets GIT_DIR in a hook, and then every command of Git would work on that repository and not on the copy."""
+        self.command().communicate(timeout=60)
+        before = self.project.git("symbolic-ref", "HEAD")
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(self.root / ".git"), "GIT_WORK_TREE": str(self.root)}):
+            process = self.command()
+            _, problem = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 0, problem)
+        self.assertEqual(self.project.git("symbolic-ref", "HEAD"), before)
 
     def test_asks_github_again_when_the_network_fails(self) -> None:
         """Another try of the message, not of a check."""
@@ -453,9 +683,99 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(self.documents(), 0)
         self.assertIn(full, self.project.statuses(self.head())[0]["description"])
 
+    def merged(self, status, same: bool = True, **changes) -> str:
+        """A squash commit on `main`, which has no status, and the last commit of its pull request, which has this one."""
+        last = "a" * 40
+        commit = self.change({"source": "merged\n"})
+        tree = self.project.git("rev-parse", "HEAD^{tree}") if same else "b" * 40
+        pull = {"number": 1, "merged_at": "2026-12-25T13:49:49Z", "merge_commit_sha": commit, "head": {"sha": last}, **changes}
+        self.project.answer(f"commits/{commit}/pulls", [pull])
+        self.project.answer(f"git/commits/{last}", {"sha": last, "tree": {"sha": tree}})
+        self.project.answer(f"commits/{last}/statuses?per_page=100", [status] if status else [])
+        return last
+
+    PASSED = {"state": "success", "context": "Local Full Run", "description": "Full run: 3 tests in 3 variants"}
+
+    def test_the_same_content_as_a_signed_pull_request_counts(self) -> None:
+        """A squash commit is a new one, so it has no status although everything in it was checked."""
+        last = self.merged(self.PASSED)
+        self.change({"README.md": "two\n"})
+        self.assertEqual(self.documents(), 0)
+        self.assertEqual(self.project.statuses(self.head())[0]["description"], f"Documents only since the full run of {last}")
+        self.change({"source": "changed after the merge\n"})
+        self.assertEqual(self.documents(), 2)
+
+    def test_a_pull_request_that_ended_with_documents_counts_with_its_full_run(self) -> None:
+        full = "c" * 40
+        self.merged({**self.PASSED, "description": f"Documents only since the full run of {full}"})
+        self.change({"README.md": "two\n"})
+        path = f"commits/{full}/statuses?per_page=100"
+        for answer, expected in ((None, 2), ([], 2), ([{**self.PASSED, "state": "failure"}], 2), ([self.PASSED], 0)):
+            with self.subTest(answer=answer):
+                self.project.answer(path, answer)
+                self.assertEqual(self.documents(), expected)
+        self.assertIn(full, self.project.statuses(self.head())[0]["description"])
+
+    def test_no_other_pull_request_counts(self) -> None:
+        for name, status, same, changes in (("other content", self.PASSED, False, {}), ("not merged", self.PASSED, True, {"merged_at": None}),
+                                            ("another commit", self.PASSED, True, {"merge_commit_sha": "d" * 40}), ("no status", None, True, {}),
+                                            ("failed", {**self.PASSED, "state": "failure", "description": "Full run failed"}, True, {}),
+                                            ("damaged", self.PASSED, True, {"head": None}), ("no commit", self.PASSED, True, {"head": {"sha": "../x"}}),
+                                            ("no known text", {**self.PASSED, "description": "Documents only"}, True, {})):
+            with self.subTest(name):
+                self.merged(status, same, **changes)
+                self.change({"README.md": f"{name}\n"})
+                self.assertEqual(self.documents(), 2)
+                self.project.git("reset", "--quiet", "--hard", "HEAD~2")
+
+    def test_refuses_a_document_that_is_not_pushed(self) -> None:
+        self.signed()
+        commit = self.project.commit({"README.md": "two\n"})
+        for question in ("statuses?per_page=100", "pulls"):
+            self.project.answer(f"commits/{commit}/{question}", [])
+        self.assertEqual(self.documents(), 2)
+
+    def test_a_document_that_fails_the_tests_of_the_checks_is_signed_as_failed(self) -> None:
+        self.project.commit({"packaging/verify/test_a.py": "import pathlib, unittest\nclass A(unittest.TestCase):\n"
+                             "    def test_a(self): self.assertNotIn('broken', pathlib.Path('README.md').read_text())\n"})
+        self.signed()
+        self.change({"README.md": "broken\n"})
+        self.assertEqual(self.documents(), 1)
+        self.assertEqual(self.project.statuses(self.head())[0]["state"], "failure")
+
+    def test_a_check_of_documents_that_does_not_end_is_signed_as_failed(self) -> None:
+        self.signed()
+        self.change({"README.md": "two\n"})
+        real = self.checker.Run.tests_of_the_checks
+
+        def without_network(this):
+            self.project.change(refuses=99)
+            real(this)
+
+        with mock.patch.object(self.checker.Run, "tests_of_the_checks", without_network):
+            self.assertEqual(self.documents(), 1)
+        self.assertEqual(self.project.statuses(self.head())[0]["state"], "failure")
+
+    def test_settings_of_git_do_not_hide_a_change(self) -> None:
+        self.signed()
+        self.project.git("config", "diff.ignoreSubmodules", "all")
+        self.project.git("update-index", "--add", "--cacheinfo", f"160000,{self.head()},module")
+        self.project.git("commit", "--quiet", "-m", "c")
+        self.project.push()
+        self.assertEqual(self.documents(), 2)
+
+    def test_a_name_cannot_change_what_the_terminal_shows(self) -> None:
+        self.signed()
+        self.change({"docs/\x1b[2Jq.txt": "x"})
+        with mock.patch("builtins.print") as said:
+            self.checker.sign_documents(self.root)
+        self.assertNotIn("\x1b", "".join(str(word) for call in said.call_args_list for word in call.args))
+        self.assertTrue(any("q.txt" in str(word) for call in said.call_args_list for word in call.args))
+
     def test_refuses_what_is_no_document(self) -> None:
         self.signed()
         for name in ("source", "Package.swift", "packaging/verify/test_b.py", "packaging/notes.md", "Sources/App/Help.md", "Tests/Data/a.md",
+                     "packaging/NOTES.md", "sources/A.md", "Packaging/a.md", "CLAUDE.md", "docs/AGENTS.md",
                      ".github/workflows/a.yml", ".claude/skills/a/SKILL.md", ".specify/templates/a.md", "docs/a.png", "NOTICE"):
             with self.subTest(name):
                 commit = self.change({name: "changed\n"})

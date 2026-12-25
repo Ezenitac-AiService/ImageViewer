@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import plistlib
 import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 FOLDER = pathlib.Path(__file__).resolve().parent
 MACOS = FOLDER.parent / "macos"
@@ -75,6 +77,21 @@ class CheckCopyTests(unittest.TestCase):
         with (self.app / "Contents/Info.plist").open("a", encoding="utf-8") as plist:
             plist.write("<!-- changed -->\n")
         self.assertNotEqual(run("bash", SCRIPT, self.app, self.copy, ok=False).returncode, 0)
+        self.assertFalse(self.copy.exists())
+
+    def test_refuses_an_app_without_entitlements(self) -> None:
+        run("codesign", "--force", "--sign", "-", self.app)
+        self.assertNotEqual(run("bash", SCRIPT, self.app, self.copy, ok=False).returncode, 0)
+        self.assertFalse(self.copy.exists())
+
+    def test_a_copy_that_cannot_be_signed_does_not_stay(self) -> None:
+        """Its signature would still have the identifier of the app in daily use."""
+        programs = self.app.parent / "programs"
+        programs.mkdir()
+        (programs / "codesign").write_text('#!/bin/sh\ncase " $* " in *" --force "*) exit 1 ;; esac\nexec /usr/bin/codesign "$@"\n', encoding="utf-8")
+        (programs / "codesign").chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{programs}:{os.environ['PATH']}"}):
+            self.assertNotEqual(run("bash", SCRIPT, self.app, self.copy, ok=False).returncode, 0)
         self.assertFalse(self.copy.exists())
 
 

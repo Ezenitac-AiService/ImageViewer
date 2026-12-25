@@ -21,9 +21,13 @@ if grep -q "Developer ID Application" <<< "${SIGN_INFO}"; then
   SIGN_MODE="developer-id"
 fi
 
+APP_PID=""
+# The app is no child of this script, so whoever stops the script does not stop the app.
+trap '[[ -z "${APP_PID}" ]] || kill -TERM "${APP_PID}" 2>/dev/null || true' EXIT
+trap 'exit 1' HUP INT TERM
+
 open -n -a "${APP_ABS}" "${FIXTURE_ABS}" || true
 
-APP_PID=""
 for _ in $(seq 1 15); do
   APP_PID="$(pgrep -nf "${APP_ABS}/Contents/MacOS/ImageViewerMacApp" || true)"
   if [[ -n "${APP_PID}" ]]; then
@@ -50,6 +54,7 @@ for _ in $(seq 1 15); do
 done
 
 kill -TERM "${APP_PID}" 2>/dev/null || true
+APP_PID=""
 sleep 1
 
 cat > "${OUT_JSON}" <<EOF
