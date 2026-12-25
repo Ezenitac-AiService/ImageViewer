@@ -2,12 +2,12 @@
 
 # ImageViewer Roadmap, Analysis & Research Record
 
-> Last updated: `2026-12-25` (`main` @ `b72d5aa`, Constitution `v6.1.0`)
+> Last updated: `2026-12-25` (`main` @ `ae61aa1`, Constitution `v6.1.0`)
 > Durable reference restoring project status, verified research findings, and deferred milestones across sessions.
 
 ---
 
-## 1. Completed & Merged Milestones (`main` @ `54f397b`)
+## 1. Completed & Merged Milestones (`main` @ `ae61aa1`)
 
 | Feature | PR / Commit | Summary |
 |---------|-------------|---------|
@@ -21,13 +21,15 @@
 | `014-hdr-and-extended-formats` | PR #16 (`4f142e0`) | HDR/EDR toggle (default ON, 3-part activation), `JXL`/`EXR`/`PSD`/`DDS`/`HDR` extended formats |
 | `015-finder-organize-and-tags` | PR #17 (`eac98c2`) | Constitution `v4.4.0`, Reveal/Copy (PNG), Rename (ext kept, 2-step APFS rollback), Move/Copy, unified single-slot `⌘Z` Undo, 7-color Finder tags & OR filter |
 | `016-video-media` | PR #18 (`a733ea0`) | Native `.mp4`/`.mov`/`.m4v` thumbnails (`image(at:)`) & inline playback (muted autoplay + loop), context `Space`, `⌘O` archive routing fix |
+| `017-flowvision-ui-ux-parity` | PR #21 (`463f114`) | Unified toolbar, `Justified` rows, sidebar, `⌘F` filter, continuous traversal of folders and archives (details in section 2) |
 | `018-gestures-and-view-locks` | PR #23 (`df48323`), #24 (`b192240`), #25 (`d7eab86`), #26 (`54f397b`) | Minimum OS `macOS 26`, hold-to-zoom, rotation and zoom locks, right-drag gestures, wheel and edge-click options, browser multi-select and batches, New Folder from Selection, Show Info |
+| `019-tabs-and-vision-tools` | PR #31 (`480452a`), #33 (`62f6b06`), #35 (`b72d5aa`), #36 (`f64e209`), #38 (`c9b8b1c`), #39 (`ae61aa1`) | Independent windows, tabs and restoring windows, Always on Top, `Vision` text and QR recognition, checks divided with the local full run, minimum OS `macOS 27`, locations that cannot be read |
 
 ---
 
-## 2. Active Draft Milestone
+## 2. Merged, Manual Checks Open
 
-### `017-flowvision-ui-ux-parity` (Implemented on branch `017-gallery-implementation`, PR pending)
+### `017-flowvision-ui-ux-parity` (merged as PR #21, manual checks `T066` open)
 - Path: `specs/017-flowvision-ui-ux-parity/` (spec, plan, research, data model, contracts, tasks; PRs #19 and #20 merged)
 - **Clean-room rule**: Zero `FlowVision` GPL code copied; UX patterns only.
 - **Implemented scope (`US1`–`US4`, tasks `T001`–`T067`)**:
@@ -43,22 +45,14 @@
 
 ## 3. Planned / Deferred Milestones
 
-1. **`019-tabs-and-vision-tools`** — Phase 4 split from `017` (`specs/019-tabs-and-vision-tools/`, three PRs and three follow-up PRs; features implemented, follow-up work open)
-   - **Merged (PR ①)**: independent windows, file changes shared between windows, one file operation at a time
-   - **Merged (PR ②, #33 `62f6b06`)**: tabs, restoring windows and tabs, Always on Top
-   - **Merged (PR ③, #35 `b72d5aa`)**: text recognition, reading QR codes
-   - **Merged (PR ④, #36 `f64e209`)**: division of the checks between the local full run and GitHub
-   - **In progress**: the PR for minimum OS `macOS 27`, then PR ⑤ (locations that cannot be read or do not answer, an old message over an empty folder)
-   - Native `NSWindow` tabs (`⌥⌘`-click and wheel-click background tabs, `⌘⇧T` reopen), Always-on-Top
-   - On-device Apple `Vision` OCR / QR (zero external deps / network)
-2. **`020-release-hardening` — Signing, Notarization & Manual Acceptance**
+1. **`020-release-hardening` — Signing, Notarization & Manual Acceptance**
    - Developer ID signing & Apple notarization (persistent cross-rebuild bookmarks)
    - Physical HDR/EDR hardware brightness verification
    - Real `JXL`/`EXR`/`PSD`/`DDS`/`HDR`/video fixture visual verification
    - Manual desktop checks: Finder `Reveal`, sandboxed `NSOpenPanel`, cross-app `Cmd+V`, `AXUIElement`/VoiceOver
-3. **`021-perf-harness` — Apple Silicon Benchmark Harness**
+2. **`021-perf-harness` — Apple Silicon Benchmark Harness**
    - Automated measurement for 10,000-file first image `<= 1 s`, control latency `<= 100 ms`, memory target `<= 470 MB`
-5. **Deferred / `Unavailable` Formats**
+3. **Deferred / `Unavailable` Formats**
    - `.7z`, `.rar` extended archives (requires GPLv3/security audit & dependency decision)
    - `.pcx`, `.mkv`, `.avi` non-native formats
    - `iOS` (excluded under Constitution `v4.4.0`)
@@ -75,6 +69,6 @@
 - **ISO BMFF `ftyp` Disambiguation**: `HEIC`/`HEICS`/`AVIF` share `ftyp` at offset `4`. `VideoMagicByteSniffer` rejects scriptable payloads first and allowlists video brands only (`isom`, `mp42`, `qt  `, `M4V `, etc.), keeping `videoExtensions` separate from `candidateExtensions`.
 - **(Historical, before `macos-15` CI was dropped) Xcode 16.4 SILGen Crash**: `@MainActor` default arguments on `MacViewerModel.init(...)` crash SILGen inside `@StateObject` (`signal 11/10`). Always use optional `= nil` defaults.
 - **CLT-Only `SwiftUIMacros` Limit**: `@State` in SwiftUI views fails on CLT-only hosts; use `@Published` on `ObservableObject`. The current development Mac (MacBook Pro 14-inch, M5, 32 GB) has full Xcode 27.3 and no such limit, but the rule stays for contributors with CLT only.
-- **Division of PR checks (Constitution `v6.0.0`)**: The full checks (normal, TSan, ASan, timing) run on the development Mac, and GitHub CI checks the build, functional tests, and packaging on `macOS 27` (`xcode-27` runner). The 8 tests of the real text recognition run only in the local full run, because macOS cannot prepare the recognition model on the image of GitHub (`019` T135). The command for the local full run and the change of the CI settings are implemented in `019` tasks T123 and T124 (PR ④). The correction for locations that cannot be read or do not answer (T114, PR ⑤) follows after the PR for the move to `macOS 27`. Evidence: `specs/019-tabs-and-vision-tools/research.md` R16.
+- **Division of PR checks (Constitution `v6.0.0`)**: The full checks (normal, TSan, ASan, timing) run on the development Mac, and GitHub CI checks the build, functional tests, and packaging on `macOS 27` (`xcode-27` runner). The 8 tests of the real text recognition run only in the local full run, because macOS cannot prepare the recognition model on the image of GitHub (`019` T135). The command for the local full run and the change of the CI settings are implemented in `019` tasks T123 and T124 (PR ④). The correction for locations that cannot be read or do not answer (T114, PR ⑤) is merged too. Evidence: `specs/019-tabs-and-vision-tools/research.md` R16.
 - **GitHub Ruleset**: Blocks `--admin` bypass; the required checks `Build, Test & Package` and `Governance Audit` must report `SUCCESS` before merge.
 - **5-Rule Natural Sort (`012`)**: CP949/CP932 fallback → NFC + pure-Swift ASCII fullwidth mapping (never `.fullwidthToHalfwidth` on Hangul) → path segment split → base-name before extension → numeric tokens with deferred leading-zero tie-break.

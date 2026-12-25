@@ -77,6 +77,11 @@ labelled **[DOC]** and must be confirmed on CI.
 - **Decision**: `release.yml` passes `IMAGEVIEWER_VERSION` derived from the tag (stripping the
   leading `v`), and the script default becomes `2.0.0-alpha.1`. This lands in the US1 pull request
   instead of a separate PR ⓪.
+- **Correction (2026-12-25)**: Apple allows only numbers and periods in `CFBundleShortVersionString` and
+  `CFBundleVersion` ([short version](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleshortversionstring),
+  [build](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion)).
+  `packaging/macos/bundle-version.sh` therefore turns the release name into two values, such as `2.0.0` and
+  `2.0.101`, and refuses a name that it cannot put in order. `Credits.rtf` shows the full name in the About window.
 
 ## Phase ② — Interactions (US2–US4)
 

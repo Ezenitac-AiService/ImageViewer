@@ -11,6 +11,8 @@ A fast, secure native Apple Silicon macOS viewer for images, comic archives, and
 ## Key Features
 
 - **Adaptive Browser & Navigation**: Single-file/folder open, drag and drop, Grid & Waterfall (Masonry) browser (`⌘G`), previous/next sibling folder jump (`⌥←`/`⌥→` and mouse side buttons), optional recursive subfolder browsing (off by default), and persistent bottom thumbnail strip (`⌥⌘T`).
+- **Tabs & Windows**: Open folders, archives, and images in tabs or independent windows, reopen closed tabs (`⌘⇧T`), and restore windows and tabs at the next start (off by default). Each window can stay on top.
+- **Text Recognition & QR Codes**: Select and copy Korean and English text in images (`⇧⌘E`) and read QR codes (`⇧⌘K`), all on your Mac.
 - **Read-Only Archive Viewer**: Stream images directly from `.zip` / `.cbz` archives with no temp extraction (encrypted archive support, Korean/Japanese filename encoding fallback, and natural filename sorting).
 - **Extended Formats, HDR/EDR & Video**: Supports `JXL`, `EXR`, `PSD`, `DDS`, and `HDR/Radiance` with HDR/EDR high-dynamic-range display, plus native `.mp4`/`.mov`/`.m4v` thumbnails and inline playback.
 - **Finder Integration & Color Tags**: Reveal in Finder, copy file/image (PNG), extension-preserving rename, atomic same-volume move/copy, 7-color Finder tags with OR filtering, Move to Trash (`Delete`/`⌘⌫`), and unified undo (`⌘Z`).
