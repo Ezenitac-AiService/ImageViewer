@@ -75,6 +75,28 @@ struct QRCodeFlowTests {
         #expect(model.recognition == .idle && model.addressConfirmation == nil && opener.opened.isEmpty)
     }
 
+    @Test("A location without a picture puts the codes, the open question, and a running reading away", arguments: PlaceWithoutPicture.allCases)
+    func leaving(place: PlaceWithoutPicture) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com")
+        model.askToOpenChosenCode()
+        #expect(model.addressConfirmation != nil)
+        try await f.openWithoutPicture(place, in: model)
+        #expect(model.recognition == .idle && model.addressConfirmation == nil && model.chosenCode == nil && model.currentSurface == nil)
+        model.openConfirmedAddress()
+        await model.copyRecognized()
+        #expect(opener.opened.isEmpty && clipboard.copiedTexts.isEmpty)
+
+        let other = await showing(f)
+        other.readQRCodes()
+        #expect(await waitUntil { desk.questions.count == 3 })
+        try await f.openWithoutPicture(place, in: other)
+        desk.questions[2].answerCodes(.success(Self.codes(["late"])))
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(other.recognition == .idle && other.chosenCode == nil)
+    }
+
     // MARK: Opening
 
     @Test("An address is opened only after the confirmation, and exactly once")

@@ -381,9 +381,7 @@ public final class MacViewerModel: ObservableObject {
         browserSelectedID = nil
         browserSelection.clear()
         clearActiveArchivePassword()
-        currentImage = nil
-        currentSurface = nil
-        currentInfo = nil
+        showNoPicture()
         setUndoableAction(nil)
         if !videoController.load(
             url: url,
@@ -494,8 +492,7 @@ public final class MacViewerModel: ObservableObject {
             if let first = session.currentEntry {
                 scheduleDecode(url: first.url, isSlideshowAdvance: false)
             } else {
-                currentImage = nil
-                currentInfo = nil
+                showNoPicture()
             }
             return true
         } catch {
@@ -1092,9 +1089,7 @@ public final class MacViewerModel: ObservableObject {
             if let next = session.currentEntry {
                 scheduleDecode(url: next.url, isSlideshowAdvance: false)
             } else {
-                currentImage = nil
-                currentSurface = nil
-                currentInfo = nil
+                showNoPicture()
             }
         } catch let err as FileOrganizationError {
             diagnostic = .organize(err)
@@ -1240,9 +1235,7 @@ public final class MacViewerModel: ObservableObject {
             if let next = session.currentEntry {
                 scheduleDecode(url: next.url, isSlideshowAdvance: false)
             } else {
-                currentImage = nil
-                currentSurface = nil
-                currentInfo = nil
+                showNoPicture()
             }
         } catch let err as TrashDeletionError {
             diagnostic = .trash(err)

@@ -147,7 +147,7 @@ struct RecognitionFlowTests {
 
     // MARK: Ending
 
-    enum Ending: CaseIterable, Sendable { case escape, nextImage, browser, hidden, closed, otherFolder, emptiedFolder }
+    enum Ending: CaseIterable, Sendable { case escape, nextImage, browser, hidden, closed, otherFolder, emptiedFolder, emptyFolder, encryptedArchive }
 
     private func end(_ model: MacViewerModel, _ ending: Ending, _ f: SessionFixture) async throws {
         switch ending {
@@ -160,6 +160,8 @@ struct RecognitionFlowTests {
         case .emptiedFolder:
             try FileManager.default.removeItem(at: f.a)
             f.session().publishChange(removed: [f.a], changesContainers: true)
+        case .emptyFolder: try await f.openWithoutPicture(.emptyFolder, in: model)
+        case .encryptedArchive: try await f.openWithoutPicture(.encryptedArchive, in: model)
         }
     }
 
@@ -187,6 +189,49 @@ struct RecognitionFlowTests {
         await result(model, "text")
         try await end(model, ending, f)
         #expect(model.recognition == .idle && model.recognizedText == nil && model.recognitionSelection == nil)
+    }
+
+    @Test("The old picture does not stay in a location that shows none, also when it was still being decoded", arguments: PlaceWithoutPicture.allCases)
+    func oldPicture(place: PlaceWithoutPicture) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        for decoded in [true, false] {
+            let model = model(f)
+            model.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: false)
+            if decoded { #expect(await waitUntil { model.currentSurface != nil }) }
+            try await f.openWithoutPicture(place, in: model)
+            #expect(model.currentSurface == nil && model.currentImage == nil && model.currentInfo == nil && !model.canRecognize)
+            if place == .encryptedArchive {
+                model.cancelArchivePasswordPrompt()
+                #expect(!model.isArchivePasswordPresented)
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(model.currentSurface == nil && !model.canRecognize, "nor does it come back")
+            model.recognizeText()
+            #expect(model.recognition == .idle)
+        }
+    }
+
+    @Test("An opening that fails or is cancelled keeps the picture and its result", arguments: [false, true])
+    func openingThatFails(running: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        if running { await start(model) } else { await result(model, "text") }
+        let (before, picture) = (model.recognition, model.currentSurface?.metadata.generationID)
+        #expect(!model.openFolder(url: f.root.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: false))
+        let damaged = f.b.appendingPathComponent("damaged.zip")
+        try Data("not an archive".utf8).write(to: damaged)
+        try Data("text".utf8).write(to: f.a.appendingPathComponent("note.txt"))
+        for archive in [damaged, try f.zip(["note.txt"], named: "without images.zip")] {
+            model.openArchive(url: archive)
+            #expect(await waitUntil { !model.isOpeningArchive })
+        }
+        model.openArchive(url: f.archive)
+        model.cancelArchiveOpening()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.recognition == before && model.currentSurface?.metadata.generationID == picture && picture != nil)
+        #expect(model.session.accessMode == .folder(rootURL: f.a, bookmarkState: .none))
     }
 
     @Test("Zoom, pan, and rotation keep the result")
@@ -263,13 +308,7 @@ struct RecognitionFlowTests {
     func archive(password: String?) async throws {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
-        let archive = f.b.appendingPathComponent("book.zip")
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-        process.currentDirectoryURL = f.a
-        process.arguments = ["-q"] + (password.map { ["-P", $0] } ?? []) + [archive.path, "img001.png"]
-        try process.run()
-        process.waitUntilExit()
+        let archive = try f.zip(["img001.png"], password: password)
         let model = model(f)
         model.openArchive(url: archive)
         if let password {

@@ -589,12 +589,20 @@ extension MacViewerModel {
         if let entry = session.currentEntry {
             scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true)
         } else {
-            decodeTask?.cancel()
-            videoController.teardown()
-            currentImage = nil
-            currentSurface = nil
-            currentInfo = nil
+            showNoPicture()
         }
+    }
+
+    /// The location has no item to show, or none yet. Nothing of the item before stays, also not one that is still
+    /// being decoded (`019` FR-015, contract C8).
+    func showNoPicture() {
+        endRecognition()
+        decodeTask?.cancel()
+        whileHidden.forgetItem()
+        videoController.teardown()
+        currentImage = nil
+        currentSurface = nil
+        currentInfo = nil
     }
 
     /// Rescans the containers of the current folder after a folder was created or trashed.
