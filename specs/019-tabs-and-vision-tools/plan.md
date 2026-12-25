@@ -60,7 +60,7 @@ No open "NEEDS CLARIFICATION" items.
 | V. Evidence | PASS | R2, R10, R11, and R14 are measured, others cite code or SDK headers. Estimates are marked. |
 | VI. Skeptical verification | PASS | Unproven points become the first tasks of their pull request (see Risks). Each pull request is checked in the packaged app. |
 | VII. Zero Trust | PASS | The helper still receives only read-only file handles and keeps its entitlements (R12). `windows.json` and helper replies are validated as hostile input. Web addresses open only after confirmation (R13). |
-| VII. Honest outcomes (`v6.0.0`) | OPEN | The design names each case (US2 scenario 5, US4 scenario 7, C5–C8). The code complies since T114, T115, T116, T118, and T130. T114 and T130 are part of PR ⑤ and still have to be checked in the packaged app (T127). |
+| VII. Honest outcomes (`v6.0.0`) | OPEN | The design names each case (US2 scenario 5, US4 scenario 7, C5–C8). The code complies since T114, T115, T116, T118, and T130. T114 and T130 are part of PR ⑤ and were checked in the packaged app on 2026-12-25. The row stays open until T127 is complete. |
 | VII. Reversible file operations | PASS | One operation at a time (R4). Closing and quitting keep the safe end of `018`. `windows.json` is emptied, not deleted (R9). |
 | VIII. License, clean-room | PASS | System frameworks and common conventions only. |
 | Safety caps, responsiveness at scale | PASS | New caps in data-model §3–§4. Budget tests for `FolderChange` with 10,000 items, tab switching, and memory. |

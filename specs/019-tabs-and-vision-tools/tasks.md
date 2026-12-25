@@ -678,7 +678,22 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
 - The 56 tests of the affected suites also pass with Thread Sanitizer.
 - **T130**: the test failed first, because the message of the refused archive was still there after the empty folder had opened. It goes away now, and a folder that cannot be read keeps the old folder and shows its own
   message. All 701 functional tests pass once in the plain variant.
-- **Not checked yet** (T127): the packaged app, the full run with Thread and Address Sanitizer, the MacBook Neo, and a real network volume.
+- **T127, packaged app** (commit `206bcc9`, disposable copy with its own bundle ID, disposable pictures, background control):
+
+| Step of PR ② | Result |
+|------|--------|
+| 2 | Pass: one tab closed, reopened at its place with its picture |
+| 5 | Pass: 2 windows × 3 tabs, their order, and the second image of the front tab returned |
+| 10 | Pass: 40 of 41 tabs returned with the front one, and the notice gives `1` |
+| 12 | Pass: a front tab at the same folder; an empty start view from a window with nothing open |
+| 15 | Pass: "“Locked” cannot be opened" (in Korean), no new tab; the second time the tab closed before it |
+| 16 | Pass: the other two tabs returned, and the notice gives `1` |
+| 17 | Pass, with three tabs instead of two: the start connected nothing and gave no notice. When the tab was shown, macOS connected the image and it opened, also after the image file was renamed. With the image file gone the tab said that the folder is not reachable now, and it opened after a copy of the image was attached |
+| T130 | Pass: the message of a broken archive went away when the empty folder beside it opened |
+
+  A tab that is chosen by automation while the window is covered and the app is in the background stays empty until the window becomes key. A person cannot reach this state with the mouse, because the click makes the window key.
+- **Full run and GitHub**: the record of the full run is in the pull request.
+- **Not checked yet** (T127): the MacBook Neo. **Not checked**: a real network volume, because none is available.
 
 ## Phase 9: Convergence
 
