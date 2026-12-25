@@ -30,10 +30,9 @@ packaged-app checks from [quickstart.md](./quickstart.md). The full run happens 
 and runs `macOS 27.3.1` since 2026-12-24. The numbers of R1–R15 come from `macOS 27.3` on it
 
 **Development Mac**: MacBook Pro 14-inch, M5 (10 cores), 32 GB, `macOS 27.3.1`, Xcode 27.3, Swift 6.4.4. Runs the local full run. GitHub CI
-adds `macOS 26` with Swift 6.3. The installed iOS simulators are not used, because the app is for macOS only
+runs on `macOS 27` too (image `xcode-27`, R17). The installed iOS simulators are not used, because the app is for macOS only
 
-**Target Platform**: `macOS 26` or later, Apple Silicon. `macOS 27` becomes the minimum in a pull request of its own after pull request ③
-(Constitution "Transition to `macOS 27`")
+**Target Platform**: `macOS 27` or later, Apple Silicon (FR-026, R17). Pull requests ① to ④ merged while the minimum was `macOS 26`
 
 **Project Type**: Desktop app with an isolated XPC decoder helper
 
@@ -187,10 +186,9 @@ T114, T130, and their check T127. It starts from `main` after the pull request f
 | A location on a network volume or in iCloud Drive can take any time to answer ([Apple](https://developer.apple.com/documentation/foundation/improving-performance-and-stability-when-accessing-the-file-system)) | It never blocks the start: its tab stays and is checked when it is shown (C6, T114). Its check holds no thread that other tasks need, and the start connects no volume (R9) |
 | The call that names the browser may still open the app of the site (R13) | Checked in the packaged app (T125): the address opens in the browser. The app of the site opened only with the call used until T117 |
 | A stuck recognition could block all later ones until the app is started again (R12, reported for an older interface on `macOS 27`) | Accepted as a known limit and named in the pull request. Letting the helper end itself was rejected, because it can delay and break the decoding of healthy images (R12) |
-| PR ④ is not opened before 2026-12-25 | T123 and T124 stay in PR ③, which may merge on `macOS 26` |
-| Accurate recognition is reported to fail on the `macOS 27` image of GitHub (R16) | Not part of `019`. It is tried first in the pull request for `macOS 27`, before the runner changes |
+| Accurate recognition is reported to fail on the `macOS 27` image of GitHub (R16) | Tried first in the pull request for `macOS 27` (T132, R17). The tests are neither weakened nor skipped to pass |
 | The development Mac is faster than the daily-use Mac and has more memory, so a slow or large feature may go unnoticed | Limits are checked on the MacBook Neo (T119). What was not checked there is listed as unverified in the pull request |
-| `macOS 26` and Swift 6.3 cannot be checked on the development Mac | The build and the functional tests of CI stay required before the merge |
+| The image of GitHub has an older `macOS 27` and Swift than the development Mac (R17) | The build and the functional tests of CI stay required before the merge |
 
 ## Complexity Tracking
 

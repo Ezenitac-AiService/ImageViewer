@@ -5,7 +5,7 @@
 Evidence marks: **[MEASURED]** = run on this host, **[CODE]** = read in this repository,
 **[SDK]** = Apple header documentation in the installed SDK, **[INFERRED]** = not directly
 observed. Probe programs were throwaway and are not part of the repository. All measurements come
-from `macOS 27.3`; `macOS 26` is verified by CI only. The host of R1–R15 is the MacBook Neo, the development Mac until 2026-12-24 and
+from `macOS 27.3`; `macOS 26` was verified by CI only, until the minimum became `macOS 27` (R17). The host of R1–R15 is the MacBook Neo, the development Mac until 2026-12-24 and
 the daily-use Mac since then, so its numbers stay valid for the limits. R16 was measured on 2026-12-24 on `macOS 27.3.1` (26C91)
 with Xcode 27.3, on the MacBook Pro named there, the development Mac since then. T119 repeats on the MacBook Neo what the last changes affect.
 
@@ -318,8 +318,8 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
 - **Devices**: The development Mac shows regressions. The MacBook Neo decides about time and memory limits, because the app is used most on it and it is
   slower. After pull request ③, `macOS 27` becomes the minimum, and CI moves to the image `xcode-27`, which runs on `macOS 27` ([GitHub
   changelog](https://github.blog/changelog/2026-10-16-xcode-27-runner-image-generally-available/)). Then the versions of CI and of both Macs agree.
-  **Open risk [REPORTED]**: On that image accurate recognition fails with `e5rtError`, because the model cannot be prepared without a Neural Engine ([clipsody
-  #13](https://github.com/tillackt/clipsody/pull/13)). Not checked here. The pull request for `macOS 27` has to try `ImageRecognizerTests` there first.
+  **Risk [REPORTED]**, followed up in R17: On that image accurate recognition fails with `e5rtError`, because the model cannot be prepared without a Neural Engine ([clipsody
+  #13](https://github.com/tillackt/clipsody/pull/13)). Not checked in pull request ④. The pull request for `macOS 27` has to try `ImageRecognizerTests` there first.
 - **Widened limits [CODE]**: Two existed only for CI: `PerfBudget.scaled` allowed three times every limit when `CI` is set (since `017`), and
   `RecognitionPerfTests` allowed `30 s` in a virtual machine (`440dffa`). The limits on a Mac were never changed. T124 took the timing tests out of
   CI and removed the first, T128 removed the second. The factor `10` for TSan and ASan stays, because these tools slow the app down themselves.
@@ -348,3 +348,20 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   development Mac. `python3 -m unittest discover -s packaging/verify -p 'test_*.py'` runs all of them, and CI uses it since T124.
 - **Remaining risk**: A missing runner can still delay a merge. GitHub limits macOS jobs that run at the same time ([Actions
   limits](https://docs.github.com/en/actions/reference/limits)), so fewer jobs may help but give no guarantee.
+
+## R17. `macOS 27` as the minimum
+
+- **Decision**: The app and its helper require `macOS 27.0`. `Package.swift` uses tools version `6.4`, because `.v27` is available only from `PackageDescription`
+  6.4 on **[SDK]**, so building needs Swift 6.4 or later. Every GitHub job runs on the image `xcode-27`.
+- **Conditions of the constitution**: `macOS 27` is generally available, both Macs run `27.3.1` (R16), and the image is generally available ([GitHub
+  changelog](https://github.blog/changelog/2026-10-16-xcode-27-runner-image-generally-available/)). It has `macOS 27.0.1`, and Xcode 27.1 is its default
+  ([image](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md), read on 2026-12-25). No label `macos-27` exists, and
+  `macos-latest` is `macOS 26` ([runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). So the governance check accepts `xcode-27` only.
+- **Names of the required checks**: "Build, Test & Package" and "Governance Audit". The old names said `macos-26` and "Sanitizers", which both would be wrong. The new ones
+  name no version, so the next change of the runner needs no change of the ruleset. The ruleset of `main` still requires the old names, and only the owner changes
+  it, when this pull request merges. Rejected: keeping the old names, because a check would then name a system on which it does not run.
+- **Users on older versions**: They keep the last release that supported them. This native app was never released for them. The last published release is the
+  pre-release `v1.1.0-alpha.1` of the former Rust app **[MEASURED]** (`gh release list`, 2026-12-25). The release notes say so.
+- **New warnings [MEASURED]**: With `macOS 27` as the minimum the compiler reports four parts of `AVAssetWriter` as deprecated. All are in the test helper
+  `Tests/ImageViewerMacAppTests/Support/GalleryFixtureBuilder.swift`, and none is in the app. They still work, so the helper stays.
+- **Recognition on the image (risk of R16)**: The first commit of the pull request changes only the runner, to try this first. T132 records the result here.

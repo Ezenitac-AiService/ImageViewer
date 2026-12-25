@@ -275,10 +275,6 @@ third-party attribution, and courteous upstream boundaries at all times.
     that no longer receives Apple security updates, so untrusted image parsing never depends on EOL
     OS codecs. Users on excluded OS versions keep the last release that supported them, and release
     notes MUST say so.
-  - **Transition to `macOS 27`**: The code, packaging, CI, and public documents move from `macOS 26`
-    together in a pull request of their own, before the next release. Until it merges, public
-    documents MUST keep naming `macOS 26`, and pull requests opened before 2026-12-25 MAY merge on
-    that baseline with the `macos-26` runner. That pull request removes this item.
   - **Excluded / Unsupported Platforms**: **`iOS`** (currently unsupported; no active target or CI),
     **`Linux Ubuntu Desktop`**, **`Android`**, **Intel `x86_64` `macOS`**,
     **`macOS 26 Tahoe` and earlier**, and **`Windows`** are excluded from active
@@ -445,4 +441,4 @@ third-party attribution, and courteous upstream boundaries at all times.
   `/speckit-tasks`, `/speckit-analyze`, `/speckit-implement`) and code review MUST verify
   adherence to Principles I–VIII and record verification evidence explicitly.
 
-**Version**: 6.0.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-24
+**Version**: 6.0.1 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-25

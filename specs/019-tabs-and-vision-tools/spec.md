@@ -33,7 +33,7 @@
 
 - Q: Where do the full checks of a pull request run, after GitHub runners were slow or missing for days? → A: **On the development Mac**. GitHub checks each pull request once with the build, the functional tests, packaging, and the launch check, and runs the sanitizers after the merge (Constitution `v6.0.0`, research R16).
 - Q: Which Mac decides whether the app is fast and small enough? → A: **The MacBook Neo**, on which the app is used most. The MacBook Pro 14-inch is the development Mac since 2026-12-24, and shortens builds and tests.
-- Q: Which `macOS` does the app support? → A: **`macOS 27` or later**, in a pull request of its own after pull request ③. Pull request ③ still merges on the `macOS 26` baseline (Constitution "Transition to `macOS 27`").
+- Q: Which `macOS` does the app support? → A: **`macOS 27` or later**, in a pull request of its own after pull request ③, which still merged on the `macOS 26` baseline (FR-026).
 - Q: Pull request ③ already has 56 files. Does it also carry the change of the checks and the correction to US2? → A: **No**. The checks and the correction get pull requests of their own (Delivery).
 
 ## User Scenarios & Testing *(mandatory)*
@@ -224,6 +224,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 - **FR-023**: Every new command, notice, and control MUST have Korean and English text in parity and be announced by VoiceOver. Recognized text MUST be readable by VoiceOver.
 - **FR-024**: Existing `008`–`018` behavior MUST stay the same in every pull request for a user with one window and no tabs, except where this document states a change. Two stated corrections: photos that the camera stored turned or mirrored (EXIF orientation 6, 7, and 8) are shown upright; they were upside down or empty since `008`. And the message that is shown without a picture can be read in the light appearance; it was black on black there.
 - **FR-025**: The Korean and English roadmap, capabilities, and changelog MUST be updated together: `018` and its follow-up fixes as merged, and `019` as implemented.
+- **FR-026**: The app and its helper MUST require `macOS 27.0` or later. The build, every GitHub check, the release, and the public documents MUST name the same version, and the release notes MUST name the versions that are no longer supported and what their users can keep (Constitution "Current-Major OS Support Policy").
 
 ### Key Entities
 
@@ -262,7 +263,7 @@ An automated check of a time limit runs alone on a quiet Mac and measures up to 
 - After a crash, windows and tabs are not restored, so a file that caused the crash is not opened again automatically.
 - Barcodes other than QR, translation, handwriting, searching text across files, exporting text to a file, and automatic recognition are out of scope.
 - "Clean" test images for SC-006 are printed or on-screen text of at least 20 pixels in height, without strong perspective or blur.
-- The recognition features of the supported system version (`macOS 26` and later, Apple Silicon) are sufficient, so no external component is needed. Planning must verify Korean support, sandbox behavior, and network behavior with evidence.
+- The recognition features of the supported system version (`macOS 27` and later, Apple Silicon) are sufficient, so no external component is needed. Planning must verify Korean support, sandbox behavior, and network behavior with evidence.
 - Opening an address uses the system's normal way of handing it to the browser. The app itself still has no network access. Planning must check this against Constitution Principle VII.
 - Signing, notarization, and the remaining manual checks stay in `020`. The performance harness stays in `021`.
 
@@ -271,7 +272,8 @@ An automated check of a time limit runs alone on a quiet Mac and measures up to 
 - **PR ①**: US1 (FR-001–FR-005). Merges first, because it changes the foundation of the app.
 - **PR ②**: US2 and US5 (FR-006–FR-011, FR-022, and the Finder setting of FR-003). Needs PR ①.
 - **PR ③**: US3 and US4 (FR-012–FR-021). Needs PR ① and PR ④, not PR ②.
-- **PR ④**: How pull requests are checked (Constitution `v6.0.0`, research R16), without any change of the app. Merges before PR ③. It has to be opened before 2026-12-25, also as a draft, because later ones may not merge on the `macOS 26` baseline (Constitution "Transition to `macOS 27`"). If it is not, its tasks stay in PR ③.
-- **PR ⑤**: A correction to US2 that was found after PR ② had merged: closed and saved locations that cannot be read or do not answer (US2 scenario 5, FR-008a). Comes after the pull request for `macOS 27`, for the same reason, and before the next release.
+- **PR ④**: How pull requests are checked (Constitution `v6.0.0`, research R16), without any change of the app. Merges before PR ③. It was opened and merged before the move to `macOS 27`.
+- **PR for `macOS 27`**: The app, packaging, checks, and public documents move from `macOS 26` to `macOS 27` together (FR-026, research R17). Comes after PR ③ and before PR ⑤ and the next release. It changes no feature.
+- **PR ⑤**: A correction to US2 that was found after PR ② had merged: closed and saved locations that cannot be read or do not answer (US2 scenario 5, FR-008a). Comes after the pull request for `macOS 27` and before the next release.
 - FR-023 and FR-024 apply to every pull request. Each one updates the documents of FR-025 for its own part, and the first also marks `018` as merged.
 - Each pull request can be merged and released alone. Work on the next one continues while the checks of the previous one run.

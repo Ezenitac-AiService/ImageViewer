@@ -5,7 +5,7 @@ Data: [data-model.md](./data-model.md).
 
 ## Prerequisites
 
-- Apple Silicon Mac with `macOS 26` or later and full Xcode. The full run happens on the development Mac.
+- Apple Silicon Mac with `macOS 27` or later and full Xcode (Swift 6.4 or later). The full run happens on the development Mac.
 - For time and memory limits also the daily-use Mac, the MacBook Neo (section "Daily-use Mac"). The Swift toolchain of the Command Line Tools is enough there.
 - Use disposable copies of files only. The app checks move files to the Trash.
 

@@ -23,8 +23,8 @@ concurrency:
 
 jobs:
   checks:
-    # The ruleset of `main` requires this name, so it stays although the sanitizers have their own job now.
-    name: Build, Test & Sanitizers (macos-26)
+    # The ruleset of `main` requires this name. It names no version, so it can stay when the runner changes.
+    name: Build, Test & Package
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -41,12 +41,12 @@ jobs:
           packaging/verify/assert-macos-bundle.sh dist/ImageViewer.app
       - name: Launch Services E2E check (open -a, TCC-free)
         run: |
-          packaging/verify/launch-check.sh dist/ImageViewer.app packaging/verify/reference.png launch-verification-macos-26-arm64.json
-          python3 packaging/verify/e2e-acceptance-check.py launch-verification-macos-26-arm64.json
+          packaging/verify/launch-check.sh dist/ImageViewer.app packaging/verify/reference.png launch-verification-macos-27-arm64.json
+          python3 packaging/verify/e2e-acceptance-check.py launch-verification-macos-27-arm64.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: launch-verification-macos-26
+          name: launch-verification-macos-27
           path: launch-verification-*.json
 
   sanitizers:

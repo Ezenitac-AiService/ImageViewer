@@ -43,10 +43,12 @@
 
 ## 3. Planned / Deferred Milestones
 
-1. **`019-tabs-and-vision-tools`** — Phase 4 split from `017` (`specs/019-tabs-and-vision-tools/`, three PRs and two follow-up PRs; features implemented, follow-up work open)
+1. **`019-tabs-and-vision-tools`** — Phase 4 split from `017` (`specs/019-tabs-and-vision-tools/`, three PRs and three follow-up PRs; features implemented, follow-up work open)
    - **Merged (PR ①)**: independent windows, file changes shared between windows, one file operation at a time
    - **Merged (PR ②, #33 `62f6b06`)**: tabs, restoring windows and tabs, Always on Top
-   - **Implemented (PR ③, branch `019-text-qr-recognition`, not merged)**: text recognition, reading QR codes
+   - **Merged (PR ③, #35 `b72d5aa`)**: text recognition, reading QR codes
+   - **Merged (PR ④, #36 `f64e209`)**: division of the checks between the local full run and GitHub
+   - **In progress**: the PR for minimum OS `macOS 27`, then PR ⑤ (locations that cannot be read or do not answer, an old message over an empty folder)
    - Native `NSWindow` tabs (`⌥⌘`-click and wheel-click background tabs, `⌘⇧T` reopen), Always-on-Top
    - On-device Apple `Vision` OCR / QR (zero external deps / network)
 2. **`020-release-hardening` — Signing, Notarization & Manual Acceptance**
@@ -73,6 +75,6 @@
 - **ISO BMFF `ftyp` Disambiguation**: `HEIC`/`HEICS`/`AVIF` share `ftyp` at offset `4`. `VideoMagicByteSniffer` rejects scriptable payloads first and allowlists video brands only (`isom`, `mp42`, `qt  `, `M4V `, etc.), keeping `videoExtensions` separate from `candidateExtensions`.
 - **(Historical, before `macos-15` CI was dropped) Xcode 16.4 SILGen Crash**: `@MainActor` default arguments on `MacViewerModel.init(...)` crash SILGen inside `@StateObject` (`signal 11/10`). Always use optional `= nil` defaults.
 - **CLT-Only `SwiftUIMacros` Limit**: `@State` in SwiftUI views fails on CLT-only hosts; use `@Published` on `ObservableObject`. The current development Mac (MacBook Pro 14-inch, M5, 32 GB) has full Xcode 27.3 and no such limit, but the rule stays for contributors with CLT only.
-- **Division of PR checks (Constitution `v6.0.0`)**: The full checks (normal, TSan, ASan, timing) run on the development Mac, and GitHub CI checks the build, functional tests, and packaging on `macOS 26`. The command for the local full run and the change of the CI settings are implemented in `019` tasks T123 and T124 (PR ④). The correction for locations that cannot be read or do not answer (T114, PR ⑤) follows after the PR for the move to `macOS 27`. Evidence: `specs/019-tabs-and-vision-tools/research.md` R16.
-- **GitHub Ruleset**: Blocks `--admin` bypass; `pull_request` `macos-26` check must report `SUCCESS` before merge.
+- **Division of PR checks (Constitution `v6.0.0`)**: The full checks (normal, TSan, ASan, timing) run on the development Mac, and GitHub CI checks the build, functional tests, and packaging on `macOS 27` (`xcode-27` runner). The command for the local full run and the change of the CI settings are implemented in `019` tasks T123 and T124 (PR ④). The correction for locations that cannot be read or do not answer (T114, PR ⑤) follows after the PR for the move to `macOS 27`. Evidence: `specs/019-tabs-and-vision-tools/research.md` R16.
+- **GitHub Ruleset**: Blocks `--admin` bypass; the required checks `Build, Test & Package` and `Governance Audit` must report `SUCCESS` before merge.
 - **5-Rule Natural Sort (`012`)**: CP949/CP932 fallback → NFC + pure-Swift ASCII fullwidth mapping (never `.fullwidthToHalfwidth` on Hangul) → path segment split → base-name before extension → numeric tokens with deferred leading-zero tie-break.
