@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measures this version on the daily-use Mac, the MacBook Neo (019 T119, Constitution v6.0.0 "Target Devices").
+"""Measures this version on the daily-use Mac, the MacBook Neo (019 T119, Constitution v7.0.0 "Daily-use check").
 
     python3 packaging/verify/neo-check.py           all tests of the normal build, the timing tests alone, and the packaged app
     python3 packaging/verify/neo-check.py memory    the memory of the running app and its helper, now and at most

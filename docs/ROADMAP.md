@@ -2,12 +2,12 @@
 
 # ImageViewer 로드맵 · 분석 · 리서치 기록
 
-> 마지막 갱신: `2026-12-25` (`main` @ `ae61aa1`, 헌장 `v6.1.0`)
+> 마지막 갱신: `2026-12-26` (`main` @ `1d73ef7`, 헌장 `v7.0.0`)
 > 새 세션에서 프로젝트 현황, 리서치 근거, 미뤄진 마일스톤을 즉시 복원하기 위한 기준 문서입니다.
 
 ---
 
-## 1. 완료 및 머지된 마일스톤 (`main` @ `ae61aa1`)
+## 1. 완료 및 머지된 마일스톤 (`main` @ `1d73ef7`)
 
 | 기능 | PR / 커밋 | 핵심 내용 |
 |------|-----------|-----------|
@@ -23,7 +23,7 @@
 | `016-video-media` | PR #18 (`a733ea0`) | `.mp4`/`.mov`/`.m4v` 네이티브 썸네일(`image(at:)`) 및 인라인 재생(음소거 자동·반복 기본), `Space` 문맥 분기, `⌘O` 압축 파일 열기 수정 |
 | `017-flowvision-ui-ux-parity` | PR #21 (`463f114`) | 통합 툴바, `Justified` 행 정렬, 사이드바, `⌘F` 필터, 폴더와 압축 파일 연속 순회 (자세한 내용은 2절) |
 | `018-gestures-and-view-locks` | PR #23 (`df48323`), #24 (`b192240`), #25 (`d7eab86`), #26 (`54f397b`) | 최소 OS `macOS 26`, 길게 눌러 줌, 회전·줌 잠금, 우클릭 드래그 제스처, 휠·가장자리 클릭 설정, 브라우저 다중 선택과 일괄 작업, 새 폴더, 정보 보기 |
-| `019-tabs-and-vision-tools` | PR #31 (`480452a`), #33 (`62f6b06`), #35 (`b72d5aa`), #36 (`f64e209`), #38 (`c9b8b1c`), #39 (`ae61aa1`) | 독립된 창, 탭과 윈도우 복원, 항상 위, `Vision` 텍스트·QR 인식, 로컬 전체 검사 분담, 최소 OS `macOS 27`, 읽을 수 없는 위치 처리 |
+| `019-tabs-and-vision-tools` | PR #31 (`480452a`), #33 (`62f6b06`), #35 (`b72d5aa`), #36 (`f64e209`), #38 (`c9b8b1c`), #39 (`ae61aa1`), #40 (`8193d6c`), #41 (`7c04597`), #42 (`c7962d9`), #43 (`1d73ef7`) | 독립된 창, 탭과 윈도우 복원, 항상 위, `Vision` 텍스트·QR 인식, 로컬 전체 검사 분담, 최소 OS `macOS 27`, 읽을 수 없는 위치 처리, `2.0.0-alpha.1` 릴리스, 질문 창이 열린 동안의 명령과 알림 수정 |
 
 ---
 
@@ -69,6 +69,6 @@
 - **ISO BMFF `ftyp` 충돌 방지**: `HEIC`/`HEICS`/`AVIF`도 `offset 4`의 `ftyp`를 사용함. `VideoMagicByteSniffer`는 스크립트 거부 우선 검사 후 비디오 브랜드(`isom`, `mp42`, `qt  `, `M4V ` 등)만 허용해야 하며, `videoExtensions`는 `candidateExtensions`(압축 파일용)와 엄격 분리.
 - **(과거 기록, `macos-15` CI 제외 전) Xcode 16.4 SILGen 크래시 회피**: `@StateObject` 생성 경로에서 `MacViewerModel.init`에 `@MainActor` 기본 인자를 두면 컴파일러가 크래시(`signal 11/10`)함 → 항상 옵셔널 `= nil` 기본값 사용.
 - **CLT 전용 로컬 환경 `SwiftUIMacros` 제약**: SwiftUI 뷰에서 `@State` 사용 시 컴파일 실패 → `ObservableObject`의 `@Published` 사용. 현재 개발 Mac(MacBook Pro 14인치, M5, 32GB)에는 전체 Xcode 27.3이 있어 이 제약이 없지만, CLT만 있는 기여자를 위해 규칙은 유지함.
-- **PR 검사 분담 (헌장 `v6.0.0`)**: 전체 검사(일반·TSan·ASan·속도)는 개발 Mac에서 실행하고, GitHub CI는 `macOS 27`(`xcode-27` 러너) 빌드·기능 테스트·패키징을 확인함. 실제 텍스트 인식 테스트 8개는 GitHub 이미지에서 macOS가 인식 모델을 준비하지 못해 로컬 전체 검사에서만 실행함(`019` T135). 로컬 전체 검사 명령과 CI 설정 변경은 `019` 작업 T123, T124(PR ④)로 구현함. 읽을 수 없거나 응답하지 않는 위치 수정(T114, PR ⑤)도 병합함. 근거: `specs/019-tabs-and-vision-tools/research.md` R16.
-- **GitHub Ruleset**: 저장소 Ruleset은 `--admin` 우회까지 차단하며 필수 체크 `Build, Test & Package`와 `Governance Audit`가 `SUCCESS`여야 머지 가능.
+- **PR 검사 분담 (헌장 `v7.0.0`, `019` PR ⑧)**: 개발 Mac의 전체 검사(일반·TSan·ASan·속도·실제 텍스트 인식·패키징·앱 실행)가 병합을 결정하고, 통과하면 커밋에 `Local Full Run` 서명을 남김. GitHub는 Linux에서 저장소 검사만 하며 macOS 작업은 없음. macOS 컴퓨터가 며칠 동안 배정되지 않아 병합이 막혔고, GitHub의 가상 Mac은 실제 텍스트 인식과 속도를 확인하지 못했기 때문임. 방법은 `CONTRIBUTING.md`, 근거는 `specs/019-tabs-and-vision-tools/research.md` R16, R19.
+- **GitHub Ruleset**: 저장소 Ruleset은 `--admin` 우회까지 차단하며, 필수 체크 `Local Full Run`과 `Governance Audit`가 `SUCCESS`여야 머지 가능(PR ⑧ 전에는 `Build, Test & Package`와 `Governance Audit`).
 - **파일 정렬 5원칙 (`012`)**: CP949/CP932 폴백 → NFC/전각→반각(한글 자소 분해 방지 위해 순수 Swift ASCII 매핑) → 경로 세그먼트 분리 → 본문/확장자 분리 → 숫자 토큰 + 지연 선행 0 타이브레이커.

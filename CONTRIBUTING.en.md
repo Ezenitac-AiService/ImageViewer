@@ -5,12 +5,37 @@
 - Code, tests, doc comments, and Spec-Kit artifacts (`.agents/`, `.specify/`, `specs/`) are written in English.
 - User-facing replies, Git commit messages, and default root docs are Korean, paired with synchronized `*.en.md` files.
 - **TDD mandatory**: Write failing tests first before minimal implementation (zero external Swift packages in milestone 1).
-- **Active target**: Apple Silicon `arm64` **`macOS 27+`** (CI: `xcode-27`). `macOS 26 Tahoe` and earlier are not supported (Constitution `v6.0.0`). `Linux`, `Android`, Intel `x86_64`, and `Windows` are retired.
-- **The full checks before a PR run locally** (Constitution `v6.0.0`). On an Apple Silicon Mac with full Xcode, pass the command below on the last commit of the PR, and paste the record that it prints (commit, versions, hardware, the result of each part, and the measured values) into the PR. It does not start with uncommitted changes. After a change of documents only, the repository checks are enough.
+- **Active target**: Apple Silicon `arm64` **`macOS 27+`**. `macOS 26 Tahoe` and earlier are not supported (Constitution `v6.0.0`). `Linux`, `Android`, Intel `x86_64`, and `Windows` are retired.
+- **The full run on the development Mac decides about a merge** (Constitution `v7.0.0`). The last commit of a PR has to pass the full run on the development Mac of the maintainer and to carry the `Local Full Run` sign-off. See "Review and merge" below.
+
+## What contributors do
+
+- You need no sign-off. The maintainer runs the full checks and signs.
+- Run the repository checks before you open a PR. With an Apple Silicon Mac and full Xcode you can also try the full run yourself. Both commands send nothing to GitHub.
   ```bash
-  python3 packaging/verify/local-check.py            # the full checks
-  python3 packaging/verify/verify-repo-governance.py # the repository checks only
+  python3 packaging/verify/verify-repo-governance.py # the repository checks
+  python3 packaging/verify/local-check.py            # the full run (does not start with uncommitted changes)
   ```
-- Other work affects the text recognition tests and the timing tests, so do nothing else that is heavy on the Mac during the checks. The timing tests must pass on the development Mac, and the MacBook Neo, the daily-use device, finally decides about time and memory limits. List in the PR as unverified what was not checked there.
-- **What GitHub CI checks**: Each commit of a PR once: the build, the functional tests, packaging, the launch of the app, and the repository checks. On `main` also TSan and ASan, and a release draft is created only after the commit of the tag has passed TSan and ASan. The timing tests and the tests that need the real text recognition (`AccurateImageRecognizerTests`) do not run on GitHub. macOS cannot prepare the accurate text recognition on the `macOS 27` image of GitHub, so these tests must pass in the local full run (Constitution `v6.1.0`).
-- GitHub CI must pass as well before a merge. A job that was cancelled because it never received a runner is not a failure; run it again.
+- The maintainer reads every change of a PR of somebody else before building or running it on a Mac of their own. A small PR with one purpose is reviewed sooner.
+
+## Review and merge (maintainer)
+
+1. **Push, and review at once.** Review the code, and also the security when inputs, files, decoders, bookmarks, persistence, entitlements, workflows, or packaging changed. Every fix of code needs a new full run, so fix or answer every finding before the next step.
+2. **Run the full checks on the last commit and sign it off.** The commit has to be pushed to a branch of this repository. For a PR from a fork, read all of it, and then push the same commit to a branch here.
+   ```bash
+   python3 packaging/verify/local-check.py --sign-off
+   ```
+   Other work affects the text recognition tests and the timing tests, so do nothing else that is heavy on this Mac meanwhile. A failed test is never repeated by itself.
+3. **Put the record into the PR.** The description or a comment gets the record that the command prints (commit, versions, hardware, the result of each part, and the measured values) and the results of the reviews. In a new commit it would leave the signed commit behind. List as unverified what was not checked on the MacBook Neo. The time and memory limits have to be met on that Mac as well before a release.
+4. **Sign again when another commit follows.** When only documents changed, the command below is enough. When code, tests, packaging, scripts, or workflows changed, or such a change came in with `main`, start again at step 2. The command compares this itself and does not sign when more than documents changed.
+   ```bash
+   python3 packaging/verify/local-check.py --documents
+   ```
+
+Only this command leaves the sign-off. No person or agent sets the `Local Full Run` status in another way.
+
+## What GitHub does
+
+- For each commit of a PR and each push to `main` it runs the repository checks and the tests of the check tools on Linux (`Governance Audit`). They have to pass as well before a merge. There is no macOS job: GitHub neither builds nor tests the app.
+- A job that never received a runner has neither passed nor failed; run it again. Explain a job that ran and failed before you start it again.
+- Secret scanning and push protection are on. Once a month Dependabot opens a PR for new versions of the actions that the workflows use. It is read, reviewed, checked in full, and signed off like any other.
