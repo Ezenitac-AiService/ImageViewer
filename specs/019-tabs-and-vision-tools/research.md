@@ -313,7 +313,7 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   than 420 s instead of 10 s. The cause is the one-time preparation (R10) of several new programs at once, and every new build is a new program: three new
   programs side by side failed in 4 of 45 recognitions and needed `13–25 s` for the first one, while three prepared ones had no failure in 45. One new
   program alone had none either, also with two requests at once or after a cancel. The time limit for restoring windows failed as well. Alone, both pass. Recognition and time limits therefore run alone.
-- **Decision**: The full run is local and is the gate for a merge. GitHub checks each commit of a pull request once, on `macOS 26` with Swift 6.3, without
+- **Decision**: The full run is local and is the gate for a merge. GitHub checks each commit of a pull request once, on `macOS 26` with Swift 6.3 (since R17 on `macOS 27`), without
   sanitizers and timing tests, which should take 6–12 minutes [INFERRED from the steps above]. TSan and ASan run there after the merge and before a release.
 - **Devices**: The development Mac shows regressions. The MacBook Neo decides about time and memory limits, because the app is used most on it and it is
   slower. After pull request ③, `macOS 27` becomes the minimum, and CI moves to the image `xcode-27`, which runs on `macOS 27` ([GitHub

@@ -10,7 +10,7 @@ moves out of the model, and the app creates its own windows instead of leaving t
 reopening, optional restoring, and Always on Top build on this. Text and QR recognition use the system's
 on-device recognition inside the isolated decoder helper.
 
-Delivery is in three pull requests, with two smaller ones for gaps found afterwards (④ checks, ⑤ locations): ① independent windows, ② tabs, restoring, and Always on Top, ③
+Delivery is in three pull requests, with three smaller ones afterwards (④ checks, `macOS 27` as the minimum, ⑤ locations): ① independent windows, ② tabs, restoring, and Always on Top, ③
 recognition. Evidence is in [research.md](./research.md).
 
 ## Technical Context
@@ -65,7 +65,7 @@ No open "NEEDS CLARIFICATION" items.
 | VIII. License, clean-room | PASS | System frameworks and common conventions only. |
 | Safety caps, responsiveness at scale | PASS | New caps in data-model §3–§4. Budget tests for `FolderChange` with 10,000 items, tab switching, and memory. |
 | Target devices (`v6.0.0`) | OPEN | The time and memory limits were measured on the MacBook Neo (R1–R15 and the Verification log up to `aea562a`). T119 checked there what T115–T118 affect, and every limit was met. T127 checks what T114 affects. |
-| Build, lint and test gate (`v6.0.0`) | PASS | Local full run and division of the CI checks: T123, T124 (PR ④), and T128 are done. T119 proved them on the last change of the code in PR ③, `c0ae1b7` (R16). |
+| Build, lint and test gate (`v6.0.0`) | PASS | Local full run and division of the CI checks: T123, T124 (PR ④), and T128 are done. T119 proved them on the last change of the code in PR ③, `c0ae1b7` (R16). For `macOS 27` they are proven by T134 (R17). |
 | Default behavior stability | PASS | Both new settings default to today's behavior (FR-024). Existing tests pass with one window and no weakened check (SC-011). Independent windows are a stated correction. |
 
 **Gate result**: The design passes `v6.0.0` without violations. Two rows are OPEN, both only for PR ⑤. Pull request ③ does not merge before T115–T118, T129, T123–T125, and T128 are done
@@ -162,8 +162,13 @@ merged, the branch takes over the new checks (T128). The packaged-app check and 
 ### PR ④ Checks of a pull request (Constitution `v6.0.0`, R16)
 
 The local full run as one command (T123) and the shorter CI (T124). It changes no code of the app. It starts from `main` and carries the
-constitution, the public documents, and the documents of `019` in their present state, so that PR ③ gets the same files back from `main`. It merges
-before PR ③. It has to be opened before 2026-12-25, also as a draft; otherwise T123 and T124 are done in PR ③ (Constitution "Transition to `macOS 27`").
+constitution, the public documents, and the documents of `019` in their present state, so that PR ③ gets the same files back from `main`. It merged
+before PR ③.
+
+### PR for `macOS 27` (FR-026, R17)
+
+The minimum of app and helper, the runner of every GitHub job, and the public documents change together (T131–T134). It changes no feature.
+It merges after PR ③ and before PR ⑤. The ruleset of `main` has to require the new names of the checks when it merges, which only the owner changes.
 
 ### PR ⑤ Locations that cannot be read or do not answer, and an old message over an empty folder (US1, US2, FR-008, FR-008a)
 

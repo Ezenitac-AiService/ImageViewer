@@ -299,7 +299,7 @@ Task: "FileOperationLock in Sources/ImageViewerMacApp/Platform/FileOperationLock
 
 ## Verification log
 
-Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T102, T107, T113, T115–T118, T119, T123, T124, T125, T127, T128, T129, and T130.
+Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T102, T107, T113, T115–T118, T119, T123, T124, T125, T127, T128, T129, T130, and T134.
 
 ### PR ① Independent windows (2026-12-23, Apple Silicon, macOS 27.3)
 
@@ -650,6 +650,15 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
 - **T129** (2026-12-25, MacBook Neo): the test failed first with a contrast of `1.0` to 1 in the light appearance. After the change the message of an empty folder was
   seen in the packaged app in the light appearance.
 
+### PR for `macOS 27` (2026-12-25, development Mac, `macOS 27.3.1`)
+
+- **T131–T133**: against the old state (`b72d5aa`) nine tests of `test_verify_repo_governance.py` and all three of `test_render_release_notes.py` failed, and the bundle check refused
+  the old package (`26.0`). The release notes were changed before their test had run, so its failure was confirmed afterwards on a copy of the old state. After the change all 65 tests of the checks pass.
+- **T134**, commit `a59a1ae`: the full run passes in 10.5 min. 719 tests ran once in each of the three variants, and every limit was met at the first attempt. Restoring 20 tabs
+  delays the first image by `371 ms` (limit `500 ms`). In the packaged app, `LSMinimumSystemVersion` and the `minos` of the binary are `27.0` for app and helper. It opened a
+  picture, and text recognition found both of its lines, one Korean and one English.
+- **Not checked**: the MacBook Neo, and the refusal to start on `macOS 26`, because no such Mac is available.
+
 ## Phase 9: Convergence
 
 **Purpose**: Gaps found in pull request ①. Complete this phase before pull request ① merges and before T036.
@@ -754,7 +763,7 @@ code. Complete this phase before pull request ① merges and before T036. Write 
 
 **Purpose**: Move the app, packaging, checks, and public documents from `macOS 26` to `macOS 27` in one pull request (FR-026, research R17, Constitution "Current-Major OS Support Policy"). It comes after pull request ③ and before pull request ⑤. No feature changes. Write each test first and see it fail.
 
-- [ ] T131 Require `macOS 27.0` in `Package.swift` (tools version `6.4`), `packaging/macos/Info.plist.in`, and `packaging/macos/DecoderService.Info.plist.in`. `packaging/verify/assert-macos-bundle.sh` expects `27.0`. `packaging/verify/verify-repo-governance.py` refuses another minimum, support claims for `macOS 15` or `26` in current documents and in the release notes, and availability checks at or below `27`. Tests in `packaging/verify/test_verify_repo_governance.py`. Per FR-026
+- [X] T131 Require `macOS 27.0` in `Package.swift` (tools version `6.4`), `packaging/macos/Info.plist.in`, and `packaging/macos/DecoderService.Info.plist.in`. `packaging/verify/assert-macos-bundle.sh` expects `27.0`. `packaging/verify/verify-repo-governance.py` refuses another minimum, support claims for `macOS 15` or `26` in current documents and in the release notes, and availability checks at or below `27`. Tests in `packaging/verify/test_verify_repo_governance.py`. Per FR-026
 - [ ] T132 Run every GitHub job on `xcode-27` in `.github/workflows/ci.yml`, `.github/workflows/dependency-audit.yml`, and `.github/workflows/release.yml`. First try `ImageRecognizerTests` there and record the result in R17; do not weaken or skip a test to pass. Name the required checks "Build, Test & Package" and "Governance Audit". The governance check refuses every other runner. Tests in `packaging/verify/test_verify_repo_governance.py`. Per FR-026, R16, and R17 (depends on T131)
-- [ ] T133 Name `macOS 27` in the Korean and English public documents, the issue template, and the release notes, and say there that `macOS 26` and earlier are no longer supported and what their users can keep. `packaging/verify/render-release-notes.py` reads the launch record under the name that `release.yml` writes. Test in `packaging/verify/test_render_release_notes.py`. Remove the item "Transition to `macOS 27`" from `.specify/memory/constitution.md`. Per FR-025 and FR-026 (depends on T132)
+- [X] T133 Name `macOS 27` in the Korean and English public documents, the issue template, and the release notes, and say there that `macOS 26` and earlier are no longer supported and what their users can keep. `packaging/verify/render-release-notes.py` reads the launch record under the name that `release.yml` writes. Test in `packaging/verify/test_render_release_notes.py`. Remove the item "Transition to `macOS 27`" from `.specify/memory/constitution.md`. Per FR-025 and FR-026 (depends on T132)
 - [ ] T134 After T131–T133 and the last edit, run the command of T123 on the last code commit and put its record into the pull request. See the checks of GitHub pass. Check in the packaged app that app and helper name `27.0`, that it starts and shows an image, and that text recognition works. Name what was not checked on the MacBook Neo. Record the results in the Verification log. Per Constitution VI (depends on T133)
