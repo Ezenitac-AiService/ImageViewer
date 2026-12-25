@@ -94,14 +94,16 @@ public final class AppSettingsHub: ObservableObject {
 public final class ViewerAppContext {
     public let settings: AppSettingsHub
     let access: FolderAccessRegistry
+    let locations: LocationChecks
     let fileLock = FileOperationLock()
     /// `windows.json` beside the settings file (FR-008a).
     let savedWindows: SavedWindowListStore?
 
     init(settingsStore: SettingsPersisting = SettingsStore(fileURL: SettingsStore.defaultContainerURL()),
-         access: FolderAccessRegistry = FolderAccessRegistry()) {
+         access: FolderAccessRegistry = FolderAccessRegistry(), locationAccess: LocationAccess = LocationAccess()) {
         settings = AppSettingsHub(store: settingsStore)
         self.access = access
+        locations = LocationChecks(access: locationAccess, grants: access)
         savedWindows = (settingsStore as? SettingsStore).map {
             SavedWindowListStore(fileURL: $0.fileURL.deletingLastPathComponent().appendingPathComponent("windows.json"))
         }

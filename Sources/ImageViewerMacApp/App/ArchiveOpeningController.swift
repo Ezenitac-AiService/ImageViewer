@@ -171,7 +171,7 @@ extension MacViewerModel {
             localePreference: settings.locale,
             isSidebarVisible: session.isSidebarVisible
         )
-        missingLocation = nil
+        leavePlace()
         forgetDetails()
         thumbnailCoordinator.resetForNewSession()
         scanCoordinator.reset()

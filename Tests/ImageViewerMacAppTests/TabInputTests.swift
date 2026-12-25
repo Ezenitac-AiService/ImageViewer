@@ -40,6 +40,7 @@ struct TabInputTests {
         for tab in tabs.dropFirst() {
             tab.window.tabGroup?.selectedWindow = tab.window
             f.makeKey(tab.window)
+            #expect(await f.shown())
         }
         #expect(await waitUntil { tabs[1].model.isArchiveSession })
         #expect(tabs[2].model.currentFolderURL?.lastPathComponent == "nested")
@@ -179,7 +180,7 @@ struct TabInputTests {
         c.reopenClosedTab()
         #expect(c.controllers.count == 1 && c.front.hasClosedTabs)
         host.model.cancelRename()
-        c.reopenClosedTab()
+        await f.reopen()
         #expect(names(f) == ["A", "nested"] && !c.front.hasClosedTabs)
         for controller in c.tabGroups[0] { controller.window.close() }
         #expect(!c.front.hasWindow && c.front.allowsTabCommands && c.front.hasClosedTabs)

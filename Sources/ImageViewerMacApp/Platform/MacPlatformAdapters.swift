@@ -43,6 +43,44 @@ public struct MacBookmarkStore: FolderBookmarkStoring {
     }
 }
 
+/// Where a stored bookmark leads.
+enum StoredFolder: Sendable {
+    case found(URL)
+    case gone
+    /// Its volume is not there, so nobody can say whether the folder still exists.
+    case notConnected
+}
+
+extension MacBookmarkStore {
+    /// The folder of a stored bookmark. Without `connectsVolume` no volume is connected and nothing is asked. It can
+    /// take any time, so it never belongs on the main actor (`019` R9).
+    func folder(of bookmark: Data, connectsVolume: Bool) -> StoredFolder {
+        var isStale = false
+        let options: URL.BookmarkResolutionOptions = connectsVolume ? [.withSecurityScope] : [.withSecurityScope, .withoutMounting, .withoutUI]
+        guard let url = try? URL(resolvingBookmarkData: bookmark, options: options, relativeTo: nil, bookmarkDataIsStale: &isStale) else {
+            return Self.isVolumeConnected(of: bookmark) ? .gone : .notConnected
+        }
+        // A bookmark follows its folder, also into the Trash, and there it counts as gone.
+        return url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" } ? .gone : .found(url)
+    }
+
+    /// The path that the bookmark names, without a look at the disk.
+    static func expectedURL(of bookmark: Data) -> URL? {
+        URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: bookmark)?.path.map { URL(fileURLWithPath: $0, isDirectory: false) }
+    }
+
+    /// Resolving fails with the same error for a deleted folder and for a volume that is not connected. The volume
+    /// that the bookmark names tells them apart, by its identifier as well: another disk can have the same name.
+    private static func isVolumeConnected(of bookmark: Data) -> Bool {
+        let keys: Set<URLResourceKey> = [.volumeURLKey, .volumeUUIDStringKey]
+        guard let named = URL.resourceValues(forKeys: keys, fromBookmarkData: bookmark), let volume = named.volume else { return true }
+        guard let present = try? URL(fileURLWithPath: volume.path).resourceValues(forKeys: keys),
+              present.volume?.standardizedFileURL.path == volume.standardizedFileURL.path else { return false }
+        guard let known = named.volumeUUIDString, let current = present.volumeUUIDString else { return true }
+        return known == current
+    }
+}
+
 /// Native `NSOpenPanel` boundary for selecting images or granting parent folders.
 @MainActor
 public final class MacFilePanel: FilePanelPresenting {

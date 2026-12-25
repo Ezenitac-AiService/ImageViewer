@@ -357,9 +357,11 @@
 "archive.opening.wait" = "Try again when the archive has opened.";
 "archive.opening.notice" = "Opening “%@”…";
 "missing.message" = "“%@” was moved or put in the Trash from another window.";
+"missing.notFound" = "“%@” cannot be found.";
+"missing.unreadable" = "“%@” cannot be opened. You may not have permission to read it.";
+"missing.noAnswer" = "“%@” is not reachable right now. Try again later.";
 "missing.openParent" = "Open Parent Folder";
 "open.limit" = "Up to %1$d items open at once. %2$d were not opened.";
-"tab.unavailable" = "The tab was not reopened because “%@” cannot be found.";
 "tab.updating" = "The list is being updated. Try again in a moment.";
 "menu.newTab" = "New Tab";
 "menu.reopenTab" = "Reopen Closed Tab";

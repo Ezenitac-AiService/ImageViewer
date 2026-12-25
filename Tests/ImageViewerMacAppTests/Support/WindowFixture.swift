@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Testing
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
 
@@ -10,8 +11,9 @@ final class WindowFixture {
     let coordinator: WindowCoordinator
     let delegate = ImageViewerAppDelegate()
 
-    init(organizer: FileOrganizing = SystemFileOrganizer(), trash: TrashFileOperator? = nil, allowsTabs: Bool = true) throws {
-        let files = try SessionFixture.build()
+    init(organizer: FileOrganizing = SystemFileOrganizer(), trash: TrashFileOperator? = nil, allowsTabs: Bool = true,
+         locations: LocationAccess = LocationAccess()) throws {
+        let files = try SessionFixture.build(locations: locations)
         self.files = files
         coordinator = WindowCoordinator(
             context: files.context,
@@ -21,6 +23,18 @@ final class WindowFixture {
             allowsTabs: allowsTabs
         )
         delegate.coordinator = coordinator
+    }
+
+    /// Waits until the front tab of each window shows its location: it opens once that location has answered (T114).
+    func shown() async -> Bool {
+        await waitUntil { self.coordinator.sessions.allSatisfy { $0.isTabHidden || $0.madeFor == nil } }
+    }
+
+    /// `⌘⇧T`, until the answer of the location is there.
+    func reopen() async {
+        coordinator.reopenClosedTab()
+        await coordinator.reopening?.value
+        #expect(await shown())
     }
 
     /// What AppKit posts when the user clicks a window.

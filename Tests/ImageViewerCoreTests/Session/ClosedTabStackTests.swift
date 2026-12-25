@@ -13,12 +13,13 @@ struct ClosedTabStackTests {
     private func names(_ stack: ClosedTabStack) -> [String] { stack.records.map(\.location.url.lastPathComponent) }
 
     @Test("The newest tab comes first, and at most ten are kept")
-    func newestFirst() {
+    func newestFirst() throws {
         var stack = ClosedTabStack()
         #expect(stack.isEmpty)
         for index in 1...12 { stack.push(record("\(index)")) }
         #expect(names(stack) == (3...12).reversed().map(String.init))
-        guard case .available(let first)? = stack.popFirstAvailable(isAvailable: { _ in true }) else { return #expect(Bool(false)) }
+        let newest = stack.takeNewest()
+        let first = try #require(newest)
         #expect(first.location.url.lastPathComponent == "12")
         #expect(first.currentItemID == "a.png" && first.viewMode == .browser)
         #expect(names(stack).first == "11" && stack.records.count == 9)
@@ -39,30 +40,27 @@ struct ClosedTabStackTests {
         #expect(oldest != nil && newest != nil)
         stack.push(record("eleventh"))
         #expect(oldest == nil && newest != nil)
-        _ = stack.popFirstAvailable { _ in true }
-        _ = stack.popFirstAvailable { _ in true }
+        _ = stack.takeNewest()
+        _ = stack.takeNewest()
         #expect(newest == nil)
     }
 
-    @Test("Locations that are gone are reported one by one, never skipped silently")
-    func unavailable() {
+    @Test("A record that is kept becomes the oldest one, and never drops a newer one (T114)")
+    func keeping() throws {
         var stack = ClosedTabStack()
-        for name in ["there", "gone 1", "gone 2"] { stack.push(record(name)) }
-        var reported: [String] = []
-        for _ in 0..<2 {
-            guard case .unavailable(let gone)? = stack.popFirstAvailable(isAvailable: { $0.location.url.lastPathComponent == "there" }) else {
-                return #expect(Bool(false))
-            }
-            reported.append(gone.location.url.lastPathComponent)
-        }
-        #expect(reported == ["gone 2", "gone 1"])
-        guard case .available(let left)? = stack.popFirstAvailable(isAvailable: { _ in true }) else { return #expect(Bool(false)) }
-        #expect(left.location.url.lastPathComponent == "there")
-        #expect(stack.isEmpty && stack.popFirstAvailable(isAvailable: { _ in true }) == nil)
+        #expect(stack.takeNewest() == nil)
+        for name in ["1", "2", "far"] { stack.push(record(name)) }
+        let far = stack.takeNewest()
+        stack.keepAsOldest(try #require(far))
+        #expect(names(stack) == ["2", "1", "far"])
+        for index in 3...12 { stack.push(record("\(index)")) }
+        let full = names(stack)
+        stack.keepAsOldest(record("late"))
+        #expect(names(stack) == full && full.count == ClosedTabStack.limit)
     }
 
-    @Test("Folders, archives, and files opened alone are looked up on disk by their own kind")
-    func existence() throws {
+    @Test("Folders, archives, and files opened alone are looked up on disk by their own kind, and one that cannot be read is told apart (T114)")
+    func states() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("iv-closed-\(UUID().uuidString)")
         let folder = root.appendingPathComponent("folder")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -73,12 +71,16 @@ struct ClosedTabStackTests {
             ClosedTabRecord(location: .folder(root), currentItemID: name, viewMode: .singleImage, openedAsSingleFile: true)
         }
         func plain(_ location: ContainerLocation) -> ClosedTabRecord { ClosedTabRecord(location: location, currentItemID: nil, viewMode: .browser) }
-        #expect(ClosedTabStack.exists(plain(.folder(folder))) && ClosedTabStack.exists(plain(.archive(zip, parentFolder: root))))
-        #expect(ClosedTabStack.exists(single("a.png")) && !ClosedTabStack.exists(single("b.png")))
-        #expect(single("a.png").url.path == image.path)
+        func state(_ record: ClosedTabRecord) -> LocationState { .of(record.url, isFolder: record.kind == .folder) }
+        let tabs = [plain(.folder(folder)), plain(.archive(zip, parentFolder: root)), single("a.png")]
+        #expect(tabs.map(state) == [.available, .available, .available] && tabs.map(\.kind) == [.folder, .archive, .file])
+        #expect(state(single("b.png")) == .notFound && single("a.png").url.path == image.path)
         // A file that took the name of a folder, and a folder with the name of an archive, are not the tab's location.
-        #expect(!ClosedTabStack.exists(plain(.folder(image))) && !ClosedTabStack.exists(plain(.archive(folder, parentFolder: root))))
-        #expect(!ClosedTabStack.exists(single("folder")))
+        #expect(state(plain(.folder(image))) == .notFound && state(plain(.archive(folder, parentFolder: root))) == .notFound)
+        #expect(state(single("folder")) == .notFound)
+        #expect(state(plain(.folder(URL(fileURLWithPath: "/Volumes/iv-none-\(UUID().uuidString)/x")))) == .noAnswer)
+        for url in [folder, zip, image] { try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path) }
+        #expect(tabs.map(state) == [.unreadable, .unreadable, .unreadable])
     }
 
     @Test("A record holds nothing beyond place, item, mode, and access")

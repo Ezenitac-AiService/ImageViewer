@@ -82,7 +82,7 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 ### `MissingLocation` (app target, FR-004)
 
 - `name: String` (cleaned for display), `path: String` (canonical), `nearestParent: URL?` (`nil` when no
-  parent folder exists below `/`), `currentItemID: String?` (the item shown before; `nil` when there was none, also for an archive that
+  parent folder exists below `/`, and for `noAnswer`, whose folders are not looked at and whose view offers no parent folder), `currentItemID: String?` (the item shown before; `nil` when there was none, also for an archive that
   went away while it was read for the first time).
 - `reason`: `changedInApp` (moved, renamed, or trashed by an operation of the app), `notFound` (does not exist, cause unknown), `unreadable`
   (exists but cannot be opened for reading), or `noAnswer` (did not answer in time, or its volume is not connected, so the app does not know whether it exists). Each has its own
@@ -115,7 +115,8 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 
 - `location: ContainerLocation`, `currentItemID: String?`, `viewMode`, `grant`, `openedAsSingleFile`.
 - Newest first, at most `10`; adding an eleventh drops the oldest and its grant. Memory only.
-- `popFirstAvailable` skips no record silently: an unavailable record is removed and reported. One without an answer is reported and kept (see below).
+- `takeNewest` takes one record off the list, and its location is then checked. No record is skipped silently: an unavailable one is reported. One without an answer is reported and given back with `keepAsOldest` (see below).
+  Several `⌘⇧T` are answered one after another, so the tabs return in closing order.
 - A location is available when it exists with the right kind and can be opened for reading, with the access of the record held. The check opens and
   closes it once and neither lists nor reads its content, so that many tabs do not delay the start (SC-004a). It holds for `SavedWindowList` as well.
 - The check, together with resolving the bookmark, can take any time on a network volume or a file provider. It therefore runs on threads of its own,
@@ -125,10 +126,14 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
   answered by then, or that lies on a volume that is not connected, is unknown and not unavailable: its tab stays, is not counted, keeps its stored
   bookmark, and is saved again at the next quit. Resolving fails with the same error for a deleted folder and for a volume that is not connected, so
   the volume named in the bookmark decides which it is (R9).
-- No front tab waits for the check of another location, so the limit does not add to the time until the first image (SC-004a).
+- No front tab waits for the check of another location, so the limit does not add to the time until the first image (SC-004a). The one exception is a first step of `30 ms`: where all
+  locations answer within it, as on a local disk, all windows open together and in their usual order. A window that comes later lies behind those before it and behind what the user has opened.
+  Items from Finder wait for this first step as well, and for nothing else.
+- A quit before the end of these checks saves the tabs that are still unknown as they were.
 - A tab that is shown, also the front tab of a window at the start, checks an unknown location again with a limit of `2 s`, and the volume may then
   be connected. Without an answer, or when the volume is still not connected, it shows `noAnswer`, and checks again whenever it is shown
   again. A check that has not answered goes on, and when it answers later, the tab opens the location or shows the real reason, unless the user has opened something else in it.
+- Only a tab with a stored bookmark can connect its volume. A tab closed in this run has none: when its volume is gone from `/Volumes`, the result is `noAnswer`.
 - `⌘⇧T` has the limit of `2 s` as well. A record with the result `noAnswer` opens no tab and is not removed: it becomes the oldest one, so that the next
   `⌘⇧T` tries the one before it and a later one tries it again.
 

@@ -69,6 +69,8 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - A Trash confirmation went ahead even when its files had changed while it was open. It now asks again with the items that are left.
 - The pictures on a folder card came in a different order each time, and did not change when an image was moved into that folder or back.
 - A video that got the name of a trashed one showed the duration of the trashed one, and video cards kept showing `--:--` after a folder was moved or trashed.
+- Reopening a folder, archive, or file without read permission with `⌘⇧T`, or restoring it at the start, left an empty tab. Now no tab is made, and a message gives the reason or the tab is counted as not restored. A location that cannot be found, one that cannot be opened, and one that is not reachable right now have different messages.
+- A tab on a network volume that does not answer could hold up the start of the app. Now the other tabs open first, and that tab stays and opens when an answer comes or when it is shown again. The start connects no volumes.
 
 ### Changed
 - **Sort, layout, card size, and view locks (`019`)**: These now apply only to the window they are changed in, and the last choice is the starting value of a new window. Changes in the Settings window, and the thumbnail strip, HDR, and filename sort order, apply to every window.
