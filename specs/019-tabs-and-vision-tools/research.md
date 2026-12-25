@@ -364,4 +364,14 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   pre-release `v1.1.0-alpha.1` of the former Rust app **[MEASURED]** (`gh release list`, 2026-12-25). The release notes say so.
 - **New warnings [MEASURED]**: With `macOS 27` as the minimum the compiler reports four parts of `AVAssetWriter` as deprecated. All are in the test helper
   `Tests/ImageViewerMacAppTests/Support/GalleryFixtureBuilder.swift`, and none is in the app. They still work, so the helper stays.
-- **Recognition on the image (risk of R16)**: The first commit of the pull request changes only the runner, to try this first. T132 records the result here.
+- **Recognition on the image (risk of R16)**: **It fails there [MEASURED]** (2026-12-25, commit `9cc20b1`, [run
+  51715510541](https://github.com/Ezenitac-AiService/ImageViewer/actions/runs/51715510541), Swift 6.4). All 8 tests of `ImageRecognizerTests` that need an answer of the
+  accurate recognition fail, with 14 issues: `.unknownError` of Vision, and `.decodeFailed` where the test goes through the call of the helper. The other 681 of 689
+  tests pass, also those that read QR codes. Packaging and the launch check did not run, because they come after the tests. The same tests pass on the development Mac with `macOS 27.3.1`,
+  and passed on the image `macos-26`. The first trial (`620996c`) got no runner within 15 minutes and says nothing.
+  - **Cause**: not proven. The log does not name `e5rtError`. The report of clipsody blames the missing Neural Engine of the image. Neither the issues of
+    [runner-images](https://github.com/actions/runner-images/issues) nor the forum of Apple had an answer for this case.
+  - **The fast level is no way out [MEASURED]**: it does not support Korean and read "전환 확인" as "A42F" on the development Mac. The fallback of clipsody would break FR-013.
+  - **Not tried on the image**: choosing the CPU with `setComputeDevice(_:for:)`. On the development Mac Vision offers Neural Engine, GPU, and CPU for the accurate level, and the
+    CPU alone read the Korean and the English line of a test picture correctly **[MEASURED]**. Whether this helps on the image is open.
+  - **Consequence**: the required check fails, so the pull request does not merge until this is decided. No test was skipped or weakened.

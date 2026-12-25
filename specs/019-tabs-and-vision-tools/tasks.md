@@ -657,6 +657,7 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
 - **T134**, commit `a59a1ae`: the full run passes in 10.5 min. 719 tests ran once in each of the three variants, and every limit was met at the first attempt. Restoring 20 tabs
   delays the first image by `371 ms` (limit `500 ms`). In the packaged app, `LSMinimumSystemVersion` and the `minos` of the binary are `27.0` for app and helper. It opened a
   picture, and text recognition found both of its lines, one Korean and one English.
+- **T132**, open: the governance check of GitHub passes on `xcode-27`. The functional tests fail there, because the accurate text recognition gives an error on that image (R17).
 - **Not checked**: the MacBook Neo, and the refusal to start on `macOS 26`, because no such Mac is available.
 
 ## Phase 9: Convergence
