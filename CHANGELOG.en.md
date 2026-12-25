@@ -4,7 +4,7 @@
 
 All notable changes to this project are documented in this file.
 
-## [2.0.0-alpha.1] - Unreleased (Apple Silicon macOS-native Swift 6 cutover & features `008`–`019`)
+## [2.0.0-alpha.1] - 2026-12-25 (Apple Silicon macOS-native Swift 6 cutover & features `008`–`019`)
 
 Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-25 under Constitution `v4.1.0`–`v6.1.0`.
 
