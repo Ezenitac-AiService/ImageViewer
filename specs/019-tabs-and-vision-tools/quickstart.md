@@ -183,6 +183,7 @@ Disposable files only.
 | 3 | While the question for an address is shown, drop a damaged `.zip` into the window | The question closes, and a message says that the archive cannot be opened |
 | 4 | Step 2 again, but open the large `.zip` with a click on its card, and type `w` before Backspace. Let the helper go on within `10 s` | The message names the archive, the prompt stays, both keys go to the name, and the archive does not appear. Nothing is in the Trash |
 | 5 | Show a video, open Rename, go to another tab and back | The prompt is there and the video does not play |
+| 6 | By hand, because the password field accepts no automation: open an encrypted `.zip`, hold the helper still, type a wrong password and press Return, drop the large `.zip` into the window, and let the helper go on | The large archive opens, and no password prompt appears. No message says that something was cancelled |
 
 ## PR ⑦ Corrections after `2.0.0-alpha.1` (packaged app)
 
