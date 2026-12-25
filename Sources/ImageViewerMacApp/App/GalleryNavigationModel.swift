@@ -336,6 +336,13 @@ extension MacViewerModel {
             from: current, root: root, direction: direction, naturalSortMode: settings.naturalSortMode
         ) else { return }
         await openContainer(target, origin: .jump, landing: .first)
+        sayOpened(target)
+    }
+
+    /// Only when the window shows it: an opening can fail, be cancelled, refused, or overtaken (`019` T138).
+    /// An archive that asks for its password is shown.
+    private func sayOpened(_ target: ContainerLocation) {
+        guard currentContainer == target, missingLocation == nil else { return }
         gallery.post(.jumped, .key("container.opened", name: target.displayName))
     }
 
@@ -388,7 +395,7 @@ extension MacViewerModel {
             gallery.post(.boundaryHint, .key(key, name: t.displayName))
         case .advance(let t, let d):
             await openContainer(t, origin: .boundary, landing: BoundaryAdvanceArbiter.landingPosition(for: d))
-            gallery.post(.jumped, .key("container.opened", name: t.displayName))
+            sayOpened(t)
         case .noMoreItems(let d):
             gallery.post(.noMoreItems, .key(d == .next ? "boundary.noMoreNext" : "boundary.noMorePrevious"))
         }
