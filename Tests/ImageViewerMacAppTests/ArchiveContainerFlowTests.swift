@@ -154,11 +154,12 @@ struct ArchiveContainerFlowTests {
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tree.folderA.path)
             try? FileManager.default.removeItem(at: tree.root)
         }
-        let gate = ArchiveGate()
+        let (gate, pictures) = (ArchiveGate(), ArchiveGate())
+        pictures.close()
         let model = MacViewerModel(
             settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
             enumerator: LockingEnumerator(folder: reason == .unreadable ? tree.folderA : nil),
-            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate) })
+            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) })
         )
         model.gallery.arbiter = BoundaryAdvanceArbiter(clock: ManualClock())
         model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
@@ -180,6 +181,7 @@ struct ArchiveContainerFlowTests {
         var spoken: [String] = []
         model.gallery.announce = { spoken.append($0) }
         model.gallery.clearNotice()
+        try await model.receivePictureMessage(from: pictures)
         model.diagnosticMessage = nil
 
         switch reason {
