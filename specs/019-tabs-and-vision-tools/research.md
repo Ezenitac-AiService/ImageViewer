@@ -327,6 +327,8 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
 
 ## R16. Where the checks of a pull request run
 
+**Replaced in part by R19**: from PR ⑧ on, a merge needs no macOS job of GitHub, and the restart (T150) and the comparison of the content on `main` (T156) are dropped. The measurements stay valid.
+
 - **Development Mac**: MacBook Pro 14-inch (Mac17,2), M5 with 10 cores, 32 GB, `macOS 27.3.1`, Xcode 27.3, Swift 6.4.4.
 - **Evidence [MEASURED], GitHub, 2026-12-21 to 2026-12-24**, from the 83 runs that are still listed:
   - 15 jobs never received a runner and ended after about 15 minutes without one step. GitHub's message names "capacity constraints".
@@ -388,10 +390,55 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
 - **Remaining risk**: A missing runner can still delay a merge. GitHub limits macOS jobs that run at the same time ([Actions
   limits](https://docs.github.com/en/actions/reference/limits)), so fewer jobs may help but give no guarantee.
 
+**Addition of 2026-12-25: GitHub has too few Macs (Constitution `v6.2.0`)**
+
+- **Share of jobs without a runner [MEASURED]** (API of GitHub, last 200 runs, 2026-12-21 to 2026-12-25 10:27 UTC; a job that ended after about 15 minutes without a
+  runner, jobs cancelled for another reason left out): `32 %` on 2026-12-23 and `35 %` on 2026-12-24 (both `macos-26`), and `20 %` on 2026-12-25 (`xcode-27`). It is not
+  a fault of one image. Of the 47 jobs, 25 were the governance audit, which runs for about 10 seconds and needs no Mac. Jobs that got a runner waited mostly 0, 5, or 10 minutes.
+- **Cause [REPORTED by GitHub]**: Use has grown faster than the number of Macs. More come in January, and service should be "roughly" normal again over January and
+  February 2027, which GitHub calls a plan and no promise ([answer of
+  2026-12-13](https://github.com/orgs/community/discussions/211885#discussioncomment-20363545)). A maintainer of the images calls it a capacity issue too, and says that a
+  restart may need several attempts ([runner-images 15291](https://github.com/actions/runner-images/issues/15291)).
+- **Decision**: One macOS job for a merge, and Linux for what needs no Mac. With one job, four attempts succeed in `98.5 %` of the cases at `35 %` lost jobs, and with two
+  jobs a first attempt succeeds in only `42 %` **[INFERRED]**, if the attempts are independent of each other. After 24 hours and four attempts the maintainer may decide on a merge.
+- **How to tell a missing runner [MEASURED]**: The jobs of runs `51770471217` (no runner) and `51768627197` (replaced by a newer commit) both have the conclusion `cancelled`,
+  the `runner_id` 0, and no step. Only the message of the job differs. Reading it needs the permission `checks: read`, and a restart needs `actions: write`, which also
+  allows cancelling a run ([permissions](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps),
+  [syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)).
+- **Open**: Whether the end of a run that `GITHUB_TOKEN` restarted starts another workflow. GitHub says that most events of this token start none
+  ([GITHUB_TOKEN](https://docs.github.com/en/actions/concepts/security/github_token)), and that `workflow_run` chains at most three levels
+  ([workflow_run](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)). No source answers it for a restarted run
+  (searched on 2026-12-25). T150 finds out.
+- **Restarting several jobs [REPORTED by a user]**: After the restart of one job, the old number of another one is refused with `403`, "Only jobs from the current attempt can be re-run"
+  ([discussion 176756](https://github.com/orgs/community/discussions/176756), without an answer of GitHub). The call for all failed jobs has no such limit, but would restart a job that really failed too.
+- **Restarting an older commit [INFERRED]**: A new run cancels the running one of the same concurrency group ([GitHub](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)).
+  Runs of one pull request share a group. No source says whether a restarted run counts as new, so only the run of the newest commit is restarted (T150).
+- **Held runs [REPORTED by GitHub]**: Since 2026-07-28 GitHub holds runs in public repositories that look harmful until somebody with write access approves them
+  ([changelog](https://github.blog/changelog/2026-07-28-github-actions-holds-unproven-workflows-for-approval)). Such a run is waiting and has not lost a runner.
+- **Checks for documents only [MEASURED]** (API of GitHub, 2026-12-25): The 8 pull requests from 33 to 42 started 22 runs of `CI` with 30 attempts. 7 runs with 11 attempts were for a commit that
+  changed only `*.md` files since the run before. **Decision**: The record of the full run goes into the pull request (T153, T141).
+- **The same content on `main` [MEASURED]** (same day): For all 8 pull requests the tree of the commit on `main` is the tree of the last checked commit. `Build, Test & Package` therefore repeats
+  a result there, and only the sanitizers are new. **Decision** (user, 2026-12-25): The passed job of the pull request counts on `main` for exactly the same tree (constitution `v6.2.0`, T156).
+- **An unreliable test on `main` [MEASURED]**, 2026-12-25: TSan failed for `c7962d9` (run 51774945455; its log was read, and the run was removed from GitHub later that day) in `saysOpenedOnlyWhenShown`,
+  2 of 10 cases, without a report of a data race; ASan passed. In a disposable copy the test passed with the usual order. When the error of the picture came while the archive was read, one of the two cases failed with
+  the same message. When the test waited for that error first, all cases passed, also with an answer `200 ms` late. So the test is at fault and not the app (T154).
+- **Lint [MEASURED]**, 2026-12-25, `swift format lint` 6.4.4 of the installed toolchain on `Sources`, `Tests`, and `Package.swift`: With 4 spaces and 200 columns it reports about 2,070 places. About 1,690 are
+  layout, which no rule can turn off, 235 are semicolons, and the rest belongs to 9 other rules, with 2 to 79 places each: 64 in the app and 84 in the tests, 148 in all. **Decision**: The step fails for the rules that are turned on and only counts the layout (T157).
+- **Exchanged files [GITHUB]**: Published files and their tag can be changed as long as "immutable releases" is off, as it is here. GitHub recommends a draft with all files that is then published
+  ([concept](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)), which `release.yml` and the user do already (T148).
+- **Linux image**: `ubuntu-24.04` has Python 3.12, Bash 5.2, Git, and Perl, which `shasum` needs
+  ([image](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md), read on 2026-12-25). The checks ran only on `macOS` so far (T146).
+- **Rejected**: A self-hosted runner (see above). Larger runners: GitHub says they have room, but they cost money and need a Team or Enterprise plan
+  ([limits](https://docs.github.com/en/actions/reference/limits)), and the repository belongs to a personal account. Leaving out the check by path or commit message: GitHub counts a skipped job
+  as passed ([status checks](https://docs.github.com/en/pull-requests/reference/status-checks)). Code scanning of Swift as a required check: it needs a Mac as well
+  ([code scanning](https://docs.github.com/en/code-security/reference/code-scanning/workflow-configuration-options)).
+
 ## R17. `macOS 27` as the minimum
 
+**Replaced in part by R19**: the minimum is `macOS 27.3` from PR ⑧ on, and GitHub no longer runs tests.
+
 - **Decision**: The app and its helper require `macOS 27.0`. `Package.swift` uses tools version `6.4`, because `.v27` is available only from `PackageDescription`
-  6.4 on **[SDK]**, so building needs Swift 6.4 or later. Every GitHub job runs on the image `xcode-27`.
+  6.4 on **[SDK]**, so building needs Swift 6.4 or later. Every GitHub job that needs `macOS` runs on the image `xcode-27`; until PR ⑧ that is every job (R16, T146).
 - **Conditions of the constitution**: `macOS 27` is generally available, both Macs run `27.3.1` (R16), and the image is generally available ([GitHub
   changelog](https://github.blog/changelog/2026-10-16-xcode-27-runner-image-generally-available/)). It has `macOS 27.0.1`, and Xcode 27.1 is its default
   ([image](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md), read on 2026-12-25). No label `macos-27` exists, and
@@ -466,8 +513,10 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   it leaves `<redacted>/alice/내 사진/a.png`, and `/Users/홍길동/a.png` stays whole. No message with a full path was found in the code, so this is a gap in the
   protection and no known leak. An error message with a full path is an example of a known weakness ([CWE-209](https://cwe.mitre.org/data/definitions/209.html)), and Constitution VII asks for its removal.
 - **Decision**: `sanitize` also replaces everything from a `/` that begins a path to the last `/` after it (T144). A `/` begins a path at the start of the text or after a
-  space, a quotation mark, an opening bracket, `<`, `:`, or `=`, when no space follows. A small program outside the app removed the paths of 6 messages completely, left `3 / 10`, `1/2`,
-  and `사진/여름 휴가/a.png` as they are, and took `6 ms` for `100 KB`. What is removed today is still removed.
+  space, a line break, a tab or another control or invisible formatting character, a quotation mark, an opening bracket, a dash other than `-`, or one of `, ; : = < > |`, when no space and no end of the text follows. This happens before control characters
+  are removed. A small program outside the app removed the paths of 8 messages completely, left `3 / 10`, `1/2`, `사진/여름 휴가/a.png`, a relative path with an emoji, and the message about forbidden characters
+  in a name as they are, and took less than `10 ms` for `100 KB`. What is removed today is still removed.
+- **Corrected on 2026-12-25 [MEASURED]**: the first form of this rule knew only the space, quotation marks, opening brackets, `<`, `:`, and `=`. It left `/Users/홍길동/사진/a.png` whole after a line break, a tab, a comma, and a dash (`—`).
 - **Evidence [MEASURED]**, same Mac, 2026-12-25: In a test process SwiftUI builds its accessibility tree only after
   `NSApplication.shared.accessibilitySetValue(true, forAttribute: "AXEnhancedUserInterface")`. Without it no button of the toolbar was found, also not in a
   key window; with it all were. Apple does not document this attribute, so it may stop working. It works on the GitHub image
@@ -477,4 +526,81 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   because the constitution lets only tests of the real text recognition be left out there. GitHub builds the tree (above). If a later `macOS` does not,
   these tests are replaced everywhere, not only there, by checks of the source as in `LocalizationParityTests`, what is reachable is checked in the packaged app, and the
   reason is recorded here.
+- **A message is lost when a picture appears [MEASURED] [CODE]**, same Mac, 2026-12-25, disposable copy of `653828a`: the real decoder had read the picture and its answer was held back, a copy of two files failed, and undoing it failed as well, so that one file
+  stayed at the destination. The message that named it was there before the answer and gone after it, in 3 of 3 runs. The message of a failed tag was lost in the same way. When the picture was there before the operation, both messages stayed. The cause
+  is `keepsMessage` in `scheduleDecode`, which is fixed when the decoding starts. Found by the review of T154. **Decision**: a decoding clears or replaces only a message that was there when it started (T169). The error of a picture that cannot be shown would then appear
+  nowhere, because nothing else in the window gives the reason, so it waits until the message is gone. A failed tag is the way to see this by hand: the call that the app uses fails at once on a locked file (measured, error `-5000`), while copying first asks for a folder.
+- **Two more cases of the same kind [MEASURED]**, same Mac, 2026-12-25, disposable copy of `653828a` with the real decoder: (1) A tab showed the error of a picture that cannot be decoded and was hidden, the picture was moved to the Trash in another tab, and the first tab was shown again. The next
+  picture appeared with the error of the deleted one above it, in 3 of 3 runs, although the constitution says that a result of the earlier item must not stay visible (VII). The cause is `keepsMessage: true`, which keeps every message and does not know whose it is. (2) During a slideshow the
+  message of a failed tag was gone after the next picture, in 2 of 2 runs; by default that is `3 s`. **Decision**: the app knows for each message whether it is the error of a picture. Such an error goes with its picture, and every other message goes only with a picture that the user opens, a later command, or its button (T169). This rule was tried in the same copy: its new tests passed (a picture deleted in another window, in
+  another tab while hidden, and as the last one; the slideshow; a late answer with a good and a damaged picture), and so did the 429 other tests of the app, without those of time limits and of the real text recognition. Not tried: a failed copy during a slideshow, and the packaged app.
+- **Evidence [MEASURED]**, same copy: a PNG file cut to `1000` bytes is still shown in part, one cut to `100` bytes cannot be decoded. A check by hand of a damaged picture uses the shorter one.
 - **Not verified**: No announcement was ever heard with VoiceOver (M1).
+
+## R19. The development Mac checks, GitHub keeps the least, `macOS 27.3`, and three target Macs
+
+- **Decision** (user, 2026-12-25): The local full run on the development Mac is the only condition of a merge besides the governance checks, which run on Linux. GitHub uses no Mac at all: the development Mac
+  also builds the file of a release. The minimum is `macOS 27.3`. The app is made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), and the MacBook Neo, and is developed and checked on the first and the last.
+- **What GitHub could never check [MEASURED]**: Its Macs are virtual machines. On `macos-26` the log of the system said "On-device compilation within a VM only supports CPU currently.", and a page of 12 MP took `10–14 s` (R12), against `1.1 s` on the
+  development Mac. On `xcode-27` there is no Neural Engine, only a virtual GPU and the CPU, and the accurate recognition fails on each of them (R17). So **text recognition was never checked on GitHub with `macOS 27`**. One test there draws with
+  Metal (`CanvasWindowReuseTests`) and passed, but it also passes when Metal is not used, so it proves little about a GPU. This is the strongest reason for the development Mac, which has all three.
+- **Waiting [MEASURED]** (API of GitHub, 17 passed runs of pull requests since 2026-12-24): from the start of the run to the result `8` to `145 min`, median `23 min`. The local full run takes `11.3 min`. The 8 pull requests
+  from 33 to 42 had 22 runs; with today's workflows that is about 10 macOS jobs for each one, the push to `main` included.
+- **What GitHub found [MEASURED] [CODE]**: Of the jobs since 2026-12-21 that are still listed, 5 ran and failed: 4 did not compile on `macos-15`, which is no longer supported, and one was the unreliable test of T154. This count
+  is not complete, because it does not see faults in runs that were cancelled or removed. R16 names three more from the time before: a slow file change with hidden tabs, a compile error with Swift 6.3, and
+  the progress timer of a cancelled recognition, **a real fault of the app** (T122, found by TSan). The development Mac did not show the faults of order and time. The MacBook Neo, which is slower, now runs all tests before a release and takes this place (T158).
+- **Others [REPORTED]**: 37signals moved its checks to the computers of its developers ([2024](https://world.hey.com/dhh/we-re-moving-continuous-integration-back-to-developer-machines-3ac6c611)) and publishes a tool that
+  signs off a commit with a status ([gh-signoff](https://github.com/basecamp/gh-signoff)). It is not used here, because the command of T123 can set the status itself and the project adds no foreign code.
+- **Sign-off [GITHUB]**: A required check can be a check or a status. Everybody with write access can set a status, and only a GitHub App can be named as its source
+  ([rules](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)). So it prevents a mistake and no fraud.
+- **Clean build [MEASURED]**, development Mac, new clone of `c7962d9`, nothing built before: the three builds side by side take `61 s` (`21 s` in the record of PR ⑥, where the normal one took `2 s` from earlier results); the
+  normal one alone takes `25 s`. All three pass.
+- **Full run from a new copy [MEASURED]**, same Mac, 2026-12-25, new clone of `c7962d9`, the command of T123 unchanged: every part passed in `12.2 min`, 740 tests in each of the three variants, none left out, every limit met at the first attempt. So
+  the way of T159 works for the present code. The unreliable test of T154 passed here too, which does not prove it reliable.
+- **Why the release is built on the development Mac** (user, 2026-12-25): GitHub did not assign a Mac for days, and a release would have waited for it without an end. The first version of this decision kept that build on GitHub.
+  **What is lost [SLSA]**: Signed provenance from a hosted build platform is what [SLSA](https://slsa.dev/spec/v1.1/levels) asks for from its second build level on. The build on GitHub did not reach that level either, because nothing signed
+  its provenance, but the file came from a machine on which nobody works. Now it does not, and the release notes say so. An [immutable release](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) has an
+  attestation with the tag, the commit, and the files. It proves which file was published, not how it was built.
+- **Local paths in the app [MEASURED]**, development Mac, 2026-12-25, the app in `dist/`: the path of the project with the name of the user account is in 253 places of the app and 131 of the helper, all from the linker (debug information).
+  After `strip -S` on a copy none is left, all function names stay (14,333 and 4,990), the identifier of the build stays the same, the programs are `1.16 MB` and `0.41 MB` smaller, and a new signature is valid. Whether the stripped app starts was
+  not tried (T165). The two published releases were looked at only for who made them: `github-actions[bot]`.
+- **Self-hosted runner [GITHUB]**: Still rejected, because it should almost [never be used for public repositories](https://docs.github.com/en/actions/reference/security/secure-use). Building a foreign pull request by hand has the
+  same danger, so the maintainer reads it first.
+- **Why `27.3` [APPLE]**: The app opens images from strangers with `ImageIO`. Apple names 27 vulnerabilities (CVE numbers) of `ImageIO` as corrected in [27.2](https://support.apple.com/en-us/149521) and 4 in
+  [27.3](https://support.apple.com/en-us/150143), counted on 2026-12-25. Both Macs run `27.3.1`, and every record since 2026-12-24 is from there. A Mac with `27.0`–`27.2` can be updated.
+- **Why not `27.3.1` [APPLE]**: It corrects [two vulnerabilities](https://support.apple.com/en-us/150285), none of them in a part that reads images. A minimum that follows every small update would change about 27 files each time.
+- **What an older system does [MEASURED]**, development Mac, a small program and app outside the project that need `27.9`: `open` refuses the app with error `-10825`, both when only `LSMinimumSystemVersion` and when only the program
+  names the higher version. Started in a terminal, the program runs, and so do its tests. GitHub's image has `macOS 27.0.1` since October 2026 ([image](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)), so the launch
+  check would fail there **[INFERRED]**; it was not tried on GitHub.
+- **Xcode [MEASURED]**: The build system refuses a minimum above the range of its Xcode ("the range of supported deployment target versions is 12.0 to 27.3.x"). The default of the image is Xcode 27.1, which should refuse `27.3`
+  **[INFERRED]**. The image also has Xcode 27.3, build `27C47`, the same as the development Mac, so the jobs could have named it. Since no job is left there, only the development Mac counts. Until now the release was built with Swift 6.4 and tested with 6.4.4.
+- **`Package.swift` [MEASURED]**: `.macOS("27.3")` is accepted with tools version 6.4. A temporary copy of `c7962d9` with `27.3` in `Package.swift`, both templates, and the check of the bundle built with its tests, was packaged, and passed that check. Its tests were not run.
+- **Rejected**: One macOS job on `main` after each merge. It would test on `27.0.1`, which is no longer supported, and with Xcode 27.3 it would no longer show another Swift. Keeping `27.0` as the minimum: nobody tests it, and it
+  lets the app run without the corrections above.
+- **Target devices [APPLE]**: `macOS 27` also runs on Macs back to the [M1](https://support.apple.com/en-us/127255), so the app can be installed there. The code has no branch for a chip, for the number of cores, or for the memory **[CODE]**, and
+  whether everything works there is unknown. The MacBook Air has the [M5 and 16 GB or more](https://support.apple.com/en-us/126320) and [no fan](https://www.apple.com/macbook-air/); the MacBook Neo has an [A18 Pro, 8 GB, and `60 GB/s`](https://support.apple.com/en-us/126322)
+  against the `153 GB/s` of the Air. That the functions of the Air are those of the development Mac, and its limits no worse than those of the MacBook Neo, is **[INFERRED]**.
+- **Reports from other Macs**: Handled when the fault also appears on a checked Mac. A report about security is judged by the code, because the target devices run the same one. Other projects also divide what they support by what they test, for example [etcd](https://etcd.io/docs/v3.8/op-guide/supported-platform/) and
+  [ROS 2](https://docs.ros.org/en/jazzy/The-ROS2-Project/Platform-Support-Tiers.html); none was found that closes such reports in these words.
+- **Against this way**: [Codacy](https://blog.codacy.com/pre-commit-vs-ci-quality-gates-when-fast-shipping-moves-the-checks-upstream) wants no release to depend on the computer of one developer. Here every run and every release starts from a new copy of the commit, but both
+  happen on the computer of the one maintainer. That is accepted and said in the release notes. A [developer who works alone](https://codenote.net/en/posts/gh-signoff-local-ci-ai-solo-development/) describes the same way with `gh-signoff`.
+- **Launch check [CODE]**: `launch-check.sh` writes `pass` when a window is on screen and does not look for a picture or at the end of the app. The app writes nothing to the log of the system today.
+- **A way without a permission [MEASURED]**, development Mac, 2026-12-25, a small signed app without sandbox: a script ended it with `NSRunningApplication.terminate()`, and its `applicationWillTerminate` ran; `log show` returned its two entries. No prompt
+  appeared. Not tried with this app and its sandbox, nor on the MacBook Neo. Reading the log needs an administrator ([Eclectic Light](https://eclecticlight.co/2017/04/14/sierras-log-is-now-locked-away-from-normal-users/), not Apple).
+- **Side effect [CODE]**: When restoring is on, the start of the app reads the list of saved windows and empties it at once, and only a normal end writes it again. The launch check ends the app with `SIGTERM`, and the app under test has the container of the app in
+  daily use. So every local full run until now could lose the saved tabs of the user on the development Mac. Whether it did is not known. `neo-check.py` does not start the app. A normal end instead would save the windows of the check (T164). From T159 on the local full run starts a copy with an identifier of its own.
+- **Configuration of the lint [MEASURED]**, `swift format` 6.4.4: `dump-configuration` names 43 rules, 31 of them on. A configuration whose `rules` names only `DoNotUseSemicolons` turned off all others: 0 instead of 148 findings, without a message. The command
+  ends with `0` when it has findings, and with `1` only with `--strict`, which counts the layout as well. So the step reads the output (T157).
+- **Corrected on 2026-12-25**: this decision first said that the checks and the minimum belong into one pull request. They only need an order (PR ⑧, then PR ⑨).
+- **When an analysis ends** (user, 2026-12-25): Only the changed parts are looked at again, and the loop ends when nothing is left that violates the constitution or blocks the implementation. Google asks reviewers to approve a change that clearly
+  improves the code [even if it is not perfect](https://google.github.io/eng-practices/review/reviewer/standard.html).
+- **Tests of the checks without `macOS` [MEASURED]**, development Mac, 2026-12-25: all 79 passed with only Python 3.9.6, Git, a shell, and basic text tools in `PATH`. That is no run on Linux. New tests of the signature, the lint, and the launch need tools of `macOS`, so they
+  get files of their own (T146).
+- **Records in a draft [GITHUB]**: Only users with push access [see drafts](https://docs.github.com/en/rest/releases/releases), and an immutable release accepts no further file after its publication. So the records of both Macs go into the draft before (T148).
+- **Size of PR ⑧**: Google calls about 100 lines a reasonable size and 1,000 usually too large, and counts the number of files as well ([small changes](https://google.github.io/eng-practices/review/developer/small-cls.html)). So the release command became PR ⑩.
+- **Checks on the MacBook Neo over SSH [MEASURED]**, 2026-12-25, `c7962d9` in the repository of the MacBook Neo, a user logged in, screen unlocked: A small program that was started over SSH saw the screen and put a window on it. 36 tests in 6 suites passed in
+  `16 s`, among them windows, focus, layout, and the accurate text recognition. So a run over SSH reaches the window server and the recognition. The folder for downloads can be read. The log of the system can be read as well, but only as `/usr/bin/log`, because `log` alone is a command of `zsh` itself.
+  A command goes on after its connection was cut, and a program that asks a question without a terminal gets an error instead of an answer. The screen goes off after 10 minutes on the power adapter and locks at once, and
+  restoring windows and tabs is on there, so a launch check with the identifier of the app would empty them. Not tried: `neo-check.py` as a whole, the start of the packaged app with `open`, and a locked screen. **Decision** (user, 2026-12-25): the checks there start over SSH, and a measurement needs no branch of its own.
+- **Why nothing is copied into its repository [REPORTED by the user]**: a synchronization with `rsync` on 2026-12-25 deleted files in three worktrees there. Two copies that it left were compared with the development Mac, held nothing of their own, and were removed.
+- **Not verified**: Whether the tests of the governance checks pass on Linux (T146), the draft made by the release command (T148), and a status as a required check in this repository (T153).
