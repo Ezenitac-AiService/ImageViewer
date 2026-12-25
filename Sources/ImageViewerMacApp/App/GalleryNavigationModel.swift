@@ -449,7 +449,7 @@ extension MacViewerModel {
 
     /// Edge click (FR-012): boundary input like `←`/`→`, so it keeps the `017` hint armed.
     public func runEdgeClick(_ action: EdgeClickAction) async {
-        await navigateItem(action == .next ? .next : .previous)
+        await navigateSpreadStep(action == .next ? .next : .previous)
     }
 
     /// FR-005 / Q17: any input other than the confirming `←`/`→` disarms a pending boundary hint.
