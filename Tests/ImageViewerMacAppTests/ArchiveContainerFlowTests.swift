@@ -225,7 +225,7 @@ struct ArchiveContainerFlowTests {
 
     /// Shows `A`. The next location with images is `B.zip`, or the folder `D` when `B.zip` is damaged; the archives in
     /// between are read only when `gate` lets them.
-    private func waiting(damaged: Bool = false) throws -> (GalleryFixtureBuilder.SiblingTree, ArchiveGate, MacViewerModel, FolderTrashOperator) {
+    private func waiting(damaged: Bool = false, pictures: ArchiveGate = ArchiveGate()) throws -> (GalleryFixtureBuilder.SiblingTree, ArchiveGate, MacViewerModel, FolderTrashOperator) {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         if damaged {
             try GalleryFixtureBuilder.corruptZip().write(to: tree.archiveB)
@@ -236,7 +236,7 @@ struct ArchiveContainerFlowTests {
         let trash = FolderTrashOperator(trash: try GalleryFixtureBuilder.makeFolder("FakeTrash", in: tree.root))
         let model = MacViewerModel(
             settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
-            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate) }),
+            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
             trashOperator: trash
         )
         model.settings.containerBoundaryBehavior = .autoAdvance
@@ -345,18 +345,171 @@ struct ArchiveContainerFlowTests {
         #expect(model.currentContainer == start && model.session.currentIndex == 0)
     }
 
-    @Test("The first press at the boundary gives no hint behind a prompt and says nothing, so no later press goes on")
-    func waitingHint() async throws {
+    enum Press: CaseIterable, Sendable { case first, twoAtOnce, second, secondTooLate }
+
+    @Test("A press at the last picture that a prompt gives up says so only when it would have gone on", arguments: Press.allCases)
+    func waitingHint(press: Press) async throws {
         let (tree, gate, model, _) = try waiting()
         defer { try? FileManager.default.removeItem(at: tree.root) }
+        let clock = ManualClock()
+        model.gallery.arbiter = BoundaryAdvanceArbiter(clock: clock)
         model.settings.containerBoundaryBehavior = .confirmThenAdvance
-        let press = Task { await model.navigateItem(.next) }
-        #expect(await waitUntil { gate.waitingCount == 1 })
+        let start = model.currentContainer
+        if press == .second || press == .secondTooLate {
+            gate.open()
+            await model.navigateItem(.next)
+            #expect(model.gallery.arbiter.isArmed)
+            // Each archive is read once for the look. This one lies in between and is damaged, so the next one stays the same.
+            try GalleryFixtureBuilder.corruptZip().write(to: tree.parent.appendingPathComponent("AA.zip"))
+            if press == .secondTooLate { clock.advance(by: .seconds(3)) }
+            gate.close()
+        }
+        let presses = (0..<(press == .twoAtOnce ? 2 : 1)).map { _ in Task { await model.navigateItem(.next) } }
+        #expect(await waitUntil { gate.waitingCount == presses.count })
+        await model.decodeTask?.value
+        model.diagnosticMessage = nil
         model.requestRename()
-        #expect(model.diagnosticMessage != model.localized("container.givenUp"))
+        #expect((model.diagnosticMessage == model.localized("container.givenUp")) == [.twoAtOnce, .second].contains(press))
         gate.open()
-        await press.value
-        #expect(!model.gallery.arbiter.isArmed && model.gallery.notice == nil && model.isRenamePresented)
+        for press in presses { await press.value }
+        #expect(!model.gallery.arbiter.isArmed && model.isRenamePresented && model.currentContainer == start)
+    }
+
+    @Test("A look that began while an archive was read ends when that archive appears")
+    func waitingBehindOpening() async throws {
+        let (tree, gate, model, _) = try waiting()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let late = try GalleryFixtureBuilder.writeArchive("G.zip", in: tree.parent, data: GalleryFixtureBuilder.imageZip())
+        let shown = try #require(ContainerLocation.archive(late, authorizedRoot: tree.parent))
+        let opening = Task { await model.openContainer(shown, origin: .user) }
+        #expect(await waitUntil { gate.waitingCount == 1 && model.isOpeningArchive })
+        let jump = Task { await model.jumpContainer(.next) }
+        #expect(await waitUntil { gate.waitingCount == 2 })
+        gate.openFirst()
+        await opening.value
+        #expect(model.currentContainer == shown)
+        gate.open()
+        await jump.value
+        #expect(model.currentContainer == shown)
+    }
+
+    enum OnItsWay: CaseIterable, Sendable { case returning, laterArchive, jump, emptyFolder, damaged, cancelled, vainJump, hint, hiddenTab, slideshow }
+
+    @Test("The password prompt that opens by itself gives up nothing: it waits for what is being opened, and comes when that shows nothing",
+          arguments: OnItsWay.allCases)
+    func passwordWaits(for kind: OnItsWay) async throws {
+        let (tree, gate, model, _) = try waiting()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let b = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+        let c = try #require(ContainerLocation.archive(tree.archiveC, authorizedRoot: tree.parent))
+        let f = try #require(ContainerLocation.folder(tree.folderF, authorizedRoot: tree.parent))
+        if kind == .vainJump { try FileManager.default.removeItem(at: tree.folderF) }
+        gate.open()
+        await model.openContainer(b, origin: .user)
+        await model.openContainer(c, origin: .user)
+        #expect(model.isArchivePasswordPresented && model.archivePasswordError == nil)
+        gate.close()
+        if kind == .returning {
+            model.cancelArchivePasswordPrompt()
+            #expect(await waitUntil { gate.waitingCount == 1 && model.isOpeningArchive })
+            await model.navigateItem(.next)
+        } else {
+            model.submitArchivePassword("wrong")
+            if kind == .slideshow { model.toggleSlideshow() }
+            if kind == .hint {
+                model.settings.containerBoundaryBehavior = .confirmThenAdvance
+                model.selectEntry(at: model.session.entries.count - 1)
+            }
+        }
+        let later = Task {
+            switch kind {
+            case .returning, .slideshow: break
+            case .laterArchive, .cancelled, .emptyFolder: await model.openContainer(b, origin: .user)
+            case .damaged, .hiddenTab: await model.openContainer(ContainerLocation.archive(tree.archiveE, authorizedRoot: tree.parent)!, origin: .user)
+            case .jump, .vainJump: await model.jumpContainer(.next)
+            case .hint: await model.navigateItem(.next)
+            }
+        }
+        if kind != .slideshow { #expect(await waitUntil { gate.waitingCount == 1 }) }
+        await model.decodeTask?.value
+        #expect(model.isArchivePasswordPresented == (kind == .slideshow) && !model.session.isSlideshowActive)
+        if kind == .cancelled {
+            model.cancelArchiveOpening()
+            #expect(model.isArchivePasswordPresented)  // at once, not when the reading ends
+        }
+        if kind == .emptyFolder { model.openFolder(url: tree.folderD, persistBookmark: false, authorizedParentRoot: tree.parent) }
+        if kind == .hiddenTab { model.hideTab() }
+        gate.open()
+        await later.value
+        #expect(await waitUntil { !model.isOpeningArchive })
+        if kind == .hiddenTab {
+            #expect(!model.isArchivePasswordPresented)
+            model.showTab()
+            await model.decodeTask?.value
+        }
+        #expect(model.diagnosticMessage != String(format: model.localized("archive.opening.givenUp"), "B.zip"))
+        switch kind {
+        case .returning, .laterArchive: #expect(model.currentContainer == b && !model.isArchivePasswordPresented)
+        case .jump: #expect(model.currentContainer == f && !model.isArchivePasswordPresented)
+        case .emptyFolder: #expect(model.session.entries.isEmpty && !model.isArchivePasswordPresented)
+        case .damaged, .cancelled, .vainJump, .hint, .hiddenTab, .slideshow:
+            #expect(model.currentContainer == c && model.archivePasswordError == model.localized("error.archiveWrongPassword"))
+            #expect(model.isArchivePasswordPresented)
+        }
+    }
+
+    @Test("The password prompt does not come for a picture that is not the current one any more")
+    func passwordOfOtherPicture() async throws {
+        let pictures = ArchiveGate()
+        let (tree, gate, model, _) = try waiting(pictures: pictures)
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        gate.open()
+        await model.openContainer(ContainerLocation.archive(tree.archiveC, authorizedRoot: tree.parent)!, origin: .user)
+        gate.close()
+        model.submitArchivePassword("wrong")
+        let opening = Task { await model.openContainer(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)!, origin: .user) }
+        #expect(await waitUntil { gate.waitingCount == 1 })
+        await model.decodeTask?.value
+        pictures.close()
+        model.selectEntry(at: 1)
+        #expect(await waitUntil { pictures.waitingCount == 1 })
+        model.cancelArchiveOpening()
+        #expect(!model.isArchivePasswordPresented)
+        pictures.open()
+        await model.decodeTask?.value
+        #expect(model.isArchivePasswordPresented)
+        gate.open()
+        await opening.value
+    }
+
+    @Test("The message of a move that was given up stays when the picture is decoded late", arguments: [true, false])
+    func messageStays(isDecoded: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let (gate, pictures) = (ArchiveGate(), ArchiveGate())
+        let decoder: any DecoderXPCTransport = isDecoded ? CountingDecodeTransport() : InProcessArchiveTransport()
+        let transport = GatedArchiveTransport(gate: gate, pictures: pictures, decoder: decoder)
+        let model = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { transport }),
+                                   trashOperator: f.trash, clipboardPresenter: RevealRecorder())
+        gate.close()
+        pictures.close()
+        model.openFolder(url: f.a, persistBookmark: false)
+        #expect(await waitUntil { pictures.waitingCount == 1 })
+        let opening = Task { await model.openContainer(ContainerLocation.archive(f.archive, authorizedRoot: f.a)!, origin: .user) }
+        #expect(await waitUntil { model.isOpeningArchive })
+        model.requestRename()
+        let message = try #require(model.diagnosticMessage)
+        pictures.openFirst()
+        await model.decodeTask?.value
+        #expect(model.diagnosticMessage == message && (model.currentSurface != nil) == isDecoded)
+        // The next picture takes the message away.
+        model.cancelRename()
+        pictures.open()
+        model.selectEntry(at: 1)
+        await model.decodeTask?.value
+        #expect(model.diagnosticMessage != message)
+        gate.open()
+        await opening.value
     }
 
     @Test("Side buttons follow mouseSideButtonAction (Q18)")

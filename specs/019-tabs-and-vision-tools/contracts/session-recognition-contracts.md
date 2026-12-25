@@ -74,7 +74,11 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   listed file exists and is listed once.
 - While an archive is being read, `beginFileOperation` of that session fails with its own message, also for Undo, and nothing moves.
   Opening a prompt gives the reading up, and a look for the next folder or archive too: the location stays, also after the prompt is
-  answered, and a localized message says so. A look is also given up by a later opening and by a file operation.
+  answered, and a localized message says so, which stays when the picture behind the prompt is decoded late. A press that would
+  only have shown the hint at the boundary is given up without a message. A look also ends without a message by a later opening, by a
+  file operation, by a text field that has the focus when the look ends, and, for a press at the boundary, by another picture. The
+  prompt after a wrong password opens by itself and gives nothing up: it waits until no opening and no look is left, and does not
+  come when the tab shows something else by then.
   `beginFileOperation` works again as soon as the reading succeeds, fails, or is
   given up. Of several openings the last one wins: an earlier one changes neither the content, folder access, password, Undo
   step, nor history. An archive that goes away while it is read, for the first time or when it returns after Undo, shows the

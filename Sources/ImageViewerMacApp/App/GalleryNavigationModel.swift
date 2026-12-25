@@ -67,9 +67,15 @@ public final class GalleryNavigationModel: ObservableObject {
     var pendingRestore: HistoryEntry?
     /// History entry recorded only once an encrypted archive is unlocked.
     var pendingPush: HistoryEntry?
-    /// Commands that still look for the next folder or archive, which reads archives and can take long, and whether each
-    /// of them leads there at once. Whatever the user does later gives them up (`019` T170).
-    private var looks: [UUID: Bool] = [:]
+    private struct Look {
+        let direction: FolderNavigationDirection
+        /// Not for the first press at the last picture, which only shows the hint.
+        let leadsThere: Bool
+    }
+    /// Commands that still look for the next folder or archive, which reads archives and can take long. Whatever the user
+    /// does later gives them up (`019` T170).
+    private var looks: [UUID: Look] = [:]
+    var isLooking: Bool { !looks.isEmpty }
     private var noticeClearTask: Task<Void, Never>?
     /// Speaks a notice with VoiceOver.
     var announce: @MainActor (String) -> Void = { AccessibilityAnnouncer.announce($0) }
@@ -92,9 +98,10 @@ public final class GalleryNavigationModel: ObservableObject {
         }
     }
 
-    func beginLook(leadsThere: Bool) -> UUID {
+    /// A second look in the same direction leads there too: it confirms the hint that the first one is about to show.
+    func beginLook(_ direction: FolderNavigationDirection, leadsThere: Bool) -> UUID {
         let id = UUID()
-        looks[id] = leadsThere
+        looks[id] = Look(direction: direction, leadsThere: leadsThere || looks.values.contains { $0.direction == direction })
         return id
     }
 
@@ -105,7 +112,7 @@ public final class GalleryNavigationModel: ObservableObject {
     @discardableResult
     func giveUpLooks() -> Bool {
         defer { looks = [:] }
-        return looks.values.contains(true)
+        return looks.values.contains(where: \.leadsThere)
     }
 
     func clearNotice() {
@@ -351,6 +358,7 @@ extension MacViewerModel {
         let command: GalleryCommand = direction == .next ? .containerJumpNext : .containerJumpPrevious
         guard gate(command), let root = authorizedParentRootURL, let current = currentContainer else { return }
         gallery.arbiter.disarm()
+        defer { askForWaitingPassword() }
         let found = await look(command, leadsThere: true, from: current, root: root, direction: direction)
         guard found.isWanted, let target = found.target else { return }
         await openContainer(target, origin: .jump, landing: .first)
@@ -363,7 +371,7 @@ extension MacViewerModel {
     private func look(
         _ command: GalleryCommand, leadsThere: Bool, from location: ContainerLocation, root: URL, direction: FolderNavigationDirection
     ) async -> (target: ContainerLocation?, isWanted: Bool) {
-        let id = gallery.beginLook(leadsThere: leadsThere)
+        let id = gallery.beginLook(direction, leadsThere: leadsThere)
         let target = await gallery.navigator.adjacent(
             from: location, root: root, direction: direction, naturalSortMode: settings.naturalSortMode
         )
@@ -408,10 +416,11 @@ extension MacViewerModel {
             return
         }
 
+        defer { askForWaitingPassword() }
         let behavior = settings.containerBoundaryBehavior
         var target: ContainerLocation?
         if behavior != .wrapWithinContainer {
-            let leadsThere = behavior == .autoAdvance || gallery.arbiter.isArmed
+            let leadsThere = behavior == .autoAdvance || gallery.arbiter.isWaitingForConfirmation(direction)
             let found = await look(command, leadsThere: leadsThere, from: current, root: root, direction: direction)
             // Another picture may be shown by now, or another filter may hold.
             navigationSet = navigationEntryIDs

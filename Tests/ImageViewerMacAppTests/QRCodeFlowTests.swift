@@ -414,6 +414,26 @@ struct QRCodeFlowTests {
         #expect(model.hasOpenPrompt == hasPrompt && model.videoController.player != nil && model.videoController.isPlaying == !hasPrompt)
     }
 
+    @Test("A video that was playing stays paused behind a prompt when its tab returns (T170)", arguments: [true, false])
+    func playingVideoBehindPrompt(hasPrompt: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        try await GalleryFixtureBuilder.writeClip("a.mp4", in: f.a, frames: 240)
+        let model = await f.session(showing: f.a)
+        model.settings.videoAutoplayEnabled = true
+        model.viewMode = .singleImage
+        model.selectEntry(at: 0)
+        try #require(model.session.currentEntry?.mediaKind == .video && model.videoController.isPlaying)
+        let player = try #require(model.videoController.player)
+        #expect(await waitUntil { player.currentItem?.status == .readyToPlay && player.rate > 0 })  // only then it has a position
+        model.viewMode = .browser
+        if hasPrompt { model.requestNewFolderFromSelection(model.items("img001.png", "img002.png")) }
+        #expect(model.videoController.isPlaying)
+        model.hideTab()
+        model.showTab()
+        #expect(model.hasOpenPrompt == hasPrompt && model.videoController.player != nil && model.videoController.isPlaying == !hasPrompt)
+    }
+
     @Test("The controls behind a prompt are disabled, not only covered (T170)", arguments: Prompt.allCases)
     func controlsAreDisabled(prompt: Prompt) async throws {
         let f = try SessionFixture.build()

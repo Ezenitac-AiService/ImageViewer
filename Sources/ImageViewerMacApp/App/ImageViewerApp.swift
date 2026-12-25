@@ -205,6 +205,10 @@ public final class MacViewerModel: ObservableObject {
     var deferredRecursiveListing: Bool?
     @Published public var pendingEncryptedArchiveURL: URL?
     @Published var archivePasswordFailure: LocalizedMessage?
+    /// The archive whose password was wrong for the current item, until the prompt opens.
+    var waitingPasswordURL: URL?
+    /// A prompt has given up a move or an opening since the picture began to be decoded. The picture keeps its message.
+    var saysGivenUp = false
     public var archivePasswordError: String? { archivePasswordFailure?.text(in: settings.locale) }
     @Published public var archivePasswordInput: String = ""
     var activeArchivePassword: Data?
@@ -660,6 +664,7 @@ public final class MacViewerModel: ObservableObject {
         archivePasswordInput = ""
         thumbnailCoordinator.activeArchivePasswordData = nil
         pendingEncryptedArchiveURL = nil
+        waitingPasswordURL = nil
         archivePasswordFailure = nil
     }
 
@@ -1397,6 +1402,8 @@ public final class MacViewerModel: ObservableObject {
         let keepsMessage = keepsMessage && diagnostic != nil
         endRecognition()
         decodeTask?.cancel()
+        waitingPasswordURL = nil
+        saysGivenUp = false
         if isNewImage { applyViewLocksForNewImage() }
         guard !isTabHidden else { return whileHidden.forgetItem() }  // decoded when the tab is shown
         if session.currentEntry?.mediaKind == .video {
@@ -1466,7 +1473,7 @@ public final class MacViewerModel: ObservableObject {
                     self?.activeTransitionEffect = .none
                 }
 
-                if !keepsMessage { self?.diagnostic = nil }
+                if !keepsMessage, self?.saysGivenUp != true { self?.diagnostic = nil }
                 self?.currentImage = nil
                 self?.currentSurface = frame
                 self?.currentInfo = ImageInfoSnapshot(url: url, metadata: meta, zoomScale: self?.session.zoomScale ?? 1.0)
@@ -1505,10 +1512,9 @@ public final class MacViewerModel: ObservableObject {
                 self?.currentSurface = nil
                 self?.currentInfo = nil
                 if let desc = activeEntryDescriptor, desc.isEncrypted, err == .decodeFailed {
-                    self?.makeWayForPrompt()
-                    self?.pendingEncryptedArchiveURL = url
-                    self?.archivePasswordFailure = .key("error.archiveWrongPassword")
-                } else if !keepsMessage {
+                    self?.waitingPasswordURL = url
+                    self?.askForWaitingPassword()
+                } else if !keepsMessage, self?.saysGivenUp != true {
                     self?.diagnostic = .error(err)
                 }
             } catch {
@@ -1516,7 +1522,7 @@ public final class MacViewerModel: ObservableObject {
                 self?.currentImage = nil
                 self?.currentSurface = nil
                 self?.currentInfo = nil
-                if !keepsMessage { self?.diagnostic = .error(.helperCrashed) }
+                if !keepsMessage, self?.saysGivenUp != true { self?.diagnostic = .error(.helperCrashed) }
             }
         }
     }

@@ -78,6 +78,7 @@ extension MacViewerModel {
     func cancelArchiveOpening() {
         archiveOpening = nil
         reopenReturnedLocation()
+        askForWaitingPassword()
     }
 
     private func beginArchiveOpening(_ url: URL) -> UUID? {
@@ -105,6 +106,7 @@ extension MacViewerModel {
         selectedItemID: String? = nil,
         willLeave: () -> Void = {}
     ) async -> OpeningOutcome {
+        defer { askForWaitingPassword() }
         let replacesAccess = SecurityScopePolicy.shouldReleaseScope(openingArchive: url, authorizedRoot: authorizedRoot)
         let access = replacesAccess && acquireSecurityScope ? context.access.grant(for: url) : nil
         let index = try? await isolatedDecoderClient.indexArchive(
@@ -178,7 +180,7 @@ extension MacViewerModel {
         browserSelectedID = nil
         browserSelection.clear()
         setUndoableAction(nil)
-        closeFilePrompts()  // for the case that a prompt opened without giving the reading up
+        closeFilePrompts()  // no prompt is left, but a look for the next location can have begun during the reading
     }
 }
 

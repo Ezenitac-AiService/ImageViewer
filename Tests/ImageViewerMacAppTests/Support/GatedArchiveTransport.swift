@@ -47,13 +47,17 @@ final class GatedArchiveTransport: DecoderXPCTransport, Sendable {
     private let gate: ArchiveGate
     private let dates: ArchiveGate
     private let pictures: ArchiveGate
+    private let decoder: any DecoderXPCTransport
 
     /// `dates` holds the replies for capture dates back and counts them. `pictures` does the same for the pictures of the
-    /// viewer, not for thumbnails: this transport cannot decode, so each of these replies becomes a message (`019` T154).
-    init(gate: ArchiveGate = ArchiveGate(), dates: ArchiveGate = ArchiveGate(), pictures: ArchiveGate = ArchiveGate()) {
+    /// viewer, not for thumbnails: this transport cannot decode, so each of these replies becomes a message (`019` T154),
+    /// unless `decoder` decodes them. Like the real helper, it answers `decodeFailed` for an entry whose password is wrong; here every one is.
+    init(gate: ArchiveGate = ArchiveGate(), dates: ArchiveGate = ArchiveGate(), pictures: ArchiveGate = ArchiveGate(),
+         decoder: any DecoderXPCTransport = InProcessArchiveTransport()) {
         self.gate = gate
         self.dates = dates
         self.pictures = pictures
+        self.decoder = decoder
     }
 
     func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult {
@@ -72,7 +76,7 @@ final class GatedArchiveTransport: DecoderXPCTransport, Sendable {
 
     func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
         await pictures.pass()
-        return try await base.decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, limits: limits)
+        return try await decoder.decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, limits: limits)
     }
 
     func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
@@ -81,6 +85,7 @@ final class GatedArchiveTransport: DecoderXPCTransport, Sendable {
 
     func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
         await pictures.pass()
+        if descriptor.isEncrypted { throw ViewerError.decodeFailed }
         return try await base.decodeArchiveEntry(generationID: generationID, fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData, limits: limits)
     }
 
