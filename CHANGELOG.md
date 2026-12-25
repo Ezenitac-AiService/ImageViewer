@@ -4,7 +4,7 @@
 
 이 프로젝트의 주요 변경 사항은 본 문서에 기록됩니다.
 
-## [2.0.0-alpha.1] - 미출시 (Apple Silicon macOS 네이티브 Swift 6 전환 및 `008`–`019` 기능 반영)
+## [2.0.0-alpha.1] - 2026-12-25 (Apple Silicon macOS 네이티브 Swift 6 전환 및 `008`–`019` 기능 반영)
 
 GPLv3 §5(a)에 따른 수정 고지: 2026-12-25까지 `Ezenitac-AiService`가 Constitution `v4.1.0`–`v6.1.0`에 따라 수정했습니다.
 
