@@ -50,6 +50,8 @@ Expected: all pass, every test ran once in every variant, no skipped test, and u
 - `text-ko-en.png` (Korean and English), `blank.png`.
 - `qr-web.png`, `qr-text.png`, `qr-unsafe.png` (`javascript:`), `qr-four.png`, `qr-small.png`, `qr-bytes.png` (the bytes `FF FE 80 00 9C 41`), `animated.gif`.
 - A folder `Locked` with two images (`chmod 000` in the steps, `chmod 700` afterwards), an empty folder, and a `.zip` without images.
+- A large `.zip` that takes more than `1 s` to open, and a small `.zip` with images to damage, both in one folder with other folders (PR ⑥).
+- An image whose name turns the order of the text around: `cp a.png "$(printf 'x\xe2\x80\xaegnp.png')"` in `zsh` (PR ⑦).
 
 ## Daily-use Mac (time and memory limits)
 
@@ -140,8 +142,32 @@ delay of restoring 20 tabs in particular (SC-004a, limit `500 ms`), because it h
 | 11 | Open in Browser on `qr-web.png`, then confirm (opens a page, so ask the user first) | The page opens in the default browser, also for a site whose own app is installed |
 | 12 | `⇧⌘E` several times on `animated.gif` | The frame stands still while a result is visible |
 
+## PR ⑥ Corrections of behavior after `2.0.0-alpha.1` (packaged app)
+
+Disposable files only. A case that cannot be produced by hand is recorded as unverified; the same holds for PR ⑦.
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | `⇧⌘K` on `qr-web.png`, Open in Browser. While the question is shown: `⌘G`, open the File, Go, Tags, and View menus, then click beside the question and press `Space` | The question stays. The items named in T137, New Tab, and Reopen Closed Tab are disabled, Open… and Always on Top are not. `Space` activates the marked button, Cancel, and no slideshow starts |
+| 2 | The same menus during Rename and during a Trash confirmation, then after each was cancelled | Disabled, then enabled again. `Esc` cancels both prompts |
+| 3 | During Rename, look at the window with Accessibility Inspector, and press `Tab` several times with keyboard navigation turned on in System Settings. Then cancel and look again | Only the prompt is reachable, and the marked control never leaves it. Afterwards the toolbar is reachable again |
+| 4 | During Rename, drop a folder into the window | The folder opens, the prompt closes, and no file is renamed |
+| 5 | `⌥→` into the large `.zip`, and Cancel in the notice | The old content stays, and no "Opened" appears |
+| 6 | `⌥→` into the `.zip` to damage, go back, cut it short (`truncate -s 1000`), and `⌥→` again | A message says that it cannot be opened, and no "Opened" appears |
+| 7 | Open a Trash confirmation in a tab on `Many`, switch away, change a file of `Many` in Finder, return, and confirm at once | If it is refused, the reason is that the list is being updated |
+
+## PR ⑦ Corrections of messages after `2.0.0-alpha.1` (packaged app)
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | In fullscreen with the toolbar hidden, step 6 of "PR ⑥" again, with the Info HUD shown | The message can be read without moving the pointer to the top, over a bright and a dark picture. The toolbar stays hidden, the picture does not move, and the Info HUD is not covered |
+| 2 | Move the pointer to the top edge and away, then close the message with its button | The toolbar appears and goes, and the message is gone |
+| 3 | The same message in a normal window, in the light and the dark appearance | It can be read and closed |
+| 4 | Step 17 of "PR ②" with the location on a disk image or a network volume that answers slowly | While the tab waits, a text names the location and can be read in the light and the dark appearance |
+| 5 | Show the image whose name turns the text around: its card, the window title, and its Trash confirmation, then cancel | The name reads `xgnp.png` everywhere. The file on the disk keeps its name |
+
 ## Checks that need a person
 
-- **M1**: VoiceOver reads tabs, notices, recognized text, and the QR confirmation.
+- **M1**: VoiceOver reads tabs, notices, recognized text, the QR confirmation, the messages of the message bar, and the text of a tab that waits. During a prompt it reaches only the prompt.
 - **M2**: Wheel click and tab dragging feel right with a real mouse.
 - **M3**: Text quality on real photos and scans.

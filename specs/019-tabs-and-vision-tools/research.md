@@ -285,6 +285,45 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   `⇧⌘Q`, which logs the user out. `MenuShortcutUniquenessTests` covers them.
 - Event monitors and fullscreen notifications act on the session of the event's own window instead of
   a single global model.
+- **Evidence [MEASURED]**, 2026-12-25, MacBook Pro 14-inch (`Mac17,2`, M5), `macOS 27.3.1`, Swift 6.4.4, with small programs outside the
+  app that have a menu item and a focused SwiftUI view with `onKeyPress`, and send key events through `NSApplication.sendEvent`:
+
+  | Key | Focus | Menu item | Who gets it |
+  |-----|-------|-----------|-------------|
+  | `Space` | in the view, also after a click beside it | enabled | the view |
+  | `Space` | lost (first responder is the window) | enabled | **the menu item** |
+  | `Space` | lost | disabled | nobody |
+  | `⌘G` | in the view | enabled | the menu item |
+  | `⌘G` | in the view | disabled | nobody |
+
+  This agrees with Apple's order of key events, key equivalents before the first responder ([Cocoa Event
+  Architecture](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/EventOverview/EventArchitecture/EventArchitecture.html)).
+  Whether the question before an address opens can lose the focus in the app is not known.
+- **Evidence [MEASURED]**, 2026-12-25, same Mac, tests in a disposable copy of `7c04597` that press the controls through the accessibility interface: the
+  prompts cover the toolbar only for the pointer. During each of the six prompts the toolbar buttons were still exposed. Pressing
+  them during Rename and New Folder from Selection opened the sidebar and changed the view and the thumbnail strip; during the Trash confirmation the
+  sidebar opened. The marks of the codes on the picture were exposed as well, and pressing one chose another code, except during the question itself. For Rename:
+
+  | Change | Buttons behind the prompt exposed | Pressed |
+  |--------|-----------------------------------|---------|
+  | none | yes | the view changes |
+  | prompt marked as modal (`isModal`) | no | cannot be pressed |
+  | view behind the prompt disabled | yes | nothing happens |
+  | both | no, and again after the prompt has closed | cannot be pressed |
+
+  With both changes, made once around all six prompts, only the controls of the prompt itself were found in each of the six, and no code on the picture.
+- **Evidence [MEASURED]**, same day, Mac, and kind of copy: When the window has taken the focus from the prompt, `Esc` does nothing during the question before an address opens and
+  during the Trash confirmation of one item; the other four prompts close, because their Cancel button has the shortcut for cancelling. With such a
+  shortcut (tried with an additional hidden button) both close as well. `Esc` still cancelled all six after their window had been hidden and shown again.
+  The fields of Rename and of the archive password have only a placeholder and no label; the field of New Folder from Selection has one.
+
+- **Evidence [APPLE]**: Elements beside a visible modal element are ignored by assistive technologies ([`isModal`](https://developer.apple.com/documentation/swiftui/accessibilitytraits/ismodal)).
+- **Evidence [APPLE]**: `Esc` is one of the ways to cancel an alert on `macOS` ([Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/alerts)).
+- **Evidence [W3C]**: Mark a dialog as modal only when the content outside is blocked for every user ([ARIA Authoring
+  Practices](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)). It is written for web content and used here only as guidance.
+- **Decision**: The focus of a prompt is no protection, and neither is its area. While a prompt is open, the menu items and the whole view behind it are
+  disabled, and the prompt is marked as modal. The Cancel button of every prompt has the shortcut for cancelling (T137). Dropping something stays possible, because the drop belongs to the view around both.
+- **Not verified**: Whether `Tab` reaches a control behind a prompt today, and how VoiceOver itself behaves (M1).
 
 ## R16. Where the checks of a pull request run
 
@@ -384,3 +423,57 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
     satisfies it, so on that image it proves only that nothing hangs or crashes.
   - **Return**: when GitHub changes `macOS` in the image, or Apple corrects the error, try the suite there again and end the exception.
   - **Rejected**: waiting for a corrected image, because nobody has announced one and every later change would wait for it.
+
+## R18. Messages, waiting, and their announcement (Phase 18)
+
+- **Evidence [MEASURED]**, 2026-12-25, MacBook Pro 14-inch (M5), `macOS 27.3.1`, Swift 6.4.4, tests in a disposable copy of `7c04597`: a refused
+  file command changes the picture of the window, but in fullscreen with the toolbar hidden not one pixel changes, because the
+  message bar is drawn only together with the toolbar. After a jump into an archive that was cancelled, or that had been damaged since the
+  app looked at it, the notice says "Opened". A damaged archive that the app sees for the first time is skipped, as before.
+- **Evidence [APPLE]**: `NSAccessibility.Notification.announcementRequested` is posted to `NSApp` in Apple's own example, as
+  `AccessibilityAnnouncer` does ([documentation](https://developer.apple.com/documentation/appkit/nsaccessibility-swift.struct/notification/announcementrequested)).
+  An announcement with high priority can interrupt other speech and cannot be interrupted itself ([WWDC23
+  10036](https://developer.apple.com/videos/play/wwdc2023/10036/), shown there for iOS). The app always uses high priority, so of two
+  announcements at once one may be lost. Two that contradict each other must not be made. The documentation of the newer
+  `AccessibilityNotification.Announcement`, which `macOS` has as well, says the same about high priority ([Apple](https://developer.apple.com/documentation/accessibility/accessibilitynotification/announcement)).
+  That `NSAccessibilityPriorityLevel` behaves alike is an assumption; its documentation does not say it. Apple's example for AppKit uses medium.
+- **Evidence [MEASURED]**, same Mac, 2026-12-25: The waiting text takes about `4.0 s` in Korean and `3.4 s` in English (`say`, not VoiceOver). It starts
+  at `1 s`, and the result comes at `2 s` at the latest. With high priority the text would hold back the result.
+- **Evidence [MEASURED]**, same Mac and copy: The red text of the message bar on its background has a contrast of `3.2:1` in the light and `4.48:1` in the
+  dark appearance; over a white picture it would be `3.1:1` to `3.2:1`. Apple asks for `4.5:1` for text of this size ([Human Interface
+  Guidelines](https://developer.apple.com/design/human-interface-guidelines/accessibility)). A refusal was still shown after `10 s`; only another picture or
+  a later command takes it away. A jump that is refused because a file operation is ending also says "Opened".
+- **Evidence [APPLE]**: Fullscreen puts the content first ([Human Interface
+  Guidelines](https://developer.apple.com/design/human-interface-guidelines/going-full-screen)), and an explicit action is better than an element that goes away after a time
+  ([Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/accessibility)).
+- **Evidence [APPLE]**: "Avoid labeling a spinning progress indicator", because people usually started the process themselves; where a description helps, it
+  should be accurate and not a vague term like "loading" ([Human Interface
+  Guidelines](https://developer.apple.com/design/human-interface-guidelines/progress-indicators)). A restored tab waits without an
+  action of the user, and Constitution II asks for a text for VoiceOver.
+- **Evidence [W3C]**: A status message is one about the result of an action, the waiting state, the progress, or an error ([WCAG 2.2,
+  4.1.3](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html)). It is written for web content and used here only as guidance.
+- **Decision**: The waiting text names the location, as "Opening “%@”…" does for an archive, and is announced after `1 s` like that notice, because most waits
+  end earlier. Announcements of work that is still running have low priority, results keep high priority. Every refusal is announced, also with the same text, because each is the result of a new action. The message bar is also drawn in
+  fullscreen while the toolbar is hidden, and gets a button that closes it instead of a time limit. A picture that the slideshow shows by itself announces nothing,
+  because nobody asked for it and one could follow every few seconds.
+- **Evidence [MEASURED]**, same Mac, 2026-12-25: `LogRedactor.sanitize` removes U+0000–U+001F and U+007F, but keeps U+0085, U+009B, U+2028, U+2029, U+202E, and U+2067.
+- **Evidence [UNICODE]**: U+202E forces the characters after it to be shown from right to left ([UAX #9](https://www.unicode.org/reports/tr9/), 2.2). The same
+  document separates the explicit formatting characters (2.1–2.5) from the implicit marks (2.6), which work like an ordinary letter. Text that is shown
+  differently from what it is counts as a weakness of its own ([CWE-451](https://cwe.mitre.org/data/definitions/451.html)).
+- **Decision**: `sanitize` also removes U+0080–U+009F, U+2028, U+2029, and the explicit formatting characters U+202A–U+202E and U+2066–U+2069 (T144). The marks
+  and the joiners stay, because names in some scripts and emoji need them. Letters that only look alike stay as well; that is not solved here.
+- **Evidence [MEASURED]**, same Mac, 2026-12-25: `sanitize` recognizes only paths of the letters `A`–`Z`, digits, `.`, `_`, and `-`. Of `/Users/alice/내 사진/a.png`
+  it leaves `<redacted>/alice/내 사진/a.png`, and `/Users/홍길동/a.png` stays whole. No message with a full path was found in the code, so this is a gap in the
+  protection and no known leak. An error message with a full path is an example of a known weakness ([CWE-209](https://cwe.mitre.org/data/definitions/209.html)), and Constitution VII asks for its removal.
+- **Decision**: `sanitize` also replaces everything from a `/` that begins a path to the last `/` after it (T144). A `/` begins a path at the start of the text or after a
+  space, a quotation mark, an opening bracket, `<`, `:`, or `=`, when no space follows. A small program outside the app removed the paths of 6 messages completely, left `3 / 10`, `1/2`,
+  and `사진/여름 휴가/a.png` as they are, and took `6 ms` for `100 KB`. What is removed today is still removed.
+- **Evidence [MEASURED]**, same Mac, 2026-12-25: In a test process SwiftUI builds its accessibility tree only after
+  `NSApplication.shared.accessibilitySetValue(true, forAttribute: "AXEnhancedUserInterface")`. Without it no button of the toolbar was found, also not in a
+  key window; with it all were. Apple does not document this attribute, so it may stop working, and whether it works on the GitHub image is not known.
+- **Decision**: Tests of labels and of what is reachable use this attribute, only in the test target, and set it back afterwards, because it counts for the whole
+  process. They first require that a known button is found, so that an empty tree fails and does not pass. They are the same tests on GitHub,
+  because the constitution lets only tests of the real text recognition be left out there. Whether GitHub builds the tree is seen before the full run of T143. If it does not,
+  these tests are replaced everywhere, not only there, by checks of the source as in `LocalizationParityTests`, what is reachable is checked in the packaged app, and the
+  reason is recorded here.
+- **Not verified**: No announcement was ever heard with VoiceOver (M1).
