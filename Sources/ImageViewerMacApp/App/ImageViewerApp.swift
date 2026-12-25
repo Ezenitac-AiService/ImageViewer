@@ -401,7 +401,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func toggleSpaceAction() {
-        guard !isTrashConfirmationPresented, !isRenamePresented else { return }
+        guard !hasOpenPrompt else { return }
         if session.currentEntry?.mediaKind == .video {
             videoController.togglePlayPause()
         } else {
@@ -616,7 +616,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func toggleBrowserMode() {
-        guard !isTrashConfirmationPresented, !isArchivePasswordPresented else { return }
+        guard !hasOpenPrompt else { return }
         viewMode = (viewMode == .singleImage) ? .browser : .singleImage
     }
 
@@ -1735,24 +1735,30 @@ public struct MainViewerView: View {
                 }
             }
         }
+        // A prompt covers the window only for the pointer. VoiceOver could press what is behind it (`019` T137, R15).
+        .disabled(model.hasOpenPrompt)
         .overlay {
-            if let trashState = model.trashConfirmation {
-                TrashConfirmationOverlay(model: model, state: trashState)
-            } else if let batchState = model.batchTrashConfirmation {
-                BatchTrashConfirmationOverlay(model: model, state: batchState)
-            } else if let question = model.addressConfirmation {
-                QRConfirmationOverlay(model: model, question: question)
-            } else if model.newFolderPrompt != nil {
-                NewFolderPromptOverlay(model: model)
-            } else if model.isRenamePresented, let entry = model.renameTarget {
-                RenameOverlay(model: model, originalExtension: entry.url.pathExtension)
-            } else if let archiveURL = model.pendingEncryptedArchiveURL {
-                ArchivePasswordOverlay(
-                    model: model,
-                    archiveDisplayName: archiveURL.lastPathComponent,
-                    errorMessage: model.archivePasswordError
-                )
+            Group {
+                if let trashState = model.trashConfirmation {
+                    TrashConfirmationOverlay(model: model, state: trashState)
+                } else if let batchState = model.batchTrashConfirmation {
+                    BatchTrashConfirmationOverlay(model: model, state: batchState)
+                } else if let question = model.addressConfirmation {
+                    QRConfirmationOverlay(model: model, question: question)
+                } else if model.newFolderPrompt != nil {
+                    NewFolderPromptOverlay(model: model)
+                } else if model.isRenamePresented, let entry = model.renameTarget {
+                    RenameOverlay(model: model, originalExtension: entry.url.pathExtension)
+                } else if let archiveURL = model.pendingEncryptedArchiveURL {
+                    ArchivePasswordOverlay(
+                        model: model,
+                        archiveDisplayName: archiveURL.lastPathComponent,
+                        errorMessage: model.archivePasswordError
+                    )
+                }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
             BatchProgressOverlay(runner: model.batchRunner, localize: model.localized)
         }
         .onDrop(of: [.fileURL], isTargeted: $model.isDropTargeted) { providers in

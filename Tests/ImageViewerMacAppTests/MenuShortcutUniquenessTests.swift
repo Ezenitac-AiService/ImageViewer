@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import ImageViewerMacApp
 
 /// `018` T027 (research R9): no two menu commands share a key equivalent, so the new
 /// `⌥⌘R` / `⌥⌘Z` lock toggles cannot collide with an existing command.
@@ -41,5 +42,14 @@ struct MenuShortcutUniquenessTests {
         #expect(all.contains(".command+.option|\"z\""))
         #expect(all.contains(".command+.shift|\"e\""), "`019` T071: Recognize Text")
         #expect(all.contains(".command+.shift|\"k\""), "`019` T079: Read QR Code")
+    }
+
+    @Test("Every item that waits for an open prompt asks the common rule, exactly once (`019` T137)")
+    func promptRule() throws {
+        let block = try Self.commandsBlock()
+        for item in ViewerMenuItem.allCases {
+            #expect(block.components(separatedBy: ".disabled(!model.allows(.\(item)))").count == 2, "\(item)")
+        }
+        #expect(!block.contains("isTrashConfirmationPresented") && !block.contains("isArchivePasswordPresented"), "a rule of its own")
     }
 }

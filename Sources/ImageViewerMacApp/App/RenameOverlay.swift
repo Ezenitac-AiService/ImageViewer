@@ -29,6 +29,7 @@ public struct RenameOverlay: View {
                     TextField(model.localized("rename.placeholder"), text: $model.renameBaseNameInput)
                         .textFieldStyle(.roundedBorder)
                         .focused($isFieldFocused)
+                        .accessibilityLabel(model.localized("rename.placeholder"))
                         .onSubmit {
                             model.confirmRename()
                         }

@@ -66,6 +66,7 @@ public struct TrashConfirmationOverlay: View {
                         model.cancelTrashConfirmation()
                     }
                     .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)  // also when the question has lost the focus
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
                             .stroke(
