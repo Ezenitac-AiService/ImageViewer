@@ -4,6 +4,15 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- While the question before an address opens, Rename, New Folder, a Trash confirmation, or the archive password was shown, commands such as `⌘G`, Slideshow, Sidebar, Filter, zoom, and rotation still ran, and some of them closed the question. They are now off until the prompt is closed.
+- While one of these prompts was open, VoiceOver could press the toolbar and the QR code marks behind it, and the fields of Rename and of the archive password had no name for VoiceOver.
+- `Esc` did not close the question before an address opens and the Trash confirmation of one image when they had lost the keyboard focus.
+- "Opened" was also shown and announced when moving on to the next folder or archive was cancelled or failed. It now appears only when the folder or archive is shown.
+- When a file command was refused while the list of a returned tab was being updated, the message said that another window was changing files. It now gives the real reason.
+
 ## [2.0.0-alpha.1] - 2026-12-25 (Apple Silicon macOS-native Swift 6 cutover & features `008`–`019`)
 
 Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-25 under Constitution `v4.1.0`–`v6.1.0`.

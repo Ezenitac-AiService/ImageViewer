@@ -470,10 +470,11 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   and `사진/여름 휴가/a.png` as they are, and took `6 ms` for `100 KB`. What is removed today is still removed.
 - **Evidence [MEASURED]**, same Mac, 2026-12-25: In a test process SwiftUI builds its accessibility tree only after
   `NSApplication.shared.accessibilitySetValue(true, forAttribute: "AXEnhancedUserInterface")`. Without it no button of the toolbar was found, also not in a
-  key window; with it all were. Apple does not document this attribute, so it may stop working, and whether it works on the GitHub image is not known.
+  key window; with it all were. Apple does not document this attribute, so it may stop working. It works on the GitHub image
+  as well: the tests of T137 that need the tree passed there ([run 51765954241](https://github.com/Ezenitac-AiService/ImageViewer/actions/runs/51765954241), commit `7958f4f`).
 - **Decision**: Tests of labels and of what is reachable use this attribute, only in the test target, and set it back afterwards, because it counts for the whole
   process. They first require that a known button is found, so that an empty tree fails and does not pass. They are the same tests on GitHub,
-  because the constitution lets only tests of the real text recognition be left out there. Whether GitHub builds the tree is seen before the full run of T143. If it does not,
+  because the constitution lets only tests of the real text recognition be left out there. GitHub builds the tree (above). If a later `macOS` does not,
   these tests are replaced everywhere, not only there, by checks of the source as in `LocalizationParityTests`, what is reachable is checked in the packaged app, and the
   reason is recorded here.
 - **Not verified**: No announcement was ever heard with VoiceOver (M1).

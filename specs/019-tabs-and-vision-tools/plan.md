@@ -183,8 +183,7 @@ T143. The ruleset of `main` accepts only a branch that is up to date with it ([G
 and after such an update the constitution asks for a new full run of about 10 minutes. If the update is not ready by then, PR ⑥ merges first and the
 update follows. The same holds for every other pull request that is open during T143 or T141.
 
-Whether GitHub builds the accessibility tree of the new tests is not known (R18). So PR ⑥ is opened as a draft as soon as T137 is done, if the user agrees to
-the push, and the result is looked at before the full run of T143.
+GitHub builds the accessibility tree of the new tests: they passed there on the draft of PR ⑥ (R18), so they stay as they are.
 
 ### PR ⑦ Corrections of messages after `2.0.0-alpha.1` (US1, US2, FR-004, FR-023, FR-024, FR-027)
 
@@ -208,7 +207,7 @@ a time ([Google](https://google.github.io/eng-practices/review/developer/small-c
 | Restoring 20 tabs has little reserve: `370–498 ms` of `500 ms` on the faster development Mac, and `593 ms` once at a first attempt (R16), and T114 adds a check of every location | All locations are checked side by side on threads of their own, with a common limit of `200 ms`, and no front tab waits for another location (data-model §3). T114 measures before and after and may not make it slower than the limit. On the MacBook Neo it took `403–463 ms` before the change (T119) and `412 ms` after it (T127). If it is ever over `500 ms` there, the start is made faster in a task of its own before the merge; the limit stays |
 | A location on a network volume or in iCloud Drive can take any time to answer ([Apple](https://developer.apple.com/documentation/foundation/improving-performance-and-stability-when-accessing-the-file-system)) | It never blocks the start: its tab stays and is checked when it is shown (C6, T114). Its check holds no thread that other tasks need, and the start connects no volume (R9) |
 | The call that names the browser may still open the app of the site (R13) | Checked in the packaged app (T125): the address opens in the browser. The app of the site opened only with the call used until T117 |
-| The accessibility tree of the tests depends on an attribute that Apple does not document (R18) | The tests require a known button first, so an empty tree fails. No test is left out on GitHub only. The draft of PR ⑥ shows early whether GitHub builds the tree; if not, these tests are replaced everywhere (R18) |
+| The accessibility tree of the tests depends on an attribute that Apple does not document (R18) | The tests require a known button first, so an empty tree fails. No test is left out on GitHub only. GitHub builds the tree (PR ⑥, 2026-12-25). If a later `macOS` stops doing so, these tests are replaced everywhere (R18) |
 | Announcements are never heard in an automated test, and two at once may lose one (R18) | Tests check the text and how often it is given out. Untrue ones are removed first (T138 and T140 before T139), and those of running work have low priority (T136). Hearing them is the manual check M1 |
 | A stuck recognition could block all later ones until the app is started again (R12, reported for an older interface on `macOS 27`) | Accepted as a known limit and named in the pull request. Letting the helper end itself was rejected, because it can delay and break the decoding of healthy images (R12) |
 | Accurate recognition fails on the `macOS 27` image of GitHub (R16) | Tried first in the pull request for `macOS 27` (T132, R17). It fails there, on every compute device. GitHub leaves out exactly the 8 tests that need it (T135), and the local full run needs all of them in every variant |
