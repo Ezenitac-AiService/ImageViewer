@@ -9,6 +9,9 @@ public struct SessionViewOptions: Equatable, Sendable {
     public var cardSize: Double
     public var locks: ViewLockState
     public var isRecursive: Bool
+    public var pageLayoutMode: PageLayoutMode
+    public var readingDirection: ReadingDirection
+    public var spreadPairingOffset: SpreadPairingOffset
 
     /// The saved settings are the starting values of a new window or tab.
     public init(defaults: AppSettings) {
@@ -18,6 +21,9 @@ public struct SessionViewOptions: Equatable, Sendable {
         cardSize = defaults.thumbnailCardSize
         locks = ViewLockState(settings: defaults)
         isRecursive = defaults.recursiveSubfoldersEnabled
+        pageLayoutMode = defaults.pageLayoutMode
+        readingDirection = defaults.readingDirection
+        spreadPairingOffset = defaults.spreadPairingOffset
     }
 
     /// `settings` with this session's own fields laid over it.
@@ -29,6 +35,9 @@ public struct SessionViewOptions: Equatable, Sendable {
         result.thumbnailCardSize = cardSize  // clamped by `AppSettings`
         locks.write(to: &result)
         result.recursiveSubfoldersEnabled = isRecursive
+        result.pageLayoutMode = pageLayoutMode
+        result.readingDirection = readingDirection
+        result.spreadPairingOffset = spreadPairingOffset
         return result
     }
 
@@ -40,5 +49,8 @@ public struct SessionViewOptions: Equatable, Sendable {
         if new.cardSize != old.cardSize { cardSize = new.cardSize }
         if new.locks != old.locks { locks = new.locks }
         if new.isRecursive != old.isRecursive { isRecursive = new.isRecursive }
+        if new.pageLayoutMode != old.pageLayoutMode { pageLayoutMode = new.pageLayoutMode }
+        if new.readingDirection != old.readingDirection { readingDirection = new.readingDirection }
+        if new.spreadPairingOffset != old.spreadPairingOffset { spreadPairingOffset = new.spreadPairingOffset }
     }
 }
