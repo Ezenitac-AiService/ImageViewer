@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Measures this version on the daily-use Mac, the MacBook Neo (019 T119, Constitution v6.0.0 "Target Devices").
+
+    python3 packaging/verify/neo-check.py           all tests of the normal build, the timing tests alone, and the packaged app
+    python3 packaging/verify/neo-check.py memory    the memory of the running app and its helper, now and at most
+
+It needs only the Command Line Tools. It uses the parts of local-check.py: every test runs once, a failed one is never
+repeated, and no limit is wider than on the development Mac. Each run leaves a record of its own, also when it fails.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import pathlib
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import time
+from typing import Dict, List, Sequence
+
+RECORDS = pathlib.Path("specs/019-tabs-and-vision-tools/measurements")
+PROCESSES = {"App": "ImageViewerMacApp", "Helper": "ImageViewerDecoderService"}
+BY_HAND = """
+## In the packaged app (fill in)
+
+Open `dist/ImageViewer.app`. Read the memory with `python3 packaging/verify/neo-check.py memory`.
+
+| # | Do | Expect | Result |
+|---|----|--------|--------|
+| 1 | First of all: `⇧⌘E` on an image with text | "Preparing…" after `3 s`, a result within `60 s` (SC-005) | |
+| 2 | `⇧⌘E` on a 12 MP image with text, then read the memory | The highest memory of the helper (R12, no limit) | |
+| 3 | Show large photos: read the memory with one tab, then with 10 tabs 5 seconds after the last switch | At most `150 MB` more for the app (SC-003) | |
+| 4 | With a text result visible open an empty folder, then an encrypted `.zip` | The old picture and the text are gone (T115) | |
+| 5 | `⇧⌘K` on a code with a web address, "Open in Browser…", confirm | The page opens in the default browser (T117) | |
+| 6 | `⇧⌘E` on an animated GIF | The frame stands still while the result is visible (T118) | |
+
+Not checked:
+"""
+
+
+def load_local_check():
+    path = pathlib.Path(__file__).with_name("local-check.py")
+    spec = importlib.util.spec_from_file_location("local_check", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["local_check"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+local = load_local_check()
+
+
+def machine(root: pathlib.Path) -> Dict[str, str]:
+    """As in the local full run, but without Xcode, and with the state of the battery, which can change the speed."""
+    power = local.output(["pmset", "-g", "batt"]).splitlines()[0]
+    return {
+        "Commit": local.output(["git", "rev-parse", "HEAD"], root),
+        "Mac": f"{local.output(['sysctl', '-n', 'hw.model'])}, {local.output(['sysctl', '-n', 'machdep.cpu.brand_string'])}",
+        "Memory": f"{int(local.output(['sysctl', '-n', 'hw.memsize'])) >> 30} GB",
+        "macOS": f"{local.output(['sw_vers', '-productVersion'])} ({local.output(['sw_vers', '-buildVersion'])})",
+        "Swift": local.output(["swift", "--version"]).splitlines()[0],
+        "Power": "adapter" if "AC Power" in power else "battery",
+    }
+
+
+def other_changes(changed: Sequence[str]) -> List[str]:
+    """Uncommitted files, without the records of earlier runs."""
+    return [line for line in changed if not line[3:].startswith(f"{RECORDS}/")]
+
+
+def next_record(folder: pathlib.Path, commit: str) -> pathlib.Path:
+    """A file that does not exist yet, so that no earlier result is lost."""
+    number = 1
+    while True:
+        path = folder / f"macbook-neo-{commit[:7]}{'' if number == 1 else f'-{number}'}.md"
+        if not path.exists():
+            return path
+        number += 1
+
+
+def memory(text: str) -> Dict[str, str]:
+    """The two values of `footprint` for one process."""
+    names = {"phys_footprint": "now", "phys_footprint_peak": "at most"}
+    return {names[key]: value.strip() for key, value in re.findall(r"^\s*(phys_footprint(?:_peak)?):(.*)$", text, re.MULTILINE)}
+
+
+def show_memory() -> int:
+    found = False
+    for title, name in PROCESSES.items():
+        pids = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True).stdout.split()
+        for pid in pids:
+            values = memory(subprocess.run(["footprint", "-p", pid], capture_output=True, text=True).stdout)
+            if values:
+                found = True
+                print(f"{title} ({pid}): " + ", ".join(f"{key} {value}" for key, value in values.items()))
+    if not found:
+        print("ImageViewer is not running.", file=sys.stderr)
+    return 0 if found else 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("what", nargs="?", choices=["memory"])
+    if parser.parse_args().what == "memory":
+        return show_memory()
+    root = pathlib.Path(__file__).resolve().parents[2]
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        print("This needs a Mac with Apple Silicon.", file=sys.stderr)
+        return 2
+    changed = other_changes(local.changed_files(root))
+    if changed:
+        print("Commit or remove these changes first; the record names a commit:", *changed, sep="\n  ", file=sys.stderr)
+        return 2
+    mac = machine(root)
+    print(*(f"{key}: {value}" for key, value in mac.items()), sep="\n")
+    if mac["Power"] != "adapter":
+        print("Connect the power adapter first: a Mac on battery can be slower.", file=sys.stderr)
+        return 2
+    print("Please close other apps, and leave the Mac alone until the end.\n", flush=True)
+
+    local.VARIANTS = {"normal": []}
+    run = local.Run(root)
+    shutil.rmtree(run.logs, ignore_errors=True)
+    run.logs.mkdir(parents=True)
+    started = time.monotonic()
+    if run.build():
+        for part in ["recognition", "timing", "other"]:
+            run.test(part, ["normal"])
+    run.finish(local.run_together([run.step("Packaging", ["bash", "packaging/macos/package-macos.sh"])], root))
+    mac["Total time"] = f"{(time.monotonic() - started) / 60:.1f} min"
+    passed = all(result.ok for result in run.results)
+    text = local.record(mac, run.results, run.values).split("\n", 1)[1]
+    path = next_record(root / RECORDS, mac["Commit"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# Daily-use Mac: {'PASS' if passed else 'FAIL'}\n{text}{BY_HAND}", encoding="utf-8")
+    print(f"\n{text}\nThe record is in {path.relative_to(root)}. Fill in its second part in the packaged app, dist/ImageViewer.app.")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -56,8 +56,11 @@ Expected: all pass, every test ran once in every variant, no skipped test, and u
 On the MacBook Neo, with the same commit as the full run, other apps closed, and the power adapter connected:
 
 ```bash
-swift test --no-parallel --filter 'PerfTests' -Xswiftc -swift-version -Xswiftc 6
+python3 packaging/verify/neo-check.py
 ```
+
+It runs the recognition tests and the timing tests alone, then all other tests, and packages the app. The record is in `measurements/`, one file for each run, also for a
+failed one. Its second part is filled in by hand; `python3 packaging/verify/neo-check.py memory` shows the memory of the app and the helper.
 
 Then in the packaged app: PR ② step 9 (memory, SC-003), PR ③ step 1 (first recognition), and the highest memory of the helper while it reads a 12 MP page
 (`footprint` on its process, R12). Record the Mac (MacBook Neo, 8 GB), its
