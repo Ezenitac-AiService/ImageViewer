@@ -32,8 +32,12 @@ struct EmptyCanvasMessageTests {
             let share = Double(value) / 255
             return share <= 0.040_45 ? share / 12.92 : pow((share + 0.055) / 1.055, 2.4)
         }
-        let values = stride(from: 0, to: bytes.count, by: 4).map {
-            0.2126 * linear[Int(bytes[$0])] + 0.7152 * linear[Int(bytes[$0 + 1])] + 0.0722 * linear[Int(bytes[$0 + 2])]
+        // In steps with stated types: the compiler of the GitHub runner gives up on one long expression.
+        let values = stride(from: 0, to: bytes.count, by: 4).map { (index: Int) -> Double in
+            let red: Double = linear[Int(bytes[index])]
+            let green: Double = linear[Int(bytes[index + 1])]
+            let blue: Double = linear[Int(bytes[index + 2])]
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
         }
         return (values, columns)
     }
