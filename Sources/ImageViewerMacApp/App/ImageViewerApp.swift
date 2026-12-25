@@ -1668,9 +1668,7 @@ public struct MainViewerView: View {
                     }
 
                     if model.missingLocation == nil && model.viewMode == .singleImage && model.session.currentEntry?.mediaKind != .video && model.currentImage == nil && model.currentSurface == nil {
-                        Text(model.localized("empty.prompt"))
-                            .foregroundColor(.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        EmptyCanvasMessage(text: model.localized("empty.prompt"))
                     }
 
                     CanvasStatusColumn(model: model)

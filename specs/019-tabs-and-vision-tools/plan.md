@@ -69,7 +69,7 @@ No open "NEEDS CLARIFICATION" items.
 | Build, lint and test gate (`v6.0.0`) | OPEN | Local full run and division of the CI checks: T123, T124 (PR ④), and T128 are done. T119 proves them on the last commit of PR ③ (R16). |
 | Default behavior stability | PASS | Both new settings default to today's behavior (FR-024). Existing tests pass with one window and no weakened check (SC-011). Independent windows are a stated correction. |
 
-**Gate result**: The design passes `v6.0.0` without violations. Three rows are OPEN. Pull request ③ does not merge before T115–T118, T123–T125, and T128 are done
+**Gate result**: The design passes `v6.0.0` without violations. Three rows are OPEN. Pull request ③ does not merge before T115–T118, T129, T123–T125, and T128 are done
 and T119 has proven them. T114 is not part of it; the next release waits for T114 and T127.
 
 **Post-design re-check**: PASS after one correction. The first design sent the decoded picture to the helper,

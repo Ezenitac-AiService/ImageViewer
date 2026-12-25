@@ -28,6 +28,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 
 ### Fixed
 - Photos taken upright (EXIF orientation `6` and `8`) were shown upside down, and photos with orientation `7` as an empty picture.
+- In the light appearance, the message shown without an image was black on black and could not be seen.
 - Rotation (`⌘R`/`⇧⌘R` and the rotation lock) did not appear on screen for images from the isolated decoder. It now runs on the GPU.
 - `A`/`D`/`W`/`S`/`F` and the browser `⌘A` did not work while a Korean input source was active.
 - Some thumbnails kept the failure icon (⚠︎) or the previous folder's picture after a folder change or Undo.

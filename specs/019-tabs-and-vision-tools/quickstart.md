@@ -135,7 +135,7 @@ delay of restoring 20 tabs in particular (SC-004a, limit `500 ms`), because it h
 | 6 | `⇧⌘K` on each QR image | Actions as in contract C9 |
 | 7 | Open in Browser, then `Return` | Cancelled, nothing opens |
 | 8 | `nettop -p <pid>` for app and helper during 2 and 6 | No connections |
-| 9 | With a text result visible open the empty folder, then again with the encrypted `.zip`, and with the `.zip` without images | The old picture, marks, and text are gone. The `.zip` without images is refused with a message, and everything stays |
+| 9 | With a text result visible open the empty folder, then again with the encrypted `.zip`, and with the `.zip` without images | The old picture, marks, and text are gone, and the empty folder shows a message that can be read, also in the light appearance. The `.zip` without images is refused with a message, and everything stays |
 | 10 | `⇧⌘K` on `qr-bytes.png` | A notice that a code was found but its content is not text; no Copy, no Open |
 | 11 | Open in Browser on `qr-web.png`, then confirm (opens a page, so ask the user first) | The page opens in the default browser, also for a site whose own app is installed |
 | 12 | `⇧⌘E` several times on `animated.gif` | The frame stands still while a result is visible |

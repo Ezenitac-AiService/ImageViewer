@@ -222,7 +222,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 **General**
 
 - **FR-023**: Every new command, notice, and control MUST have Korean and English text in parity and be announced by VoiceOver. Recognized text MUST be readable by VoiceOver.
-- **FR-024**: Existing `008`–`018` behavior MUST stay the same in every pull request for a user with one window and no tabs, except where this document states a change. One stated correction: photos that the camera stored turned or mirrored (EXIF orientation 6, 7, and 8) are shown upright; they were upside down or empty since `008`.
+- **FR-024**: Existing `008`–`018` behavior MUST stay the same in every pull request for a user with one window and no tabs, except where this document states a change. Two stated corrections: photos that the camera stored turned or mirrored (EXIF orientation 6, 7, and 8) are shown upright; they were upside down or empty since `008`. And the message that is shown without a picture can be read in the light appearance; it was black on black there.
 - **FR-025**: The Korean and English roadmap, capabilities, and changelog MUST be updated together: `018` and its follow-up fixes as merged, and `019` as implemented.
 
 ### Key Entities
