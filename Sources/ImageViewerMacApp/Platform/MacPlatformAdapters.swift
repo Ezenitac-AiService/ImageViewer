@@ -81,9 +81,21 @@ public enum MacSystemLocale {
 /// Hands an address to the default browser of the user (`019` R13). The app itself never connects to it.
 @MainActor
 protocol WebAddressOpening {
-    func open(_ url: URL) -> Bool
+    /// `false` when no browser is there, or when it does not open the address.
+    func open(_ url: URL) async -> Bool
 }
 
 struct SystemWebAddressOpener: WebAddressOpening {
-    func open(_ url: URL) -> Bool { NSWorkspace.shared.open(url) }
+    var application: @MainActor (_ opening: URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+    var launch: @MainActor (_ address: URL, _ application: URL) async throws -> Void = { address, application in
+        _ = try await NSWorkspace.shared.open([address], withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// The browser is named, because otherwise the installed app of a site opens instead (R13). It is looked up with a
+    /// neutral address, for which no other app stands in. Nothing connects to that address.
+    func open(_ url: URL) async -> Bool {
+        guard let neutral = URL(string: "https://example.com"), let browser = application(neutral) else { return false }
+        do { try await launch(url, browser) } catch { return false }
+        return true
+    }
 }

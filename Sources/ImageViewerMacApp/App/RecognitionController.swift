@@ -235,6 +235,9 @@ extension MacViewerModel {
     func openConfirmedAddress() {
         guard let question = addressConfirmation else { return }
         addressConfirmation = nil
-        if !addressOpener.open(question.url) { gallery.post(.recognition, .key("qr.openFailed")) }
+        Task {
+            // The browser can report a failure late.
+            if !(await addressOpener.open(question.url)) { gallery.post(.recognition, .key("qr.openFailed")) }
+        }
     }
 }

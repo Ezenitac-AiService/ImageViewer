@@ -12,7 +12,13 @@ struct QRCodeFlowTests {
     private final class Opener: WebAddressOpening {
         var opened: [URL] = []
         var succeeds = true
-        func open(_ url: URL) -> Bool { opened.append(url); return succeeds }
+        var delay = Duration.zero
+        func open(_ url: URL) async -> Bool {
+            opened.append(url)
+            let succeeds = succeeds
+            try? await Task.sleep(for: delay)
+            return succeeds
+        }
     }
 
     private let desk = RecognitionFlowTransport.Desk()
@@ -153,11 +159,38 @@ struct QRCodeFlowTests {
         model.toggleAddressChoice()
         model.activateAddressChoice()
         model.activateAddressChoice()
+        #expect(await waitUntil { !opener.opened.isEmpty })
+        try await Task.sleep(for: .milliseconds(30))
         #expect(opener.opened.map(\.absoluteString) == ["https://example.com/a?b=c"] && model.addressConfirmation == nil)
+        #expect(model.gallery.notice == nil)
+        // The browser reports the failure late.
         opener.succeeds = false
+        opener.delay = .milliseconds(100)
         model.askToOpenChosenCode()
         model.openConfirmedAddress()
-        #expect(opener.opened.count == 2 && model.gallery.notice?.text == model.localized("qr.openFailed"))
+        #expect(await waitUntil { opener.opened.count == 2 })
+        #expect(model.gallery.notice == nil)
+        #expect(await waitUntil { model.gallery.notice?.text == model.localized("qr.openFailed") })
+    }
+
+    @Test("The address goes to the default browser by name, never to the app of the site; no browser and a refusal are failures")
+    func defaultBrowser() async throws {
+        let (address, browser) = (try #require(URL(string: "https://numbers.apple.com/a?b=c")), URL(fileURLWithPath: "/Applications/Browser.app"))
+        var asked: [URL] = [], launched: [[URL]] = []
+        var system = SystemWebAddressOpener(application: { asked.append($0); return browser }, launch: { launched.append([$0, $1]) })
+        #expect(await system.open(address))
+        #expect(launched == [[address, browser]])
+        // Nothing about the site is asked: an app can have its own answer for it.
+        #expect(asked.count == 1 && asked[0].scheme == "https" && asked[0].host() != address.host())
+        system.launch = { _, _ in
+            try await Task.sleep(for: .milliseconds(20))
+            throw CocoaError(.executableNotLoadable)
+        }
+        #expect(await !system.open(address))
+        system.application = { _ in nil }
+        system.launch = { launched.append([$0, $1]) }
+        #expect(await !system.open(address))
+        #expect(launched.count == 1)
     }
 
     @Test("Hostile contents never offer to open anything, also when asked for it", arguments: [
