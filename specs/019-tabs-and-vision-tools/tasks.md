@@ -894,6 +894,28 @@ Test first; each new test failed before its correction, except those of D7, whic
 `main` (`4fd5100`, #45) is merged into this branch without a conflict. The code of the app is the one of `main`; the only other file below `Sources/`, `Tests/`, and `Package.swift` is a test that T146 changed. The roadmap names `020-two-page-spread-view` and
 its open checks. Unverified: a build and the tests of the merged content, a real full run, the launch check with the app, a real status, and Linux. No other agent has looked at these corrections yet.
 
+### Third reviews of PR ⑧ (2026-12-26, development Mac, T153)
+
+Two separate AI agents, one for the code and one for security, read only the corrections above at `f6c854b`, each in a copy of its own. Nothing critical or high, one medium, nine low. D1 to D9 are corrected, and the merge with `main` is
+clean. Every finding below was repeated here in other copies, except the timing of the test in E10. None is corrected yet.
+
+- **E1 (medium, older than D1 to D9)** `_unknown_lines` in `verify-repo-governance.py` passes over a comment before it looks for `OTHER_LINE_ENDS`. A carriage return, NEL, U+2028, or U+2029 ends a comment for YAML (read with Ruby), so real
+  keys can follow unseen. A workflow whose required job only runs `echo ok`, with `permissions: write-all` and also on `macos-15`, passes the whole check. How the reader of GitHub takes these characters was not tried. Tried in a copy: looking
+  for these characters in the whole file first refuses all of them and accepts the real workflow. The same place takes a line with only a no-break space for an empty one.
+- **E2 (low, new)** When a passed run waits for GitHub and a second run of the same commit reports `failure` meanwhile, the late `success` covers it. The commit did pass; a test that fails only sometimes could be hidden.
+- **E3 (low)** The wait for GitHub is 290 s when it refuses at once, but 1,730 s when each request runs into its limit of 60 s. "About five minutes" in the code and above is wrong for that case. An error that stays, such as 404, waits too.
+- **E4 (low)** Ctrl-C during that wait does not say that the commit is not signed off. GitHub keeps `failure`.
+- **E5 (low, older)** SIGTERM to the whole process group leaves the programs below the steps; SIGHUP does not. Status and copy are correct.
+- **E6 (low)** `launch-check.sh`, called directly and ended while `open` still runs, leaves the app. In the full run `stop_below` ends it.
+- **E7 (low)** The guide for a pull request from a fork does not say to check out the pushed commit, so the next step would check and sign the commit that is checked out.
+- **E8 (low)** `--no-replace-objects` of `rev-list` and `diff` has no test: without either one all 93 tests of `test_local_check.py` pass.
+- **E9 (low)** `branches: [ main, 'release/**' ]` is refused as intended, but the message does not name the quotes. Without them it is accepted.
+- **E10 (low)** The test of `launch-check.sh` removes the file `looked` before the signal; a stall of more than a second there makes it fail. Seen by the agent with a forced pause, not repeated here.
+
+The 240,000 random changes above contained none of the characters of E1, so that comparison could not find it. The security agent compared 2,053,953 changes with its correction of E1 in place; only lines with a no-break space differed.
+
+Not checked: a real full run, the build and the app, a real status, and the tests on Linux.
+
 ## Phase 9: Convergence
 
 **Purpose**: Gaps found in pull request ①. Complete this phase before pull request ① merges and before T036.
