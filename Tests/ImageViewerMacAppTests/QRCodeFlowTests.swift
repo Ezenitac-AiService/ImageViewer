@@ -330,11 +330,39 @@ struct QRCodeFlowTests {
             let after = await labels()
             #expect(behind.allSatisfy(after.contains), "\(after)")
         }
-        // The arrow keys belong to the pictures again.
-        #expect(ShortcutGate.allows(.nextItem, context: model.shortcutContext))
-        let shown = try #require(model.session.currentIndex)
-        await model.navigateItem(.next)
-        #expect(model.session.currentIndex == shown + 1)
+    }
+
+    @Test("The arrow keys belong to the pictures again after a prompt, also after one with a field", arguments: Prompt.allCases)
+    func arrowKeysAfterwards(prompt: Prompt) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com")
+        let delegate = ImageViewerAppDelegate()
+        delegate.coordinator = WindowCoordinator(context: f.context, makeModel: { model }, makeWindow: { OffscreenWindow() }, frameName: nil)
+        delegate.coordinator.openWindow()
+        let window = try #require(delegate.coordinator.controllers.first?.window)
+        defer { window.close() }
+        func settle() async throws {
+            for _ in 0..<15 {
+                window.contentView?.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(40))
+            }
+        }
+        try await settle()
+        await prompt.open(in: model)
+        try await settle()
+        if prompt.field != nil { try #require(window.firstResponder is NSText, "the field has the focus") }
+        prompt.cancel(in: model)
+        try await settle()
+        #expect(!(window.firstResponder is NSText))
+        #expect(ShortcutGate.allows(.nextItem, context: model.shortcutContext) && ShortcutGate.allows(.previousItem, context: model.shortcutContext))
+        model.toggleBrowserMode()
+        model.browserSelectedID = nil
+        let down = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125))
+        #expect(delegate.handleKeyDown(down) == nil)
+        #expect(model.browserSelectedID != nil)
     }
 
     @Test("Esc cancels every prompt, also when the window has taken the focus, and nothing behind it", arguments: Prompt.allCases, [true, false])
