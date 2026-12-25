@@ -11,8 +11,8 @@ Data: [data-model.md](./data-model.md).
 
 ## Automated checks (every pull request)
 
-One command does everything below, in about 11 minutes on the development Mac, and prints the record for the pull request. It needs a tree without uncommitted changes. From T159 on it builds from a new copy of the commit, which
-takes less than a minute longer, and signs off the pushed commit with `--sign-off`; `--documents` signs a later commit that changed only documents. Until T159 its launch check can empty the list of saved windows and tabs of the app on this Mac when restoring is on, so ask the user before each run; from then on it starts a copy with an identifier of its own. The checks by hand below use the app in `dist/` that this run leaves, and its commit number stands beside it. That app shares its settings and saved tabs with the one in daily use. The merge requires the sign-off:
+One command does everything below, in about 11 minutes on the development Mac, and prints the record for the pull request. It needs a tree without uncommitted changes. Since T159 (PR ⑧) it builds from a new copy of the commit, which
+takes less than a minute longer, and signs off the pushed commit with `--sign-off`; `--documents` signs a later commit that changed only documents. Its launch check starts a copy with an identifier of its own. On a branch without T159, such as that of T170, it can still empty the list of saved windows and tabs of the app on this Mac when restoring is on, so ask the user before each run there. The checks by hand below use the app in `dist/` that this run leaves, and its commit number stands beside it. That app shares its settings and saved tabs with the one in daily use. The merge requires the sign-off:
 
 ```bash
 python3 packaging/verify/local-check.py
@@ -172,7 +172,17 @@ Disposable files only. A case that cannot be produced by hand is recorded as unv
 | 6 | `⌥→` into the `.zip` to damage, go back, cut it short (`truncate -s 1000`), and `⌥→` again | A message says that it cannot be opened, and no "Opened" appears |
 | 7 | Open a Trash confirmation in a tab on `Many`, switch to another tab on `Many`, Trash one image there and undo it, return, and confirm at once (the app does not watch what Finder changes; with some 40,000 files the update takes about `2 s`) | If it is refused, the reason is that the list is being updated |
 
-## PR ⑦ Corrections of messages after `2.0.0-alpha.1` (packaged app)
+## PR for open prompts (packaged app, T170)
+
+Disposable files only.
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | Start the slideshow, select files in the browser or show the codes of `qr-web.png`, and open New Folder from Selection, then the question for the address. Wait for two intervals each time | The slideshow has stopped, the picture stays, and the prompt stays |
+| 2 | Turn the confirmation before the Trash off in Settings. Hold the helper still (`kill -STOP`), press `⌥→` toward the large `.zip`, open Rename, let the helper go on (`kill -CONT`), and press Backspace. Turn the confirmation on again | The folder does not change, the prompt stays, and Backspace removes a letter of the name. Nothing is in the Trash |
+| 3 | While the question for an address is shown, drop a damaged `.zip` into the window | The question closes, and a message says that the archive cannot be opened |
+
+## PR ⑦ Corrections after `2.0.0-alpha.1` (packaged app)
 
 | # | Do | Expect |
 |---|----|--------|
@@ -185,6 +195,7 @@ Disposable files only. A case that cannot be produced by hand is recorded as unv
 | 7 | Step 6 again with a picture that was damaged before it was locked (`truncate -s 100 <file>`; with `1000` bytes a part of the picture still appears), but close the message instead of going to another picture | The message about the tags stays. When it is closed, the error of the picture appears |
 | 8 | Open one folder in two tabs, show the damaged picture of step 7 in the first (unlock it before), and Trash it in the second. Return to the first tab | The next picture appears without the error of the deleted one |
 | 9 | Lock every picture of the folder, because the slideshow can go on while the menu is open. Start the slideshow and choose a tag in the menu. Wait for two more pictures, then stop the slideshow and go to another picture. Unlock them again | The message stays while the slideshow goes on, and goes with the picture that you open yourself |
+| 10 | Read a code with the content `http://127.1/` with `⇧⌘K` (T174) | It can be copied, and Open in Browser is not offered |
 
 ## Checks that need a person
 
