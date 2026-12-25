@@ -369,9 +369,11 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   accurate recognition fail, with 14 issues: `.unknownError` of Vision, and `.decodeFailed` where the test goes through the call of the helper. The other 681 of 689
   tests pass, also those that read QR codes. Packaging and the launch check did not run, because they come after the tests. The same tests pass on the development Mac with `macOS 27.3.1`,
   and passed on the image `macos-26`. The first trial (`620996c`) got no runner within 15 minutes and says nothing.
-  - **Cause**: not proven. The log does not name `e5rtError`. The report of clipsody blames the missing Neural Engine of the image. Neither the issues of
-    [runner-images](https://github.com/actions/runner-images/issues) nor the forum of Apple had an answer for this case.
+  - **Cause [MEASURED]**: `macOS` cannot prepare the model of the accurate level on the image. Its log says `E5RT Error: e5rt_e5_compiler_compile call failed (Code: 11)`,
+    and Vision reports `TextRecognition.CRImageReaderError.unknownError`. That is the failure clipsody reported. Neither the issues of
+    [runner-images](https://github.com/actions/runner-images/issues) nor the forum of Apple had an answer for it (searched on 2026-12-25).
   - **The fast level is no way out [MEASURED]**: it does not support Korean and read "전환 확인" as "A42F" on the development Mac. The fallback of clipsody would break FR-013.
-  - **Not tried on the image**: choosing the CPU with `setComputeDevice(_:for:)`. On the development Mac Vision offers Neural Engine, GPU, and CPU for the accurate level, and the
-    CPU alone read the Korean and the English line of a test picture correctly **[MEASURED]**. Whether this helps on the image is open.
+  - **Another compute device is no way out either [MEASURED]**: a small program chose the device with `setComputeDevice(_:for:)` ([run
+    51717516322](https://github.com/Ezenitac-AiService/ImageViewer/actions/runs/51717516322), temporary commit `36c80f0`, reverted). The image offers no Neural Engine, only a virtual
+    GPU and the CPU. CPU, GPU, and the default failed with the same error in both attempts. On the development Mac all three read the same picture.
   - **Consequence**: the required check fails, so the pull request does not merge until this is decided. No test was skipped or weakened.
