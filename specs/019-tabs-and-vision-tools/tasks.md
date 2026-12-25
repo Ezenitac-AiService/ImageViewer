@@ -797,6 +797,32 @@ Filled in by T001, T014, T034, T035, T057, T058, T082, T083, T089, T094, T096, T
 - The governance checks passed, and so did the 111 tests of the checks that need no Mac and the 4 that need one. Secret scanning and push protection are on, read from GitHub.
 - Unverified: whether GitHub accepts `dependabot.yml`. It reads the file only on `main`, so this shows after the merge of PR ⑧ (T168).
 
+### Reviews of PR ⑧ (2026-12-26, development Mac, T153)
+
+Two agents that did not write the change reviewed `6194edc`, one the code and one the security, in disposable copies. No finding is critical or high: none signs a commit that was not checked, and no secret is in the difference.
+The session that keeps this list repeated S1 (4 of 4 spellings and a complete workflow) and three of the mutations of C5 and C6, looked up C4 on GitHub, and read C1, C2, C3, S3, and S4 in the code. The rest is as the agents reported it. **Nothing is corrected yet**; T153 stays open.
+
+Medium, to be corrected before the full run:
+
+- **C1** An earlier `success` stays when a later run of the same commit is ended by closing the terminal (`SIGHUP`), or fails while GitHub cannot be reached; the first also leaves the copy and running programs. Set the status before the run starts, and treat `SIGHUP` like `SIGTERM`.
+- **C2** The number of the commit in `dist/` can stand beside another app: when somebody packages by hand during a full run, or after it. Empty the place right before the app is kept, and let `package-macos.sh` remove the number.
+- **C3** A pull request that changes only documents finds no signed commit, because the squash commit on `main` has none. The plan and the constitution say that it needs only the governance checks. The user decides: accept a squash commit with the same content as the signed pull request, or correct the documents.
+- **C4** The reason in the roadmap (T152) is wrong: "no macOS runner was assigned for days". From 2026-12-23 to 25 `CI` passed 31 times and was cancelled 10 times. Name the measured share and waiting time of R16 and R19 instead, also in R19 and T146.
+- **C5** Many parts of `local-check.py` can be taken away without a failing test, among them the thread sanitizer, the comparison of the tests that ran, and the removal of an older app. Assert the exact calls and parts.
+- **C6** No test shows that `verify-repo-governance.py` ends with an error when a rule is broken.
+- **S1** The check of the workflows misses quoted keys and keys with a space before the colon (`"permissions": write-all`, `"if": false`), `defaults` with another shell, and triggers such as `issue_comment`. Allow known forms only.
+- **S2** The instructions for a pull request from a fork miss that its workflows get the rights of the project as soon as it is pushed here, that its commit can change after the reading, and that a checkout already brings instructions for agents. Name the full commit, and push nothing that changes `.github/`, `.claude/`, or `.agents/`.
+
+Low:
+
+- **S3** A committed link named `dist` lets the command delete an app outside its copy. **S4** The launch check also runs when its copy could not be made, perhaps with the identifier of the daily app. Correct both with the ones above, because they can touch data of the user.
+- A private path can enter the record of a failed run. Inherited variables such as `GIT_DIR` and settings of Git change what the command does. File names reach the terminal unfiltered. An ignored `.pyc` can replace a module.
+- `CLAUDE.md` and `AGENTS.md` count as documents, and folders are compared with upper and lower case. A document that a test names only in parts is missed.
+- The copy of the app outlives an interrupted launch check. A failed run without a sign-off does not say that an earlier one stays. An error of Git hides its reason. `expectedFailure` and a renamed `skip` pass the check of the tests. The guard for missing entitlements in `check-copy.sh` has no test.
+
+Clean: the checked commit is the signed one, no shell gets foreign text, unreadable answers of GitHub never count as passed, `dependency-audit.yml` and `dependabot.yml`. The descriptions of T171–T174 were judged to help an attacker little; the user agreed to publish them on 2026-12-26.
+Unverified: a real full run with these changes, the start of the copy, a real status on GitHub, and the tests on Linux.
+
 ## Phase 9: Convergence
 
 **Purpose**: Gaps found in pull request ①. Complete this phase before pull request ① merges and before T036.
