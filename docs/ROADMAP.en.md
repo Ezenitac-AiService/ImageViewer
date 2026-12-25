@@ -2,12 +2,12 @@
 
 # ImageViewer Roadmap, Analysis & Research Record
 
-> Last updated: `2026-12-26` (`main` @ `1d73ef7`, Constitution `v7.0.0`)
+> Last updated: `2026-12-26` (`main` @ `4fd5100`, Constitution `v7.0.0`)
 > Durable reference restoring project status, verified research findings, and deferred milestones across sessions.
 
 ---
 
-## 1. Completed & Merged Milestones (`main` @ `1d73ef7`)
+## 1. Completed & Merged Milestones (`main` @ `4fd5100`)
 
 | Feature | PR / Commit | Summary |
 |---------|-------------|---------|
@@ -24,6 +24,7 @@
 | `017-flowvision-ui-ux-parity` | PR #21 (`463f114`) | Unified toolbar, `Justified` rows, sidebar, `⌘F` filter, continuous traversal of folders and archives (details in section 2) |
 | `018-gestures-and-view-locks` | PR #23 (`df48323`), #24 (`b192240`), #25 (`d7eab86`), #26 (`54f397b`) | Minimum OS `macOS 26`, hold-to-zoom, rotation and zoom locks, right-drag gestures, wheel and edge-click options, browser multi-select and batches, New Folder from Selection, Show Info |
 | `019-tabs-and-vision-tools` | PR #31 (`480452a`), #33 (`62f6b06`), #35 (`b72d5aa`), #36 (`f64e209`), #38 (`c9b8b1c`), #39 (`ae61aa1`), #40 (`8193d6c`), #41 (`7c04597`), #42 (`c7962d9`), #43 (`1d73ef7`) | Independent windows, tabs and restoring windows, Always on Top, `Vision` text and QR recognition, checks divided with the local full run, minimum OS `macOS 27`, locations that cannot be read, release `2.0.0-alpha.1`, corrected commands and notices while a prompt is open |
+| `020-two-page-spread-view` | PR #45 (`4fd5100`) | Two-page view for wide screens: one page, two pages, or two pages only in a wide window, reading direction (from the left or the right), shifting by one page (`⌥⌘P`), one page alone for videos, moving images, and wide images |
 
 ---
 
@@ -40,6 +41,10 @@
 - **Performance**: The natural-sort comparator now tokenizes each name once; 10,000-entry first screen `2.0 s → 0.7 s`
 - **Deferred**: `US5` / `FR-009` (hold-to-zoom, right-drag gestures, rotation/zoom locks, multi-select, Show Info) moved to `018`
 - **Awaiting manual checks (`T066`)**: sandboxed `.app` bookmark size, VoiceOver boundary announcement, fullscreen cursor hide, SMB latency
+
+### `020-two-page-spread-view` (merged as PR #45, checks `T036` and `T041` open)
+- Path: `specs/020-two-page-spread-view/`
+- **Awaiting manual checks**: in the packaged app, in the order of `quickstart.md`: the four arrangements, the change with the window size, moving with the arrow keys, edge clicks, and the wheel, `⌥⌘P`, the state of each tab, VoiceOver, and the Korean and English texts
 
 ---
 

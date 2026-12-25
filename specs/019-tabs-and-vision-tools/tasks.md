@@ -873,6 +873,27 @@ name the new `main` and `020`. `4fd5100` has the checks of GitHub in force until
 
 The 33 passed runs of `CI` that one agent counted for 2026-12-23 to 25 are the 31 of research R19 and two later ones of #45.
 
+### Corrections after the second reviews of PR ⑧ (2026-12-26, development Mac, T153)
+
+Test first; each new test failed before its correction, except those of D7, which only had to exist. D1 to D9 are corrected.
+
+- **D1** The steps of the required job have to be exactly the lines of `AUDIT_STEPS` in `verify-repo-governance.py`; only the commit of `actions/checkout` may change. In every workflow a line is refused that YAML would take for a part of the value
+  before it.
+- **D2** The list of programs is read as bytes, a program of another user is passed over, and a failure of this search is reported and leaves the result as it is. **D3** The test sets the signals back for the programs that it starts; it passes
+  with `nohup` too.
+- **D4** and **D9** are in the guide, in both languages: a rebase for a pull request of documents only, the commands for a pull request from a fork, `.mcp.json` and `.vscode/`, and the new `main` first.
+- **D5** The name `Governance Audit` may stand once in all workflows, in any spelling, and a name with `${{` is refused; no apostrophe in a list; an ending such as `.YML` is refused; the message says what to write in place of several lines. The
+  guide asks to compare the commit of an action with its tag.
+- **D6** Both commands ignore replaced objects. **D7** The four protections have tests; that of `launch-check.sh` runs the real script with stand-ins for the tools of macOS.
+- **D8** The search says that it takes a while. The steps ignore SIGHUP, so that this command ends them with everything below them. A passed run reports its result again for about five minutes when GitHub does not answer; a failure does not wait.
+- 240,000 random changes of two workflows were compared with the YAML reader of Ruby, now also the text of the commands, which the first comparison did not look at and so missed D1. Of 6,015 accepted ones 2,783 are no valid YAML and 3,232 mean
+  nothing that is forbidden. Of the same 30,000 changes of the required job the check before these corrections let 29 pass in which a value goes on in another line, and 20 of them change what the job does.
+- 26 changes that take one of these protections away were tried, and each makes a test fail.
+- 162 tests of the checks (156 also for Linux, 6 for a Mac) and the governance checks passed.
+
+`main` (`4fd5100`, #45) is merged into this branch without a conflict. The code of the app is the one of `main`; the only other file below `Sources/`, `Tests/`, and `Package.swift` is a test that T146 changed. The roadmap names `020-two-page-spread-view` and
+its open checks. Unverified: a build and the tests of the merged content, a real full run, the launch check with the app, a real status, and Linux. No other agent has looked at these corrections yet.
+
 ## Phase 9: Convergence
 
 **Purpose**: Gaps found in pull request ①. Complete this phase before pull request ① merges and before T036.
