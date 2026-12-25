@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""The local full run before a merge, as one command (019 T123, Constitution v6.0.0 "Local full run").
+"""The local full run before a merge, as one command (019 T123, T159, Constitution v7.0.0 "Local full run").
 
-Builds and tests the committed tree in three variants (normal, TSan, ASan), then runs the governance, packaging, and
-launch checks. It ends with a record for the pull request. Recognition and timing tests run alone, because other work
-on the Mac changes their result (specs/019-tabs-and-vision-tools/research.md R16). A failed test is never repeated.
+    python3 packaging/verify/local-check.py               the full run, without contact to GitHub
+    python3 packaging/verify/local-check.py --sign-off    the full run, and its result as a status of the pushed commit
+    python3 packaging/verify/local-check.py --documents   signs a pushed commit that changed only documents since a full run
+
+Makes a new copy of the commit, builds and tests it there in three variants (normal, TSan, ASan), and runs the governance,
+packaging, and launch checks. It ends with a record for the pull request, and a passed run leaves its app in dist/.
+Recognition and timing tests run alone, because other work on the Mac changes their result
+(specs/019-tabs-and-vision-tools/research.md R16). A failed test is never repeated.
 """
 
 from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import dataclasses
+import json
 import os
 import pathlib
 import platform
@@ -19,9 +26,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, Iterator, List, Optional, Sequence
 
 SWIFT_6 = ["-Xswiftc", "-swift-version", "-Xswiftc", "6"]
 VARIANTS = {
@@ -33,7 +41,21 @@ VARIANTS = {
 PARTS = {"recognition": "ImageRecognizerTests", "timing": "PerfTests"}
 TITLES = {"recognition": "Text recognition", "timing": "Timing tests", "other": "All other tests"}
 LOGS = pathlib.Path(".build/local-check")
+# Apart, so that the record of the full run stays.
+DOCUMENT_LOGS = pathlib.Path(".build/local-check-documents")
 STEP_LIMIT = 30 * 60
+# What a passed run leaves in dist/, for the checks by hand, with the number of its commit beside it.
+APP, IMAGE, LAUNCH = "dist/ImageViewer.app", "dist/ImageViewer-macos-arm64.dmg", "dist/launch-verification-local.json"
+COMMIT_FILE = "ImageViewer-commit.txt"
+# The launch check starts this copy, so that the app in daily use keeps its saved windows and tabs.
+CHECK_COPY = "dist/ImageViewer Check.app"
+# The ruleset of `main` requires this name (Constitution "Signed-off commit").
+STATUS = "Local Full Run"
+FULL, DOCUMENTS = "Full run", "Documents only"
+# GitHub names no limit for the text of a status. A longer one would not be read there anyway.
+LONGEST_TEXT = 140
+# Between two tries to reach GitHub, in seconds.
+PAUSE = 5
 
 
 @dataclasses.dataclass
@@ -179,6 +201,136 @@ def machine(root: pathlib.Path) -> Dict[str, str]:
     }
 
 
+@contextlib.contextmanager
+def new_copy(root: pathlib.Path, commit: str) -> Iterator[pathlib.Path]:
+    """The commit in a new folder, without what Git ignores and without earlier results. Goes away at the end, also after an error."""
+    folder = pathlib.Path(tempfile.mkdtemp(prefix="imageviewer-local-check-")).resolve()
+    try:
+        copy = folder / "ImageViewer"
+        output(["git", "clone", "--quiet", "--no-checkout", str(root), str(copy)])
+        output(["git", "checkout", "--quiet", "--detach", commit], copy)
+        yield copy
+    finally:
+        shutil.rmtree(folder, onerror=lambda _, path, error: print(f"Could not remove {path}: {error[1]}", file=sys.stderr))
+
+
+def remove_app(root: pathlib.Path) -> None:
+    """Only what an earlier run left; dist/ can hold other things."""
+    for name in (APP, IMAGE, LAUNCH, f"dist/{COMMIT_FILE}"):
+        path = root / name
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        elif path.is_symlink() or path.exists():
+            path.unlink()
+
+
+def keep_app(copy: pathlib.Path, root: pathlib.Path, commit: str) -> None:
+    (root / "dist").mkdir(exist_ok=True)
+    for name in (APP, IMAGE, LAUNCH):
+        shutil.move(str(copy / name), str(root / name))
+    (root / "dist" / COMMIT_FILE).write_text(f"{commit}\n", encoding="utf-8")
+
+
+# MARK: The sign-off
+
+
+class GitHubError(Exception):
+    """GitHub did not answer, or answered something else than expected. Never counts as passed."""
+
+
+def github(root: pathlib.Path, *arguments: str) -> object:
+    problem = ""
+    for attempt in range(3):
+        if attempt:
+            time.sleep(PAUSE)
+        try:
+            answer = subprocess.run(["gh", "api", *arguments], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            if answer.returncode == 0:
+                return json.loads(answer.stdout)
+            problem = (answer.stderr.strip().splitlines() or ["no answer"])[0]
+        except (OSError, subprocess.TimeoutExpired, ValueError) as error:
+            problem = type(error).__name__
+    raise GitHubError(f"GitHub gave no usable answer: {problem}")
+
+
+def project_on_github(root: pathlib.Path) -> str:
+    url = output(["git", "remote", "get-url", "origin"], root)
+    match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?", url)
+    if not match:
+        raise GitHubError("origin is no project on GitHub")
+    return match.group(1)
+
+
+def need_pushed(root: pathlib.Path, project: str, commit: str) -> None:
+    """The commit has to be the last one of a branch there, as that of a pull request is."""
+    branches = github(root, f"repos/{project}/commits/{commit}/branches-where-head")
+    if not isinstance(branches, list) or not any(isinstance(b, dict) and (b.get("commit") or {}).get("sha") == commit for b in branches):
+        raise GitHubError("this commit is not the last one of a branch on GitHub; push it first")
+
+
+def set_status(root: pathlib.Path, project: str, commit: str, state: str, text: str) -> None:
+    if len(text) > LONGEST_TEXT:
+        raise GitHubError(f"the text of the status is longer than {LONGEST_TEXT} characters")
+    sent = {"state": state, "context": STATUS, "description": text}
+    fields = [word for key, value in sent.items() for word in ("-f", f"{key}={value}")]
+    answer = github(root, "-X", "POST", f"repos/{project}/statuses/{commit}", *fields)
+    if not isinstance(answer, dict) or any(answer.get(key) != value for key, value in sent.items()):
+        raise GitHubError("GitHub did not store the status as it was sent")
+    print(f"Signed {commit[:12]} on GitHub: {state}, {text}", flush=True)
+
+
+def latest_status(root: pathlib.Path, project: str, commit: str) -> Optional[Dict[str, str]]:
+    """The newest status of our name. GitHub returns the newest first and does not distinguish upper and lower case."""
+    answer = github(root, f"repos/{project}/commits/{commit}/statuses?per_page=100")
+    if not isinstance(answer, list) or not all(isinstance(status, dict) for status in answer):
+        raise GitHubError("GitHub gave no list of statuses")
+    return next((status for status in answer if str(status.get("context")).lower() == STATUS.lower()), None)
+
+
+def full_run_before(root: pathlib.Path, project: str, commit: str) -> str:
+    """The last commit up to this one that had a full run. It has to have passed."""
+    for before in output(["git", "rev-list", "--first-parent", "--max-count=50", commit], root).splitlines():
+        status = latest_status(root, project, before)
+        text = str((status or {}).get("description"))
+        if status is None or text.startswith(DOCUMENTS):
+            continue
+        if status.get("state") != "success" or not text.startswith(FULL):
+            raise GitHubError(f"the last full run, of {before[:12]}, has not passed")
+        if before == commit:
+            raise GitHubError("this commit has a passed full run already")
+        return before
+    raise GitHubError("no commit before this one has a passed full run")
+
+
+def is_document(name: str) -> bool:
+    """A text for readers. What a build, the packaging, a workflow, or an agent uses is none, whatever its name is."""
+    path = pathlib.PurePosixPath(name)
+    if path.parts[:2] == (".github", "ISSUE_TEMPLATE"):
+        return path.suffix in (".yml", ".md")
+    if path.parts[:2] == (".specify", "memory"):
+        return path.suffix == ".md"
+    return path.suffix == ".md" and path.parts[0] not in ("Sources", "Tests", "packaging") and (len(path.parts) == 1 or not path.parts[0].startswith("."))
+
+
+def no_documents(root: pathlib.Path, before: str, commit: str) -> List[str]:
+    """What changed between two commits and is more than the text of a document."""
+    fields = output(["git", "diff", "--raw", "--no-renames", "--no-abbrev", "-z", before, commit], root).split("\0")
+    found = []
+    for description, name in zip(fields[::2], fields[1::2]):
+        old, new = description.lstrip(":").split()[:2]
+        # New or changed, and an ordinary file before and after: not deleted, no link, no program.
+        if old not in ("000000", "100644") or new != "100644" or not is_document(name):
+            found.append(name)
+            continue
+        short = pathlib.PurePosixPath(name).name
+        lines = subprocess.run(["git", "grep", "-hF", "-e", short, commit, "--", "Package.swift", "Sources", "Tests", "packaging/macos"],
+                               cwd=root, capture_output=True, text=True)
+        # In quotes, because a comment may name a document. An error of the search counts as found.
+        if lines.returncode > 1 or re.search(rf'"[^"\n]*{re.escape(short)}[^"\n]*"', lines.stdout):
+            found.append(f"{name} (the app, a test, or the packaging names it)")
+    return found
+
+
 # MARK: Running commands
 
 
@@ -220,7 +372,7 @@ def run_together(steps: Sequence[Step], root: pathlib.Path) -> List[Result]:
                     stop(process)
                     problems.append(f"did not end within {step.seconds:.0f} s and was stopped")
                 elif process.returncode != 0:
-                    problems.append(f"exit code {process.returncode}, see {step.log}")
+                    problems.append(f"exit code {process.returncode}, see {step.log.name}")
                 results[step.name] = Result(step.name, not problems, seconds, problems=problems)
             time.sleep(0.05)
     finally:
@@ -270,9 +422,9 @@ def record(mac: Dict[str, str], results: Sequence[Result], values: Dict[str, Lis
 
 
 class Run:
-    def __init__(self, root: pathlib.Path) -> None:
+    def __init__(self, root: pathlib.Path, logs: Optional[pathlib.Path] = None) -> None:
         self.root = root
-        self.logs = root / LOGS
+        self.logs = logs or root / LOGS
         self.results: List[Result] = []
         self.values: Dict[str, List[Row]] = {}
         self.tests: Dict[str, Dict[str, List[str]]] = {}
@@ -348,14 +500,13 @@ class Run:
 
     def packaging(self) -> None:
         """One after another: the later checks look at what the earlier ones made."""
-        app, launch = "dist/ImageViewer.app", "dist/launch-verification-local.json"
-        python = sys.executable
         for name, command in [
-            ("Governance", [python, "packaging/verify/verify-repo-governance.py"]),
+            ("Governance", [sys.executable, "packaging/verify/verify-repo-governance.py"]),
             ("Packaging", ["bash", "packaging/macos/package-macos.sh"]),
-            ("Bundle and entitlements", ["bash", "packaging/verify/assert-macos-bundle.sh", app]),
-            ("Launch", ["bash", "packaging/verify/launch-check.sh", app, "packaging/verify/reference.png", launch]),
-            ("Launch record", [python, "packaging/verify/e2e-acceptance-check.py", launch]),
+            ("Bundle and entitlements", ["bash", "packaging/verify/assert-macos-bundle.sh", APP]),
+            ("Copy for the launch", ["bash", "packaging/verify/check-copy.sh", APP, CHECK_COPY]),
+            ("Launch", ["bash", "packaging/verify/launch-check.sh", CHECK_COPY, "packaging/verify/reference.png", LAUNCH]),
+            ("Launch record", [sys.executable, "packaging/verify/e2e-acceptance-check.py", LAUNCH]),
         ]:
             self.finish(run_together([self.step(name, command)], self.root))
 
@@ -373,8 +524,101 @@ class Run:
         self.packaging()
 
 
+def new_logs(root: pathlib.Path, folder: pathlib.Path = LOGS) -> pathlib.Path:
+    logs = root / folder
+    shutil.rmtree(logs, ignore_errors=True)
+    logs.mkdir(parents=True)
+    return logs
+
+
+def summary(run: Run, mac: Dict[str, str], passed: bool) -> str:
+    """The text of the status: numbers and versions, and no name, path, or address."""
+    swift = re.search(r"Swift version ([0-9.]+)", mac["Swift"])
+    versions = f"macOS {mac['macOS'].split()[0]}, Xcode {mac['Xcode'].split()[0]}, Swift {swift.group(1) if swift else 'unknown'}"
+    if passed:
+        return f"{FULL}: {sum(map(len, run.tests['normal'].values()))} tests in {len(VARIANTS)} variants, {versions}"
+    return f"{FULL} failed: {sum(not result.ok for result in run.results)} of {len(run.results)} parts, {versions}"
+
+
+def full_run(root: pathlib.Path, mac: Dict[str, str], sign_off: bool = False) -> int:
+    commit = mac["Commit"]
+    if sign_off:
+        # Before the run, which takes minutes.
+        try:
+            project = project_on_github(root)
+            need_pushed(root, project, commit)
+        except (GitHubError, subprocess.CalledProcessError) as error:
+            print(f"Cannot sign off: {error}", file=sys.stderr)
+            return 2
+    logs = new_logs(root)
+    remove_app(root)
+    started = time.monotonic()
+    state, text = "failure", f"{FULL} failed: it did not end"
+    try:
+        with new_copy(root, commit) as copy:
+            run = Run(copy, logs)
+            run.all()
+            moved = output(["git", "rev-parse", "HEAD"], copy) != commit or changed_files(copy)
+            run.finish([Result("Copy unchanged since the start", not moved, 0, problems=["files or the commit changed during the run"] if moved else [])])
+            passed = all(result.ok for result in run.results)
+            if passed:
+                keep_app(copy, root, commit)
+        mac = {**mac, "Total time": f"{(time.monotonic() - started) / 60:.1f} min"}
+        record_text = record(mac, run.results, run.values)
+        (logs / "record.md").write_text(record_text, encoding="utf-8")
+        print(f"\n{record_text}\nAlso in {LOGS / 'record.md'}")
+        state, text = "success" if passed else "failure", summary(run, mac, passed)
+    finally:
+        # Also after an error or Ctrl-C: neither a part of the app nor an earlier `success` of this commit may stay.
+        if state != "success":
+            remove_app(root)
+        signed = not sign_off or sign(root, project, commit, state, text)
+    return 0 if passed and signed else 1
+
+
+def sign(root: pathlib.Path, project: str, commit: str, state: str, text: str) -> bool:
+    try:
+        set_status(root, project, commit, state, text)
+        return True
+    except GitHubError as error:
+        print(f"The commit is NOT signed off: {error}", file=sys.stderr)
+        return False
+
+
+def sign_documents(root: pathlib.Path) -> int:
+    """Signs the commit when only documents changed since the last full run, and the governance checks pass."""
+    try:
+        commit = output(["git", "rev-parse", "HEAD"], root)
+        project = project_on_github(root)
+        need_pushed(root, project, commit)
+        before = full_run_before(root, project, commit)
+        others = no_documents(root, before, commit)
+    except (GitHubError, subprocess.CalledProcessError) as error:
+        print(f"Cannot sign off: {error}", file=sys.stderr)
+        return 2
+    if others:
+        print(f"Needs a full run. More than documents changed since {before[:12]}:", *others, sep="\n  ", file=sys.stderr)
+        return 2
+    logs = new_logs(root, DOCUMENT_LOGS)
+    passed = False
+    try:
+        with new_copy(root, commit) as copy:
+            run = Run(copy, logs)
+            run.tests_of_the_checks()
+            run.finish(run_together([run.step("Governance", [sys.executable, "packaging/verify/verify-repo-governance.py"])], copy))
+            passed = all(result.ok for result in run.results)
+    finally:
+        text = f"{DOCUMENTS} since the full run of {before}" if passed else f"{DOCUMENTS}, but the governance checks failed"
+        signed = sign(root, project, commit, "success" if passed else "failure", text)
+    return 0 if passed and signed else 1
+
+
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    chosen = parser.add_mutually_exclusive_group()
+    chosen.add_argument("--sign-off", action="store_true", help="report the result to GitHub as a status of the pushed commit")
+    chosen.add_argument("--documents", action="store_true", help="sign a pushed commit that changed only documents since a full run")
+    options = parser.parse_args()
     root = pathlib.Path(__file__).resolve().parents[2]
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         print("The local full run needs a Mac with Apple Silicon.", file=sys.stderr)
@@ -383,23 +627,16 @@ def main() -> int:
     if changed:
         print("Commit or remove these changes first; the record names a commit:", *changed, sep="\n  ", file=sys.stderr)
         return 2
+    # An end from outside also removes the copy and does not leave an earlier sign-off.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    if options.documents:
+        return sign_documents(root)
     try:
         mac = machine(root)
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"The local full run needs full Xcode: {error}", file=sys.stderr)
         return 2
-    run = Run(root)
-    shutil.rmtree(run.logs, ignore_errors=True)
-    run.logs.mkdir(parents=True)
-    started = time.monotonic()
-    run.all()
-    moved = output(["git", "rev-parse", "HEAD"], root) != mac["Commit"] or changed_files(root)
-    run.finish([Result("Tree unchanged since the start", not moved, 0, problems=["files or the commit changed during the run"] if moved else [])])
-    mac["Total time"] = f"{(time.monotonic() - started) / 60:.1f} min"
-    text = record(mac, run.results, run.values)
-    (run.logs / "record.md").write_text(text, encoding="utf-8")
-    print(f"\n{text}\nAlso in {LOGS / 'record.md'}")
-    return 0 if all(result.ok for result in run.results) else 1
+    return full_run(root, mac, options.sign_off)
 
 
 if __name__ == "__main__":

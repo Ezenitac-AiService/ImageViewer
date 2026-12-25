@@ -15,7 +15,6 @@ import importlib.util
 import pathlib
 import platform
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -101,6 +100,26 @@ def show_memory() -> int:
     return 0 if found else 1
 
 
+def measure(root: pathlib.Path, mac: Dict[str, str]) -> bool:
+    """Runs the checks and leaves a record. Apart from `main`, so that a test needs no Mac."""
+    local.VARIANTS = {"normal": []}
+    run = local.Run(root)
+    local.new_logs(root)
+    started = time.monotonic()
+    if run.build():
+        for part in ["recognition", "timing", "other"]:
+            run.test(part, ["normal"])
+    run.finish(local.run_together([run.step("Packaging", ["bash", "packaging/macos/package-macos.sh"])], root))
+    mac["Total time"] = f"{(time.monotonic() - started) / 60:.1f} min"
+    passed = all(result.ok for result in run.results)
+    text = local.record(mac, run.results, run.values).split("\n", 1)[1]
+    path = next_record(root / RECORDS, mac["Commit"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# Daily-use Mac: {'PASS' if passed else 'FAIL'}\n{text}{BY_HAND}", encoding="utf-8")
+    print(f"\n{text}\nThe record is in {path.relative_to(root)}. Fill in its second part in the packaged app, dist/ImageViewer.app.")
+    return passed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("what", nargs="?", choices=["memory"])
@@ -121,23 +140,7 @@ def main() -> int:
         return 2
     print("Please close other apps, and leave the Mac alone until the end.\n", flush=True)
 
-    local.VARIANTS = {"normal": []}
-    run = local.Run(root)
-    shutil.rmtree(run.logs, ignore_errors=True)
-    run.logs.mkdir(parents=True)
-    started = time.monotonic()
-    if run.build():
-        for part in ["recognition", "timing", "other"]:
-            run.test(part, ["normal"])
-    run.finish(local.run_together([run.step("Packaging", ["bash", "packaging/macos/package-macos.sh"])], root))
-    mac["Total time"] = f"{(time.monotonic() - started) / 60:.1f} min"
-    passed = all(result.ok for result in run.results)
-    text = local.record(mac, run.results, run.values).split("\n", 1)[1]
-    path = next_record(root / RECORDS, mac["Commit"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"# Daily-use Mac: {'PASS' if passed else 'FAIL'}\n{text}{BY_HAND}", encoding="utf-8")
-    print(f"\n{text}\nThe record is in {path.relative_to(root)}. Fill in its second part in the packaged app, dist/ImageViewer.app.")
-    return 0 if passed else 1
+    return 0 if measure(root, mac) else 1
 
 
 if __name__ == "__main__":
