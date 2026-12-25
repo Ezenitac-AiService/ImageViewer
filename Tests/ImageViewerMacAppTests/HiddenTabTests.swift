@@ -278,6 +278,48 @@ struct HiddenTabTests {
         #expect(try onDisk(f.a).contains("img001.png"))
     }
 
+    enum OpenPrompt: CaseIterable, Sendable { case trash, batchTrash, rename, newFolder }
+
+    @Test("A prompt answered while the list of the returned tab is being updated says so, and blames no other window (T140)", arguments: OpenPrompt.allCases)
+    func reasonWhileUpdating(prompt: OpenPrompt) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        f.context.settings.update { $0.confirmBeforeTrash = true }
+        let one = await f.session(showing: f.a)
+        let two = await f.session(showing: f.a)
+        let items = two.items("img001.png", "img002.png")
+        switch prompt {
+        case .trash: two.requestMoveToTrash()
+        case .batchTrash: await two.requestBatchTrash(items)
+        case .rename:
+            two.requestRename()
+            two.renameBaseNameInput = "other"
+        case .newFolder: two.requestNewFolderFromSelection(items)
+        }
+        #expect(two.hasOpenPrompt)
+        two.hideTab()
+        try FileManager.default.copyItem(at: f.a.appendingPathComponent("img001.png"), to: f.a.appendingPathComponent("img000.png"))
+        one.publishChange(added: [f.a.appendingPathComponent("img000.png")])
+        let before = try onDisk(f.a)
+        two.showTab()
+        try #require(two.isCatchingUp && two.hasOpenPrompt && f.context.fileLock.owner == nil)
+        if prompt == .newFolder {
+            // This one looks at the files first; the list must not be ready by then.
+            two.newFolderPrompt = nil
+            two.requestNewFolderFromSelection(items)
+            #expect(two.newFolderPrompt == nil)
+        } else {
+            switch prompt {
+            case .trash: two.confirmMoveToTrash()
+            case .rename: two.confirmRename()
+            default: await two.confirmBatchTrash()
+            }
+        }
+        #expect(two.diagnosticMessage == two.localized("tab.updating"))
+        #expect(try onDisk(f.a) == before)
+        #expect(await waitUntil { !two.isCatchingUp })
+    }
+
     @Test("A folder that went away while hidden is reported on return, and one that came back is shown again")
     func missingFolder() async throws {
         let f = try SessionFixture.build()

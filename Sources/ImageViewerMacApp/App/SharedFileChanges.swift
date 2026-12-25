@@ -93,16 +93,19 @@ struct WatchedFiles: Sendable {
 extension MacViewerModel {
     // MARK: The lock
 
-    /// Why file commands are off here while another window works, or `nil`.
-    public var fileCommandBlockedReason: String? {
-        if isCatchingUp { return localized("tab.updating") }
-        return context.fileLock.isHeld(byOtherThan: id) ? localized("batch.busyElsewhere") : nil
+    /// Why file commands are off here, or `nil`: the list of a returned tab is being updated, or another
+    /// window changes files.
+    public var fileCommandBlockedReason: String? { fileCommandBlockedKey.map(localized) }
+
+    private var fileCommandBlockedKey: String? {
+        if isCatchingUp { return "tab.updating" }
+        return context.fileLock.isHeld(byOtherThan: id) ? "batch.busyElsewhere" : nil
     }
 
-    /// Explains a refused file command. Returns `true` while another window changes files.
+    /// Explains a refused file command. Returns `true` when it was refused.
     func refuseWhileOthersWork() -> Bool {
-        guard fileCommandBlockedReason != nil else { return false }
-        diagnostic = .key("batch.busyElsewhere")
+        guard let key = fileCommandBlockedKey else { return false }
+        diagnostic = .key(key)
         return true
     }
 
