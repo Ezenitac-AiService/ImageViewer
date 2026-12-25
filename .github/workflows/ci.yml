@@ -30,12 +30,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Verify Swift toolchain
         run: swift --version
-      - name: TEMPORARY trial of the recognition (019 T132), always ends the job
-        run: |
-          swiftc packaging/verify/probe-recognition.swift -o "$RUNNER_TEMP/probe"
-          for mode in cpu gpu default; do "$RUNNER_TEMP/probe" "$mode" 2>&1 || echo "$mode ended with $?"; done
-          log show --last 5m --style compact --predicate 'process == "probe"' 2>/dev/null | grep -i -E 'e5rt|espresso|neural|ANE|error|fail' | cut -c1-400 | head -40 || true
-          exit 1
       - name: Build (Swift 6 strict concurrency)
         run: swift build -Xswiftc -swift-version -Xswiftc 6
       # One test at a time: most app tests share the main actor, so side by side they only wait for each other.
