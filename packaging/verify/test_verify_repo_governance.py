@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import pathlib
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 def load_verifier():
@@ -258,12 +262,37 @@ class DivisionOfChecksTests(unittest.TestCase):
             with self.subTest(command):
                 self.assert_error(self.errors_with(self.other(f"    runs-on: ubuntu-24.04\n    steps:\n      - run: {command}\n")), "other.yml", "development Mac")
 
+    def test_detects_every_form_that_it_does_not_know(self) -> None:
+        """YAML has many spellings for the same thing. What is not written plainly is refused, so that nothing hides in it."""
+        steps = "    steps:\n      - run: echo\n"
+        for line in ('    "permissions": write-all\n', "    permissions : write-all\n", "    'permissions':\n      statuses: write\n", "    ? permissions\n    : write-all\n",
+                     "    permissions: *all\n", "    permissions: &all\n      contents: read\n", "    <<: *all\n", '    permissions:\n      contents: "wr\\x69te"\n',
+                     "    permissions: !!str write-all\n", "    name: a\u2028    permissions: write-all\n", "    name: |\n      a\n", '    name: "a\n      b"\n',
+                     "    container: evil\n", "    env:\n      BASH_ENV: a\n", "    defaults:\n      run:\n        shell: true {0}\n"):
+            with self.subTest(line):
+                self.assert_error(self.errors_with(self.other(f"    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n{line}{steps}")), "other.yml")
+        for top in ("env:\n  A: b\n", "defaults:\n  run:\n    shell: true {0}\n", '"defaults":\n  run:\n    shell: true {0}\n'):
+            with self.subTest(top):
+                self.assert_error(self.errors_with(self.other(top=f"permissions:\n  contents: read\n{top}")), "other.yml")
+        two = "    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    timeout-minutes: 6\n    steps:\n      - run: echo\n"
+        self.assert_error(self.errors_with(self.other(two)), "other.yml", "timeout-minutes")
+        self.assert_error(self.errors_with(self.other("    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n        run: ls\n")), "other.yml", "run: ls")
+        self.assert_error(self.errors_with(self.other(f"   needs:\n    runs-on: ubuntu-24.04\n{steps}")), "other.yml", "needs")
+        for step in ('      - run: "echo # "; swift build\n', "      - run: |\n          echo\n", "      - {run: echo}\n"):
+            with self.subTest(step):
+                self.assert_error(self.errors_with(self.other(f"    runs-on: ubuntu-24.04\n    steps:\n{step}")), "other.yml")
+
+    def test_detects_an_action_that_is_not_pinned(self) -> None:
+        for action in ("evil/x@main", "actions/checkout@v7", "./.github/actions/a", "docker://alpine", "actions/checkout@3d3c42e"):
+            with self.subTest(action):
+                self.assert_error(self.errors_with(self.other(f"    runs-on: ubuntu-24.04\n    steps:\n      - uses: {action}\n")), "other.yml", "full commit")
+
     def test_a_comment_does_not_count(self) -> None:
         self.assertEqual(self.errors_with("# swift build ran here, with contents: write\n" + self.other()), [])
 
     def test_detects_write_access(self) -> None:
         for top in ("permissions: write-all\n", "permissions:\n  contents: write\n", "permissions:\n  contents: read\n  statuses: write\n",
-                    "permissions: {contents: write}\n", "permissions:\n  contents: 'write'\n"):
+                    "permissions: {contents: write}\n", "permissions:\n  contents: 'write'\n", "permissions: read-all\n", "permissions:\n  actions: read\n"):
             with self.subTest(top):
                 self.assert_error(self.errors_with(self.other(top=top)), "other.yml", "write access")
         in_job = "    runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n    steps:\n      - run: echo\n"
@@ -274,8 +303,11 @@ class DivisionOfChecksTests(unittest.TestCase):
         self.assert_error(self.errors_with(self.other(top="")), "other.yml", "permissions")
 
     def test_detects_a_trigger_that_gives_a_foreign_change_the_rights_of_the_project(self) -> None:
-        for trigger in ("pull_request_target", "workflow_run"):
+        for trigger in ("pull_request_target", "workflow_run", "issue_comment", "issues", "discussion_comment", "repository_dispatch"):
             self.assert_error(self.errors_with(self.other().replace("pull_request", trigger)), "other.yml", trigger)
+        for form in ("on: issue_comment\n", "on: [push, issue_comment]\n", "on:\n  - issue_comment\n", 'on:\n  "pull_request\\x5ftarget":\n'):
+            with self.subTest(form):
+                self.assert_error(self.errors_with(self.other().replace("on:\n  pull_request:\n", form)), "other.yml")
 
     def test_detects_a_missing_workflow(self) -> None:
         (self.workflows / self.AUDIT).unlink()
@@ -288,19 +320,35 @@ class DivisionOfChecksTests(unittest.TestCase):
 
     def test_detects_a_required_job_that_can_be_skipped(self) -> None:
         """GitHub counts a skipped job as passed, and a failure that is ignored as well."""
-        for line in ("    if: github.event_name == 'push'\n", "    needs: other\n", "    continue-on-error: true\n"):
+        for line in ("    if: github.event_name == 'push'\n", "    needs: other\n", "    continue-on-error: true\n", '    "if": false\n', "    if : false\n",
+                     '    timeout-minutes: 5\n    "continue-on-error": true\n', "    defaults:\n      run:\n        shell: true {0}\n"):
             with self.subTest(line):
-                self.assert_error(self.errors_after(self.JOB, self.JOB + line), self.AUDIT, "Governance Audit")
-        for line in ("        if: false\n", "        continue-on-error: true\n"):
+                self.assert_error(self.errors_after(self.JOB, self.JOB + line), self.AUDIT)
+        for line in ("        if: false\n", "        continue-on-error: true\n", "        shell: true {0}\n", "        env:\n          BASH_ENV: a\n", "        working-directory: a\n"):
             with self.subTest(line):
                 step = "      - name: Verify repository governance\n"
                 self.assert_error(self.errors_after(step, step + line), self.AUDIT, "Governance Audit")
+
+    def test_an_empty_line_or_a_comment_ends_nothing(self) -> None:
+        step = "      - name: Verify repository governance\n"
+        for line in ("\n", "# c\n", "  # c\n", "    # c\n"):
+            with self.subTest(line):
+                self.assertEqual(self.errors_after(step, line + step), [])
+                self.assert_error(self.errors_after(step, line + step + "        if: false\n"), self.AUDIT, "'if'")
+                self.assert_error(self.errors_with(self.other(f"    runs-on: ubuntu-24.04\n{line}    permissions: write-all\n    steps:\n      - run: echo\n")),
+                                  "other.yml", "write access")
 
     def test_detects_a_command_that_is_gone(self) -> None:
         for command in ("python3 -m unittest discover -s packaging/verify -p 'test_*.py' -v", "python3 packaging/verify/verify-repo-governance.py"):
             with self.subTest(command):
                 self.assert_error(self.errors_after(command, "echo"), self.AUDIT, "does not run")
                 self.assert_error(self.errors_after(command, command + " || true"), self.AUDIT, "does not run")
+
+    def test_detects_a_step_that_could_change_the_checks(self) -> None:
+        step = "      - name: Verify repository governance\n"
+        for more in ("      - run: echo > packaging/verify/verify-repo-governance.py\n", f"      - uses: someone/else@{'a' * 40}\n"):
+            with self.subTest(more):
+                self.assert_error(self.errors_after(step, more + step), self.AUDIT, "only")
 
     def test_detects_a_trigger_that_is_gone_or_limited(self) -> None:
         pull, push = "  pull_request:\n    branches: [ main ]\n", "  push:\n    branches: [ main ]\n"
@@ -344,10 +392,46 @@ class TestsOfTheChecksTests(unittest.TestCase):
 
     def test_detects_a_test_that_skips_itself(self) -> None:
         for name in ("test_a.py", "mac_test_a.py"):
-            for text in ("@unittest.skipUnless(sys.platform == 'darwin', '')\ndef a(): pass\n", "def a(self):\n    self.skipTest('x')\n", "raise unittest.SkipTest('x')\n"):
+            for text in ("from unittest import skip as later\n@later('x')\ndef a(): pass\n", "@unittest.expectedFailure\ndef a(): pass\n",
+                         "@unittest.skipUnless(sys.platform == 'darwin', '')\ndef a(): pass\n", "def a(self):\n    self.skipTest('x')\n", "raise unittest.SkipTest('x')\n"):
                 with self.subTest(name=name, text=text):
                     errors = self.errors(text, name)
                     self.assertTrue(errors and "skip" in errors[0], errors)
+
+
+class CommandTests(unittest.TestCase):
+    """019 T153: the ruleset of `main` requires this command, so it has to end with an error."""
+
+    def test_every_check_counts(self) -> None:
+        verifier = load_verifier()
+        names = [name for name in dir(verifier) if name.startswith("check_")]
+        self.assertGreater(len(names), 8)
+        with contextlib.ExitStack() as stack:
+            for name in names:
+                stack.enter_context(mock.patch.object(verifier, name, return_value=[name]))
+            self.assertEqual(sorted(verifier.run_all(pathlib.Path())), names)
+
+    def test_the_command_ends_with_an_error_when_a_rule_is_broken(self) -> None:
+        repository = pathlib.Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for name in subprocess.run(["git", "ls-files", "-z"], cwd=repository, check=True, capture_output=True, text=True).stdout.split("\0"):
+                if name and (repository / name).is_file():
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(repository / name, root / name)
+
+            def command() -> subprocess.CompletedProcess:
+                return subprocess.run([sys.executable, str(root / "packaging/verify/verify-repo-governance.py")], capture_output=True, text=True)
+
+            whole = command()
+            self.assertEqual(whole.returncode, 0, whole.stderr)
+            workflow = root / ".github/workflows/dependency-audit.yml"
+            workflow.write_text(workflow.read_text(encoding="utf-8").replace("ubuntu-24.04", "macos-latest"), encoding="utf-8")
+            _write(root, "packaging/verify/test_b.py", "import unittest\n@unittest.skip('x')\ndef a(): pass\n")
+            broken = command()
+            self.assertEqual(broken.returncode, 1)
+            self.assertIn("macos-latest", broken.stderr)
+            self.assertIn("test_b.py:2 can skip itself", broken.stderr)
 
 
 if __name__ == "__main__":

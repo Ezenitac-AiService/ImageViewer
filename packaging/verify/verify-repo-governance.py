@@ -239,9 +239,19 @@ AUDIT_COMMANDS = ("python3 -m unittest discover -s packaging/verify -p 'test_*.p
 # A fixed version, because GitHub moves `ubuntu-latest` to another system without a change here.
 RUNNER = "ubuntu-24.04"
 APPLE_COMMAND_RE = re.compile(r"\b(?:swift|swiftc|xcodebuild|xcrun)\b")
-# With these a change from outside runs with the rights of the project.
-FOREIGN_TRIGGERS = ("pull_request_target", "workflow_run")
+# YAML has many spellings for one thing, so only these are known, and everything else is refused (019 T153). `pull_request_target`,
+# `workflow_run`, `issue_comment`, and others would give a change or a word from outside the rights of the project.
+TRIGGERS = {"push", "pull_request", "schedule", "workflow_dispatch"}
+WORKFLOW_KEYS = {"name", "on", "permissions", "jobs"}
+JOB_KEYS = {"name", "runs-on", "needs", "if", "permissions", "timeout-minutes", "steps"}
+# In the required job, whose failure has to count and whose commands have to run as they are written.
+AUDIT_JOB_KEYS, AUDIT_STEP_KEYS = {"name", "runs-on", "timeout-minutes", "steps"}, {"name", "uses", "run"}
 KEY_RE = re.compile(r"\s*([\w-]+):")
+# An entry of a list, a key, or both, with a value in one line: plain, in quotes without an escape or a `#`, a simple list, or `{}`.
+VALUE = r"""(?:[^\s"'\[\]{}&*!|>%@`?#,:-](?:[^#:]|(?<=\S)#|:(?=\S))*|'[^'#]*'|"[^"\\#]*"|\[[\w ./*,'-]*\]|\{\})"""
+LINE_RE = re.compile(rf" *(?:- )?(?:[A-Za-z][\w-]*:(?: +{VALUE})?|(?<=- ){VALUE})(?: +#.*)? *")
+OTHER_LINE_ENDS = "\r\t\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+ACTION_RE = re.compile(r"[\w-]+/[\w./-]+@[0-9a-f]{40}")
 
 
 def _blocks(text: str, indent: int) -> dict[str, str]:
@@ -249,6 +259,9 @@ def _blocks(text: str, indent: int) -> dict[str, str]:
     blocks: dict[str, str] = {}
     key = None
     for line in text.splitlines():
+        # An empty line, or one that held only a comment, ends nothing.
+        if not line.strip():
+            continue
         depth = len(line) - len(line.lstrip())
         match = KEY_RE.match(line)
         if depth == indent and match:
@@ -274,7 +287,7 @@ def _unread(text: str, indent: int) -> list[str]:
 
 
 def _check_workflow(name: str, text: str) -> list[str]:
-    """What holds for every workflow: Linux only, nothing of Xcode, and no right to write."""
+    """What holds for every workflow: Linux only, nothing of Xcode, no right to write, and only what this check knows."""
     errors: list[str] = []
     top = _blocks(text, 0)
     jobs = _blocks(top.get("jobs", ""), 2)
@@ -286,14 +299,44 @@ def _check_workflow(name: str, text: str) -> list[str]:
             errors.append(f"{name}: job '{key}' runs on {runner!r}; every job of GitHub runs on {RUNNER}, and none on macOS")
     if APPLE_COMMAND_RE.search(text):
         errors.append(f"{name} calls Swift or Xcode; that belongs on the development Mac (packaging/verify/local-check.py)")
+    unknown = [*sorted(set(top) - WORKFLOW_KEYS), *(f"{key}: {word}" for key, job in jobs.items() for word in sorted(set(_blocks(job, 4)) - JOB_KEYS))]
+    errors += [f"{name} uses '{word}', which this check does not know" for word in unknown]
+    errors += [f"{name}: the job '{key}' cannot be read here; write its keys four spaces deep" for key, job in jobs.items() if _unread(job, 4)]
     if "permissions" not in top:
         errors.append(f"{name} names no permissions, so the setting of the repository decides whether it can write")
-    if re.search(r"\bwrite(?:-all)?\b", " ".join([top.get("permissions", ""), *(_blocks(job, 4).get("permissions", "") for job in jobs.values())])):
-        errors.append(f"{name} asks for write access; no workflow needs it")
-    for trigger in FOREIGN_TRIGGERS:
-        if re.search(rf"\b{trigger}\b", top.get("on", "")):
-            errors.append(f"{name}: {trigger} gives a change from outside the rights of the project")
+    for text_of_rights in [top.get("permissions", ""), *(_blocks(job, 4).get("permissions", "") for job in jobs.values())]:
+        rights = [line.strip() for line in text_of_rights.splitlines() if line.strip()]
+        if rights not in ([], ["permissions: {}"], ["permissions:", "contents: read"]):
+            errors.append(f"{name} asks for more than 'contents: read'; no workflow needs write access or anything else")
+    triggers = _blocks(top.get("on", ""), 2)
+    if not triggers or _unread(top["on"], 2):
+        errors.append(f"{name}: its triggers cannot be read here; write them as plain keys below 'on:', two spaces deep")
+    for trigger in sorted(set(triggers) - TRIGGERS):
+        errors.append(f"{name}: {trigger} is not allowed; it can give a change or a word from outside the rights of the project")
+    for action in re.findall(r"^\s*(?:- )?uses:\s*(.*?)\s*$", text, re.MULTILINE):
+        if not ACTION_RE.fullmatch(action):
+            errors.append(f"{name}: '{action}' is not pinned to a full commit")
     return errors
+
+
+def _unknown_lines(text: str) -> list[str]:
+    """Lines that are not written as plainly as `LINE_RE` says, two spaces deep each, and with every key once. A reader, or this
+    check, could miss what they mean."""
+    found = []
+    keys: dict[int, set[str]] = {}
+    for line in text.split("\n"):
+        if not line.strip() or line.lstrip(" ").startswith("#"):
+            continue
+        entry = re.match(r"( *)(- )?([\w-]*)", line)
+        depth = len(entry.group(1)) + len(entry.group(2) or "")
+        # What is deeper belongs to an earlier key, and so does what is as deep as a new entry of a list.
+        keys = {at: known for at, known in keys.items() if at < depth or (at == depth and not entry.group(2))}
+        key = entry.group(3) if KEY_RE.match(line[depth:]) else ""
+        if depth % 2 or key in keys.get(depth, ()) or any(end in line for end in OTHER_LINE_ENDS) or not LINE_RE.fullmatch(line):
+            found.append(line)
+        elif key:
+            keys.setdefault(depth, set()).add(key)
+    return found
 
 
 def _check_audit(text: str) -> list[str]:
@@ -303,11 +346,15 @@ def _check_audit(text: str) -> list[str]:
     job = next((job for job in _blocks(top.get("jobs", ""), 2).values() if _value(job, "name") == AUDIT_JOB), None)
     if job is None:
         return [f"{AUDIT_WORKFLOW} has no job named '{AUDIT_JOB}', which the ruleset of main requires"]
-    for key in ("if", "needs", "continue-on-error"):
-        if re.search(rf"^\s*(?:- )?{key}:", job, re.MULTILINE):
-            errors.append(f"{AUDIT_WORKFLOW}: '{AUDIT_JOB}' has '{key}', and GitHub counts a skipped job or an ignored failure as passed")
+    keys = _blocks(job, 4)
+    steps = re.findall(r"^\s*(?:- )?([\w-]+):", keys.get("steps", "").partition("\n")[2], re.MULTILINE)
+    for key in sorted((set(keys) - AUDIT_JOB_KEYS) | (set(steps) - AUDIT_STEP_KEYS)):
+        errors.append(f"{AUDIT_WORKFLOW}: '{AUDIT_JOB}' has '{key}'; GitHub counts a skipped job or an ignored failure as passed, and another shell runs nothing")
     runs = re.findall(r"^\s*(?:- )?run: (.*?)\s*$", job, re.MULTILINE)
     errors += [f"{AUDIT_WORKFLOW}: '{AUDIT_JOB}' does not run exactly `{command}`" for command in AUDIT_COMMANDS if command not in runs]
+    actions = re.findall(r"^\s*(?:- )?uses: (.*?)@", job, re.MULTILINE)
+    if len(runs) != len(AUDIT_COMMANDS) or actions != ["actions/checkout"]:
+        errors.append(f"{AUDIT_WORKFLOW}: '{AUDIT_JOB}' may only check out the commit and run its two commands; another step could change the checks")
     triggers = _blocks(top.get("on", ""), 2)
     for trigger, reason in (("pull_request", "every pull request to main needs it"),
                             ("push", "only main, otherwise a commit of a pull request is checked twice")):
@@ -320,9 +367,10 @@ def _check_audit(text: str) -> list[str]:
 def check_division_of_checks(root: pathlib.Path) -> list[str]:
     """019 T146 (Constitution v7.0.0 "GitHub checks (merge gate)", "No macOS job on GitHub")."""
     errors: list[str] = []
-    texts = {path.name: "\n".join(re.sub(r"(^|\s)#.*", "", line) for line in path.read_text(encoding="utf-8").splitlines())
-             for path in sorted((root / ".github/workflows").glob("*.y*ml"))}
+    written = {path.name: path.read_bytes().decode("utf-8") for path in sorted((root / ".github/workflows").glob("*.y*ml"))}
+    texts = {name: "\n".join(re.sub(r"(^|\s)#.*", "", line) for line in text.splitlines()) for name, text in written.items()}
     for name, text in texts.items():
+        errors.extend(f"{name} has a line that cannot be read here, write it plainly: {ascii(line.strip())}" for line in _unknown_lines(written[name]))
         errors.extend(_check_workflow(name, text))
     if AUDIT_WORKFLOW in texts:
         errors.extend(_check_audit(texts[AUDIT_WORKFLOW]))
@@ -334,6 +382,7 @@ def check_division_of_checks(root: pathlib.Path) -> list[str]:
 # Tools that Linux does not have, and `swift`, whose version on GitHub is not that of the development Mac.
 MAC_TOOLS = {"codesign", "ditto", "footprint", "hdiutil", "launchctl", "lipo", "open", "osascript", "otool", "PlistBuddy", "plutil", "pmset", "security",
              "spctl", "sw_vers", "swift", "swiftc", "sysctl", "xcodebuild", "xcrun"}
+SKIPPING = {"skip", "skipIf", "skipUnless", "skipTest", "SkipTest", "expectedFailure"}
 RUNNING_CALLS = {"Popen", "call", "check_call", "check_output", "output", "run", "system"}
 
 
@@ -354,8 +403,11 @@ def check_tests_of_the_checks(root: pathlib.Path) -> list[str]:
         rel = path.relative_to(root)
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             name = node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
-            if name in ("skip", "skipIf", "skipUnless", "skipTest", "SkipTest"):
-                errors.append(f"{rel}:{node.lineno} can skip itself ({name}); a test that needs macOS belongs in mac_test_*.py")
+            line = getattr(node, "lineno", 0)
+            if isinstance(node, ast.ImportFrom):
+                name = next((alias.name for alias in node.names if alias.name in SKIPPING), "")
+            if name in SKIPPING:
+                errors.append(f"{rel}:{line} can skip itself ({name}); a test that needs macOS belongs in mac_test_*.py")
             if not isinstance(node, ast.Call) or path.name.startswith("mac_"):
                 continue
             called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
