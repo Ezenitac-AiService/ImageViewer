@@ -25,7 +25,7 @@ jobs:
   checks:
     # The ruleset of `main` requires this name, so it stays although the sanitizers have their own job now.
     name: Build, Test & Sanitizers (macos-26)
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Verify Swift toolchain
@@ -52,7 +52,7 @@ jobs:
   sanitizers:
     name: Sanitizer (${{ matrix.sanitizer }})
     if: github.event_name == 'push'
-    runs-on: macos-26
+    runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
