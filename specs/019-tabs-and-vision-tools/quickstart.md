@@ -150,11 +150,11 @@ Disposable files only. A case that cannot be produced by hand is recorded as unv
 |---|----|--------|
 | 1 | `⇧⌘K` on `qr-web.png`, Open in Browser. While the question is shown: `⌘G`, open the File, Go, Tags, and View menus, then click beside the question and press `Space` | The question stays. The items named in T137, New Tab, and Reopen Closed Tab are disabled, Open… and Always on Top are not. `Space` activates the marked button, Cancel, and no slideshow starts |
 | 2 | The same menus during Rename and during a Trash confirmation, then after each was cancelled | Disabled, then enabled again. `Esc` cancels both prompts |
-| 3 | During Rename, look at the window with Accessibility Inspector, and press `Tab` several times with keyboard navigation turned on in System Settings. Then cancel and look again | Only the prompt is reachable, and the marked control never leaves it. Afterwards the toolbar is reachable again |
+| 3 | During Rename, look at the window with Accessibility Inspector, and press `Tab` several times with keyboard navigation turned on in System Settings. Then cancel and look again | Only the prompt is reachable, and no control outside it is ever marked. While nothing is marked, keys do nothing and `Esc` cancels. Afterwards the toolbar is reachable again |
 | 4 | During Rename, drop a folder into the window | The folder opens, the prompt closes, and no file is renamed |
-| 5 | `⌥→` into the large `.zip`, and Cancel in the notice | The old content stays, and no "Opened" appears |
+| 5 | `⌥→` into the large `.zip`, and Cancel in the notice. If it opens before the notice comes, hold the app's helper still with `kill -STOP`, and let it go on with `kill -CONT` after Cancel | The old content stays, and no "Opened" appears |
 | 6 | `⌥→` into the `.zip` to damage, go back, cut it short (`truncate -s 1000`), and `⌥→` again | A message says that it cannot be opened, and no "Opened" appears |
-| 7 | Open a Trash confirmation in a tab on `Many`, switch away, change a file of `Many` in Finder, return, and confirm at once | If it is refused, the reason is that the list is being updated |
+| 7 | Open a Trash confirmation in a tab on `Many`, switch to another tab on `Many`, Trash one image there and undo it, return, and confirm at once (the app does not watch what Finder changes; with some 40,000 files the update takes about `2 s`) | If it is refused, the reason is that the list is being updated |
 
 ## PR ⑦ Corrections of messages after `2.0.0-alpha.1` (packaged app)
 
