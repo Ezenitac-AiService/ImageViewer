@@ -331,12 +331,26 @@ class Run:
             result.ok = not result.problems
         self.finish(results)
 
+    def tests_of_the_checks(self) -> None:
+        """019 T146: `test_*.py` also runs on GitHub, on Linux. `mac_test_*.py` needs tools of macOS or Xcode."""
+        for name, pattern in [("Tests of the checks", "test_*.py"), ("Tests of the checks that need a Mac", "mac_test_*.py")]:
+            if pattern.startswith("mac_") and not list((self.root / "packaging/verify").glob(pattern)):
+                self.finish([Result(name, True, 0, tests=0, empty=True)])
+                continue
+            step = self.step(name, [sys.executable, "-m", "unittest", "discover", "-s", "packaging/verify", "-p", pattern])
+            result = run_together([step], self.root)[0]
+            ran = re.findall(r"^Ran (\d+) tests?", step.log.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
+            result.tests = int(ran[-1]) if ran else 0
+            if not result.tests:
+                result.problems.insert(0, f"found no test in {pattern}")
+                result.ok = False
+            self.finish([result])
+
     def packaging(self) -> None:
         """One after another: the later checks look at what the earlier ones made."""
         app, launch = "dist/ImageViewer.app", "dist/launch-verification-local.json"
         python = sys.executable
         for name, command in [
-            ("Tests of the checks", [python, "-m", "unittest", "discover", "-s", "packaging/verify", "-p", "test_*.py"]),
             ("Governance", [python, "packaging/verify/verify-repo-governance.py"]),
             ("Packaging", ["bash", "packaging/macos/package-macos.sh"]),
             ("Bundle and entitlements", ["bash", "packaging/verify/assert-macos-bundle.sh", app]),
@@ -355,6 +369,7 @@ class Run:
             print("All other tests, side by side", flush=True)
             self.test("other", list(VARIANTS))
         print("Governance and packaging", flush=True)
+        self.tests_of_the_checks()
         self.packaging()
 
 

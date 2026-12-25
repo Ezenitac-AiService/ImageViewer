@@ -5,9 +5,8 @@ import Testing
 @testable import ImageViewerDecoderService
 
 /// `019` T062 (FR-013, SC-006, research R10) with the real recognition of macOS.
-/// GitHub leaves this suite out, because macOS cannot prepare the accurate recognition on its image (T135, R17, Constitution
-/// "Tests of the real text recognition"). The local full run needs all of them. The governance check names each test, so a
-/// test that needs no answer of the recognition belongs in `ImageRecognizerTests`.
+/// They run alone in the local full run (`packaging/verify/local-check.py`), because other work on the Mac changes how long they take. A test that needs
+/// no answer of the recognition belongs in `ImageRecognizerTests`.
 @Suite("019 Recognizing text with the accurate recognition of macOS (T062)", .serialized)
 struct AccurateImageRecognizerTests {
     private typealias Fixture = RecognitionFixtureBuilder

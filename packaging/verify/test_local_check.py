@@ -61,10 +61,9 @@ class LocalCheckTests(unittest.TestCase):
         parts = self.checker.split([RECOGNITION, TIMING, NESTED, OTHER])
         self.assertEqual(parts, {"recognition": [RECOGNITION], "timing": [TIMING, NESTED], "other": [OTHER]})
 
-    def test_the_tests_that_github_leaves_out_run_here(self) -> None:
-        """Constitution v6.1.0: the real text recognition is never skipped in the local full run."""
-        left_out = "ImageViewerMacAppTests.AccurateImageRecognizerTests/headline()"
-        self.assertEqual(self.checker.split([left_out])["recognition"], [left_out])
+    def test_the_real_text_recognition_belongs_to_its_part(self) -> None:
+        real = "ImageViewerMacAppTests.AccurateImageRecognizerTests/headline()"
+        self.assertEqual(self.checker.split([real])["recognition"], [real])
 
     def test_a_complete_run_has_no_problem(self) -> None:
         self.assertEqual(self.compare([TIMING, NESTED], xunit(NESTED, TIMING)), [])
@@ -180,6 +179,37 @@ class LocalCheckTests(unittest.TestCase):
             for _ in range(100):
                 os.kill(child, 0)
                 __import__("time").sleep(0.05)
+
+    # MARK: The tests of the checks
+
+    def checks(self, **files: str):
+        folder = self.root / "packaging/verify"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, text in files.items():
+            (folder / f"{name}.py").write_text(text, encoding="utf-8")
+        run = self.checker.Run(self.root)
+        run.logs.mkdir(parents=True, exist_ok=True)
+        run.tests_of_the_checks()
+        return {result.name: result for result in run.results}
+
+    def test_the_tests_for_the_mac_are_a_part_of_their_own(self) -> None:
+        """019 T146: `test_*.py` also runs on Linux, `mac_test_*.py` only here."""
+        case = "import unittest\nclass A(unittest.TestCase):\n    def test_a(self): self.assertTrue({})\n    def test_b(self): pass\n"
+        results = self.checks(test_a=case.format(True), mac_test_a=case.format(False))
+        self.assertEqual([(r.ok, r.tests) for r in results.values()], [(True, 2), (False, 2)])
+
+    def test_a_file_without_a_test_is_a_failure(self) -> None:
+        """Python 3.9 ends without an error when it finds no test."""
+        results = self.checks(test_a="", mac_test_a="def test_a(): pass\n")
+        self.assertEqual([r.ok for r in results.values()], [False, False])
+        self.assertTrue(all("no test" in r.problems[0] for r in results.values()), results)
+
+    def test_without_a_file_for_the_mac_the_part_is_empty(self) -> None:
+        results = self.checks(test_a="import unittest\nclass A(unittest.TestCase):\n    def test_a(self): pass\n")
+        self.assertEqual([(r.ok, r.empty) for r in results.values()], [(True, False), (True, True)])
+
+    def test_without_any_test_of_the_checks_the_part_fails(self) -> None:
+        self.assertFalse(list(self.checks().values())[0].ok)
 
     # MARK: The record
 

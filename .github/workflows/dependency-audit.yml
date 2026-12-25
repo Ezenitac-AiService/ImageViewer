@@ -1,7 +1,8 @@
 name: Governance & Zero-Dependency Audit
 
-# Enforces zero external Swift packages, retired-path removal, ko/en string parity,
-# bidirectional bilingual doc links, the macOS 27 platform baseline, and the division of the checks (Constitution v6.0.0).
+# The only check on GitHub (Constitution v7.0.0 "GitHub checks (merge gate)"): zero external Swift packages, retired paths, ko/en string
+# parity, bilingual doc links, the macOS baseline, and the division of the checks. It runs on Linux. Building and testing the app, and
+# the release, belong to the development Mac (packaging/verify/local-check.py). verify-repo-governance.py guards this file too.
 
 on:
   push:
@@ -15,7 +16,7 @@ permissions:
 jobs:
   audit:
     name: Governance Audit
-    runs-on: xcode-27
+    runs-on: ubuntu-24.04  # not `ubuntu-latest`, which GitHub moves to another system
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run the tests of the checks
