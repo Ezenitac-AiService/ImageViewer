@@ -7,6 +7,7 @@
   - 메인 앱(`ImageViewerMacApp`): `user-selected.read-write`는 **사용자의 명시적 요청에 의한 작업(휴지통 이동 삭제, 이름 변경·동일 볼륨 이동·복사, Finder 컬러 태그 쓰기)**에만 사용하며, 영구 삭제(`unlink`)와 백그라운드 자동 수정은 금지합니다. `bookmarks.app-scope` 외에 네트워크 권한은 부여하지 않습니다.
   - 격리 디코더(`DecoderService.xpc`): 독립 최소 샌드박스(`app-sandbox` 단독, `inherit` 없음)로 동작하며 **쓰기 권한이 전혀 없는 완전 읽기 전용**입니다.
 - **격리 XPC 디코더(`DecoderService.xpc`)**: 모든 이미지·압축 파일 디코딩은 `DecoderService.xpc`로 격리되며, `IOSurface` 제로 CPU 복사와 커널 속성 교차 검증, `15s` 타임아웃, 동일 파일 `0`회 재시도를 강제합니다.
+- **텍스트·QR 인식**: macOS `Vision`은 격리 디코더 안에서만 실행됩니다. 앱과 디코더 모두 네트워크 권한이 없습니다. 인식한 내용은 신뢰할 수 없는 입력으로 보고 크기와 형식을 검증하며, 로그·설정·오류 메시지에 남기지 않습니다. QR 코드의 주소는 `http`·`https`만, 전체 주소를 보여 주는 확인 뒤에 기본 브라우저로 넘깁니다.
 - **`ImageIO` 심층 방어**: 시작 시 `CGImageSourceSetAllowableTypes` 구체적 리프 UTI 화이트리스트 1회 고정(추상 `public.image` 금지), `kCGImageSourceShouldCache: false`, 압축 바이트 상한(`512 MB`), 기본 픽셀 상한(`150 MP`), 스크립트/문서 위장 차단(`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`)을 적용합니다.
 - **압축 파일·동영상·경로 안전**: `.zip`/`.cbz`는 읽기 전용 랜덤 액세스 스트리밍(`64 KB` raw DEFLATE, `CWE-409` 방어)만 허용하며 내부 동영상·쓰기 작업을 차단합니다. `.mp4`/`.mov`/`.m4v`는 스크립트 거부 우선 ISO BMFF `ftyp` 매직 바이트 스니핑과 로컬 정규 파일 검증을 거칩니다. 재귀 열거·폴더 점프·파일 정리는 심볼릭 링크를 거부(`CWE-22`)하고 승인된 루트 범위 내부에서만 수행합니다.
 - **설정 저장소**: 컨테이너 내 `Application Support/ImageViewer/settings.json` (원자적 저장, `64 KB` 상한, 심볼릭 링크 거부).

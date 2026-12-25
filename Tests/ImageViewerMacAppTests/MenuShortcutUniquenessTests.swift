@@ -39,5 +39,7 @@ struct MenuShortcutUniquenessTests {
         #expect(duplicates.isEmpty, "duplicate shortcuts: \(duplicates)")
         #expect(all.contains(".command+.option|\"r\""))
         #expect(all.contains(".command+.option|\"z\""))
+        #expect(all.contains(".command+.shift|\"e\""), "`019` T071: Recognize Text")
+        #expect(all.contains(".command+.shift|\"k\""), "`019` T079: Read QR Code")
     }
 }

@@ -83,6 +83,27 @@ class LocalCheckTests(unittest.TestCase):
     def test_names_a_failed_test(self) -> None:
         self.assertEqual(self.compare([OTHER, NESTED], xunit(OTHER, NESTED, failed=NESTED)), [f"failed: {NESTED}"])
 
+    def reports(self, asked: str = "", beside: str = "") -> pathlib.Path:
+        """The files that the test tool leaves when it is asked for `run.xml`."""
+        for name, text in [("run.xml", asked), ("run-swift-testing.xml", beside)]:
+            if text:
+                (self.root / name).write_text(text, encoding="utf-8")
+        return self.checker.report_beside(self.root / "run.xml")
+
+    def test_reads_the_report_beside_the_one_that_was_asked_for(self) -> None:
+        # The asked file then holds only the tests of XCTest, of which there are none.
+        self.assertEqual(self.checker.compare([OTHER], self.reports(asked=xunit(), beside=xunit(OTHER))), [])
+
+    def test_reads_the_asked_report_when_the_tool_writes_only_that_one(self) -> None:
+        self.assertEqual(self.checker.compare([OTHER], self.reports(asked=xunit(OTHER))), [])
+
+    def test_a_lost_report_beside_an_empty_one_is_a_failure(self) -> None:
+        self.assertEqual(self.checker.compare([OTHER], self.reports(asked=xunit())), [f"did not run: {OTHER}"])
+
+    def test_no_report_at_all_is_a_failure(self) -> None:
+        problems = self.checker.compare([OTHER], self.reports())
+        self.assertTrue(len(problems) == 1 and "no usable test report" in problems[0], problems)
+
     def test_a_run_without_a_report_is_a_failure(self) -> None:
         self.assertTrue(self.checker.compare([OTHER], self.root / "none.xml"))
 

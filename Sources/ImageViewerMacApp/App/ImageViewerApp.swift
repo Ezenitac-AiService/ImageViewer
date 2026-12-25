@@ -28,7 +28,22 @@ public final class MacViewerModel: ObservableObject {
         set { context.settings.assign(newValue, from: self) }
     }
     @Published public var currentImage: CGImage?
-    @Published public var currentSurface: IsolatedDecodedFrame?
+    @Published public var currentSurface: IsolatedDecodedFrame? {
+        // A recognition belongs to one displayed picture (`019` FR-015).
+        didSet { if currentSurface?.metadata.generationID != oldValue?.metadata.generationID { endRecognition() } }
+    }
+    /// Recognizing text in the displayed picture (`019` data-model §4).
+    @Published var recognition: RecognitionState = .idle
+    /// What is selected in the recognized text.
+    @Published var recognitionSelection: ImageViewerCore.TextSelection?
+    /// Which of the found QR codes is shown.
+    @Published var chosenCodeIndex = 0
+    /// The question before an address opens in the browser.
+    @Published var addressConfirmation: AddressConfirmation?
+    var recognitionTask: Task<Void, Never>?
+    var recognitionProgress: Task<Void, any Error>?
+    var recognitionKind = RecognitionKind.text
+    var recognitionDelays = RecognitionDelays()
     @Published public var currentInfo: ImageInfoSnapshot?
     @Published var diagnostic: LocalizedMessage?
     /// `diagnostic` in the current language. The app itself sets `diagnostic`.
@@ -40,7 +55,9 @@ public final class MacViewerModel: ObservableObject {
     @Published public var isTopHovering: Bool = false
     @Published public var isBottomHovering: Bool = false
     @Published public var isDropTargeted: Bool = false
-    @Published public var viewMode: BrowserViewMode = .singleImage
+    @Published public var viewMode: BrowserViewMode = .singleImage {
+        didSet { if viewMode != .singleImage { endRecognition() } }
+    }
     @Published public var authorizedParentRootURL: URL?
     @Published public var trashConfirmation: TrashConfirmationState? {
         didSet { if trashConfirmation != nil { noteNonBoundaryInput() } }
@@ -224,12 +241,13 @@ public final class MacViewerModel: ObservableObject {
     private let enumerator: DirectoryEnumerating
     private let decoder: ImageDecoding
     let filePanel: FilePanelPresenting?
-    private let generationCoordinator = GenerationCoordinator()
+    let generationCoordinator = GenerationCoordinator()
     let isolatedDecoderClient: IsolatedDecoderClient
     let trashOperator: TrashFileOperator
     let fileOrganizer: FileOrganizing
     let finderTagOperator: FinderTagging
     let clipboardPresenter: ClipboardAndFinderPresenting
+    var addressOpener: any WebAddressOpening = SystemWebAddressOpener()
     private let animationPlayer = AnimationPlayer()
     /// Set while this window's folder or archive no longer exists.
     @Published public internal(set) var missingLocation: MissingLocation?
@@ -363,9 +381,7 @@ public final class MacViewerModel: ObservableObject {
         browserSelectedID = nil
         browserSelection.clear()
         clearActiveArchivePassword()
-        currentImage = nil
-        currentSurface = nil
-        currentInfo = nil
+        showNoPicture()
         setUndoableAction(nil)
         if !videoController.load(
             url: url,
@@ -476,8 +492,7 @@ public final class MacViewerModel: ObservableObject {
             if let first = session.currentEntry {
                 scheduleDecode(url: first.url, isSlideshowAdvance: false)
             } else {
-                currentImage = nil
-                currentInfo = nil
+                showNoPicture()
             }
             return true
         } catch {
@@ -1074,9 +1089,7 @@ public final class MacViewerModel: ObservableObject {
             if let next = session.currentEntry {
                 scheduleDecode(url: next.url, isSlideshowAdvance: false)
             } else {
-                currentImage = nil
-                currentSurface = nil
-                currentInfo = nil
+                showNoPicture()
             }
         } catch let err as FileOrganizationError {
             diagnostic = .organize(err)
@@ -1222,9 +1235,7 @@ public final class MacViewerModel: ObservableObject {
             if let next = session.currentEntry {
                 scheduleDecode(url: next.url, isSlideshowAdvance: false)
             } else {
-                currentImage = nil
-                currentSurface = nil
-                currentInfo = nil
+                showNoPicture()
             }
         } catch let err as TrashDeletionError {
             diagnostic = .trash(err)
@@ -1377,6 +1388,7 @@ public final class MacViewerModel: ObservableObject {
     /// current image must not clear or replace that message (`018` T097).
     func scheduleDecode(url: URL, isSlideshowAdvance: Bool, keepsMessage: Bool = false, isNewImage: Bool = true) {
         let keepsMessage = keepsMessage && diagnostic != nil
+        endRecognition()
         decodeTask?.cancel()
         if isNewImage { applyViewLocksForNewImage() }
         guard !isTabHidden else { return whileHidden.forgetItem() }  // decoded when the tab is shown
@@ -1458,6 +1470,8 @@ public final class MacViewerModel: ObservableObject {
                     var delaySeconds = AnimationTiming.normalizedDuration(frame.metadata.frameDurationSeconds, fallback: 0.1)
                     while !Task.isCancelled {
                         try await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                        // The frame stays while its text is read and shown.
+                        await self?.waitForRecognitionToEnd()
                         guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                         let nextFrame = try await decoderClient.decodeFrame(
                             url: url,
@@ -1465,7 +1479,12 @@ public final class MacViewerModel: ObservableObject {
                             frameIndex: nextIndex,
                             limits: limits
                         )
-                        guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
+                        // Asking the coordinator takes a moment, in which a recognition of the old frame can start.
+                        // Nothing may wait between the last look at it and the change of the frame.
+                        repeat {
+                            await self?.waitForRecognitionToEnd()
+                            guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
+                        } while self.map { $0.recognition != .idle } == true
                         self?.currentSurface = nextFrame
                         delaySeconds = AnimationTiming.normalizedDuration(nextFrame.metadata.frameDurationSeconds, fallback: 0.1)
                         nextIndex = (nextIndex + 1) % meta.frameCount
@@ -1496,6 +1515,7 @@ public final class MacViewerModel: ObservableObject {
 
     /// Ends everything this window runs or holds when it closes, and when the app quits (`019`).
     func endSession() {
+        endRecognition()
         archiveOpening = nil
         stopSlideshow()
         videoController.teardown()
@@ -1634,6 +1654,8 @@ public struct MainViewerView: View {
                     )
                     }
 
+                    RecognitionLayer(model: model)
+
                     if model.viewMode == .singleImage, let hint = model.gestureHint {
                         Text(model.gestureHintText(hint))
                             .font(.title3.weight(.semibold))
@@ -1646,9 +1668,7 @@ public struct MainViewerView: View {
                     }
 
                     if model.missingLocation == nil && model.viewMode == .singleImage && model.session.currentEntry?.mediaKind != .video && model.currentImage == nil && model.currentSurface == nil {
-                        Text(model.localized("empty.prompt"))
-                            .foregroundColor(.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        EmptyCanvasMessage(text: model.localized("empty.prompt"))
                     }
 
                     CanvasStatusColumn(model: model)
@@ -1712,6 +1732,8 @@ public struct MainViewerView: View {
                 TrashConfirmationOverlay(model: model, state: trashState)
             } else if let batchState = model.batchTrashConfirmation {
                 BatchTrashConfirmationOverlay(model: model, state: batchState)
+            } else if let question = model.addressConfirmation {
+                QRConfirmationOverlay(model: model, question: question)
             } else if model.newFolderPrompt != nil {
                 NewFolderPromptOverlay(model: model)
             } else if model.isRenamePresented, let entry = model.renameTarget {

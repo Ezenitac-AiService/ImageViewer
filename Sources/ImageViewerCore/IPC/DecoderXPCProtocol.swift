@@ -60,6 +60,31 @@ import IOSurface
         maxOutputBytes: Int64,
         reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
     )
+
+    /// Reads the text of a frame, or of an archive entry when `descriptorData` is given (`019` contract C7). The
+    /// input is the open file, as for every other call. The reply is a `RecognitionReply`.
+    func recognizeText(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        frameIndex: Int,
+        descriptorData: Data?,
+        passwordData: Data?,
+        maxPixelCount: Int64,
+        maxCompressedBytes: Int64,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    )
+
+    /// Reads the QR codes of the same picture. The reply is a `RecognizedCodesReply`.
+    func readQRCodes(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        frameIndex: Int,
+        descriptorData: Data?,
+        passwordData: Data?,
+        maxPixelCount: Int64,
+        maxCompressedBytes: Int64,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    )
 }
 
 /// Single shared `NSXPCInterface` factory ensuring client and helper register identical

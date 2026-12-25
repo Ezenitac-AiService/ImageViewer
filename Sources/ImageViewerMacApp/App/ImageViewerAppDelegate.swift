@@ -92,6 +92,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     func handleKeyDown(_ event: NSEvent) -> NSEvent? {
         if TextFieldUndo.handle(event, firstResponder: event.window?.firstResponder) { return nil }
         guard let model = coordinator.model(for: event.window) else { return event }
+        if model.recognition != .idle, handleRecognitionKey(event, model) { return nil }
         // `018` C6: `⌘A` selects every visible card and `Esc` clears, browser only, through the gate.
         if model.viewMode == .browser, !(event.window?.firstResponder is NSText) {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
@@ -128,6 +129,25 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         guard let direction = GalleryKeyMap.containerJumpDirection(for: GalleryKeyMap.shortcutLetter(for: event)) else { return event }
         Task { @MainActor in await model.jumpContainer(direction) }
         return nil
+    }
+
+    /// `Esc` ends a recognition or its result. While one is shown, `⌘A` and `⌘C` belong to it (`019` C8). A
+    /// focused text field and an open prompt keep their keys.
+    private func handleRecognitionKey(_ event: NSEvent, _ model: MacViewerModel) -> Bool {
+        guard !(event.window?.firstResponder is NSText), !model.shortcutContext.hasBlockingFocus else { return false }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        if flags.isEmpty, event.keyCode == 53 { return model.endRecognition() }
+        guard flags == .command, model.recognizedText != nil || model.chosenCode != nil else { return false }
+        switch GalleryKeyMap.shortcutLetter(for: event) {
+        case "a":
+            model.selectAllRecognizedText()
+            return true
+        case "c":
+            Task { await model.copyRecognized() }
+            return true
+        default:
+            return false
+        }
     }
 
     public func application(_ application: NSApplication, open urls: [URL]) {
