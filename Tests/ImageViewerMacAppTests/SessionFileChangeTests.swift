@@ -602,7 +602,7 @@ struct SessionFileChangeTests {
         await one.undoAndWait()
         #expect(FileManager.default.fileExists(atPath: f.a.appendingPathComponent("group").path))
         #expect(f.trash.trashedNames == (change == .trashed ? ["group"] : []))
-        #expect(one.diagnosticMessage != nil)
+        #expect(one.fileActionMessage != nil)
     }
 
     @Test("A failed rollback of the window itself takes the file from its earlier Undo step (T100)", arguments: [true, false])
@@ -1266,8 +1266,8 @@ struct SessionFileChangeTests {
     // MARK: Opening an archive takes time (T105)
 
     /// A session showing `A` whose archives are read only when `gate` is opened.
-    private func gated(_ f: SessionFixture, _ gate: ArchiveGate, showing folder: URL? = nil, clipboard: RevealRecorder? = nil) async -> MacViewerModel {
-        let model = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate) }),
+    private func gated(_ f: SessionFixture, _ gate: ArchiveGate, pictures: ArchiveGate = ArchiveGate(), showing folder: URL? = nil, clipboard: RevealRecorder? = nil) async -> MacViewerModel {
+        let model = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
                                    trashOperator: f.trash, clipboardPresenter: clipboard ?? RevealRecorder())
         model.openFolder(url: folder ?? f.a, persistBookmark: false, acquireSecurityScope: true)
         await model.scanCoordinator.waitUntilIdle()
@@ -1299,14 +1299,17 @@ struct SessionFileChangeTests {
 
         let wait = model.localized("archive.opening.wait")
         #expect(wait != "archive.opening.wait" && wait != model.localized("batch.busy"))
+        // The message of the shown picture can come at any time, so its answer comes first (T154).
         for prompt in FilePrompt.allCases {
             try await ask(prompt, in: model)
+            await model.decodeTask?.value
             model.diagnosticMessage = nil
             await confirm(prompt, in: model)
             #expect(!hasPrompt(model) && model.diagnosticMessage == wait, "\(prompt)")
         }
         let several = model.items("img001.png", "img002.png")
         func isRefused(_ operation: @MainActor () async -> Void) async -> Bool {
+            await model.decodeTask?.value
             model.diagnosticMessage = nil
             await operation()
             return model.diagnosticMessage == wait
@@ -1486,14 +1489,16 @@ struct SessionFileChangeTests {
         defer { f.cleanUp() }
         let damaged = f.b.appendingPathComponent("damaged.zip")
         try Data("not an archive".utf8).write(to: damaged)
-        let gate = ArchiveGate()
-        let model = await gated(f, gate)
+        let (gate, pictures) = (ArchiveGate(), ArchiveGate())
+        pictures.close()
+        let model = await gated(f, gate, pictures: pictures)
         let start = ContinuousClock.now
         model.openSelectedURL(end == .failure ? damaged : f.archive)
         #expect(model.archiveOpeningNotice == nil)
         #expect(await waitUntil { model.archiveOpeningNotice != nil })
         #expect(start.duration(to: .now) >= .seconds(1))
         #expect(model.archiveOpeningNotice?.contains(end == .failure ? "damaged.zip" : "book.cbz") == true)
+        try await model.receivePictureMessage(from: pictures)
         model.diagnosticMessage = nil
         switch end {
         case .success, .failure: gate.open()

@@ -1,5 +1,6 @@
 import Foundation
 import os
+import Testing
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
 
@@ -40,11 +41,14 @@ final class GatedArchiveTransport: DecoderXPCTransport, Sendable {
     private let base = InProcessArchiveTransport()
     private let gate: ArchiveGate
     private let dates: ArchiveGate
+    private let pictures: ArchiveGate
 
-    /// `dates` holds the replies for capture dates back and counts them.
-    init(gate: ArchiveGate = ArchiveGate(), dates: ArchiveGate = ArchiveGate()) {
+    /// `dates` holds the replies for capture dates back and counts them. `pictures` does the same for the pictures of the
+    /// viewer, not for thumbnails: this transport cannot decode, so each of these replies becomes a message (`019` T154).
+    init(gate: ArchiveGate = ArchiveGate(), dates: ArchiveGate = ArchiveGate(), pictures: ArchiveGate = ArchiveGate()) {
         self.gate = gate
         self.dates = dates
+        self.pictures = pictures
     }
 
     func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult {
@@ -62,7 +66,8 @@ final class GatedArchiveTransport: DecoderXPCTransport, Sendable {
     }
 
     func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
-        try await base.decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, limits: limits)
+        await pictures.pass()
+        return try await base.decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, limits: limits)
     }
 
     func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
@@ -70,7 +75,8 @@ final class GatedArchiveTransport: DecoderXPCTransport, Sendable {
     }
 
     func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
-        try await base.decodeArchiveEntry(generationID: generationID, fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData, limits: limits)
+        await pictures.pass()
+        return try await base.decodeArchiveEntry(generationID: generationID, fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData, limits: limits)
     }
 
     func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
@@ -78,4 +84,16 @@ final class GatedArchiveTransport: DecoderXPCTransport, Sendable {
     }
 
     func invalidate() async {}
+}
+
+@MainActor
+extension MacViewerModel {
+    /// Lets the held replies for pictures go and waits for the message that the one of the shown picture causes. A test that
+    /// clears or compares `diagnosticMessage` does this first, because the message can come at any time (`019` T154).
+    func receivePictureMessage(from pictures: ArchiveGate) async throws {
+        diagnosticMessage = nil
+        pictures.open()
+        await decodeTask?.value
+        try #require(diagnosticMessage == LocalizedStrings.message(for: .helperUnavailable, locale: settings.locale))
+    }
 }

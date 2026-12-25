@@ -62,6 +62,7 @@ struct SessionFixture {
         let model = session(organizer: organizer, trash: custom)
         model.openFolder(url: folder, persistBookmark: false, acquireSecurityScope: false)
         await model.scanCoordinator.waitUntilIdle()
+        await model.decodeTask?.value  // its message can come at any time and would replace the one of a test (`019` T154)
         model.viewMode = .browser
         return model
     }

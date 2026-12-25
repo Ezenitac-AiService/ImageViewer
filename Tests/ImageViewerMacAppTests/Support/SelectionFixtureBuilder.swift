@@ -167,6 +167,7 @@ enum SelectionTestModel {
         )
         model.openFolder(url: tree.folder, persistBookmark: false, acquireSecurityScope: false)
         await model.scanCoordinator.waitUntilIdle()
+        await model.decodeTask?.value  // its message can come at any time and would replace the one of a test (`019` T154)
         model.viewMode = .browser
         return model
     }
