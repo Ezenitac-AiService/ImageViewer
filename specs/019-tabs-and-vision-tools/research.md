@@ -557,7 +557,8 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   normal one alone takes `25 s`. All three pass.
 - **Full run from a new copy [MEASURED]**, same Mac, 2026-12-25, new clone of `c7962d9`, the command of T123 unchanged: every part passed in `12.2 min`, 740 tests in each of the three variants, none left out, every limit met at the first attempt. So
   the way of T159 works for the present code. The unreliable test of T154 passed here too, which does not prove it reliable.
-- **Why the release is built on the development Mac** (user, 2026-12-25): GitHub did not assign a Mac for days, and a release would have waited for it without an end. The first version of this decision kept that build on GitHub.
+- **Why the release is built on the development Mac** (user, 2026-12-25): GitHub did not assign a Mac to many jobs (R16), and a release waits for its Mac without a known end. Not all jobs were
+  affected: from 2026-12-23 to 25 `CI` passed 31 times and was cancelled 10 times (looked up on 2026-12-26). The first version of this decision kept that build on GitHub.
   **What is lost [SLSA]**: Signed provenance from a hosted build platform is what [SLSA](https://slsa.dev/spec/v1.1/levels) asks for from its second build level on. The build on GitHub did not reach that level either, because nothing signed
   its provenance, but the file came from a machine on which nobody works. Now it does not, and the release notes say so. An [immutable release](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) has an
   attestation with the tag, the commit, and the files. It proves which file was published, not how it was built.

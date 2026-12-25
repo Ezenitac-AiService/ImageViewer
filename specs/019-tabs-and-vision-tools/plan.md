@@ -217,6 +217,7 @@ T150 and T156 were dropped, because no macOS job is left that could wait or run 
 - **Condition of a merge** (T159, T153): the ruleset requires the status `Local Full Run` and the check `Governance Audit`. Only the user changes the ruleset, right before PR ⑧
   merges, because the check that it requires today no longer runs then.
 - **Documents only** (T159): the command itself compares the commit with the signed-off one and signs it after the governance checks. No commit of documents needs a full run.
+  A squash commit on `main` has no status. The command then accepts the one of the last commit of its pull request, when GitHub names this pull request and both commits have the same tree (T153).
 - **Minimum**: the constitution names `27.3` from here on, and the code follows with PR ⑨. No release comes in between.
 - **Reviews that were not recorded** (T151): PR ⑥, and the parts of PR ③ and PR ⑤ that matter for Principle VII. Done on 2026-12-25 on `c7962d9`. Two findings let something act behind an open prompt; they are
   corrected first, in a pull request of their own (T170). The others are in the code of the app and go to PR ⑦ (T171–T174).

@@ -21,7 +21,7 @@
 ## Review and merge (maintainer)
 
 1. **Push, and review at once.** Review the code, and also the security when inputs, files, decoders, bookmarks, persistence, entitlements, workflows, or packaging changed. Every fix of code needs a new full run, so fix or answer every finding before the next step.
-2. **Run the full checks on the last commit and sign it off.** The commit has to be pushed to a branch of this repository. For a PR from a fork, read all of it, and then push the same commit to a branch here.
+2. **Run the full checks on the last commit and sign it off.** The commit has to be pushed to a branch of this repository. For a PR from a fork, see below first.
    ```bash
    python3 packaging/verify/local-check.py --sign-off
    ```
@@ -32,7 +32,17 @@
    python3 packaging/verify/local-check.py --documents
    ```
 
+   A PR that changes only documents from its start needs this command alone. The squash commit on `main` has no sign-off of its own, so the command looks up the PR it came from and accepts the sign-off of its last commit when both have exactly the same content.
+
 Only this command leaves the sign-off. No person or agent sets the `Local Full Run` status in another way.
+
+### A PR from a fork
+
+As soon as its commit is on a branch of this repository, its workflows run with the rights of the project, also before a merge. A checkout alone already brings instructions that tools and agents on the Mac may follow.
+
+1. Read all of the change on GitHub, before you check it out.
+2. When it changes `.github/`, `.claude/`, `.agents/`, or `.specify/`, or adds instructions for agents such as `CLAUDE.md` or `AGENTS.md`, do not push it here. Make that part yourself.
+3. Note the full number (SHA) of the commit you have read, and fetch and push exactly this one. The author can add another commit at any time, and that one has to be read again.
 
 ## What GitHub does
 
