@@ -71,17 +71,24 @@ public struct RecognizedCodesReply: Codable, Equatable, Sendable {
 
     public let generationID: UInt64
     public let codes: [RecognizedCode]
+    /// Codes that were found but whose content is not text. Nothing else is known about them.
+    public let unreadableCount: Int
 
-    public init(generationID: UInt64, codes: [RecognizedCode]) {
+    public init(generationID: UInt64, codes: [RecognizedCode], unreadableCount: Int = 0) {
         self.generationID = generationID
         self.codes = codes
+        self.unreadableCount = unreadableCount
     }
 
     public func encoded() throws -> Data { try JSONEncoder().encode(self) }
 
+    /// At most `RecognizedCode.maxCodes` codes, the ones without text included.
+    public var isValid: Bool {
+        codes.count <= RecognizedCode.maxCodes && (0...(RecognizedCode.maxCodes - codes.count)).contains(unreadableCount) && codes.allSatisfy(\.isValid)
+    }
+
     public init?(data: Data) {
-        guard data.count <= Self.maxBytes, let reply = try? JSONDecoder().decode(Self.self, from: data),
-              reply.codes.count <= RecognizedCode.maxCodes, reply.codes.allSatisfy(\.isValid) else { return nil }
+        guard data.count <= Self.maxBytes, let reply = try? JSONDecoder().decode(Self.self, from: data), reply.isValid else { return nil }
         self = reply
     }
 }

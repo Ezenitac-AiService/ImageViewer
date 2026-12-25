@@ -55,41 +55,54 @@ struct ImageRecognizer: Sendable {
 
     /// Every QR code with its unchanged content, from top to bottom (`019` R11). As with text, small codes in a large
     /// picture are only found in a part of it. When there is none at all, the picture is read once more, enlarged.
-    func codes(in image: CGImage) async throws -> [RecognizedCode] {
-        guard min(image.width, image.height) > 2 else { return [] }
+    /// Codes whose content is not text are only counted (contract C7).
+    func codes(in image: CGImage) async throws -> (codes: [RecognizedCode], unreadable: Int) {
+        guard min(image.width, image.height) > 2 else { return ([], 0) }
         let tiles = RecognitionTiles(width: image.width, height: image.height), whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        var found: [RecognizedCode] = []
+        var found: [RecognizedCode] = [], withoutText: [NormalizedQuad] = []
         func read(_ area: CGRect, enlarged: Bool = false) async throws {
-            for code in try await Self.codes(in: area, of: image, enlarged: enlarged) where !found.contains(where: { $0.content == code.content && $0.box.bounds.intersects(code.box.bounds) }) {
+            let part = try await Self.codes(in: area, of: image, enlarged: enlarged)
+            for code in part.codes where !found.contains(where: { $0.content == code.content && $0.box.bounds.intersects(code.box.bounds) }) {
                 found.append(code)
             }
+            for box in part.withoutText where !withoutText.contains(where: { $0.bounds.intersects(box.bounds) }) { withoutText.append(box) }
         }
         for area in [whole] + (tiles.isSingle ? [] : tiles.areas) { try await read(area) }
-        if found.isEmpty {
+        if found.isEmpty, withoutText.isEmpty {
             // About twenty parts at most, so that a very large picture does not take too long.
             let side = max(1_100, (Double(image.width) * Double(image.height) / 16).squareRoot())
             for area in RecognitionTiles(width: image.width, height: image.height, side: side).areas { try await read(area, enlarged: true) }
         }
-        return Array(found.sorted { ($0.box.bounds.midY * 10).rounded() == ($1.box.bounds.midY * 10).rounded() ? $0.box.bounds.midX < $1.box.bounds.midX : $0.box.bounds.midY < $1.box.bounds.midY }
+        let codes = Array(found.sorted { ($0.box.bounds.midY * 10).rounded() == ($1.box.bounds.midY * 10).rounded() ? $0.box.bounds.midX < $1.box.bounds.midX : $0.box.bounds.midY < $1.box.bounds.midY }
             .prefix(RecognizedCode.maxCodes))
+        // A code that was read in one part of the picture is not counted again because of another.
+        let unreadable = withoutText.count { box in !found.contains { $0.box.bounds.intersects(box.bounds) } }
+        return (codes, min(unreadable, RecognizedCode.maxCodes - codes.count))
     }
 
-    private static func codes(in area: CGRect, of picture: CGImage, enlarged: Bool) async throws -> [RecognizedCode] {
-        guard var part = picture.cropping(to: area) else { return [] }
+    private static func codes(in area: CGRect, of picture: CGImage, enlarged: Bool) async throws -> (codes: [RecognizedCode], withoutText: [NormalizedQuad]) {
+        guard var part = picture.cropping(to: area) else { return ([], []) }
         if enlarged {
             let scale = min(enlargement, maxEnlargedSide / Double(max(part.width, part.height)))
-            guard scale > 1 else { return [] }
+            guard scale > 1 else { return ([], []) }
             part = resized(part, to: CGSize(width: (Double(part.width) * scale).rounded(), height: (Double(part.height) * scale).rounded()))
         }
         var request = DetectBarcodesRequest()
         request.symbologies = [.qr]
         let observations = try await request.perform(on: part)
         try Task.checkCancellation()
-        return observations.compactMap { observation in
-            guard let content = observation.payloadString else { return nil }
-            let code = RecognizedCode(content: content, box: place(quad(observation), from: area, of: picture))
-            return code.isValid ? code : nil
+        var codes: [RecognizedCode] = [], withoutText: [NormalizedQuad] = []
+        for observation in observations {
+            let box = place(quad(observation), from: area, of: picture)
+            let code = RecognizedCode(content: observation.payloadString ?? "", box: box)
+            if code.isValid {
+                codes.append(code)
+            } else if box.isValid, observation.payloadData != nil {
+                // Read, but Vision knows no text for the bytes.
+                withoutText.append(box)
+            }
         }
+        return (codes, withoutText)
     }
 
     // MARK: Places

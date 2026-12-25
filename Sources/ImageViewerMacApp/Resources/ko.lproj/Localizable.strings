@@ -388,6 +388,7 @@
 "qr.running" = "QR 코드를 읽는 중…";
 "qr.preparing" = "QR 코드 읽기를 준비하는 중… 처음에는 시간이 걸립니다.";
 "qr.noCode" = "QR 코드를 찾지 못했습니다.";
+"qr.notText" = "QR 코드를 찾았지만 내용이 글자가 아닙니다.";
 "qr.failed" = "QR 코드를 읽지 못했습니다.";
 "qr.timedOut" = "QR 코드 읽기가 60초 안에 끝나지 않아 중단했습니다.";
 "qr.found" = "QR 코드 %d개를 찾았습니다.";

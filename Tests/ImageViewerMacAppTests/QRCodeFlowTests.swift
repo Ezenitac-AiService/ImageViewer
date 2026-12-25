@@ -75,6 +75,38 @@ struct QRCodeFlowTests {
         #expect(model.recognition == .idle && model.addressConfirmation == nil && opener.opened.isEmpty)
     }
 
+    @Test("A code whose content is not text is never reported as no code, and offers nothing")
+    func codeWithoutText() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        var spoken: [String] = []
+        model.gallery.announce = { spoken.append($0) }
+        model.readQRCodes()
+        #expect(await waitUntil { desk.questions.count == 2 })
+        desk.questions[1].answerUnreadable([], 1)
+        #expect(await waitUntil { model.recognitionTask == nil })
+        #expect(model.recognition == .idle && model.chosenCode == nil && !model.canOpenChosenCode)
+        #expect(model.gallery.notice?.text == model.localized("qr.notText") && spoken == [model.localized("qr.notText")])
+        await model.copyRecognized()
+        #expect(clipboard.copiedTexts.isEmpty)
+
+        model.readQRCodes()
+        #expect(await waitUntil { desk.questions.count == 3 })
+        desk.questions[2].answerUnreadable(Self.codes(["one"]), 2)
+        #expect(await waitUntil { model.recognitionTask == nil })
+        #expect(model.recognizedCodes.map(\.content) == ["one"] && model.gallery.notice?.text == model.localized("qr.notText"))
+        // In one announcement: a second one would cut the first one off.
+        #expect(spoken.count == 2 && spoken.last?.contains(String(format: model.localized("qr.found"), 1)) == true && spoken.last?.contains(model.localized("qr.notText")) == true)
+
+        // More than the helper may ever report.
+        model.readQRCodes()
+        #expect(await waitUntil { desk.questions.count == 4 })
+        desk.questions[3].answerUnreadable([], 101)
+        #expect(await waitUntil { model.recognitionTask == nil })
+        #expect(model.recognition == .idle && model.gallery.notice?.text == model.localized("qr.failed"))
+    }
+
     @Test("A location without a picture puts the codes, the open question, and a running reading away", arguments: PlaceWithoutPicture.allCases)
     func leaving(place: PlaceWithoutPicture) async throws {
         let f = try SessionFixture.build()

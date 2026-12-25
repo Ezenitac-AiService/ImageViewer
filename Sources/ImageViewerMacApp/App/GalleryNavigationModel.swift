@@ -68,16 +68,19 @@ public final class GalleryNavigationModel: ObservableObject {
     /// History entry recorded only once an encrypted archive is unlocked.
     var pendingPush: HistoryEntry?
     private var noticeClearTask: Task<Void, Never>?
+    /// Speaks a notice with VoiceOver.
+    var announce: @MainActor (String) -> Void = { AccessibilityAnnouncer.announce($0) }
 
     public init(qualifier: ArchiveQualifying, clock: MonotonicClock = SystemMonotonicClock()) {
         self.navigator = SiblingContainerNavigator(qualifier: qualifier)
         self.arbiter = BoundaryAdvanceArbiter(clock: clock)
     }
 
-    func post(_ kind: GalleryNotice.Kind, _ message: LocalizedMessage) {
+    /// `spoken` is announced together with the notice, because a second announcement cuts the first one off.
+    func post(_ kind: GalleryNotice.Kind, _ message: LocalizedMessage, after spoken: String? = nil) {
         let posted = GalleryNotice(kind: kind, message: message, locale: locale)
         notice = posted
-        AccessibilityAnnouncer.announce(posted.text)
+        announce([spoken, posted.text].compactMap(\.self).joined(separator: " "))
         noticeClearTask?.cancel()
         noticeClearTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2.5))

@@ -31,10 +31,12 @@ enum RecognitionFixtureBuilder {
         /// The side in pixels, with the quiet zone.
         var side: CGFloat = 240
         var degrees: CGFloat = 0
+        /// What the code holds instead of the content.
+        var bytes: Data?
     }
 
     static func codes(_ codes: [Code], size: CGSize = CGSize(width: 800, height: 600)) throws -> CGImage {
-        let images = try codes.map { try qr($0.content) }
+        let images = try codes.map { try qr($0.bytes ?? Data($0.content.utf8)) }
         return draw(size) { context in
             context.interpolationQuality = .none
             for (code, image) in zip(codes, images) {
@@ -84,8 +86,8 @@ enum RecognitionFixtureBuilder {
         return max(0, 1 - Double(row[b.count]) / Double(b.count))
     }
 
-    private static func qr(_ content: String) throws -> CGImage {
-        guard let filter = CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": Data(content.utf8), "inputCorrectionLevel": "M"]),
+    private static func qr(_ content: Data) throws -> CGImage {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator", parameters: ["inputMessage": content, "inputCorrectionLevel": "M"]),
               let output = filter.outputImage, let image = CIContext().createCGImage(output, from: output.extent) else { throw CocoaError(.featureUnsupported) }
         return image
     }

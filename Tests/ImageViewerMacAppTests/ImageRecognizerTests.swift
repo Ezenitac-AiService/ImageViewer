@@ -256,7 +256,7 @@ struct ImageRecognizerTests {
         #expect(Self.codeImages.count == 20)
         var (read, all) = (0, 0)
         for codes in Self.codeImages {
-            let found = try await ImageRecognizer().codes(in: Fixture.codes(codes))
+            let found = try await ImageRecognizer().codes(in: Fixture.codes(codes)).codes
             all += codes.count
             read += Set(found.map(\.content)).intersection(codes.map(\.content)).count
             #expect(found.count <= codes.count && found.allSatisfy { code in codes.contains { $0.content == code.content } && code.isValid })
@@ -274,19 +274,34 @@ struct ImageRecognizerTests {
         // One lies where the tiles meet.
         let centers = [CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.1, y: 0.2), CGPoint(x: 0.9, y: 0.8)]
         let codes = centers.enumerated().map { Fixture.Code(content: "https://example.com/\($0.offset)", center: $0.element, side: side, degrees: degrees) }
-        let found = try await ImageRecognizer().codes(in: Fixture.codes(side == 50 ? [codes[1]] : codes, size: CGSize(width: 4_000, height: 3_000)))
+        let found = try await ImageRecognizer().codes(in: Fixture.codes(side == 50 ? [codes[1]] : codes, size: CGSize(width: 4_000, height: 3_000))).codes
         #expect(found.map(\.content).sorted() == (side == 50 ? [codes[1].content] : codes.map(\.content)))
     }
 
     @Test("Two codes with the same content stay two, from top to bottom; blank and extreme pictures have none")
     func equalAndNoCodes() async throws {
         let same = [CGPoint(x: 0.8, y: 0.3), CGPoint(x: 0.2, y: 0.3), CGPoint(x: 0.2, y: 0.75)].enumerated().map { Fixture.Code(content: $0.offset == 2 ? "last" : "same", center: $0.element, side: 180) }
-        let found = try await ImageRecognizer().codes(in: Fixture.codes(same))
+        let found = try await ImageRecognizer().codes(in: Fixture.codes(same)).codes
         #expect(found.map(\.content) == ["same", "same", "last"] && found[0].box.bounds.midX < found[1].box.bounds.midX)
         for size in [CGSize(width: 640, height: 480), CGSize(width: 1, height: 1), CGSize(width: 9_000, height: 40)] {
             let none = try await ImageRecognizer().codes(in: Fixture.blank(size))
-            #expect(none.isEmpty)
+            #expect(none.codes.isEmpty && none.unreadable == 0)
         }
+    }
+
+    /// No text in any encoding that Vision knows.
+    private static let bytes = Data([0xFF, 0xFE, 0x80, 0x00, 0x9C, 0x41])
+
+    @Test("A code whose content is not text is counted once, alone, beside others, and in a large picture")
+    func unreadableCodes() async throws {
+        let alone = try await ImageRecognizer().codes(in: Fixture.codes([Fixture.Code(content: "", bytes: Self.bytes)]))
+        #expect(alone.codes.isEmpty && alone.unreadable == 1)
+        let pair = [Fixture.Code(content: "text", center: CGPoint(x: 0.25, y: 0.5)), Fixture.Code(content: "", center: CGPoint(x: 0.75, y: 0.5), bytes: Self.bytes)]
+        let both = try await ImageRecognizer().codes(in: Fixture.codes(pair))
+        #expect(both.codes.map(\.content) == ["text"] && both.unreadable == 1)
+        // Seen in the whole picture and in several of its parts.
+        let large = try await ImageRecognizer().codes(in: Fixture.codes(pair + [Fixture.Code(content: "", bytes: Self.bytes)], size: CGSize(width: 4_000, height: 3_000)))
+        #expect(large.codes.map(\.content) == ["text"] && large.unreadable == 2)
     }
 
     @Test("Through the call of the helper codes arrive unchanged, under the limits for viewing")
@@ -297,6 +312,11 @@ struct ImageRecognizerTests {
             defer { try? handle.close() }
             let reply = try await InProcessRecognitionTransport().readCodes(generationID: 5, fileHandle: handle, source: .frame(0), limits: .default)
             #expect(reply.generationID == 5 && reply.codes.map(\.content) == [Self.contents[7]])
+            let other = try Fixture.write(Fixture.codes([Fixture.Code(content: "", bytes: Self.bytes)]), to: folder.appendingPathComponent("bytes.png"))
+            let otherHandle = try FileHandle(forReadingFrom: other)
+            defer { try? otherHandle.close() }
+            let unreadable = try await InProcessRecognitionTransport().readCodes(generationID: 6, fileHandle: otherHandle, source: .frame(0), limits: .default)
+            #expect(unreadable.codes.isEmpty && unreadable.unreadableCount == 1)
             await #expect(throws: ViewerError.fileTooLarge) {
                 try await InProcessRecognitionTransport().readCodes(generationID: 5, fileHandle: handle, source: .frame(0), limits: ResourceLimits(maxCompressedFileBytes: 100))
             }

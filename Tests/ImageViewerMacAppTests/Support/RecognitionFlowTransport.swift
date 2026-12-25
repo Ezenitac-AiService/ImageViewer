@@ -14,6 +14,8 @@ final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
             var wantsCodes = false
             var answer: (Result<RecognizedText, any Error>) -> Void = { _ in }
             var answerCodes: (Result<[RecognizedCode], any Error>) -> Void = { _ in }
+            /// These codes, and so many more whose content is not text.
+            var answerUnreadable: ([RecognizedCode], Int) -> Void = { _, _ in }
         }
         /// Reads the image with the code of the helper instead of waiting for an answer.
         let reads: Bool
@@ -63,6 +65,8 @@ final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
     func readCodes(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognizedCodesReply {
         let reply = try await wait(.init(source: source, wantsCodes: true, answerCodes: { [weak self] result in
             _ = self?.finish(result.map { RecognizedCodesReply(generationID: generationID, codes: $0) })
+        }, answerUnreadable: { [weak self] codes, count in
+            _ = self?.finish(.success(RecognizedCodesReply(generationID: generationID, codes: codes, unreadableCount: count)))
         }))
         return reply as! RecognizedCodesReply
     }

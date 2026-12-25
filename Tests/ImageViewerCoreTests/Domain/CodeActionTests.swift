@@ -71,6 +71,13 @@ struct CodeActionTests {
             #expect(RecognizedCodesReply(data: data) == nil)
         }
         #expect(RecognizedCodesReply(data: Data("{}".utf8)) == nil && box.isValid)
+        let many = Array(repeating: good, count: RecognizedCode.maxCodes - 2)
+        for (codes, unreadable, isGood) in [([], 1, true), ([good], 1, true), ([], 100, true), (many, 2, true), (many, 3, false), ([], 101, false), ([good], -1, false), ([], Int.max, false), ([good], Int.max, false)] {
+            let data = try RecognizedCodesReply(generationID: 7, codes: codes, unreadableCount: unreadable).encoded()
+            #expect(RecognizedCodesReply(data: data)?.unreadableCount == (isGood ? unreadable : nil), "\(codes.count) and \(unreadable)")
+        }
+        // An answer that says nothing about them is broken as well.
+        #expect(RecognizedCodesReply(data: Data(#"{"generationID":7,"codes":[]}"#.utf8)) == nil)
         #expect(RecognizedCodesReply(data: Data(count: RecognizedCodesReply.maxBytes + 1)) == nil)
     }
 }

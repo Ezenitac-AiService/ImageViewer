@@ -74,15 +74,23 @@ extension MacViewerModel {
     func recognizeText() {
         recognize(.text) { client, call in
             let text = try await client.recognizeText(url: call.url, shown: call.shown, generationID: call.generationID, source: call.source, limits: call.limits)
-            return text.lines.isEmpty ? nil : (.text(text), text.lines.count)
+            return Found(state: text.lines.isEmpty ? nil : .text(text), count: text.lines.count)
         }
     }
 
     func readQRCodes() {
         recognize(.codes) { client, call in
-            let codes = try await client.readCodes(url: call.url, shown: call.shown, generationID: call.generationID, source: call.source, limits: call.limits)
-            return codes.isEmpty ? nil : (.codes(codes), codes.count)
+            let reply = try await client.readCodes(url: call.url, shown: call.shown, generationID: call.generationID, source: call.source, limits: call.limits)
+            return Found(state: reply.codes.isEmpty ? nil : .codes(reply.codes), count: reply.codes.count, hasCodeWithoutText: reply.unreadableCount > 0)
         }
+    }
+
+    private struct Found: Sendable {
+        /// `nil` when there is nothing to show.
+        let state: RecognitionState?
+        let count: Int
+        /// A code was found whose content is not text (FR-016).
+        var hasCodeWithoutText = false
     }
 
     private struct Call: Sendable {
@@ -93,7 +101,7 @@ extension MacViewerModel {
         let limits: ResourceLimits
     }
 
-    private func recognize(_ kind: RecognitionKind, _ read: @escaping @Sendable (IsolatedDecoderClient, Call) async throws -> (RecognitionState, count: Int)?) {
+    private func recognize(_ kind: RecognitionKind, _ read: @escaping @Sendable (IsolatedDecoderClient, Call) async throws -> Found) {
         guard canRecognize, let frame = currentSurface, let entry = session.currentEntry else { return }
         endRecognition()
         stopSlideshow()  // the next image would end it
@@ -115,13 +123,18 @@ extension MacViewerModel {
                 let found = try await read(client, call)
                 guard let self, !Task.isCancelled else { return }
                 recognitionDidEnd()
-                guard let (state, count) = found else {
+                guard let state = found.state else {
                     recognition = .idle
-                    return gallery.post(.recognition, .key(kind.nothingKey))
+                    return gallery.post(.recognition, .key(found.hasCodeWithoutText ? "qr.notText" : kind.nothingKey))
                 }
                 chosenCodeIndex = 0
                 recognition = state
-                AccessibilityAnnouncer.announce(String(format: localized(kind.foundKey), count))
+                let message = String(format: localized(kind.foundKey), found.count)
+                if found.hasCodeWithoutText {
+                    gallery.post(.recognition, .key("qr.notText"), after: message)
+                } else {
+                    gallery.announce(message)
+                }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 recognitionDidEnd()

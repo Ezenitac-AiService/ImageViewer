@@ -823,10 +823,10 @@ public actor IsolatedDecoderClient {
 
     /// The QR codes of a displayed picture, under the same rules.
     public func readCodes(url: URL, shown: FileSnapshot, generationID: UInt64, source: RecognitionSource,
-                          limits: ResourceLimits = .default) async throws -> [RecognizedCode] {
+                          limits: ResourceLimits = .default) async throws -> RecognizedCodesReply {
         let reply = try await recognize(url, shown) { try await $0.readCodes(generationID: generationID, fileHandle: $1, source: source, limits: limits) }
-        guard reply.generationID == generationID, reply.codes.count <= RecognizedCode.maxCodes, reply.codes.allSatisfy(\.isValid) else { throw RecognitionError.failed }
-        return reply.codes
+        guard reply.generationID == generationID, reply.isValid else { throw RecognitionError.failed }
+        return reply
     }
 
     private func recognize<Reply: Sendable>(_ url: URL, _ shown: FileSnapshot, _ read: @escaping @Sendable (any DecoderXPCTransport, FileHandle) async throws -> Reply) async throws -> Reply {

@@ -338,7 +338,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
     ) {
         recognize(fileHandle, frameIndex, descriptorData, passwordData, ResourceLimits(maxPixelCount: maxPixelCount, maxCompressedFileBytes: maxCompressedBytes),
                   maxReply: RecognizedCodesReply.maxBytes, reply) { image in
-            try RecognizedCodesReply(generationID: generationID, codes: await ImageRecognizer().codes(in: image)).encoded()
+            let found = try await ImageRecognizer().codes(in: image)
+            return try RecognizedCodesReply(generationID: generationID, codes: found.codes, unreadableCount: found.unreadable).encoded()
         }
     }
 

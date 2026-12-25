@@ -388,6 +388,7 @@
 "qr.running" = "Reading QR codes…";
 "qr.preparing" = "Preparing to read QR codes… The first time takes a while.";
 "qr.noCode" = "No QR code was found.";
+"qr.notText" = "A QR code was found, but its content is not text.";
 "qr.failed" = "The QR code could not be read.";
 "qr.timedOut" = "Reading QR codes did not finish within 60 seconds and was stopped.";
 "qr.found" = "QR codes found: %d";
