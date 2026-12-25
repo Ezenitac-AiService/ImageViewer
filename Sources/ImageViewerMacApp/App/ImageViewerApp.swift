@@ -260,8 +260,13 @@ public final class MacViewerModel: ObservableObject {
     var decodeTask: Task<Void, Never>?
     private var slideshowTask: Task<Void, Never>?
     private(set) var activeAccess: FolderAccessGrant?
-    /// The location that a new tab is going to show when it is first seen (`019` T048).
+    /// The location that a new tab is going to show when it is first seen, or that could not be opened yet
+    /// (`019` T048, T114).
     @Published var madeFor: ClosedTabRecord?
+    /// The check of that location that this tab waits for.
+    var placeCheck: UUID?
+    /// That check takes long enough to say so.
+    @Published var isWaitingForPlace = false
     /// Opens tabs behind this one, in the given order; the window coordinator sets it (`019` FR-006).
     var openTabs: ([ClosedTabRecord]) -> Void = { _ in }
     /// Another tab of the window is in front (`019` FR-011).
@@ -366,7 +371,7 @@ public final class MacViewerModel: ObservableObject {
         videoController.teardown()
         // A file that returns keeps its access: a renamed URL could not claim it again.
         if !keepsAccess { takeAccess(to: acquireSecurityScope ? url : nil) }
-        missingLocation = nil
+        leavePlace()
         forgetDetails()
         session = ViewerSession(
             accessMode: .singleFile(url: url),
@@ -412,7 +417,7 @@ public final class MacViewerModel: ObservableObject {
         videoController.teardown()
         // A file that returns keeps its access: a renamed URL could not claim it again.
         if !keepsAccess { takeAccess(to: acquireSecurityScope ? url : nil) }
-        missingLocation = nil
+        leavePlace()
         forgetDetails()
         session = ViewerSession(
             accessMode: .singleFile(url: url),
@@ -483,7 +488,7 @@ public final class MacViewerModel: ObservableObject {
                 localePreference: settings.locale,
                 isSidebarVisible: session.isSidebarVisible
             )
-            missingLocation = nil
+            leavePlace()
             listedRootPath = ContainerLocation.canonicalize(url).path
             thumbnailCoordinator.resetForNewSession()
             startCaptureDateLoadingIfNeeded()
@@ -493,6 +498,7 @@ public final class MacViewerModel: ObservableObject {
                 scheduleDecode(url: first.url, isSlideshowAdvance: false)
             } else {
                 showNoPicture()
+                diagnostic = nil  // an image does this once it is decoded (`019` T130)
             }
             return true
         } catch {
@@ -1615,6 +1621,8 @@ public struct MainViewerView: View {
                 ZStack(alignment: .topTrailing) {
                     if let missing = model.missingLocation {
                         MissingLocationView(model: model, location: missing)
+                    } else if model.isWaitingForPlace {
+                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if model.viewMode == .browser {
                         ThumbnailBrowserView(model: model, coordinator: model.thumbnailCoordinator)
                     } else if model.isTabHidden {

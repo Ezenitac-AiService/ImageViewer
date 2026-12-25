@@ -23,7 +23,7 @@ struct TabFlowTests {
     }
 
     @Test("A background tab comes right after the current one, which stays in front, and loads only when it is shown")
-    func backgroundTabs() throws {
+    func backgroundTabs() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
@@ -35,6 +35,7 @@ struct TabFlowTests {
         #expect(c.front.model === first.model && first.window.tabGroup?.selectedWindow === first.window)
         #expect(b.model.session.entries.isEmpty && b.window.title == "B")
         select(b, f)
+        #expect(await f.shown())
         #expect(c.front.model === b.model)
         #expect(b.model.currentFolderURL?.lastPathComponent == "B" && b.model.session.currentEntry?.id == "img003.png")
         #expect(b.model.viewMode == .browser && b.model.madeFor == nil)
@@ -42,7 +43,7 @@ struct TabFlowTests {
     }
 
     @Test("⌘T opens the same place in front, or an empty start view")
-    func newTab() throws {
+    func newTab() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
@@ -54,6 +55,7 @@ struct TabFlowTests {
         c.front.model?.selectEntry(at: 2)
         c.newTab()
         #expect(tabs(f) == ["-", "A", "A"])
+        #expect(await f.shown())
         #expect(c.front.model === c.tabGroups[0][2].model)
         #expect(c.front.model?.session.currentEntry?.id == "img003.png")
         c.front.model?.selectEntry(at: 0)
@@ -80,22 +82,22 @@ struct TabFlowTests {
         for controller in [archive, b, single] { controller.window.close() }
         #expect(c.controllers.count == 1 && c.closedTabs.records.count == 3)
 
-        c.reopenClosedTab()
+        await f.reopen()
         #expect(c.front.model?.session.accessMode == .singleFile(url: ContainerLocation.canonicalize(file)))
         select(home, f)
-        c.reopenClosedTab()
+        await f.reopen()
         #expect(c.front.model?.session.currentEntry?.id == "img004.png" && c.front.model?.viewMode == .browser)
         #expect(tabs(f) == ["A", "B", "img002.png"])
-        c.reopenClosedTab()
+        await f.reopen()
         #expect(await waitUntil { c.front.model?.isArchiveSession == true && c.front.model?.session.currentEntry?.id == item })
         #expect(c.front.model?.viewMode == .singleImage)
         #expect(c.closedTabs.isEmpty)
-        c.reopenClosedTab()
+        await f.reopen()
         #expect(c.controllers.count == 4)
     }
 
     @Test("A location that is gone is reported and opens no tab; the next one still opens")
-    func unavailable() throws {
+    func unavailable() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
@@ -103,17 +105,71 @@ struct TabFlowTests {
         let gone = try GalleryFixtureBuilder.makeFolder("gone", in: f.files.root)
         for folder in [f.files.b, gone] { c.openTab(place(folder))?.window.close() }
         try FileManager.default.removeItem(at: gone)
-        c.reopenClosedTab()
+        await f.reopen()
         #expect(c.controllers.count == 1)
         #expect(c.front.model?.gallery.notice?.kind == .closedTabUnavailable)
         #expect(c.front.model?.gallery.notice?.text.contains("gone") == true)
         #expect(c.front.model?.gallery.notice?.text.contains("/") == false)
-        c.reopenClosedTab()
+        await f.reopen()
         #expect(tabs(f) == ["A", "B"])
     }
 
+    @Test("A folder, an archive, and a file that cannot be read open no tab, and the message does not call them missing (T114)")
+    func unreadable() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let c = f.coordinator
+        c.open([f.files.a])
+        let folder = ContainerLocation.canonicalize(f.files.b), archive = ContainerLocation.canonicalize(f.files.archive)
+        let file = ContainerLocation.canonicalize(f.files.a).appendingPathComponent("img002.png")
+        let records = [place(f.files.nested), place(f.files.b),
+                       ClosedTabRecord(location: .archive(archive, parentFolder: archive.deletingLastPathComponent()), currentItemID: nil, viewMode: .browser),
+                       ClosedTabRecord(location: .folder(file.deletingLastPathComponent()), currentItemID: "img002.png", viewMode: .singleImage, openedAsSingleFile: true)]
+        for record in records { c.openTab(record)?.window.close() }
+        for url in [folder, archive, file] { try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path) }
+        defer { for url in [folder, archive, file] { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path) } }
+        for name in ["img002.png", "book.cbz", "B"] {
+            c.front.model?.gallery.clearNotice()
+            c.reopenClosedTab()
+            #expect(await waitUntil(timeout: .seconds(5)) { c.front.model?.gallery.notice?.kind == .closedTabUnavailable }, "\(name)")
+            #expect(c.controllers.count == 1, "\(name)")
+            let text = c.front.model?.gallery.notice?.text ?? ""
+            #expect(text.contains(name) && text == String(format: c.front.model?.localized("missing.unreadable") ?? "", name))
+        }
+        c.reopenClosedTab()
+        #expect(await waitUntil { tabs(f) == ["A", "nested"] })
+    }
+
+    @Test("A location that does not answer opens no tab, says so, and is tried again after the others (T114)")
+    func noAnswer() async throws {
+        let volume = SilentVolume()
+        let f = try WindowFixture(locations: volume.access)
+        defer { f.cleanUp() }
+        defer { volume.answer() }
+        let c = f.coordinator
+        c.open([f.files.a])
+        for folder in [f.files.nested, f.files.b] {
+            let tab = try #require(c.openTab(place(folder)))
+            #expect(await waitUntil { tab.model.madeFor == nil })
+            tab.window.close()
+        }
+        volume.silence(["B"])
+        let before = volume.looks(at: "B")
+        // Three requests at once: B, the one before it, and B again, whose check still runs.
+        for _ in 0..<3 { c.reopenClosedTab() }
+        #expect(await waitUntil { tabs(f) == ["A", "nested"] })
+        let notice = c.sessions.compactMap(\.gallery.notice).first
+        #expect(notice?.kind == .closedTabUnavailable && notice?.text == String(format: c.sessions[0].localized("missing.noAnswer"), "B"))
+        #expect(volume.looks(at: "B") == before + 1 && c.closedTabs.records.count <= 1)
+        volume.answer()
+        #expect(await waitUntil { tabs(f).contains("B") || c.closedTabs.records.count == 1 })
+        if !tabs(f).contains("B") { c.reopenClosedTab() }
+        #expect(await waitUntil { tabs(f) == ["A", "nested", "B"] })
+        #expect(c.closedTabs.isEmpty)
+    }
+
     @Test("Closing a window records each of its tabs, and ⌘⇧T opens a new window when none is open")
-    func closingAWindow() throws {
+    func closingAWindow() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
@@ -124,7 +180,7 @@ struct TabFlowTests {
         #expect(c.controllers.isEmpty && c.closedTabs.records.count == 3)
         // A background tab that was never shown counts with the location that it was made for.
         #expect(Set(c.closedTabs.records.map(\.url.lastPathComponent)) == ["A", "B", "nested"])
-        for _ in 0..<3 { c.reopenClosedTab() }
+        for _ in 0..<3 { await f.reopen() }
         #expect(c.tabGroups.count == 1 && Set(tabs(f)) == ["A", "B", "nested"])
     }
 
@@ -138,6 +194,7 @@ struct TabFlowTests {
         model.openArchive(url: f.files.archive)
         #expect(model.isOpeningArchive && model.place?.url.lastPathComponent == "A")
         c.newTab()
+        #expect(await f.shown())
         #expect(c.front.model?.currentFolderURL?.lastPathComponent == "A")
     }
 
@@ -156,7 +213,7 @@ struct TabFlowTests {
     }
 
     @Test("Ten tabs keep their state through 100 rounds, detaching, and merging (SC-002)")
-    func manyRounds() throws {
+    func manyRounds() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
@@ -165,6 +222,7 @@ struct TabFlowTests {
         let all = c.controllers
         for (index, controller) in all.enumerated() {
             select(controller, f)
+            #expect(await f.shown())
             controller.model.zoomBy(factor: 1 + Double(index))
             controller.model.updateGallerySettings { $0.thumbnailCardSize = Double(120 + index * 10) }
         }

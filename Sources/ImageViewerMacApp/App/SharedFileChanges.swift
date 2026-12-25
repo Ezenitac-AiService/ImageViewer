@@ -6,7 +6,27 @@ import SwiftUI
 /// The folder or archive of a window is gone: another window trashed or moved it (`019`, spec Edge
 /// Case "Deleted current folder").
 public struct MissingLocation: Equatable, Sendable {
+    /// Why it is not shown. Each reason has a text of its own, and none claims more than the app knows (T114).
+    public enum Reason: Equatable, Sendable {
+        /// Moved, renamed, or trashed by an operation of the app.
+        case changedInApp
+        case notFound
+        case unreadable
+        /// It did not answer in time, or its volume is not connected.
+        case noAnswer
+
+        var textKey: String {
+            switch self {
+            case .changedInApp: "missing.message"
+            case .notFound: "missing.notFound"
+            case .unreadable: "missing.unreadable"
+            case .noAnswer: "missing.noAnswer"
+            }
+        }
+    }
+
     public let name: String
+    public let reason: Reason
     /// Decides whether an item that appears there is the same one (T098).
     var watch: FileWatch
     var path: String { watch.path }
@@ -475,22 +495,22 @@ extension MacViewerModel {
 
     /// Shows that the location of the window is gone.
     func showMissing(_ url: URL, watch: FileWatch, currentItemID: String?) {
+        show(MissingLocation(name: LogRedactor.sanitize(url.lastPathComponent), reason: .changedInApp, watch: watch,
+                             nearestParent: LocationChecks.nearestFolder(above: url), currentItemID: currentItemID))
+    }
+
+    func show(_ missing: MissingLocation) {
+        let isNew = missingLocation?.reason != missing.reason || missingLocation?.path != missing.path
         showCurrentEntry()
         diagnostic = nil
-        var parent = url.deletingLastPathComponent()
-        var isFolder: ObjCBool = false
-        while !(FileManager.default.fileExists(atPath: parent.path, isDirectory: &isFolder) && isFolder.boolValue), parent.path != "/" {
-            parent = parent.deletingLastPathComponent()
-        }
-        let missing = MissingLocation(name: LogRedactor.sanitize(url.lastPathComponent), watch: watch,
-                                      nearestParent: parent.path == "/" ? nil : parent, currentItemID: currentItemID)
         missingLocation = missing
-        if !isTabHidden { AccessibilityAnnouncer.announce(String(format: localized("missing.message"), missing.name)) }
+        if isNew, !isTabHidden { AccessibilityAnnouncer.announce(String(format: localized(missing.reason.textKey), missing.name)) }
     }
 
     /// Opens a missing location again once the item itself is back.
     func reopenReturnedLocation() {
         guard !isTabHidden else { return }  // when the tab is shown
+        guard madeFor == nil else { return openMadeForPlace() }
         if let missing = missingLocation, missing.watch.isPresent { reopenLocation(at: missing.currentItemID) }
     }
 
@@ -536,11 +556,14 @@ struct MissingLocationView: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "questionmark.folder").font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
-            Text(String(format: model.localized("missing.message"), location.name))
+            Text(String(format: model.localized(location.reason.textKey), location.name))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 420)
-            Button(model.localized("missing.openParent")) { Task { await model.openNearestParent() } }
+            // The folders above one that does not answer do not answer either.
+            if location.reason != .noAnswer {
+                Button(model.localized("missing.openParent")) { Task { await model.openNearestParent() } }
+            }
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

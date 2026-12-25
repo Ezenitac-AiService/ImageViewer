@@ -1,12 +1,58 @@
 import AppKit
 import ImageViewerCore
 
+/// The windows and tabs of the last run while their locations are checked (`019` data-model §3).
+struct RestoringWindows {
+    struct Window {
+        let frontTab: Int
+        /// As they were saved, before anybody knows whether they can be opened.
+        let places: [ClosedTabRecord]
+        var answers: [LocationChecks.Answer?]
+        var host: (controller: ViewerWindowController, tab: Int)?
+
+        /// The tab to show and what is known about it: the saved front tab, or the nearest one that is not gone. It
+        /// waits for no other location. `nil` while that is open, or when no tab is left.
+        func front(isFinal: Bool) -> Int? {
+            for index in Array((0...frontTab).reversed()) + Array((frontTab + 1)..<max(places.count, frontTab + 1)) {
+                switch answers[index] {
+                case .available: return index
+                case .missing(.noAnswer, _): return index
+                case .missing: continue
+                case nil: return isFinal ? index : nil
+                }
+            }
+            return nil
+        }
+
+        /// The tab at `index`, or `nil` when it cannot be opened. Without an answer it stays as it was saved.
+        func place(_ index: Int) -> (place: ClosedTabRecord, isKnown: Bool)? {
+            switch answers[index] {
+            case .available(let place): (place, true)
+            case .missing(.noAnswer, _), nil: (places[index], false)
+            case .missing: nil
+            }
+        }
+    }
+
+    /// The front window first.
+    var windows: [Window]
+    /// Where all locations answer at once, all windows open in one step and in their order.
+    var isInFirstStep = true
+    var areAllAnswered: Bool { windows.allSatisfy { $0.answers.allSatisfy { $0 != nil } } }
+}
+
 /// Saves the open windows and tabs at a normal quit and opens them at the next start (`019` FR-008a, R9,
 /// contract C6).
 extension WindowCoordinator {
     /// The end of the launch. Items from Finder may already have been opened.
     func finishLaunching() {
+        hasLaunched = true
         restoreSavedWindows()
+        endLaunchIfRestored()
+    }
+
+    private func endLaunchIfRestored() {
+        guard hasLaunched, restoring == nil else { return }
         openEmptyWindowIfNeeded()
         guard notRestoredCount > 0, let model = front.model else { return }
         model.gallery.post(.tabsNotRestored, .tabsNotRestored(notRestoredCount))
@@ -21,6 +67,7 @@ extension WindowCoordinator {
             try? store.erase()
             return
         }
+        placeRestored(isFinal: true)  // a quit right after the start
         var grants: [Data] = []
         var known: [String: Int] = [:]
         /// The place of the bookmark for `base`, or `-1`, which counts as not saved.
@@ -37,11 +84,16 @@ extension WindowCoordinator {
         func saved(_ controller: ViewerWindowController) -> SavedWindowList.Tab? {
             guard let place = controller.model.place else { return nil }
             let access = place.grant as? TabAccess
+            if var tab = access?.stored?.tab, let bookmark = access?.stored?.bookmark {
+                // Nobody knows whether it exists, and asking could take any time.
+                tab.grantIndex = grants.firstIndex(of: bookmark) ?? grants.count
+                if tab.grantIndex == grants.count { grants.append(bookmark) }
+                return tab
+            }
             let base = access?.root ?? access?.grant?.url ?? place.url
             let (path, basePath) = (ContainerLocation.canonicalize(place.url).path, ContainerLocation.canonicalize(base).path)
             let relative = path == basePath ? "" : path.hasPrefix(basePath + "/") ? String(path.dropFirst(basePath.count + 1)) : nil
-            let kind: SavedWindowList.Tab.Kind = place.openedAsSingleFile ? .file : place.location.isArchive ? .archive : .folder
-            return .init(grantIndex: relative == nil ? -1 : grantIndex(base), relativePath: relative ?? "", kind: kind,
+            return .init(grantIndex: relative == nil ? -1 : grantIndex(base), relativePath: relative ?? "", kind: place.kind,
                          currentItemID: place.currentItemID, viewMode: place.viewMode)
         }
         let windows = groupsFromFront.compactMap { group -> SavedWindowList.Window? in
@@ -69,8 +121,12 @@ extension WindowCoordinator {
 
     // MARK: Restoring
 
+    /// How long the windows wait for each other, so that they open in the usual order where all locations answer.
+    private static let firstStep = Duration.milliseconds(30)
+
     /// Opens what the last normal quit left, once. The list is emptied first, so that a file that crashes
-    /// the app is not opened again. If that fails, nothing is restored.
+    /// the app is not opened again. If that fails, nothing is restored. All locations are checked side by side, and
+    /// no volume is connected for it.
     func restoreSavedWindows() {
         guard !hasRestored else { return }
         hasRestored = true
@@ -78,45 +134,89 @@ extension WindowCoordinator {
         let list = store.load()
         guard (try? store.erase()) != nil else { return }
         notRestoredCount = list.omittedCount
-        let folders = list.grants.map { grant -> URL? in
-            // A bookmark follows its folder, also into the Trash, and there it counts as gone.
-            guard let url = try? bookmarks.resolveBookmark(grant).url, !url.pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }) else { return nil }
-            return url
-        }
-        // The front window comes last and stays in front.
-        for window in list.windows.reversed() {
-            var tabs = window.tabs.enumerated().compactMap { index, tab in
-                place(tab, in: folders[tab.grantIndex]).map { (index, $0) }
+        guard list.tabCount > 0 else { return }
+        let names = list.grants.map { MacBookmarkStore.expectedURL(of: $0) ?? URL(fileURLWithPath: "/-") }
+        restoring = RestoringWindows(windows: list.windows.map { window in
+            let places = window.tabs.map { tab in
+                ClosedTabRecord(url: SavedWindowList.expectedURL(tab, root: names[tab.grantIndex]) ?? names[tab.grantIndex], kind: tab.kind,
+                                currentItemID: tab.currentItemID, viewMode: tab.viewMode,
+                                grant: TabAccess(grant: nil, root: nil, stored: StoredTab(bookmark: list.grants[tab.grantIndex], tab: tab)))
             }
-            notRestoredCount += window.tabs.count - tabs.count
-            guard !tabs.isEmpty else { continue }
-            let front = tabs.lastIndex { $0.0 <= window.frontTab } ?? 0
-            let shown = tabs.remove(at: front).1
-            let model = openWindow()
-            model.madeFor = shown
-            model.openMadeForPlace()
-            guard let host = frontController else { continue }
-            for (_, tab) in tabs.prefix(front) { _ = addTab(tab, behind: host, ordered: .below) }
-            for (_, tab) in tabs.dropFirst(front).reversed() { _ = addTab(tab, behind: host) }
+            return .init(frontTab: window.frontTab, places: places, answers: places.map { _ in nil })
+        })
+        let folders = list.grants.map { _ in SharedFolder() }
+        for (index, window) in list.windows.enumerated() {
+            for (position, tab) in window.tabs.enumerated() {
+                guard SavedWindowList.expectedURL(tab, root: names[tab.grantIndex]) != nil else {
+                    restoring?.windows[index].answers[position] = .missing(.notFound, nearestParent: nil)  // not from this app
+                    continue
+                }
+                guard let place = restoring?.windows[index].places[position] else { continue }
+                context.locations.check(place, connectsVolume: false, folder: folders[tab.grantIndex]) { [weak self] answer in
+                    guard let self, restoring != nil else { return }
+                    restoring?.windows[index].answers[position] = answer
+                    placeRestored()
+                }
+            }
         }
-        updateVisibility()
+        placeRestored()
+        Task {
+            try? await Task.sleep(for: Self.firstStep)
+            restoring?.isInFirstStep = false
+            placeRestored()
+            try? await Task.sleep(for: LocationChecks.startLimit - Self.firstStep)
+            placeRestored(isFinal: true)
+        }
     }
 
-    /// A checked saved tab, or `nil` when its location is gone or lies outside the allowed folder.
-    private func place(_ tab: SavedWindowList.Tab, in allowed: URL?) -> ClosedTabRecord? {
-        guard let allowed else { return nil }
-        let grant = context.access.grant(for: allowed)  // the bookmark's own URL carries the access
-        let root = ContainerLocation.canonicalize(allowed)
-        guard let url = SavedWindowList.resolve(tab, root: root) else { return nil }
-        let access = TabAccess(grant: grant, root: tab.relativePath.isEmpty && tab.kind != .folder ? nil : root)
-        let folder = url.deletingLastPathComponent()
-        switch tab.kind {
-        case .folder: return ClosedTabRecord(location: .folder(url), currentItemID: tab.currentItemID, viewMode: tab.viewMode, grant: access)
-        case .archive:
-            return ClosedTabRecord(location: .archive(url, parentFolder: folder), currentItemID: tab.currentItemID, viewMode: tab.viewMode, grant: access)
-        case .file:
-            return ClosedTabRecord(location: .folder(folder), currentItemID: url.lastPathComponent, viewMode: tab.viewMode, grant: access,
-                                   openedAsSingleFile: true)
+    /// Opens the windows whose front tab is known, and all other tabs as soon as every location has answered or the
+    /// time is up.
+    private func placeRestored(isFinal: Bool = false) {
+        guard var current = restoring else { return }
+        let isFinal = isFinal || current.areAllAnswered
+        guard isFinal || !current.isInFirstStep else { return }
+        current.isInFirstStep = false
+        restoring = current
+        // The front window comes last and stays in front.
+        for index in current.windows.indices.reversed() where current.windows[index].host == nil {
+            let window = current.windows[index]
+            guard let front = window.front(isFinal: isFinal), let shown = window.place(front) else { continue }
+            let model = openWindow(behind: neighbor(ofWindow: index, in: current))
+            model.madeFor = shown.place
+            if shown.isKnown { model.showPlace(shown.place) } else { model.openMadeForPlace() }
+            guard let host = controllers.last else { continue }
+            current.windows[index].host = (host, front)
+            restoring = current
         }
+        if isFinal {
+            restoring = nil
+            for window in current.windows { addTabs(of: window) }
+        }
+        updateVisibility()
+        let opens = waitingOpens
+        waitingOpens = []
+        for urls in opens { open(urls) }
+        endLaunchIfRestored()
+    }
+
+    private func addTabs(of window: RestoringWindows.Window) {
+        let tabs = window.places.indices.compactMap { index in window.place(index).map { (index, $0.place) } }
+        notRestoredCount += window.places.count - tabs.count
+        guard let (host, front) = window.host else { return }
+        guard controllers.contains(where: { $0 === host }) else {
+            // The user has closed the window meanwhile.
+            for (index, tab) in tabs where index != front { rememberClosed(tab) }
+            return
+        }
+        for (index, tab) in tabs where index < front { _ = addTab(tab, behind: host, ordered: .below) }
+        for (index, tab) in tabs.reversed() where index > front { _ = addTab(tab, behind: host) }
+    }
+
+    /// The window that a late one belongs behind: the restored one before it, or what the user has opened meanwhile.
+    /// `nil` when it belongs in front.
+    private func neighbor(ofWindow index: Int, in restoring: RestoringWindows) -> ViewerWindowController? {
+        let hosts = restoring.windows.map { $0.host?.controller }
+        if let before = hosts.prefix(index).compactMap({ $0 }).last { return before }
+        return controllers.last { controller in !hosts.contains { $0 === controller } }
     }
 }

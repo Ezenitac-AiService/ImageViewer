@@ -138,7 +138,7 @@ struct SavedWindowListTests {
             for folder in [allowed.appendingPathComponent("sub"), outside] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
             for file in [allowed.appendingPathComponent("a.png"), allowed.appendingPathComponent("b.cbz"), outside.appendingPathComponent("x.png")] { try Data([1]).write(to: file) }
             try FileManager.default.createSymbolicLink(at: allowed.appendingPathComponent("link"), withDestinationURL: outside)
-            func path(_ relative: String, _ kind: Tab.Kind) -> String? { SavedWindowList.resolve(tab(relative, kind: kind), root: allowed)?.path }
+            func path(_ relative: String, _ kind: Tab.Kind) -> String? { SavedWindowList.resolve(tab(relative, kind: kind), root: allowed).url?.path }
             #expect(path("", .folder) == allowed.path && path("sub", .folder) == allowed.appendingPathComponent("sub").path)
             #expect(path("a.png", .file) == allowed.appendingPathComponent("a.png").path && path("b.cbz", .archive) != nil)
             for bad in ["..", "../allowed-evil", "sub/../../allowed-evil", "/etc", outside.path, "link", "link/x.png", "./sub", "sub//", "a\0.png", "missing"] {
@@ -146,6 +146,25 @@ struct SavedWindowListTests {
             }
             // The kind has to be right as well.
             #expect(path("a.png", .folder) == nil && path("sub", .file) == nil && path("a.png", .archive) == nil && path("", .file) == nil)
+        }
+    }
+
+    @Test("A folder, an archive, and a file that cannot be read are told apart from missing ones (T114)")
+    func unreadable() throws {
+        try withStore { _, root in
+            let folder = root.appendingPathComponent("sub"), closed = root.appendingPathComponent("closed")
+            for url in [folder, closed] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+            let files = ["b.cbz", "a.png", "closed/inner.png"].map { root.appendingPathComponent($0) }
+            for file in files { try Data([1]).write(to: file) }
+            let locked = [folder, files[0], files[1], closed]
+            for url in locked { try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path) }
+            defer { for url in locked { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path) } }
+            func state(_ relative: String, _ kind: Tab.Kind) -> LocationState { SavedWindowList.resolve(tab(relative, kind: kind), root: root).state }
+            #expect(state("sub", .folder) == .unreadable && state("b.cbz", .archive) == .unreadable && state("a.png", .file) == .unreadable)
+            #expect(state("closed/inner.png", .file) == .unreadable)  // the folder above it is locked
+            #expect(state("none", .folder) == .notFound && state("../x", .folder) == .notFound && state("", .folder) == .available)
+            #expect(SavedWindowList.expectedURL(tab("sub/x", kind: .folder), root: root)?.path == root.path + "/sub/x")
+            #expect(SavedWindowList.expectedURL(tab("../x", kind: .folder), root: root) == nil)
         }
     }
 }

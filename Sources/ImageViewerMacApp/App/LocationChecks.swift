@@ -1,0 +1,167 @@
+import Foundation
+import ImageViewerCore
+import Synchronization
+
+/// How the app looks at locations. Tests put a volume that never answers here.
+struct LocationAccess: Sendable {
+    /// The folder of a stored bookmark; the flag allows connecting its volume.
+    var folder: @Sendable (Data, Bool) -> StoredFolder = { MacBookmarkStore().folder(of: $0, connectsVolume: $1) }
+    /// The item of a saved tab below that folder.
+    var item: @Sendable (SavedWindowList.Tab, URL) -> (url: URL?, state: LocationState) = { SavedWindowList.resolve($0, root: $1) }
+    /// A location that the app knows already.
+    var state: @Sendable (URL, SavedWindowList.Tab.Kind) -> LocationState = { .of($0, isFolder: $1 == .folder) }
+}
+
+/// The folder of one bookmark for all tabs that share it: the first check resolves it, the others wait for that
+/// on their own threads.
+final class SharedFolder: Sendable {
+    private let folder = Mutex<StoredFolder?>(nil)
+
+    func value(_ resolve: () -> StoredFolder) -> StoredFolder {
+        folder.withLock { known in
+            if let known { return known }
+            let found = resolve()
+            known = found
+            return found
+        }
+    }
+}
+
+/// Looks whether the locations of tabs can be opened (`019` FR-008, FR-008a, data-model §3, R9). A look can take any
+/// time on a network volume or a file provider. Each one gets a thread of its own, because looks that never end
+/// would stop all other tasks in Swift's shared thread pool. At most one runs for each location.
+@MainActor
+final class LocationChecks {
+    /// All locations of a start together.
+    static let startLimit = Duration.milliseconds(200)
+    /// A tab that is shown, and `⌘⇧T`.
+    static let shownLimit = Duration.seconds(2)
+
+    enum Answer: Sendable {
+        case available(ClosedTabRecord)
+        case missing(MissingLocation.Reason, nearestParent: URL?)
+    }
+
+    private enum Finding: Sendable {
+        case available(StoredFind?)
+        case missing(MissingLocation.Reason, nearestParent: URL?)
+    }
+
+    /// What a stored bookmark led to. `allowed` carries the access.
+    private struct StoredFind: Sendable { let url, allowed, root: URL }
+
+    private struct Key: Hashable { let path: String, kind: SavedWindowList.Tab.Kind, bookmark: Data? }
+    private struct Asker {
+        let place: ClosedTabRecord
+        let connectsVolume: Bool
+        let answer: @MainActor (Answer) -> Void
+    }
+
+    private let access: LocationAccess
+    private let grants: FolderAccessRegistry
+    private var running: [Key: (connectsVolume: Bool, askers: [Asker])] = [:]
+    var runningCount: Int { running.count }
+
+    init(access: LocationAccess = LocationAccess(), grants: FolderAccessRegistry) {
+        self.access = access
+        self.grants = grants
+    }
+
+    /// Calls `answer` once, whenever the location answers. The caller sets its own time limit.
+    func check(_ place: ClosedTabRecord, connectsVolume: Bool, folder: SharedFolder = SharedFolder(),
+               answer: @escaping @MainActor (Answer) -> Void) {
+        let stored = (place.grant as? TabAccess)?.stored
+        let key = Key(path: place.url.path, kind: place.kind, bookmark: stored?.bookmark)
+        let asker = Asker(place: place, connectsVolume: connectsVolume && stored != nil, answer: answer)
+        guard running[key] == nil else {
+            running[key]?.askers.append(asker)
+            return
+        }
+        running[key] = (connectsVolume, [asker])
+        let access = access
+        let thread = Thread { [weak self] in
+            // `place` holds the access of a known location until the look has ended.
+            let finding = Self.look(at: place, stored: stored, folder: folder, connectsVolume: connectsVolume, access: access)
+            Task { @MainActor in self?.finish(key, finding) }
+        }
+        thread.name = "Location check"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+
+    /// The answer within `limit`, or `noAnswer`.
+    func answer(for place: ClosedTabRecord, connectsVolume: Bool, within limit: Duration) async -> Answer {
+        await withCheckedContinuation { continuation in
+            var isOpen = true
+            func finish(_ answer: Answer) {
+                guard isOpen else { return }
+                isOpen = false
+                continuation.resume(returning: answer)
+            }
+            check(place, connectsVolume: connectsVolume) { finish($0) }
+            Task {
+                try? await Task.sleep(for: limit)
+                finish(.missing(.noAnswer, nearestParent: nil))
+            }
+        }
+    }
+
+    private func finish(_ key: Key, _ finding: Finding) {
+        guard let (connected, askers) = running.removeValue(forKey: key) else { return }
+        for asker in askers {
+            switch finding {
+            case .missing(.noAnswer, _) where asker.connectsVolume && !connected:
+                // It joined a look of the start, which connects no volume.
+                check(asker.place, connectsVolume: true, answer: asker.answer)
+            case .missing(let reason, let parent): asker.answer(.missing(reason, nearestParent: parent))
+            case .available(nil): asker.answer(.available(asker.place))
+            case .available(let found?): asker.answer(.available(record(asker.place, at: found)))
+            }
+        }
+    }
+
+    /// A saved tab with the access of its bookmark.
+    private func record(_ place: ClosedTabRecord, at found: StoredFind) -> ClosedTabRecord {
+        let isAlone = found.url == found.root && place.kind != .folder
+        let access = TabAccess(grant: grants.grant(for: found.allowed), root: isAlone ? nil : found.root)
+        return ClosedTabRecord(url: found.url, kind: place.kind, currentItemID: place.currentItemID, viewMode: place.viewMode, grant: access)
+    }
+
+    // MARK: On the thread of the check
+
+    private nonisolated static func look(at place: ClosedTabRecord, stored: StoredTab?, folder: SharedFolder, connectsVolume: Bool,
+                                         access: LocationAccess) -> Finding {
+        func missing(_ state: LocationState, _ url: URL) -> Finding {
+            switch state {
+            case .unreadable: .missing(.unreadable, nearestParent: nearestFolder(above: url))
+            case .noAnswer: .missing(.noAnswer, nearestParent: nil)  // its folders do not answer either
+            case .available, .notFound: .missing(.notFound, nearestParent: nearestFolder(above: url))
+            }
+        }
+        guard let stored else {
+            let state = access.state(place.url, place.kind)
+            return state == .available ? .available(nil) : missing(state, place.url)
+        }
+        switch folder.value({ access.folder(stored.bookmark, connectsVolume) }) {
+        case .gone: return missing(.notFound, place.url)
+        case .notConnected: return missing(.noAnswer, place.url)
+        case .found(let allowed):
+            let hasAccess = allowed.startAccessingSecurityScopedResource()
+            defer { if hasAccess { allowed.stopAccessingSecurityScopedResource() } }
+            let root = ContainerLocation.canonicalize(allowed)
+            let found = access.item(stored.tab, root)
+            guard let url = found.url else { return missing(found.state, SavedWindowList.expectedURL(stored.tab, root: root) ?? root) }
+            return .available(StoredFind(url: url, allowed: allowed, root: root))
+        }
+    }
+
+    /// The nearest folder above `url` that exists, or `nil` when that is only `/`.
+    nonisolated static func nearestFolder(above url: URL) -> URL? {
+        var parent = url.deletingLastPathComponent()
+        var isFolder: ObjCBool = false
+        while !(FileManager.default.fileExists(atPath: parent.path, isDirectory: &isFolder) && isFolder.boolValue), parent.path != "/" {
+            parent = parent.deletingLastPathComponent()
+        }
+        return parent.path == "/" ? nil : parent
+    }
+}

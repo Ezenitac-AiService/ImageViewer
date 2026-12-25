@@ -60,16 +60,16 @@ No open "NEEDS CLARIFICATION" items.
 | V. Evidence | PASS | R2, R10, R11, and R14 are measured, others cite code or SDK headers. Estimates are marked. |
 | VI. Skeptical verification | PASS | Unproven points become the first tasks of their pull request (see Risks). Each pull request is checked in the packaged app. |
 | VII. Zero Trust | PASS | The helper still receives only read-only file handles and keeps its entitlements (R12). `windows.json` and helper replies are validated as hostile input. Web addresses open only after confirmation (R13). |
-| VII. Honest outcomes (`v6.0.0`) | OPEN | The design names each case (US2 scenario 5, US4 scenario 7, C5–C8). The code complies since T115, T116, and T118, except for unreadable locations (T114) and an old message that stays over an empty folder (T130). Both are in code that is already merged and are closed by PR ⑤. |
+| VII. Honest outcomes (`v6.0.0`) | PASS | The design names each case (US2 scenario 5, US4 scenario 7, C5–C8). The code complies since T114, T115, T116, T118, and T130. T114 and T130 are part of PR ⑤ and were checked in the packaged app on 2026-12-25. |
 | VII. Reversible file operations | PASS | One operation at a time (R4). Closing and quitting keep the safe end of `018`. `windows.json` is emptied, not deleted (R9). |
 | VIII. License, clean-room | PASS | System frameworks and common conventions only. |
 | Safety caps, responsiveness at scale | PASS | New caps in data-model §3–§4. Budget tests for `FolderChange` with 10,000 items, tab switching, and memory. |
-| Target devices (`v6.0.0`) | OPEN | The time and memory limits were measured on the MacBook Neo (R1–R15 and the Verification log up to `aea562a`). T119 checked there what T115–T118 affect, and every limit was met. T127 checks what T114 affects. |
+| Target devices (`v6.0.0`) | PASS | The time and memory limits were measured on the MacBook Neo (R1–R15 and the Verification log up to `aea562a`). T119 checked there what T115–T118 affect, and every limit was met. T127 did the same for T114: restoring 20 tabs takes `412 ms` of `500 ms` there. |
 | Build, lint and test gate (`v6.0.0`) | PASS | Local full run and division of the CI checks: T123, T124 (PR ④), and T128 are done. T119 proved them on the last change of the code in PR ③, `c0ae1b7` (R16). For `macOS 27` they are proven by T134 (R17). |
 | Default behavior stability | PASS | Both new settings default to today's behavior (FR-024). Existing tests pass with one window and no weakened check (SC-011). Independent windows are a stated correction. |
 
-**Gate result**: The design passes `v6.1.0` without violations. Two rows are OPEN, both only for PR ⑤. Pull request ③ does not merge before T115–T118, T129, T123–T125, and T128 are done
-and T119 has proven them. That is the case since 2026-12-25. T114 and T130 are not part of it; the next release waits for T114, T130, and T127.
+**Gate result**: The design passes `v6.1.0` without violations. No row is OPEN since T127 (2026-12-25). Pull request ③ does not merge before T115–T118, T129, T123–T125, and T128 are done
+and T119 has proven them. That is the case since 2026-12-25. T114 and T130 are not part of it; the next release waits for the merge of PR ⑤.
 
 **Post-design re-check**: PASS after one correction. The first design sent the decoded picture to the helper,
 which Principle VII does not allow. The helper now receives a file handle (R12), and FR-021 was reworded.
@@ -187,7 +187,7 @@ T114, T130, and their check T127. It starts from `main` after the pull request f
 | Real photos are recognized less well than test pages (R10) | Disclosed. Manual check M3 |
 | GitHub runners may be slow or missing | The full run is local (R16). GitHub gets one shorter run per commit. A job without a runner is started again and is no failure. Work on the next pull request continues meanwhile |
 | Sanitizer faults that only a slow runner shows appear after the merge | TSan and ASan run on every push to `main`. A failure there is fixed or reverted before the next feature merges |
-| Restoring 20 tabs has no reserve: `370–498 ms` of `500 ms` on the faster development Mac, and `593 ms` once at a first attempt (R16), and T114 adds a check of every location | All locations are checked side by side on threads of their own, with a common limit of `200 ms`, and no front tab waits for another location (data-model §3). T114 measures before and after and may not make it slower than the limit. T119 records the value on the MacBook Neo before the change and T127 after it. If it is over `500 ms` there, the start is made faster in a task of its own before the merge; the limit stays |
+| Restoring 20 tabs has little reserve: `370–498 ms` of `500 ms` on the faster development Mac, and `593 ms` once at a first attempt (R16), and T114 adds a check of every location | All locations are checked side by side on threads of their own, with a common limit of `200 ms`, and no front tab waits for another location (data-model §3). T114 measures before and after and may not make it slower than the limit. On the MacBook Neo it took `403–463 ms` before the change (T119) and `412 ms` after it (T127). If it is ever over `500 ms` there, the start is made faster in a task of its own before the merge; the limit stays |
 | A location on a network volume or in iCloud Drive can take any time to answer ([Apple](https://developer.apple.com/documentation/foundation/improving-performance-and-stability-when-accessing-the-file-system)) | It never blocks the start: its tab stays and is checked when it is shown (C6, T114). Its check holds no thread that other tasks need, and the start connects no volume (R9) |
 | The call that names the browser may still open the app of the site (R13) | Checked in the packaged app (T125): the address opens in the browser. The app of the site opened only with the call used until T117 |
 | A stuck recognition could block all later ones until the app is started again (R12, reported for an older interface on `macOS 27`) | Accepted as a known limit and named in the pull request. Letting the helper end itself was rejected, because it can delay and break the decoding of healthy images (R12) |
@@ -197,4 +197,4 @@ T114, T130, and their check T127. It starts from `main` after the pull request f
 
 ## Complexity Tracking
 
-No constitution violations to justify. The OPEN rows are remaining work, not exceptions.
+No constitution violations to justify.

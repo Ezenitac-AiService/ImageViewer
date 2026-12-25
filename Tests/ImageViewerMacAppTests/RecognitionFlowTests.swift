@@ -235,6 +235,31 @@ struct RecognitionFlowTests {
         #expect(model.session.accessMode == .folder(rootURL: f.a, bookmarkState: .none))
     }
 
+    @Test("The message of a refused archive leaves when a folder without images opens, and stays when a folder cannot be read (T130)")
+    func oldMessage() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        let broken = f.b.appendingPathComponent("broken.cbz")
+        try Data("no archive".utf8).write(to: broken)
+        let empty = try GalleryFixtureBuilder.makeFolder("empty", in: f.root), locked = try GalleryFixtureBuilder.makeFolder("locked", in: f.root)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path) }
+        func refuseArchive() async {
+            model.openArchive(url: broken)
+            #expect(await waitUntil { model.diagnosticMessage == model.localized("error.archiveCorrupt") })
+        }
+        await refuseArchive()
+        #expect(model.openFolder(url: empty, persistBookmark: false))
+        #expect(model.session.entries.isEmpty && model.diagnosticMessage == nil)
+
+        await refuseArchive()
+        #expect(!model.openFolder(url: locked, persistBookmark: false))
+        #expect(model.diagnosticMessage != nil && model.currentFolderURL?.lastPathComponent == "empty")
+        // An old message is gone after that as well.
+        #expect(model.openFolder(url: empty, persistBookmark: false) && model.diagnosticMessage == nil)
+    }
+
     @Test("Zoom, pan, and rotation keep the result")
     func viewChanges() async throws {
         let f = try SessionFixture.build()
