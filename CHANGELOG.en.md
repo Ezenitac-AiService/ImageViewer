@@ -23,7 +23,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` on 2026
 - **Restore windows and tabs (`019`)**: When turned on in Settings (off by default), the windows and tabs of a normal quit open again at the next start. Up to `40` tabs are saved, and a notice gives the number not restored. Nothing is restored after a crash.
 - **Always on Top (`019`)**: Turned on per window in the View menu. It applies to every tab of the window and is off at each start.
 - **Recognize Text (`019`)**: `⇧⌘E` or the context menu of the image reads the Korean and English text of the image on screen. The text is marked on the image; select it by dragging or with `⌘A`, and copy it with `⌘C`. Images inside archives work as well. Everything happens on the Mac and nothing is sent anywhere. The first recognition after installing takes a while, because macOS prepares it; `Esc` cancels.
-- **Read QR Code (`019`)**: `⇧⌘K` finds every QR code in the image, shows its complete content, and copies it. Only `http` and `https` addresses can be opened, in the default browser, after a question that shows the complete address and the site name. Nothing is opened or copied by itself.
+- **Read QR Code (`019`)**: `⇧⌘K` finds every QR code in the image, shows its complete content, and copies it. Only `http` and `https` addresses can be opened, in the default browser, after a question that shows the complete address and the site name. For a code whose content is not text, a notice says so. Nothing is opened or copied by itself.
 - **App icon & repository visual assets**: Transparent `ImageViewer.png` (`1024×1024` RGBA), `packaging/macos/AppIcon.icns` (wired into `Info.plist.in` and `package-macos.sh`), `docs/assets/github-banner.png`, and `docs/assets/web-hero.png`.
 
 ### Fixed
