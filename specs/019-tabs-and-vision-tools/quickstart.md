@@ -179,8 +179,10 @@ Disposable files only.
 | # | Do | Expect |
 |---|----|--------|
 | 1 | Start the slideshow, select files in the browser or show the codes of `qr-web.png`, and open New Folder from Selection, then the question for the address. Wait for two intervals each time | The slideshow has stopped, the picture stays, and the prompt stays |
-| 2 | Turn the confirmation before the Trash off in Settings. Hold the helper still (`kill -STOP`), press `⌥→` toward the large `.zip`, open Rename, let the helper go on (`kill -CONT`), and press Backspace. Turn the confirmation on again | The folder does not change, the prompt stays, and Backspace removes a letter of the name. Nothing is in the Trash |
+| 2 | Turn the confirmation before the Trash off in Settings. Hold the helper still (`kill -STOP`), press `⌥→` toward the large `.zip`, open Rename, let the helper go on (`kill -CONT`), and press Backspace. Turn the confirmation on again | The folder does not change, a message says that moving was cancelled, the prompt stays, and Backspace removes a letter of the name. Nothing is in the Trash |
 | 3 | While the question for an address is shown, drop a damaged `.zip` into the window | The question closes, and a message says that the archive cannot be opened |
+| 4 | Step 2 again, but open the large `.zip` with a click on its card, and type `w` before Backspace. Let the helper go on within `10 s` | The message names the archive, the prompt stays, both keys go to the name, and the archive does not appear. Nothing is in the Trash |
+| 5 | Show a video, open Rename, go to another tab and back | The prompt is there and the video does not play |
 
 ## PR ⑦ Corrections after `2.0.0-alpha.1` (packaged app)
 
