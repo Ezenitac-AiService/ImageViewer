@@ -103,6 +103,8 @@ file, `*-swift-testing.xml`, which this Mac does not get. Its own `compare` find
 that were written, and every timing test left a value. The generated part above is unchanged, except that the
 paths in it are shortened.
 
+`local-check.py` was corrected afterwards, and the next run on this Mac says `PASS`: [macbook-neo-916ff43.md](./macbook-neo-916ff43.md).
+
 State of the Mac: about 7 minutes after its start, when it had become quiet. Safari, Gemini, RunCat, Activity Monitor, and Terminal were open. They
 can only make the values worse.
 
