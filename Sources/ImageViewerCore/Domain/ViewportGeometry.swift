@@ -83,6 +83,42 @@ public enum ViewportGeometry {
         return CGRect(origin: CGPoint(x: originX, y: originY), size: contentSize)
     }
 
+    // MARK: Places on the image (`019` FR-014)
+
+    /// Where the image lies in the view, from the top left corner. A pan is counted upwards.
+    private static func shownRect(imageSize: CGSize, viewportSize: CGSize, transform: ViewTransform, backingScaleFactor: Double) -> CGRect {
+        let size = fittedSize(imageSize: imageSize, viewportSize: viewportSize, quarterTurns: transform.quarterTurns, fitMode: transform.fitMode,
+                              zoomScale: transform.zoomScale, backingScaleFactor: backingScaleFactor)
+        return centeredRect(contentSize: size, viewportSize: viewportSize, panOffset: CGPoint(x: transform.panOffset.x, y: -transform.panOffset.y))
+    }
+
+    /// The point of the view, from its top left corner, that shows a place on the image (`0…1`, from the top left
+    /// corner of the upright image).
+    public static func viewPoint(_ place: CGPoint, imageSize: CGSize, viewportSize: CGSize, transform: ViewTransform, backingScaleFactor: Double) -> CGPoint {
+        let turned = switch transform.quarterTurns {
+        case 1: CGPoint(x: 1 - place.y, y: place.x)
+        case 2: CGPoint(x: 1 - place.x, y: 1 - place.y)
+        case 3: CGPoint(x: place.y, y: 1 - place.x)
+        default: place
+        }
+        let rect = shownRect(imageSize: imageSize, viewportSize: viewportSize, transform: transform, backingScaleFactor: backingScaleFactor)
+        return CGPoint(x: rect.minX + turned.x * rect.width, y: rect.minY + turned.y * rect.height)
+    }
+
+    /// The place on the image that a point of the view shows. It is outside `0…1` beside the image, and `nil` when
+    /// there is no image.
+    public static func imagePoint(_ point: CGPoint, imageSize: CGSize, viewportSize: CGSize, transform: ViewTransform, backingScaleFactor: Double) -> CGPoint? {
+        let rect = shownRect(imageSize: imageSize, viewportSize: viewportSize, transform: transform, backingScaleFactor: backingScaleFactor)
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        let turned = CGPoint(x: (point.x - rect.minX) / rect.width, y: (point.y - rect.minY) / rect.height)
+        return switch transform.quarterTurns {
+        case 1: CGPoint(x: turned.y, y: 1 - turned.x)
+        case 2: CGPoint(x: 1 - turned.x, y: 1 - turned.y)
+        case 3: CGPoint(x: 1 - turned.y, y: turned.x)
+        default: turned
+        }
+    }
+
     /// The manual scale (relative to fit) that shows the image as large as `transform` does now,
     /// clamped to `ViewTransform.minZoom…maxZoom` (`018` T089). Zooming from Actual Size starts here,
     /// so the first step does not jump to a scale relative to fit.

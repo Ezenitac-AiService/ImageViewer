@@ -93,6 +93,13 @@ def split(tests: Sequence[str]) -> Dict[str, List[str]]:
     return parts
 
 
+def report_beside(asked: pathlib.Path) -> pathlib.Path:
+    """The file with the results of Swift Testing. The test tool of Xcode writes it beside the one that was asked for. The
+    one of the Command Line Tools writes everything into the asked file."""
+    beside = asked.with_name(f"{asked.stem}-swift-testing.xml")
+    return beside if beside.exists() else asked
+
+
 def compare(expected: Sequence[str], report: pathlib.Path) -> List[str]:
     """The differences between the tests that had to run and those in the report of the test tool."""
     try:
@@ -311,13 +318,12 @@ class Run:
             report = step.log.with_suffix(".xml")
             step.command = ["swift", "test", "--skip-build", "--no-parallel", *selection, "--xunit-output", str(report), *VARIANTS[name], *SWIFT_6]
             steps.append(step)
-            # The tool writes the report of Swift Testing beside the one that was asked for.
-            reports.append(report.with_name(f"{report.stem}-swift-testing.xml"))
+            reports.append(report)
         results = run_together(steps, self.root)
         for name, step, report, result in zip(chosen, steps, reports, results):
             expected = self.tests[name][part]
             result.tests = len(expected)
-            result.problems += compare(expected, report)
+            result.problems += compare(expected, report_beside(report))
             if part == "timing":
                 measured = read_values(step.log.read_text(encoding="utf-8", errors="replace"))
                 result.problems += without_value(expected, measured) + [f"damaged value: {line}" for line in measured.damaged]

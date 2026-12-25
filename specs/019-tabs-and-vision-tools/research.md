@@ -321,8 +321,8 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   **Open risk [REPORTED]**: On that image accurate recognition fails with `e5rtError`, because the model cannot be prepared without a Neural Engine ([clipsody
   #13](https://github.com/tillackt/clipsody/pull/13)). Not checked here. The pull request for `macOS 27` has to try `ImageRecognizerTests` there first.
 - **Widened limits [CODE]**: Two existed only for CI: `PerfBudget.scaled` allowed three times every limit when `CI` is set (since `017`), and
-  `RecognitionPerfTests` allows `30 s` in a virtual machine (`440dffa`). The limits on a Mac were never changed. T124 took the timing tests out of
-  CI and removed the first, T128 removes the second. The factor `10` for TSan and ASan stays, because these tools slow the app down themselves.
+  `RecognitionPerfTests` allowed `30 s` in a virtual machine (`440dffa`). The limits on a Mac were never changed. T124 took the timing tests out of
+  CI and removed the first, T128 removed the second. The factor `10` for TSan and ASan stays, because these tools slow the app down themselves.
 - **Original limits on the development Mac [MEASURED]** (2026-12-24, tree of `aea562a`, timing suites alone): all pass at the first attempt.
   12 MP recognition `0.93 s` (limit `3 s`), longest block with 10,000 items `60 ms` (limit `100 ms`), and restoring 20 tabs delays the first image
   by `410–489 ms` in four runs (limit `500 ms`). The last one has almost no reserve, and the value of the MacBook Neo was not recorded.
@@ -331,13 +331,13 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   so each commit on `main` needs its own group. `release.yml` checks out no tag, so a start by hand builds the chosen branch and not the tag that was typed in. T124 closed both.
 - **Missing values [CODE]**, before T123: every test file with a time limit reported in its own way or not at all. `FilterPerfTests`, `ViewerPerformanceTests`, and the
   limits in `FileOrganizationFlowTests` and `ViewLockFlowTests` printed no value, `SelectionPerfTests` printed some, and the others printed theirs without the limit. An
-  earlier version of this note named 6 files without a value; three of them did print one. Since T123 all of them print one form, except `RecognitionPerfTests`, which follows in pull request ③ (T128).
+  earlier version of this note named 6 files without a value; three of them did print one. Since T123 all of them print one form, `RecognitionPerfTests` since T128.
 - **The local full run as one command [MEASURED]** (T123, commit `7a8ba4f` of pull request ④, development Mac, already built files, 2026-12-25): pass in `9.0 min`,
   635 tests in each variant. Timing tests `88 s`, `164 s`, and `123 s`, all other tests side by side `126 s`, packaging and launch about `20 s`. Every limit was met at the first
-  attempt. The highest share of its limit had restoring 20 tabs, with `459 ms` of `500 ms`; the run before gave `370 ms`. Text recognition is not in it, because its tests
-  come with pull request ③.
+  attempt. The highest share of its limit had restoring 20 tabs, with `459 ms` of `500 ms`; the run before gave `370 ms`. Text recognition was not in it, because its tests
+  come with pull request ③. With them the run takes `9.9 min` for 710 tests in each variant (T128, `480534b`).
 - **Restoring 20 tabs has no reserve [MEASURED]**: The run of T124 (`47bd392`) needed a second attempt: `593 ms`, then `498 ms`, with a limit of `500 ms`. With the runs before
-  (`410–489 ms` in four, then `370 ms` and `459 ms`), one of seven went over it at the first attempt, on the faster of the two Macs and without a change of the app.
+  (`410–489 ms` in four, then `370 ms` and `459 ms`) and the one after it (T128, `383 ms`), one of eight went over it at the first attempt, on the faster of the two Macs and without a change of the app.
 - **Size of the pull requests**: Pull request ③ has 56 files and 3,880 added lines. Google recommends one self-contained change and calls 1,000 lines usually too large
   ([Small CLs](https://google.github.io/eng-practices/review/developer/small-cls.html)), and DORA recommends [small
   batches](https://dora.dev/capabilities/working-in-small-batches/). So the checks (④) and the correction to US2 (⑤) get their own.

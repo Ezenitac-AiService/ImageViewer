@@ -156,8 +156,8 @@ Rules:
 - For every zoom, pan, and quarter turn, a box covers the same pixels of the image.
 - `⌘C` copies the selection, or everything, while a text result is shown, and the complete content of the
   chosen code while QR codes are shown. A focused text field keeps `⌘C`.
-- Opening another location puts a recognition, its result, and the old picture away, also for a folder or archive without images and for an
-  archive that asks for its password. An opening that fails or is cancelled keeps them.
+- Opening another location puts a recognition, its result, and the old picture away, also for a folder without images, for a video, and
+  for an archive that asks for its password. An opening that fails or is cancelled keeps them. An archive without images cannot be opened, so it fails.
 - An animated image shows the frame that was read until the result is closed.
 - Recognized content never appears in logs, error messages, settings, or `windows.json`.
 

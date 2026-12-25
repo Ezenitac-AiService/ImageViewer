@@ -34,6 +34,18 @@ struct SessionFixture {
                               context: access.map { ViewerAppContext(settingsStore: store, access: $0) } ?? ViewerAppContext(settingsStore: store))
     }
 
+    /// An archive with these files of folder A, made by the system's own tool.
+    func zip(_ files: [String], password: String? = nil, named name: String = "made.zip") throws -> URL {
+        let archive = b.appendingPathComponent(name)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        process.currentDirectoryURL = a
+        process.arguments = ["-q"] + (password.map { ["-P", $0] } ?? []) + [archive.path] + files
+        try process.run()
+        process.waitUntilExit()
+        return archive
+    }
+
     func session(organizer: FileOrganizing = SystemFileOrganizer(), trash custom: TrashFileOperator? = nil) -> MacViewerModel {
         MacViewerModel(
             context: context,

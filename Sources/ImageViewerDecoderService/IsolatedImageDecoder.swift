@@ -303,6 +303,83 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         }
     }
 
+    // MARK: Recognition (`019` contract C7)
+
+    private let recognitions = RunningRecognitions()
+
+    /// Ends what is still running. Called when the connection is closed: nobody waits for the result any more.
+    func cancelRecognitions() { recognitions.cancelAll() }
+
+    public func recognizeText(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        frameIndex: Int,
+        descriptorData: Data?,
+        passwordData: Data?,
+        maxPixelCount: Int64,
+        maxCompressedBytes: Int64,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    ) {
+        recognize(fileHandle, frameIndex, descriptorData, passwordData, ResourceLimits(maxPixelCount: maxPixelCount, maxCompressedFileBytes: maxCompressedBytes),
+                  maxReply: RecognitionReply.maxBytes, reply) { image in
+            try RecognitionReply(generationID: generationID, text: await ImageRecognizer().text(in: image)).encoded()
+        }
+    }
+
+    public func readQRCodes(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        frameIndex: Int,
+        descriptorData: Data?,
+        passwordData: Data?,
+        maxPixelCount: Int64,
+        maxCompressedBytes: Int64,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    ) {
+        recognize(fileHandle, frameIndex, descriptorData, passwordData, ResourceLimits(maxPixelCount: maxPixelCount, maxCompressedFileBytes: maxCompressedBytes),
+                  maxReply: RecognizedCodesReply.maxBytes, reply) { image in
+            let found = try await ImageRecognizer().codes(in: image)
+            return try RecognizedCodesReply(generationID: generationID, codes: found.codes, unreadableCount: found.unreadable).encoded()
+        }
+    }
+
+    private func recognize(_ fileHandle: FileHandle, _ frameIndex: Int, _ descriptorData: Data?, _ passwordData: Data?, _ limits: ResourceLimits,
+                           maxReply: Int, _ reply: @escaping (Data?, NSNumber?) -> Void, _ read: @escaping @Sendable (CGImage) async throws -> Data) {
+        let answer = RecognitionAnswer(reply: reply)
+        do {
+            let image = try autoreleasepool {
+                try recognizedPicture(fileHandle: fileHandle, frameIndex: frameIndex, descriptorData: descriptorData, passwordData: passwordData, limits: limits)
+            }
+            recognitions.start {
+                do {
+                    let data = try await read(image.value)
+                    guard data.count <= maxReply else { throw ViewerError.fileTooLarge }
+                    answer.reply(data, nil)
+                } catch {
+                    answer.reply(nil, NSNumber(value: (error as? ViewerError ?? .decodeFailed).rawValue))
+                }
+            }
+        } catch let error as ArchiveError {
+            reply(nil, NSNumber(value: Self.mapArchiveError(error).rawValue))
+        } catch {
+            reply(nil, NSNumber(value: (error as? ViewerError ?? .decodeFailed).rawValue))
+        }
+    }
+
+    /// The picture as it is displayed: decoded again from the file with the same limits, colors, and orientation.
+    private func recognizedPicture(fileHandle: FileHandle, frameIndex: Int, descriptorData: Data?, passwordData: Data?,
+                                   limits: ResourceLimits) throws -> UncheckedImage {
+        let data: Data
+        if let descriptorData {
+            guard let descriptor = try? JSONDecoder().decode(ArchiveEntryDescriptor.self, from: descriptorData) else { throw ViewerError.decodeFailed }
+            data = try ZipArchiveReader.extractEntryData(fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData)
+        } else {
+            data = try readBoundedData(from: fileHandle, maxBytes: limits.maxCompressedFileBytes)
+        }
+        let format = try MagicByteSniffer.detect(leadingBytes: data.prefix(64))
+        return UncheckedImage(value: try decodeCGImageAndEnvelope(data: data, format: format, generationID: 0, frameIndex: max(0, frameIndex), limits: limits).0)
+    }
+
     private static func mapArchiveError(_ error: ArchiveError) -> ViewerError {
         switch error {
         case .zipBombExceeded, .tooManyEntries:
@@ -510,4 +587,30 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return surface
     }
+}
+
+/// `CGImage` never changes after it was made.
+private struct UncheckedImage: @unchecked Sendable { let value: CGImage }
+
+/// The reply block of an XPC call may be called from any thread, once.
+private struct RecognitionAnswer: @unchecked Sendable { let reply: (Data?, NSNumber?) -> Void }
+
+/// The recognitions of one connection.
+private final class RunningRecognitions: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+
+    func start(_ work: @escaping @Sendable () async -> Void) {
+        let id = UUID()
+        lock.withLock {
+            tasks[id] = Task.detached(priority: .userInitiated) { [weak self] in
+                await work()
+                self?.end(id)
+            }
+        }
+    }
+
+    private func end(_ id: UUID) { lock.withLock { tasks[id] = nil } }
+
+    func cancelAll() { lock.withLock { tasks.values.forEach { $0.cancel() } } }
 }

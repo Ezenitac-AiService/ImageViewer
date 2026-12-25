@@ -294,3 +294,170 @@ struct IsolatedDecoderClientTests {
         #expect(entries.allSatisfy { coordinator.states[$0.id] == .ready })
     }
 }
+
+// MARK: - Recognition (`019` T063, contract C7)
+
+/// Replies to a recognition as the test says, and decodes nothing.
+private final class RecognitionTransport: DecoderXPCTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _invalidateCount = 0
+    var invalidateCount: Int { lock.withLock { _invalidateCount } }
+    private let onInvalidate = AsyncStream<Void>.makeStream()
+    let answer: @Sendable (UInt64) async throws -> RecognitionReply
+
+    init(_ answer: @escaping @Sendable (UInt64) async throws -> RecognitionReply) { self.answer = answer }
+
+    func recognizeText(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognitionReply {
+        try await answer(generationID)
+    }
+    /// As a live connection: the call ignores cancellation and ends only when the connection is closed.
+    func waitForInvalidation() async { for await _ in onInvalidate.stream { return } }
+    func invalidate() async {
+        lock.withLock { _invalidateCount += 1 }
+        onInvalidate.continuation.finish()
+    }
+
+    func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata { throw ViewerError.decodeFailed }
+    func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.decodeFailed }
+    func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.decodeFailed }
+    func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult { throw ViewerError.decodeFailed }
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.decodeFailed }
+    func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.decodeFailed }
+}
+
+@Suite("019 Recognition over its own connection (T063)")
+struct RecognitionClientTests {
+    private static func line(_ text: String, x: Double = 0.1) -> RecognizedTextLine {
+        let box = NormalizedQuad(x: x, y: 0.1, width: 0.2, height: 0.05)
+        return RecognizedTextLine(text: text, box: box, characterBoxes: Array(repeating: box, count: text.count))
+    }
+    private static let hello = RecognizedText(lines: [line("Hello")])
+
+    private func withFile(_ body: (URL, FileSnapshot) async throws -> Void) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("iv-recognize-\(UUID().uuidString).png")
+        try Data("first".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await body(url, try #require(FileSnapshot(of: url)))
+    }
+
+    /// The transports that a client made, in order.
+    private final class Made: @unchecked Sendable {
+        private let lock = NSLock()
+        private var made: [RecognitionTransport] = []
+        var all: [RecognitionTransport] { lock.withLock { made } }
+        func add(_ transport: RecognitionTransport) -> RecognitionTransport { lock.withLock { made.append(transport) }; return transport }
+    }
+
+    @Test("A result arrives over a connection of its own, which is closed afterwards")
+    func success() async throws {
+        try await withFile { url, shown in
+            let made = Made()
+            let client = IsolatedDecoderClient { made.add(RecognitionTransport { RecognitionReply(generationID: $0, text: Self.hello) }) }
+            _ = try? await client.decodeThumbnail(url: url, generationID: 1)
+            for id in [2, 3] as [UInt64] {
+                let text = try await client.recognizeText(url: url, shown: shown, generationID: id, source: .frame(0))
+                #expect(text == Self.hello)
+            }
+            #expect(made.all.count == 3 && made.all[0].invalidateCount == 0, "the connection for decoding is not touched")
+            #expect(made.all.dropFirst().allSatisfy { $0.invalidateCount > 0 })
+        }
+    }
+
+    @Test("A reply for another request, or one that breaks the rules, gives no result at all")
+    func invalidReplies() async throws {
+        var outside = Self.line("Outside")
+        outside.box.topLeft.x = 1.5
+        let replies: [@Sendable (UInt64) -> RecognitionReply] = [
+            { RecognitionReply(generationID: $0 &+ 1, text: Self.hello) },
+            { [outside] in RecognitionReply(generationID: $0, text: RecognizedText(lines: [Self.line("ok"), outside])) },
+            { RecognitionReply(generationID: $0, text: RecognizedText(lines: [Self.line("two\nlines")])) },
+        ]
+        try await withFile { url, shown in
+            for reply in replies {
+                let client = IsolatedDecoderClient { RecognitionTransport { reply($0) } }
+                await #expect(throws: RecognitionError.failed) { try await client.recognizeText(url: url, shown: shown, generationID: 7, source: .frame(0)) }
+            }
+        }
+    }
+
+    @Test("Data that is too large, broken, or has numbers out of range is refused before it is used")
+    func replyData() throws {
+        let good = try RecognitionReply(generationID: 1, text: Self.hello).encoded()
+        #expect(RecognitionReply(data: good)?.text.fullText == "Hello")
+        #expect(RecognitionReply(data: good.dropLast()) == nil && RecognitionReply(data: Data()) == nil)
+        #expect(RecognitionReply(data: good + Data(repeating: 0x20, count: RecognitionReply.maxBytes)) == nil)
+        let text = String(decoding: good, as: UTF8.self)
+        #expect(RecognitionReply(data: Data(text.replacingOccurrences(of: "0.1", with: "7.1").utf8)) == nil)
+        #expect(RecognitionReply(data: Data(text.replacingOccurrences(of: "0.1", with: "1e999").utf8)) == nil)
+    }
+
+    @Test("A file that changed after it was shown gives that message, not a result", arguments: [true, false])
+    func changedFile(whileRunning: Bool) async throws {
+        try await withFile { url, shown in
+            let client = IsolatedDecoderClient {
+                RecognitionTransport { id in
+                    if whileRunning { try Data("second, longer".utf8).write(to: url) }
+                    return RecognitionReply(generationID: id, text: Self.hello)
+                }
+            }
+            if !whileRunning { try Data("second, longer".utf8).write(to: url) }
+            await #expect(throws: RecognitionError.imageChanged) { try await client.recognizeText(url: url, shown: shown, generationID: 1, source: .frame(0)) }
+            // Gone altogether.
+            try FileManager.default.removeItem(at: url)
+            await #expect(throws: RecognitionError.imageChanged) { try await client.recognizeText(url: url, shown: shown, generationID: 2, source: .frame(0)) }
+        }
+    }
+
+    @Test("Cancelling ends it at once by closing its connection, also when the helper does not react")
+    func cancelling() async throws {
+        try await withFile { url, shown in
+            let made = Made()
+            let client = IsolatedDecoderClient {
+                let transport = Holder()
+                let live = RecognitionTransport { _ in
+                    await transport.value?.waitForInvalidation()
+                    throw ViewerError.helperCrashed
+                }
+                transport.value = live
+                return made.add(live)
+            }
+            let work = Task { try await client.recognizeText(url: url, shown: shown, generationID: 1, source: .frame(0)) }
+            while made.all.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+            try await Task.sleep(for: .milliseconds(20))
+            let start = ContinuousClock.now
+            work.cancel()
+            await #expect(throws: CancellationError.self) { try await work.value }
+            #expect(start.duration(to: .now) < .seconds(5) && made.all[0].invalidateCount > 0)
+            #expect(await client.healthState == .idle)
+        }
+    }
+    private final class Holder: @unchecked Sendable { weak var value: RecognitionTransport? }
+
+    @Test("A recognition that takes too long ends with its own message, and decoding goes on")
+    func timeout() async throws {
+        #expect(await IsolatedDecoderClient().recognitionTimeout == .seconds(60))
+        try await withFile { url, shown in
+            let made = Made()
+            let client = IsolatedDecoderClient(recognitionTimeout: .milliseconds(60)) {
+                made.add(RecognitionTransport { _ in
+                    try await Task.sleep(for: .seconds(30))
+                    throw ViewerError.helperCrashed
+                })
+            }
+            _ = try? await client.decodeThumbnail(url: url, generationID: 1)
+            await #expect(throws: RecognitionError.timedOut) { try await client.recognizeText(url: url, shown: shown, generationID: 2, source: .frame(0)) }
+            #expect(made.all[0].invalidateCount == 0 && made.all[1].invalidateCount > 0)
+            #expect(await client.healthState == .idle)
+        }
+    }
+
+    @Test("A helper that stops during a recognition is reported, and is not tried again by itself")
+    func crash() async throws {
+        try await withFile { url, shown in
+            let made = Made()
+            let client = IsolatedDecoderClient { made.add(RecognitionTransport { _ in throw ViewerError.helperCrashed }) }
+            await #expect(throws: RecognitionError.failed) { try await client.recognizeText(url: url, shown: shown, generationID: 1, source: .frame(0)) }
+            #expect(made.all.count == 1)
+        }
+    }
+}

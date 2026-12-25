@@ -31,6 +31,10 @@ extension MacViewerModel {
             Task { await self?.copyCurrentImage() }
         })
         menu.addItem(ClosureMenuItem(title: localized("menu.revealInFinder")) { [weak self] in self?.revealCurrentInFinder() })
+        if canRecognize {
+            menu.addItem(ClosureMenuItem(title: localized("menu.recognizeText")) { [weak self] in self?.recognizeText() })
+            menu.addItem(ClosureMenuItem(title: localized("menu.readQRCode")) { [weak self] in self?.readQRCodes() })
+        }
         menu.addItem(.separator())
         menu.addItem(ClosureMenuItem(title: localized("menu.rotateCW")) { [weak self] in self?.rotateClockwise() })
         menu.addItem(ClosureMenuItem(title: localized("menu.rotateCCW")) { [weak self] in self?.rotateCounterClockwise() })

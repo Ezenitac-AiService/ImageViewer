@@ -26,6 +26,8 @@ public protocol ClipboardAndFinderPresenting {
     /// Puts every file on the clipboard with one write (`018` T082).
     func copyFileReferences(urls: [URL]) async -> Bool
     func copyImage(_ image: CGImage) async -> Bool
+    /// Plain text, only when the user asks for it (`019` FR-018).
+    func copyText(_ text: String) async -> Bool
     func chooseDestinationFolder(suggestedURL: URL?) -> URL?
 }
 
@@ -217,6 +219,13 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
             let item = NSPasteboardItem()
             item.setData(pngData, forType: .png)
             return pasteboard.writeObjects([item])
+        }
+    }
+
+    public func copyText(_ text: String) async -> Bool {
+        await write { pasteboard in
+            pasteboard.clearContents()
+            return pasteboard.setString(text, forType: .string)
         }
     }
 

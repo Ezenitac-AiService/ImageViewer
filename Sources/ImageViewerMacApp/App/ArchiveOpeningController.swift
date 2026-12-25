@@ -144,6 +144,7 @@ extension MacViewerModel {
         if index.hasEncryptedEntries {
             pendingEncryptedArchiveURL = url
             archivePasswordFailure = nil
+            showNoPicture()  // until the password is there
         } else if let current = session.currentEntry {
             scheduleDecode(url: current.url, isSlideshowAdvance: false)
         }

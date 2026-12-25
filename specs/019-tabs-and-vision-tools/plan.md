@@ -61,16 +61,16 @@ No open "NEEDS CLARIFICATION" items.
 | V. Evidence | PASS | R2, R10, R11, and R14 are measured, others cite code or SDK headers. Estimates are marked. |
 | VI. Skeptical verification | PASS | Unproven points become the first tasks of their pull request (see Risks). Each pull request is checked in the packaged app. |
 | VII. Zero Trust | PASS | The helper still receives only read-only file handles and keeps its entitlements (R12). `windows.json` and helper replies are validated as hostile input. Web addresses open only after confirmation (R13). |
-| VII. Honest outcomes (`v6.0.0`) | OPEN | The design names each case (US2 scenario 5, US4 scenario 7, C5–C8). The code does not comply yet: unreadable locations (T114), results that outlive their location (T115), codes without text (T116), frames of animated images (T118). T114 is in code that PR ② merged and is closed by PR ⑤. |
+| VII. Honest outcomes (`v6.0.0`) | OPEN | The design names each case (US2 scenario 5, US4 scenario 7, C5–C8). The code complies since T115, T116, and T118, except for unreadable locations (T114) and an old message that stays over an empty folder (T130). Both are in code that is already merged and are closed by PR ⑤. |
 | VII. Reversible file operations | PASS | One operation at a time (R4). Closing and quitting keep the safe end of `018`. `windows.json` is emptied, not deleted (R9). |
 | VIII. License, clean-room | PASS | System frameworks and common conventions only. |
 | Safety caps, responsiveness at scale | PASS | New caps in data-model §3–§4. Budget tests for `FolderChange` with 10,000 items, tab switching, and memory. |
-| Target devices (`v6.0.0`) | OPEN | The time and memory limits were measured on the MacBook Neo (R1–R15 and the Verification log up to `aea562a`). T119 checks there what T115–T118 affect, T127 what T114 affects. |
-| Build, lint and test gate (`v6.0.0`) | OPEN | Local full run and division of the CI checks: T123 and T124 are done (PR ④), T128 is open. T119 proves them for PR ③ (R16). |
+| Target devices (`v6.0.0`) | OPEN | The time and memory limits were measured on the MacBook Neo (R1–R15 and the Verification log up to `aea562a`). T119 checked there what T115–T118 affect, and every limit was met. T127 checks what T114 affects. |
+| Build, lint and test gate (`v6.0.0`) | PASS | Local full run and division of the CI checks: T123, T124 (PR ④), and T128 are done. T119 proved them on the last change of the code in PR ③, `c0ae1b7` (R16). |
 | Default behavior stability | PASS | Both new settings default to today's behavior (FR-024). Existing tests pass with one window and no weakened check (SC-011). Independent windows are a stated correction. |
 
-**Gate result**: The design passes `v6.0.0` without violations. Three rows are OPEN. Pull request ③ does not merge before T115–T118, T123–T125, and T128 are done
-and T119 has proven them. T114 is not part of it; the next release waits for T114 and T127.
+**Gate result**: The design passes `v6.0.0` without violations. Two rows are OPEN, both only for PR ⑤. Pull request ③ does not merge before T115–T118, T129, T123–T125, and T128 are done
+and T119 has proven them. That is the case since 2026-12-25. T114 and T130 are not part of it; the next release waits for T114, T130, and T127.
 
 **Post-design re-check**: PASS after one correction. The first design sent the decoded picture to the helper,
 which Principle VII does not allow. The helper now receives a file handle (R12), and FR-021 was reworded.
@@ -166,9 +166,9 @@ The local full run as one command (T123) and the shorter CI (T124). It changes n
 constitution, the public documents, and the documents of `019` in their present state, so that PR ③ gets the same files back from `main`. It merges
 before PR ③. It has to be opened before 2026-12-25, also as a draft; otherwise T123 and T124 are done in PR ③ (Constitution "Transition to `macOS 27`").
 
-### PR ⑤ Locations that cannot be read or do not answer (US2, FR-008, FR-008a)
+### PR ⑤ Locations that cannot be read or do not answer, and an old message over an empty folder (US1, US2, FR-008, FR-008a)
 
-T114 and its check T127. It starts from `main` after the pull request for `macOS 27` and merges before the next release.
+T114, T130, and their check T127. It starts from `main` after the pull request for `macOS 27` and merges before the next release.
 
 ## Risks
 

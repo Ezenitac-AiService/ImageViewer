@@ -10,12 +10,14 @@ Checks:
 - 018 US1 (Constitution v5.0.0): macOS 26+ platform baseline. No `macos-15` runners in workflows,
   `LSMinimumSystemVersion` 26.0 in both plist templates, `.macOS(.v26)` in Package.swift, no
   macOS 15 support claims in current docs, and no `#available` guard at or below the baseline.
+- 019 FR-019, FR-021: no network entitlement for the app or the helper, and `Vision` only in the isolated helper.
 - 019 T124 (Constitution v6.0.0): which checks GitHub runs, and when. See `check_division_of_checks`.
 """
 
 from __future__ import annotations
 
 import pathlib
+import plistlib
 import re
 import sys
 
@@ -231,6 +233,31 @@ def check_release_version(root: pathlib.Path) -> list[str]:
     return []
 
 
+ENTITLEMENTS = ("packaging/macos/ImageViewer.entitlements", "packaging/macos/DecoderService.entitlements")
+VISION_IMPORT_RE = re.compile(r"(?:^|;)\s*(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:\w+\s+)?Vision(?:Kit)?\b")
+
+
+def check_recognition_boundary(root: pathlib.Path) -> list[str]:
+    """019 FR-019, FR-021: recognition needs no network and reads untrusted pictures only in the isolated helper."""
+    errors: list[str] = []
+    for rel in ENTITLEMENTS:
+        try:
+            with (root / rel).open("rb") as file:
+                rights = plistlib.load(file)
+        except (OSError, ValueError, plistlib.InvalidFileException) as error:
+            errors.append(f"{rel} cannot be read: {type(error).__name__}")
+            continue
+        errors.extend(f"{rel} must not have the network entitlement {key}" for key in rights if key.startswith("com.apple.security.network"))
+    for path in sorted((root / "Sources").rglob("*.swift")):
+        rel = path.relative_to(root)
+        if rel.parts[1] == "ImageViewerDecoderService":
+            continue
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if VISION_IMPORT_RE.search(line):
+                errors.append(f"{rel}:{lineno} imports Vision outside Sources/ImageViewerDecoderService")
+    return errors
+
+
 # 019 T124: the ruleset of `main` requires these names.
 REQUIRED_JOBS = {
     "ci.yml": "Build, Test & Sanitizers (macos-26)",
@@ -340,6 +367,7 @@ def run_all(root: pathlib.Path) -> list[str]:
     errors.extend(check_stale_active_claims(root))
     errors.extend(check_platform_baseline(root))
     errors.extend(check_release_version(root))
+    errors.extend(check_recognition_boundary(root))
     errors.extend(check_division_of_checks(root))
     return errors
 
@@ -351,7 +379,7 @@ def main() -> int:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
-    print("OK: Repository governance checks passed (SC-001, SC-002, SC-006, SC-007, 018 macOS 26 baseline, 019 division of checks).")
+    print("OK: Repository governance checks passed (SC-001, SC-002, SC-006, SC-007, 018 macOS 26 baseline, 019 recognition boundary and division of checks).")
     return 0
 
 

@@ -56,8 +56,11 @@ Expected: all pass, every test ran once in every variant, no skipped test, and u
 On the MacBook Neo, with the same commit as the full run, other apps closed, and the power adapter connected:
 
 ```bash
-swift test --no-parallel --filter 'PerfTests' -Xswiftc -swift-version -Xswiftc 6
+python3 packaging/verify/neo-check.py
 ```
+
+It runs the recognition tests and the timing tests alone, then all other tests, and packages the app. The record is in `measurements/`, one file for each run, also for a
+failed one. Its second part is filled in by hand; `python3 packaging/verify/neo-check.py memory` shows the memory of the app and the helper.
 
 Then in the packaged app: PR ② step 9 (memory, SC-003), PR ③ step 1 (first recognition), and the highest memory of the helper while it reads a 12 MP page
 (`footprint` on its process, R12). Record the Mac (MacBook Neo, 8 GB), its
@@ -132,7 +135,7 @@ delay of restoring 20 tabs in particular (SC-004a, limit `500 ms`), because it h
 | 6 | `⇧⌘K` on each QR image | Actions as in contract C9 |
 | 7 | Open in Browser, then `Return` | Cancelled, nothing opens |
 | 8 | `nettop -p <pid>` for app and helper during 2 and 6 | No connections |
-| 9 | With a text result visible open the empty folder, then again with the encrypted `.zip`, and with the `.zip` without images | The old picture, marks, and text are gone |
+| 9 | With a text result visible open the empty folder, then again with the encrypted `.zip`, and with the `.zip` without images | The old picture, marks, and text are gone, and the empty folder shows a message that can be read, also in the light appearance. The `.zip` without images is refused with a message, and everything stays |
 | 10 | `⇧⌘K` on `qr-bytes.png` | A notice that a code was found but its content is not text; no Copy, no Open |
 | 11 | Open in Browser on `qr-web.png`, then confirm (opens a page, so ask the user first) | The page opens in the default browser, also for a site whose own app is installed |
 | 12 | `⇧⌘E` several times on `animated.gif` | The frame stands still while a result is visible |
