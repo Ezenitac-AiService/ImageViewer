@@ -843,6 +843,36 @@ Test first; each new test failed before its correction. All eight findings of me
   as well), and an error of `git grep`, which no test produces.
 - 148 tests of the checks (142 also for Linux, 6 for a Mac) and the governance checks passed. Unverified: a real full run, the launch check with the app, a real status, and Linux. No other agent has looked at these corrections yet.
 
+### Second reviews of PR ⑧ (2026-12-26, development Mac, T153)
+
+The two agents of the first reviews, who wrote none of the code, looked at `6194edc..94bd4d2` again, one at correctness and one at security. Neither found anything critical or high, nor a way to a sign-off without a full run. Of the eight
+findings of medium weight seven are corrected; S1 is corrected only in part (D1). The corrections brought in D2 and D3. D1 to D3 come before the full run. The corrections are not made yet; T153 stays open.
+
+Medium, all three repeated by the session that keeps this list:
+
+- **D1** The required job can still be made to pass always. A plain value of YAML goes on in the next, deeper line, and the check takes `- ok || true` below the governance command for an entry of a list. The changed workflow was accepted, and
+  its command ended with 0 on a broken copy. The sentence above that the required job may do nothing but its two commands is therefore wrong. It needs a change of the workflow that nobody notices in the pull request, and gives no write access.
+  Compare all steps of this job with the expected text, and refuse a deeper line below a key that has a value.
+- **D2** `stop_below` in `local-check.py` reads the commands of all programs on the Mac as strict UTF-8. One program with another byte in its command ends a run that has passed with an error: `failure`, no app, no record. It must read such bytes,
+  bear a program of another user, and never change the result of the run.
+- **D3** Started with `nohup`, the full run fails: the test of the end from outside sends SIGHUP to a program that inherited its being ignored. The test has to set the signals back for the program that it starts.
+
+Low:
+
+- **D4** A pull request of documents only that takes in `main` by a merge needs a full run, because the first parent leads to the old `main`; after a rebase it does not (the history was looked at in a small repository). The guide does not say so.
+- **D5** In the check of the workflows: a second job may have the name `Governance Audit`; an apostrophe that is left open in a list hides lines from YAML; a file `*.YML` is not looked at; the message for a `run` of several lines does not say
+  what to do instead. The guide does not say that the commit of an action has to be compared with its tag in the project of the action.
+- **D6** `git rev-parse` in `merged_from` and `git grep` still follow replaced objects of the own repository.
+- **D7** Without a test that fails: the refusal of links with `--documents`, `IMAGEVIEWER_VERSION` and `MACOS_SIGNING_IDENTITY`, a second signal, and the trap of `launch-check.sh`.
+- **D8** The first `--documents` can be silent for more than a minute (201 questions to GitHub with 50 commits without a status). A SIGHUP to the whole group of processes can leave programs of a test. A network that is gone at the end costs
+  the sign-off of a run that has passed.
+- **D9** The guide for a pull request from a fork can name the commands, `.mcp.json`, and `.vscode/`, and ask for `main` to be taken in first, because an old commit brings its old workflows.
+
+`main` moved to `4fd5100` meanwhile (#45, feature `020`, code of the app). This branch merges with it without a conflict, and the governance checks pass on the merged content. It has to take `main` in before its full run, and the roadmap has to
+name the new `main` and `020`. `4fd5100` has the checks of GitHub in force until PR ⑧, among them both sanitizers, but no local full run.
+
+The 33 passed runs of `CI` that one agent counted for 2026-12-23 to 25 are the 31 of research R19 and two later ones of #45.
+
 ## Phase 9: Convergence
 
 **Purpose**: Gaps found in pull request ①. Complete this phase before pull request ① merges and before T036.
