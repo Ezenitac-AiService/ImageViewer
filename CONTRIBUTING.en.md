@@ -32,7 +32,7 @@
    python3 packaging/verify/local-check.py --documents
    ```
 
-   A PR that changes only documents from its start needs this command alone. The squash commit on `main` has no sign-off of its own, so the command looks up the PR it came from and accepts the sign-off of its last commit when both have exactly the same content.
+   A PR that changes only documents from its start needs this command alone. The squash commit on `main` has no sign-off of its own, so the command looks up the PR it came from and accepts the sign-off of its last commit when both have exactly the same content. Bring a new `main` into such a PR with a rebase and not with a merge ("Update with rebase" on GitHub). After a merge the code from `main` looks like a change of this PR, and it needs a full run.
 
 Only this command leaves the sign-off. No person or agent sets the `Local Full Run` status in another way.
 
@@ -40,12 +40,17 @@ Only this command leaves the sign-off. No person or agent sets the `Local Full R
 
 As soon as its commit is on a branch of this repository, its workflows run with the rights of the project, also before a merge. A checkout alone already brings instructions that tools and agents on the Mac may follow.
 
-1. Read all of the change on GitHub, before you check it out.
-2. When it changes `.github/`, `.claude/`, `.agents/`, or `.specify/`, or adds instructions for agents such as `CLAUDE.md` or `AGENTS.md`, do not push it here. Make that part yourself.
-3. Note the full number (SHA) of the commit you have read, and fetch and push exactly this one. The author can add another commit at any time, and that one has to be read again.
+1. When the PR started from an old commit, ask the author to bring in the new `main` first. Otherwise it brings the workflows of that time, and the change shown in the PR does not contain them. Then read all of the change on GitHub, before you check it out.
+2. When it changes `.github/`, `.claude/`, `.agents/`, `.specify/`, `.vscode/`, or `.mcp.json`, or adds instructions for agents such as `CLAUDE.md` or `AGENTS.md`, do not push it here. Make that part yourself.
+3. Note the full number (SHA) of the commit you have read, and fetch and push exactly this one. The author can add another commit at any time, and that one has to be read again. Run the third command only when the second one shows the number that you noted.
+   ```bash
+   git fetch origin pull/<number of the PR>/head
+   git rev-parse FETCH_HEAD
+   git push origin <SHA of the commit you read>:refs/heads/<name of a new branch>
+   ```
 
 ## What GitHub does
 
 - For each commit of a PR and each push to `main` it runs the repository checks and the tests of the check tools on Linux (`Governance Audit`). They have to pass as well before a merge. There is no macOS job: GitHub neither builds nor tests the app.
 - A job that never received a runner has neither passed nor failed; run it again. Explain a job that ran and failed before you start it again.
-- Secret scanning and push protection are on. Once a month Dependabot opens a PR for new versions of the actions that the workflows use. It is read, reviewed, checked in full, and signed off like any other.
+- Secret scanning and push protection are on. Once a month Dependabot opens a PR for new versions of the actions that the workflows use. It is read, reviewed, checked in full, and signed off like any other. Compare the new commit (SHA) of an action with that of its tag in the original repository of the action. The repository checks see only the form of the number.

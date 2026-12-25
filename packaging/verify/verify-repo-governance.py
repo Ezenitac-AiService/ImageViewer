@@ -236,6 +236,10 @@ def check_recognition_boundary(root: pathlib.Path) -> list[str]:
 # The ruleset of `main` requires the job of this name.
 AUDIT_WORKFLOW, AUDIT_JOB = "dependency-audit.yml", "Governance Audit"
 AUDIT_COMMANDS = ("python3 -m unittest discover -s packaging/verify -p 'test_*.py' -v", "python3 packaging/verify/verify-repo-governance.py")
+# All that this job does. Every other line could change the checks, or let the job pass without them.
+AUDIT_STEPS = re.compile("\n".join(["    steps:", r"      - uses: actions/checkout@[0-9a-f]{40}",
+                                    *(line for name, command in zip(("Run the tests of the checks", "Verify repository governance"), AUDIT_COMMANDS)
+                                      for line in (re.escape(f"      - name: {name}"), re.escape(f"        run: {command}")))]))
 # A fixed version, because GitHub moves `ubuntu-latest` to another system without a change here.
 RUNNER = "ubuntu-24.04"
 APPLE_COMMAND_RE = re.compile(r"\b(?:swift|swiftc|xcodebuild|xcrun)\b")
@@ -248,7 +252,7 @@ JOB_KEYS = {"name", "runs-on", "needs", "if", "permissions", "timeout-minutes", 
 AUDIT_JOB_KEYS, AUDIT_STEP_KEYS = {"name", "runs-on", "timeout-minutes", "steps"}, {"name", "uses", "run"}
 KEY_RE = re.compile(r"\s*([\w-]+):")
 # An entry of a list, a key, or both, with a value in one line: plain, in quotes without an escape or a `#`, a simple list, or `{}`.
-VALUE = r"""(?:[^\s"'\[\]{}&*!|>%@`?#,:-](?:[^#:]|(?<=\S)#|:(?=\S))*|'[^'#]*'|"[^"\\#]*"|\[[\w ./*,'-]*\]|\{\})"""
+VALUE = r"""(?:[^\s"'\[\]{}&*!|>%@`?#,:-](?:[^#:]|(?<=\S)#|:(?=\S))*|'[^'#]*'|"[^"\\#]*"|\[[\w ./*,-]*\]|\{\})"""
 LINE_RE = re.compile(rf" *(?:- )?(?:[A-Za-z][\w-]*:(?: +{VALUE})?|(?<=- ){VALUE})(?: +#.*)? *")
 OTHER_LINE_ENDS = "\r\t\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 ACTION_RE = re.compile(r"[\w-]+/[\w./-]+@[0-9a-f]{40}")
@@ -313,17 +317,19 @@ def _check_workflow(name: str, text: str) -> list[str]:
         errors.append(f"{name}: its triggers cannot be read here; write them as plain keys below 'on:', two spaces deep")
     for trigger in sorted(set(triggers) - TRIGGERS):
         errors.append(f"{name}: {trigger} is not allowed; it can give a change or a word from outside the rights of the project")
-    for action in re.findall(r"^\s*(?:- )?uses:\s*(.*?)\s*$", text, re.MULTILINE):
+    for action in re.findall(r"^\s*(?:- )?uses:\s*(.*?)\s*$", text, re.MULTILINE | re.IGNORECASE):
         if not ACTION_RE.fullmatch(action):
             errors.append(f"{name}: '{action}' is not pinned to a full commit")
     return errors
 
 
 def _unknown_lines(text: str) -> list[str]:
-    """Lines that are not written as plainly as `LINE_RE` says, two spaces deep each, and with every key once. A reader, or this
-    check, could miss what they mean."""
+    """Lines that are not written as plainly as `LINE_RE` says, two spaces deep each, with every key once, and none that is a part
+    of the value before it. A reader, or this check, could miss what they mean."""
     found = []
     keys: dict[int, set[str]] = {}
+    # The next line may start this deep. In YAML a value goes on in every deeper line, also when that looks like a key or an entry.
+    deepest = 0
     for line in text.split("\n"):
         if not line.strip() or line.lstrip(" ").startswith("#"):
             continue
@@ -332,7 +338,12 @@ def _unknown_lines(text: str) -> list[str]:
         # What is deeper belongs to an earlier key, and so does what is as deep as a new entry of a list.
         keys = {at: known for at, known in keys.items() if at < depth or (at == depth and not entry.group(2))}
         key = entry.group(3) if KEY_RE.match(line[depth:]) else ""
-        if depth % 2 or key in keys.get(depth, ()) or any(end in line for end in OTHER_LINE_ENDS) or not LINE_RE.fullmatch(line):
+        goes_on = len(entry.group(1)) > deepest
+        if key:
+            deepest = len(line) if re.fullmatch(r"[\w-]+:(?: +#.*)? *", line[depth:]) else depth
+        else:
+            deepest = len(entry.group(1))
+        if goes_on or depth % 2 or key in keys.get(depth, ()) or any(end in line for end in OTHER_LINE_ENDS) or not LINE_RE.fullmatch(line):
             found.append(line)
         elif key:
             keys.setdefault(depth, set()).add(key)
@@ -352,9 +363,9 @@ def _check_audit(text: str) -> list[str]:
         errors.append(f"{AUDIT_WORKFLOW}: '{AUDIT_JOB}' has '{key}'; GitHub counts a skipped job or an ignored failure as passed, and another shell runs nothing")
     runs = re.findall(r"^\s*(?:- )?run: (.*?)\s*$", job, re.MULTILINE)
     errors += [f"{AUDIT_WORKFLOW}: '{AUDIT_JOB}' does not run exactly `{command}`" for command in AUDIT_COMMANDS if command not in runs]
-    actions = re.findall(r"^\s*(?:- )?uses: (.*?)@", job, re.MULTILINE)
-    if len(runs) != len(AUDIT_COMMANDS) or actions != ["actions/checkout"]:
-        errors.append(f"{AUDIT_WORKFLOW}: '{AUDIT_JOB}' may only check out the commit and run its two commands; another step could change the checks")
+    if not AUDIT_STEPS.fullmatch("\n".join(line.rstrip() for line in keys.get("steps", "").splitlines())):
+        errors.append(f"{AUDIT_WORKFLOW}: '{AUDIT_JOB}' may only check out the commit and run its two commands, in exactly the lines of AUDIT_STEPS "
+                      "(packaging/verify/verify-repo-governance.py); another line could change the checks")
     triggers = _blocks(top.get("on", ""), 2)
     for trigger, reason in (("pull_request", "every pull request to main needs it"),
                             ("push", "only main, otherwise a commit of a pull request is checked twice")):
@@ -367,11 +378,19 @@ def _check_audit(text: str) -> list[str]:
 def check_division_of_checks(root: pathlib.Path) -> list[str]:
     """019 T146 (Constitution v7.0.0 "GitHub checks (merge gate)", "No macOS job on GitHub")."""
     errors: list[str] = []
-    written = {path.name: path.read_bytes().decode("utf-8") for path in sorted((root / ".github/workflows").glob("*.y*ml"))}
+    files = [path for path in sorted((root / ".github/workflows").glob("*")) if path.suffix.lower() in (".yml", ".yaml")]
+    errors.extend(f"{path.name} must end in .yml or .yaml, in small letters" for path in files if path.suffix not in (".yml", ".yaml"))
+    written = {path.name: path.read_bytes().decode("utf-8") for path in files}
     texts = {name: "\n".join(re.sub(r"(^|\s)#.*", "", line) for line in text.splitlines()) for name, text in written.items()}
     for name, text in texts.items():
-        errors.extend(f"{name} has a line that cannot be read here, write it plainly: {ascii(line.strip())}" for line in _unknown_lines(written[name]))
+        errors.extend(f"{name} has a line that cannot be read here: {ascii(line.strip())}. Write one key or entry in each line, with a value in the same "
+                      "line, and one command for each 'run'; several commands belong in a script in packaging/" for line in _unknown_lines(written[name]))
         errors.extend(_check_workflow(name, text))
+    names = [(file, (_value(job, "name") or "").strip("'\"")) for file, text in texts.items() for job in _blocks(_blocks(text, 0).get("jobs", ""), 2).values()]
+    errors.extend(f"{file}: the name of a job is '{name}'; write it out, because the ruleset of main knows only the name" for file, name in names if "${{" in name)
+    # GitHub does not distinguish upper and lower case in the name of a status.
+    if len(same := [file for file, name in names if name.lower() == AUDIT_JOB.lower()]) > 1:
+        errors.append(f"{', '.join(same)}: more than one job has the name '{AUDIT_JOB}', and one that does nothing could pass for the other")
     if AUDIT_WORKFLOW in texts:
         errors.extend(_check_audit(texts[AUDIT_WORKFLOW]))
     else:

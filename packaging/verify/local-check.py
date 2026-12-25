@@ -56,6 +56,8 @@ FULL, DOCUMENTS = "Full run", "Documents only"
 LONGEST_TEXT = 140
 # Between two tries to reach GitHub, in seconds.
 PAUSE = 5
+# How often a passed run is reported while GitHub does not answer: about five minutes, because the run took longer.
+REPORTS = 8
 
 
 @dataclasses.dataclass
@@ -243,6 +245,9 @@ def new_copy(root: pathlib.Path, commit: str) -> Iterator[pathlib.Path]:
     finally:
         try:
             stop_below(folder)
+        except (OSError, subprocess.CalledProcessError) as error:
+            # Says nothing about the commit, so the result stays.
+            print(f"Could not look for programs that are left: {error}", file=sys.stderr)
         finally:
             shutil.rmtree(folder, onerror=lambda _, path, error: print(f"Could not remove {path}: {error[1]}", file=sys.stderr))
 
@@ -340,7 +345,7 @@ def merged_from(root: pathlib.Path, project: str, commit: str) -> Optional[str]:
             raise GitHubError("GitHub did not name the last commit of a pull request")
         there = github(root, f"repos/{project}/git/commits/{last}")
         tree = there.get("tree") if isinstance(there, dict) else None
-        if isinstance(tree, dict) and tree.get("sha") == output(["git", "rev-parse", f"{commit}^{{tree}}"], root):
+        if isinstance(tree, dict) and tree.get("sha") == output(["git", "--no-replace-objects", "rev-parse", f"{commit}^{{tree}}"], root):
             return last
     return None
 
@@ -394,8 +399,8 @@ def no_documents(root: pathlib.Path, before: str, commit: str) -> List[str]:
             found.append(name)
             continue
         short = pathlib.PurePosixPath(name).name
-        lines = subprocess.run(["git", "grep", "-hF", "-e", short, commit, "--", "Package.swift", "Sources", "Tests", "packaging/macos"],
-                               cwd=root, capture_output=True, text=True)
+        lines = subprocess.run(["git", "--no-replace-objects", "grep", "-hF", "-e", short, commit, "--", "Package.swift", "Sources", "Tests",
+                                "packaging/macos"], cwd=root, capture_output=True, text=True)
         # In quotes, because a comment may name a document. An error of the search counts as found.
         if lines.returncode > 1 or re.search(rf'"[^"\n]*{re.escape(short)}[^"\n]*"', lines.stdout):
             found.append(f"{name} (the app, a test, or the packaging names it)")
@@ -425,11 +430,20 @@ def stop(process: subprocess.Popen) -> None:
 
 def stop_below(folder: pathlib.Path) -> None:
     """Ends the programs in this folder. Launch Services starts the app of the launch check, so it is no child of this command."""
-    for line in output(["ps", "-axww", "-o", "pid=,command="]).splitlines():
-        pid, command = line.split(None, 1) if len(line.split(None, 1)) == 2 else (line, "")
-        if command.startswith(f"{folder}{os.sep}"):
-            with contextlib.suppress(ProcessLookupError):
+    # As bytes, because the list holds every program on the Mac, and a command can hold any byte.
+    listing = subprocess.run(["ps", "-axww", "-o", "pid=,command="], check=True, capture_output=True).stdout
+    for line in listing.split(b"\n"):
+        pid, _, command = line.strip().partition(b" ")
+        if command.lstrip().startswith(os.fsencode(folder) + os.fsencode(os.sep)):
+            # Gone already, or of another user, who only took this name.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.kill(int(pid), signal.SIGKILL)
+
+
+def ignore_hang_up() -> None:
+    """In a program before it starts. A closed terminal can tell all programs at once. When a step ended by itself then, nobody
+    would find what it started in process groups of their own. This command ends the steps, with everything below them."""
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
 
 
 def run_together(steps: Sequence[Step], root: pathlib.Path) -> List[Result]:
@@ -439,7 +453,8 @@ def run_together(steps: Sequence[Step], root: pathlib.Path) -> List[Result]:
     try:
         for step in steps:
             with step.log.open("wb") as log:
-                running.append((step, subprocess.Popen(step.command, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log)))
+                process = subprocess.Popen(step.command, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log, preexec_fn=ignore_hang_up)
+                running.append((step, process))
         while len(results) < len(running):
             for step, process in running:
                 if step.name in results:
@@ -676,12 +691,18 @@ def full_run(root: pathlib.Path, mac: Dict[str, str], sign_off: bool = False) ->
 
 
 def sign(root: pathlib.Path, project: str, commit: str, state: str, text: str) -> bool:
-    try:
-        set_status(root, project, commit, state, text)
-        return True
-    except GitHubError as error:
-        print(f"The commit is NOT signed off: {error}", file=sys.stderr)
-        return False
+    """The result at the end. GitHub has a `failure` since the start, so only a `success` is worth the wait."""
+    for left in reversed(range(REPORTS if state == "success" else 1)):
+        try:
+            set_status(root, project, commit, state, text)
+            return True
+        except GitHubError as error:
+            if left:
+                print(f"{error}. The result is not on GitHub yet; trying again", file=sys.stderr, flush=True)
+                time.sleep(PAUSE * 6)
+            else:
+                print(f"The commit is NOT signed off: {error}", file=sys.stderr)
+    return False
 
 
 def sign_documents(root: pathlib.Path) -> int:
@@ -693,6 +714,7 @@ def sign_documents(root: pathlib.Path) -> int:
         commit = output(["git", "rev-parse", "HEAD"], root)
         project = project_on_github(root)
         need_pushed(root, project, commit)
+        print("Looking on GitHub for the last full run; this can take a minute or two", flush=True)
         before, checked = full_run_before(root, project, commit)
         others = [ascii(name)[1:-1] for name in no_documents(root, before, commit)]
         if not others:

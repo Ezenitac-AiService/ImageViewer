@@ -283,6 +283,7 @@ class DivisionOfChecksTests(unittest.TestCase):
                 self.assert_error(self.errors_with(self.other(f"    runs-on: ubuntu-24.04\n    steps:\n{step}")), "other.yml")
 
     def test_detects_an_action_that_is_not_pinned(self) -> None:
+        self.assert_error(self.errors_with(self.other("    runs-on: ubuntu-24.04\n    steps:\n      - Uses: evil/x@main\n")), "other.yml", "full commit")
         for action in ("evil/x@main", "actions/checkout@v7", "./.github/actions/a", "docker://alpine", "actions/checkout@3d3c42e"):
             with self.subTest(action):
                 self.assert_error(self.errors_with(self.other(f"    runs-on: ubuntu-24.04\n    steps:\n      - uses: {action}\n")), "other.yml", "full commit")
@@ -343,6 +344,48 @@ class DivisionOfChecksTests(unittest.TestCase):
             with self.subTest(command):
                 self.assert_error(self.errors_after(command, "echo"), self.AUDIT, "does not run")
                 self.assert_error(self.errors_after(command, command + " || true"), self.AUDIT, "does not run")
+
+    def test_detects_a_command_that_goes_on_in_the_next_line(self) -> None:
+        """In YAML a plain value goes on in every deeper line, also when that looks like an entry of a list."""
+        for command in self.verifier.AUDIT_COMMANDS:
+            for more in ("          - ok || true\n", "          - ok || true # c\n", "\n          - ok || true\n", "          ok: true\n"):
+                with self.subTest(command=command, more=more):
+                    self.assert_error(self.errors_after(f"run: {command}\n", f"run: {command}\n{more}"), self.AUDIT, "only")
+        for job in ("    name: One\n      - two\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n",
+                    "    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n          - a\n",
+                    "    runs-on: ubuntu-24.04\n    needs:\n      - one\n        - two\n    steps:\n      - run: echo\n"):
+            with self.subTest(job):
+                self.assert_error(self.errors_with(self.other(job)), "other.yml", "cannot be read")
+
+    def test_the_steps_of_the_required_job_are_exactly_these(self) -> None:
+        for old, new in (("actions/checkout@", "actions/checkout/sub@"), ("      - name: Run the tests of the checks\n        run", "      - run"),
+                         ("        run: python3 -m", "        run: exec python3 -m")):
+            with self.subTest(new):
+                self.assert_error(self.errors_after(old, new), self.AUDIT, "only")
+        self.assertEqual(self.errors_after("@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", f"@{'a' * 40} # v8.0.0"), [])
+
+    def test_detects_a_second_job_with_the_required_name(self) -> None:
+        """The ruleset knows only the name, and one of the two could do nothing."""
+        for name in ("Governance Audit", "'Governance Audit'", '"Governance Audit"', "governance audit", "${{ 'Governance Audit' }}"):
+            with self.subTest(name):
+                job = f"    name: {name}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n"
+                self.assert_error(self.errors_with(self.other(job)), "other.yml", "name")
+                self.assert_error(self.errors_after("jobs:\n", f"jobs:\n  one:\n{job}"), self.AUDIT, "name")
+                self.assert_error(self.errors_after("        run: python3 packaging/verify/verify-repo-governance.py\n",
+                                                    f"        run: python3 packaging/verify/verify-repo-governance.py\n  one:\n{job}"), self.AUDIT, "name")
+
+    def test_detects_a_list_with_an_open_apostrophe(self) -> None:
+        """YAML then takes the next lines for a part of the text, and this check reads them as keys."""
+        text = "name: Other\non:\n  push:\n    branches: ['x]\npermissions: {}\nname: b']\njobs:\n  one:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n"
+        self.assert_error(self.errors_with(text), "other.yml", "['x]")
+
+    def test_detects_a_workflow_with_another_ending(self) -> None:
+        for name in ("other.YML", "other.Yaml"):
+            with self.subTest(name):
+                self.assert_error(self.errors_with(self.other(), name), name, ".yml")
+
+    def test_says_what_to_write_in_place_of_several_lines(self) -> None:
+        self.assert_error(self.errors_with(self.other("    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo\n")), "other.yml", "one command", "script")
 
     def test_detects_a_step_that_could_change_the_checks(self) -> None:
         step = "      - name: Verify repository governance\n"
