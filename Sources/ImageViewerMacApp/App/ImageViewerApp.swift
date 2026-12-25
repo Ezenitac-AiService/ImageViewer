@@ -498,6 +498,7 @@ public final class MacViewerModel: ObservableObject {
                 scheduleDecode(url: first.url, isSlideshowAdvance: false)
             } else {
                 showNoPicture()
+                diagnostic = nil  // an image does this once it is decoded (`019` T130)
             }
             return true
         } catch {
