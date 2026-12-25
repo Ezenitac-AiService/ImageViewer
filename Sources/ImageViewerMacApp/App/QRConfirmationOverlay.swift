@@ -91,6 +91,7 @@ struct AddressQuestion: View {
                 Spacer()
                 Button(text("qr.confirm.cancel"), action: cancel)
                     .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.cancelAction)  // also when the question has lost the focus
                     .overlay(mark(!isOpenFocused))
                 Button(text("qr.confirm.open"), action: open)
                     .buttonStyle(.bordered)

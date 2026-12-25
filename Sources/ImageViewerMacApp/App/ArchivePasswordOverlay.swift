@@ -40,6 +40,7 @@ public struct ArchivePasswordOverlay: View {
                 SecureField(model.localized("archive.password.placeholder"), text: $model.archivePasswordInput)
                     .textFieldStyle(.roundedBorder)
                     .focused($isFieldFocused)
+                    .accessibilityLabel(model.localized("archive.password.placeholder"))
                     .accessibilityFocused($isAccessibilityFocused)
                     .onSubmit {
                         submit()

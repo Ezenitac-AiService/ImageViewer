@@ -71,8 +71,9 @@ struct ViewerCommands: Commands {
                 }
                 Divider()
                 Button(text("menu.filterUntagged")) { model.toggleUntaggedFilter() }
+                    .disabled(!model.allows(.filterUntagged))
                 Button(text("menu.clearTagFilter")) { model.clearTagFilter() }
-                    .disabled(!model.tagFilter.isActive)
+                    .disabled(!model.allows(.clearTagFilter))
             }
             .disabled(!front.hasWindow)
         }
@@ -87,7 +88,7 @@ struct ViewerCommands: Commands {
                 Divider()
                 Button(text("menu.filter")) { model.toggleFilterBar() }
                     .keyboardShortcut("f", modifiers: .command)
-                    .disabled(!model.isFilterBarVisible && !ShortcutGate.allows(.openFilter, context: model.shortcutContext))
+                    .disabled(!model.allows(.filter))
                 Button(text("menu.back")) { Task { await model.navigateBack() } }
                     .keyboardShortcut("[", modifiers: .command)
                     .disabled(!model.gallery.history.canGoBack || !ShortcutGate.allows(.historyBack, context: model.shortcutContext))
@@ -100,14 +101,14 @@ struct ViewerCommands: Commands {
                 Divider()
                 Button(text("menu.slideshow")) { model.toggleSpaceAction() }
                     .keyboardShortcut(" ", modifiers: [])
-                    .disabled((!model.session.canNavigateSiblings && model.session.currentEntry?.mediaKind != .video) || model.isTrashConfirmationPresented)
+                    .disabled(!model.allows(.slideshow))
                 Divider()
                 Button(text("menu.sidebar")) { model.toggleSidebar() }
                     .keyboardShortcut("l", modifiers: .command)
-                    .disabled(model.isTrashConfirmationPresented)
+                    .disabled(!model.allows(.sidebar))
                 Button(text("menu.infoHUD")) { model.toggleInfoHUD() }
                     .keyboardShortcut("i", modifiers: .command)
-                    .disabled(model.isTrashConfirmationPresented)
+                    .disabled(!model.allows(.infoHUD))
             }
             .disabled(!front.hasWindow)
         }
@@ -116,19 +117,23 @@ struct ViewerCommands: Commands {
             Group {
                 Button(text("menu.zoomIn")) { model.zoomBy(factor: 1.25) }
                     .keyboardShortcut("+", modifiers: .command)
+                    .disabled(!model.allows(.zoomIn))
                 Button(text("menu.zoomOut")) { model.zoomBy(factor: 0.8) }
                     .keyboardShortcut("-", modifiers: .command)
+                    .disabled(!model.allows(.zoomOut))
                 Button(text("menu.fitToWindow")) { model.fitToWindow() }
                     .keyboardShortcut("0", modifiers: .command)
+                    .disabled(!model.allows(.fitToWindow))
                 Button(text("menu.actualSize")) { model.actualSize() }
                     .keyboardShortcut("1", modifiers: .command)
+                    .disabled(!model.allows(.actualSize))
                 Divider()
                 Button(text("menu.rotateCW")) { model.rotateClockwise() }
                     .keyboardShortcut("r", modifiers: .command)
-                    .disabled(model.isTrashConfirmationPresented)
+                    .disabled(!model.allows(.rotateClockwise))
                 Button(text("menu.rotateCCW")) { model.rotateCounterClockwise() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
-                    .disabled(model.isTrashConfirmationPresented)
+                    .disabled(!model.allows(.rotateCounterClockwise))
                 Divider()
                 Toggle(text("menu.rotationLock"), isOn: Binding(
                     get: { model.settings.rotationLockEnabled },
@@ -155,13 +160,13 @@ struct ViewerCommands: Commands {
                 Toggle(text("menu.alwaysOnTop"), isOn: Binding(get: { front.isAlwaysOnTop }, set: { _ in coordinator.toggleAlwaysOnTop() }))
                 Button(text("menu.thumbnailStrip")) { model.cycleThumbnailStripMode() }
                     .keyboardShortcut("t", modifiers: [.option, .command])
-                    .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
+                    .disabled(!model.allows(.thumbnailStrip))
                 Button(text("menu.hdrDisplay")) { model.toggleHDRDisplay() }
-                    .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
+                    .disabled(!model.allows(.hdrDisplay))
                 Divider()
                 Button(text("menu.browserMode")) { model.toggleBrowserMode() }
                     .keyboardShortcut("g", modifiers: .command)
-                    .disabled(model.isTrashConfirmationPresented || model.isArchivePasswordPresented)
+                    .disabled(!model.allows(.browserMode))
                 Button(text("menu.prevFolder")) { Task { await model.jumpContainer(.previous) } }
                     .keyboardShortcut(.leftArrow, modifiers: .option)
                     .disabled(ShortcutGate.decide(.containerJumpPrevious, context: model.shortcutContext) == .deny)
