@@ -5,7 +5,9 @@
 Evidence marks: **[MEASURED]** = run on this host, **[CODE]** = read in this repository,
 **[SDK]** = Apple header documentation in the installed SDK, **[INFERRED]** = not directly
 observed. Probe programs were throwaway and are not part of the repository. All measurements come
-from `macOS 27.3`; `macOS 26` is verified by CI only.
+from `macOS 27.3`; `macOS 26` is verified by CI only. The host of R1–R15 is the MacBook Neo, the development Mac until 2026-12-24 and
+the daily-use Mac since then, so its numbers stay valid for the limits. R16 was measured on 2026-12-24 on `macOS 27.3.1` (26C91)
+with Xcode 27.3, on the MacBook Pro named there, the development Mac since then. T119 repeats on the MacBook Neo what the last changes affect.
 
 ## R1. Why every window shows the same content
 
@@ -126,6 +128,15 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
   deletion calls in `Sources`, and an empty list contains no folder information.
 - **Rejected**: System window restoration. It saves without the user's choice and gives no control
   over what is stored. Storing in `settings.json` was rejected because of its `64 KB` cap.
+- **Checking the locations** (T114). **Evidence [MEASURED]**, development Mac, 2026-12-24, small test programs:
+  - 40 checks that never answer, started as Swift tasks, kept an unrelated task from running for the whole `3 s` that were watched, because they hold all
+    threads of the shared pool (10 cores). With 9 of them, or with 40 on threads of their own, it ran at once. So the checks get threads of their own.
+  - A bookmark of a folder on a disk image was resolved without connecting volumes. A deleted folder and a volume that is not connected gave the same
+    error (`NSCocoaErrorDomain` 4) within `7 ms`. The bookmark still named the path and the volume, so the app can tell the two apart.
+  - Not checked: a real network volume, and the MacBook Neo.
+- The start resolves with [`withoutMounting`](https://developer.apple.com/documentation/foundation/nsurl/bookmarkresolutionoptions/withoutmounting) and
+  `withoutUI`. Today it passes neither. Other developers report that resolving waits while a network volume is connected
+  ([forum](https://developer.apple.com/forums/thread/831384)).
 
 ## R10. Text recognition (FR-012–FR-015, SC-005, SC-006)
 
@@ -205,22 +216,56 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
 | Later ones, Korean and English page, 1.4 MP | `0.20–0.24 s`, 5 of 5 lines |
 | 38 lines, 12 MP | `0.43–0.48 s`, 38 of 38 lines |
 | First recognition after starting the app again | `0.28 s` |
-| Memory of the helper with 12 MP | `190 MB` at most |
+| Memory of the helper with 12 MP | `190 MB` at most (before tiles; see below) |
 
   These times are from before large pictures were also read in tiles (R10). With tiles, a page of 12 MP with 60 full lines takes
-  `1.1 s`, and `1.9–2.1 s` while other tests run (T072). In the virtual machine of CI, where macOS recognizes with the CPU only, it takes
-  `10–14 s`.
+  `1.1 s`, and `1.9–2.1 s` while other tests run (T072). In the virtual machine of CI it takes
+  `10–14 s`, because macOS recognizes with the CPU only there **[MEASURED]**: the log of the CI run
+  [51583049704](https://github.com/Ezenitac-AiService/ImageViewer/actions/runs/51583049704) holds the message of the system "On-device compilation
+  within a VM only supports CPU currently." right before the measurement.
+
+  The memory of the helper was not measured again with tiles. On the development Mac the whole test process, with its test pictures, had at most
+  `432 MB` resident during the 12 MP page **[MEASURED]**. That is no value of the helper. T119 measures the helper on the MacBook Neo.
 
   The helper could neither read a file of the user nor open a connection ("Operation not permitted"), and neither process had a
   socket.
+- **`macOS 27` [REPORTED by other developers, not by Apple]**: With the older `VNRecognizeTextRequest`, later requests fail or never return, and then all
+  following ones wait in the same process ([macshot #439](https://github.com/sw33tLie/macshot/issues/439), [TRex
+  #95](https://github.com/amebalabs/TRex/pull/95)). This app uses `RecognizeTextRequest`, which these reports call unaffected. A cancelled request of it ended
+  within about `0.2 s` on the development Mac [MEASURED]. The helper is one process for all connections, so closing a connection would not free a stuck
+  recognition. **Decision** (changed on 2026-12-24, T126 withdrawn): this stays a known limit, and the helper does not end itself. Reasons:
+  - It was never seen with the interface in use. Also during the one-time preparation of a new program, a cancel returned at once, and the next recognition
+    succeeded after `13.7 s` [MEASURED].
+  - Ending the helper does harm. `launchd` starts a job at most once every 10 seconds by default (`man launchd.plist`). In a small test app a helper that
+    ended itself 3 s or 7 s after its start came back only after `7.0 s` or `3.0 s`; after 12 s it came back at once [MEASURED]. Thumbnails give up
+    after `10 s`.
+  - A request that met the end of the helper failed in 6 of 6 tries aimed at that moment [MEASURED]. The app would then remember a healthy image as failed and
+    not decode it again right away [CODE].
+  - If it is seen one day, a separate helper only for recognition is the first design to examine, because its end would not touch decoding.
 - **Rejected**: Recognition in the main process. It is simpler, but puts the parsing of untrusted
   content in the process that can write user files.
 
 ## R13. Opening an address (FR-017)
 
-- **Decision**: `NSWorkspace.open` after the confirmation, behind the existing kind of narrow protocol
-  so tests record the call. Accept only `http`/`https` with a non-empty host and without user name or
+- **Decision** (changed on 2026-12-24, T117): After the confirmation, look up the application that opens a neutral `https` address, and open the address
+  with `NSWorkspace.open(_:withApplicationAt:configuration:completionHandler:)`, behind the existing kind of narrow protocol so tests record the call. Accept only `http`/`https` with a non-empty host and without user name or
   password. Show the host in its encoded (Punycode) form.
+- **Rejected**: `NSWorkspace.open(_:)`, the first decision and the code until T117. It names no application. Apple describes `NSWorkspace` as a way to open the
+  app that belongs to a universal link ([Allowing apps and websites to link to your
+  content](https://developer.apple.com/documentation/xcode/allowing-apps-and-websites-to-link-to-your-content)), and `NSWorkspace.h` has
+  `requiresUniversalLinks`, off by default, to allow only that. The plain call does so too (T125, below).
+- **Evidence [MEASURED]** (T125, 2026-12-24, development Mac, `macOS 27.3.1`): packaged copy of the app with its own bundle ID, unchanged entitlements, and
+  a launch argument that made the call. Default browser: Google Chrome. The site apps were not running before.
+
+  | Address | Naming the browser | `NSWorkspace.open(_:)`, the code until T117 |
+  |---------|--------------------|------------------------------|
+  | `https://example.com/` | Chrome, no error | not tried |
+  | `https://numbers.apple.com/…` (Numbers installed) | Chrome, no error, Numbers not started | Numbers started |
+  | `https://chatgpt.com/g/g-p-…/project` (ChatGPT installed) | Chrome, no error, ChatGPT not started | ChatGPT started |
+
+  The sandbox allows the call, and naming the browser is enough, although the article of Apple names this call for universal links as well. In all
+  cases `urlForApplication(toOpen:)` gave Chrome also for the address of the site itself. The fallback, offering only Copy, is not needed.
+  Not checked: another default browser, such as Safari, and the content of the opened pages.
 - **Constitution VII**: The app ships no network client and requests no network entitlement. The
   system passes the address to the browser, only after an explicit user action.
 
@@ -240,3 +285,66 @@ from `macOS 27.3`; `macOS 26` is verified by CI only.
   `⇧⌘Q`, which logs the user out. `MenuShortcutUniquenessTests` covers them.
 - Event monitors and fullscreen notifications act on the session of the event's own window instead of
   a single global model.
+
+## R16. Where the checks of a pull request run
+
+- **Development Mac**: MacBook Pro 14-inch (Mac17,2), M5 with 10 cores, 32 GB, `macOS 27.3.1`, Xcode 27.3, Swift 6.4.4.
+- **Evidence [MEASURED], GitHub, 2026-12-21 to 2026-12-24**, from the 83 runs that are still listed:
+  - 15 jobs never received a runner and ended after about 15 minutes without one step. GitHub's message names "capacity constraints".
+    Both runs of `aea562a`, the last commit of pull request #35, ended this way.
+  - Successful runs took mostly 3–14 minutes on 2026-12-21 and 22–39 minutes on 2026-12-24, waiting included. In recent runs the build
+    took 37–64 s, the normal tests 223–523 s, TSan 392–820 s, ASan 283–516 s, and packaging 72–104 s.
+  - 25 of 58 commits were checked twice, by the push and by the pull request.
+  - CI also found what the development Mac had not: a slow file change with hidden tabs, the timer of T122, and a compile error with Swift 6.3.
+    So it is shortened and not removed.
+- **Evidence [MEASURED], development Mac, tree of `aea562a`**:
+
+| Part | Time | Result |
+|------|------|--------|
+| Three builds side by side (part of the files were already built) | 64 s | pass |
+| `ImageRecognizerTests`: normal, TSan, ASan one after another | 58 s | pass |
+| Timing suites and the three suites with a time limit: 92 s, 179 s, 128 s one after another | 399 s | pass |
+| All other tests, three variants side by side | 138 s | pass, except the restore time limit, which passes alone |
+| Sum of the parts, without governance and packaging | about 11 min | as one command: see below (T123) |
+
+  One after another without this order, the tests alone took 881 s in the last recorded run (T083 log), builds not included. That run was on the MacBook Neo, so the
+  difference comes from both the faster Mac and the order.
+- **Limits of running side by side [MEASURED]**: With three processes, `ImageRecognizerTests` failed in all of them with `e5rtError`, and took more
+  than 420 s instead of 10 s. The cause is the one-time preparation (R10) of several new programs at once, and every new build is a new program: three new
+  programs side by side failed in 4 of 45 recognitions and needed `13–25 s` for the first one, while three prepared ones had no failure in 45. One new
+  program alone had none either, also with two requests at once or after a cancel. The time limit for restoring windows failed as well. Alone, both pass. Recognition and time limits therefore run alone.
+- **Decision**: The full run is local and is the gate for a merge. GitHub checks each commit of a pull request once, on `macOS 26` with Swift 6.3, without
+  sanitizers and timing tests, which should take 6–12 minutes [INFERRED from the steps above]. TSan and ASan run there after the merge and before a release.
+- **Devices**: The development Mac shows regressions. The MacBook Neo decides about time and memory limits, because the app is used most on it and it is
+  slower. After pull request ③, `macOS 27` becomes the minimum, and CI moves to the image `xcode-27`, which runs on `macOS 27` ([GitHub
+  changelog](https://github.blog/changelog/2026-10-16-xcode-27-runner-image-generally-available/)). Then the versions of CI and of both Macs agree.
+  **Open risk [REPORTED]**: On that image accurate recognition fails with `e5rtError`, because the model cannot be prepared without a Neural Engine ([clipsody
+  #13](https://github.com/tillackt/clipsody/pull/13)). Not checked here. The pull request for `macOS 27` has to try `ImageRecognizerTests` there first.
+- **Widened limits [CODE]**: Two existed only for CI: `PerfBudget.scaled` allowed three times every limit when `CI` is set (since `017`), and
+  `RecognitionPerfTests` allows `30 s` in a virtual machine (`440dffa`). The limits on a Mac were never changed. T124 took the timing tests out of
+  CI and removed the first, T128 removes the second. The factor `10` for TSan and ASan stays, because these tools slow the app down themselves.
+- **Original limits on the development Mac [MEASURED]** (2026-12-24, tree of `aea562a`, timing suites alone): all pass at the first attempt.
+  12 MP recognition `0.93 s` (limit `3 s`), longest block with 10,000 items `60 ms` (limit `100 ms`), and restoring 20 tabs delays the first image
+  by `410–489 ms` in four runs (limit `500 ms`). The last one has almost no reserve, and the value of the MacBook Neo was not recorded.
+- **Gaps in the workflows [CODE]**: `ci.yml` cancels a running check when the next push comes, also on `main`. That happened there twice on 2026-12-23.
+  GitHub also keeps only one waiting run in a group ([concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)),
+  so each commit on `main` needs its own group. `release.yml` checks out no tag, so a start by hand builds the chosen branch and not the tag that was typed in. T124 closed both.
+- **Missing values [CODE]**, before T123: every test file with a time limit reported in its own way or not at all. `FilterPerfTests`, `ViewerPerformanceTests`, and the
+  limits in `FileOrganizationFlowTests` and `ViewLockFlowTests` printed no value, `SelectionPerfTests` printed some, and the others printed theirs without the limit. An
+  earlier version of this note named 6 files without a value; three of them did print one. Since T123 all of them print one form, except `RecognitionPerfTests`, which follows in pull request ③ (T128).
+- **The local full run as one command [MEASURED]** (T123, commit `7a8ba4f` of pull request ④, development Mac, already built files, 2026-12-25): pass in `9.0 min`,
+  635 tests in each variant. Timing tests `88 s`, `164 s`, and `123 s`, all other tests side by side `126 s`, packaging and launch about `20 s`. Every limit was met at the first
+  attempt. The highest share of its limit had restoring 20 tabs, with `459 ms` of `500 ms`; the run before gave `370 ms`. Text recognition is not in it, because its tests
+  come with pull request ③.
+- **Restoring 20 tabs has no reserve [MEASURED]**: The run of T124 (`47bd392`) needed a second attempt: `593 ms`, then `498 ms`, with a limit of `500 ms`. With the runs before
+  (`410–489 ms` in four, then `370 ms` and `459 ms`), one of seven went over it at the first attempt, on the faster of the two Macs and without a change of the app.
+- **Size of the pull requests**: Pull request ③ has 56 files and 3,880 added lines. Google recommends one self-contained change and calls 1,000 lines usually too large
+  ([Small CLs](https://google.github.io/eng-practices/review/developer/small-cls.html)), and DORA recommends [small
+  batches](https://dora.dev/capabilities/working-in-small-batches/). So the checks (④) and the correction to US2 (⑤) get their own.
+- **Rejected**: No CI at all: nothing else covers a clean machine, and until that change `macOS 26` and Swift 6.3. A self-hosted runner on the development Mac: the repository is public, and GitHub
+  advises against it, because a pull request from a fork can run its code there ([Secure
+  use](https://docs.github.com/en/actions/reference/security/secure-use)). iOS simulators: the app has no iOS target.
+- **Evidence [MEASURED]**: The Python 3.9 of Xcode has a module named `packaging`, so `python3 -m unittest packaging/verify/…` finds no test on the
+  development Mac. `python3 -m unittest discover -s packaging/verify -p 'test_*.py'` runs all of them, and CI uses it since T124.
+- **Remaining risk**: A missing runner can still delay a merge. GitHub limits macOS jobs that run at the same time ([Actions
+  limits](https://docs.github.com/en/actions/reference/limits)), so fewer jobs may help but give no guarantee.

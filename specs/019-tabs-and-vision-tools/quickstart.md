@@ -5,21 +5,40 @@ Data: [data-model.md](./data-model.md).
 
 ## Prerequisites
 
-- Apple Silicon Mac with `macOS 26` or later and the Swift 6 toolchain.
+- Apple Silicon Mac with `macOS 26` or later and full Xcode. The full run happens on the development Mac.
+- For time and memory limits also the daily-use Mac, the MacBook Neo (section "Daily-use Mac"). The Swift toolchain of the Command Line Tools is enough there.
 - Use disposable copies of files only. The app checks move files to the Trash.
 
 ## Automated checks (every pull request)
+
+One command does everything below, in about 9 minutes, and prints the record for the pull request. It needs a tree without uncommitted changes:
+
+```bash
+python3 packaging/verify/local-check.py
+```
+
+It works in this order. The separation matters: recognition can fail when several new builds prepare it at the same time (R16), and timing tests need a quiet Mac.
+
+| Part | How |
+|------|-----|
+| 1. Build: normal, TSan, ASan | side by side, each with its own scratch path |
+| 2. `ImageRecognizerTests` in all three variants | one after another |
+| 3. Timing suites (`*PerfTests`, every test with a limit) in all three variants | one after another, nothing else running |
+| 4. All other tests in all three variants | side by side |
+| 5. Governance tests and checks, packaging, bundle and launch check | one after another |
+
+The logs and the record are in `.build/local-check`. The command never repeats a failed test. Without it, or to look at a single variant, the same tests run one after another:
 
 ```bash
 swift test --no-parallel -Xswiftc -swift-version -Xswiftc 6
 swift test --no-parallel --scratch-path .build-tsan -Xswiftc -swift-version -Xswiftc 6 --sanitize=thread
 swift test --no-parallel --scratch-path .build-asan -Xswiftc -swift-version -Xswiftc 6 --sanitize=address
-python3 -m unittest packaging/verify/test_verify_repo_governance.py
+python3 -m unittest discover -s packaging/verify -p 'test_*.py'
 python3 packaging/verify/verify-repo-governance.py
 bash packaging/macos/package-macos.sh
 ```
 
-Expected: all pass, no skipped test, and unchanged entitlements for the app and the helper.
+Expected: all pass, every test ran once in every variant, no skipped test, and unchanged entitlements for the app and the helper.
 
 ## Fixtures
 
@@ -29,7 +48,21 @@ Expected: all pass, no skipped test, and unchanged entitlements for the app and 
 - One `.zip` with images and one encrypted `.zip`.
 - `clip.mp4`, a short playable video with sound, and `long.mp4`, a playable video at least `2 s` longer.
 - `text-ko-en.png` (Korean and English), `blank.png`.
-- `qr-web.png`, `qr-text.png`, `qr-unsafe.png` (`javascript:`), `qr-four.png`, `qr-small.png`.
+- `qr-web.png`, `qr-text.png`, `qr-unsafe.png` (`javascript:`), `qr-four.png`, `qr-small.png`, `qr-bytes.png` (the bytes `FF FE 80 00 9C 41`), `animated.gif`.
+- A folder `Locked` with two images (`chmod 000` in the steps, `chmod 700` afterwards), an empty folder, and a `.zip` without images.
+
+## Daily-use Mac (time and memory limits)
+
+On the MacBook Neo, with the same commit as the full run, other apps closed, and the power adapter connected:
+
+```bash
+swift test --no-parallel --filter 'PerfTests' -Xswiftc -swift-version -Xswiftc 6
+```
+
+Then in the packaged app: PR ② step 9 (memory, SC-003), PR ③ step 1 (first recognition), and the highest memory of the helper while it reads a 12 MP page
+(`footprint` on its process, R12). Record the Mac (MacBook Neo, 8 GB), its
+`macOS`, Swift, the commit, every `PERF` value with its limit and attempt, and the memory. Expected: every original limit is met, without a wider limit. Look at the
+delay of restoring 20 tabs in particular (SC-004a, limit `500 ms`), because it has little reserve.
 
 ## PR ① Independent windows (packaged app)
 
@@ -83,6 +116,9 @@ Expected: all pass, no skipped test, and unchanged entitlements for the app and 
 | 12 | Press `⌘T` with a folder open, then in a window with nothing open | A front tab at the same folder; then an empty start view |
 | 13 | Show `A` in two tabs, Trash one image in the front tab, then switch to the other tab | The other tab shows the current files before its file commands are enabled |
 | 14 | Always on Top in window 1 only: drag one of its tabs out, then merge that tab into window 2 | The new window stays above other apps; after merging, the tab follows window 2 and does not |
+| 15 | Open `Locked` in a tab, close it, `chmod 000`, then `⌘⇧T` twice | A notice that `Locked` cannot be opened (not that it cannot be found), and no empty tab; then the tab closed before it |
+| 16 | Restore on: quit with `Locked` as one of three tabs, `chmod 000`, start | The other two return, and the notice gives `1` |
+| 17 | Restore on: quit with a folder on a disk image as one of two tabs, eject it, and start. Show that tab. If it does not open, attach the image and show the tab again | The start connects nothing and gives no notice, and the tab stays. When shown, it opens if macOS connects the image; otherwise it says that the folder is not reachable now, not that it is missing, and opens after attaching |
 
 ## PR ③ Recognition (packaged app)
 
@@ -96,6 +132,10 @@ Expected: all pass, no skipped test, and unchanged entitlements for the app and 
 | 6 | `⇧⌘K` on each QR image | Actions as in contract C9 |
 | 7 | Open in Browser, then `Return` | Cancelled, nothing opens |
 | 8 | `nettop -p <pid>` for app and helper during 2 and 6 | No connections |
+| 9 | With a text result visible open the empty folder, then again with the encrypted `.zip`, and with the `.zip` without images | The old picture, marks, and text are gone |
+| 10 | `⇧⌘K` on `qr-bytes.png` | A notice that a code was found but its content is not text; no Copy, no Open |
+| 11 | Open in Browser on `qr-web.png`, then confirm (opens a page, so ask the user first) | The page opens in the default browser, also for a site whose own app is installed |
+| 12 | `⇧⌘E` several times on `animated.gif` | The frame stands still while a result is visible |
 
 ## Checks that need a person
 

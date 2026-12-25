@@ -21,8 +21,10 @@ struct FirstScreenPerfTests {
         }
         let scanTime = try clock.measure { _ = try ContainerScanner().scanFolder(fixture.root, recursive: false, sortMode: .windowsCompatible) }
         let sortTime = clock.measure { _ = BrowserSorter.sort(items, key: .name, ascending: true, naturalSortMode: .windowsCompatible) }
-        print("[perf] first screen total \(elapsed), scan \(scanTime), sort \(sortTime)")
+        print("[perf] first screen scan \(scanTime), sort \(sortTime)")
+        let limit = PerfBudget.scaled(.seconds(1))
+        PerfBudget.report("first screen of 10,000 entries", elapsed, limit: limit)
         #expect(items.count == fixture.totalEntries)
-        #expect(elapsed <= PerfBudget.scaled(.seconds(1)), "first screen: \(elapsed)")
+        #expect(elapsed <= limit, "first screen: \(elapsed)")
     }
 }
