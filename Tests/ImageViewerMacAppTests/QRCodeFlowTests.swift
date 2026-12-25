@@ -340,7 +340,8 @@ struct QRCodeFlowTests {
         #expect(model.isArchivePasswordPresented && !model.session.isSlideshowActive)
     }
 
-    @Test("A location that cannot be opened closes every prompt, and one that opens during the reading stays (T170)", arguments: Prompt.allCases, [true, false])
+    @Test("A location that cannot be opened closes every prompt; a prompt that opens during the reading ends the reading and stays (T170)",
+          arguments: Prompt.allCases.filter { $0 != .password }, [true, false])
     func failedOpening(prompt: Prompt, isOpenBefore: Bool) async throws {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
@@ -350,9 +351,15 @@ struct QRCodeFlowTests {
         if isOpenBefore { await prompt.open(in: model) }
         #expect(model.handleDroppedURLs([damaged]))
         #expect(!model.hasOpenPrompt && model.isOpeningArchive)
-        if !isOpenBefore { await prompt.open(in: model) }
-        #expect(await waitUntil { !model.isOpeningArchive })
-        #expect(model.diagnosticMessage == model.localized("error.archiveCorrupt") && !model.isArchiveSession)
+        if isOpenBefore {
+            #expect(await waitUntil { !model.isOpeningArchive })
+        } else {
+            await prompt.open(in: model)
+            #expect(!model.isOpeningArchive)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(!model.isArchiveSession)
+        #expect(model.diagnosticMessage == (isOpenBefore ? model.localized("error.archiveCorrupt") : String(format: model.localized("archive.opening.givenUp"), "damaged.zip")))
         #expect(model.hasOpenPrompt == !isOpenBefore && opener.opened.isEmpty && f.trash.trashedNames.isEmpty)
     }
 
@@ -369,6 +376,42 @@ struct QRCodeFlowTests {
         model.showTab()
         #expect(model.hasOpenPrompt == (prompt != .question) && !model.session.isSlideshowActive)
         #expect(opener.opened.isEmpty && f.trash.trashedNames.isEmpty)
+    }
+
+    @Test("The question for an address closes and opens nothing when its picture is trashed or renamed in another tab (T170)", arguments: [true, false])
+    func pictureGoneElsewhere(isTrash: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com")
+        model.askToOpenChosenCode()
+        try #require(model.addressConfirmation != nil)
+        let other = await f.session(showing: f.a)
+        if isTrash {
+            other.requestMoveToTrash()
+            other.confirmMoveToTrash()
+        } else {
+            other.requestRename()
+            other.renameBaseNameInput = "new"
+            other.confirmRename()
+        }
+        #expect(await waitUntil { model.addressConfirmation == nil })
+        model.openConfirmedAddress()
+        #expect(model.recognition == .idle && opener.opened.isEmpty && model.session.currentEntry?.id == (isTrash ? "img002.png" : "new.png"))
+    }
+
+    @Test("A video does not start behind a prompt when its tab returns (T170)", arguments: [true, false])
+    func videoBehindPrompt(hasPrompt: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let clip = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: f.b, frames: 240)
+        let model = f.session()
+        model.settings.videoAutoplayEnabled = true
+        model.openSingleVideo(url: clip)
+        try #require(model.videoController.isPlaying)
+        if hasPrompt { model.requestRename() }
+        model.hideTab()
+        model.showTab()
+        #expect(model.hasOpenPrompt == hasPrompt && model.videoController.player != nil && model.videoController.isPlaying == !hasPrompt)
     }
 
     @Test("The controls behind a prompt are disabled, not only covered (T170)", arguments: Prompt.allCases)

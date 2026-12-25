@@ -25,6 +25,11 @@ final class ArchiveGate: Sendable {
         waiting.forEach { $0.resume() }
     }
 
+    /// Lets only the oldest reply go. The gate stays closed for the others.
+    func openFirst() {
+        state.withLock { $0.waiting.isEmpty ? nil : $0.waiting.removeFirst() }?.resume()
+    }
+
     func pass() async {
         await withCheckedContinuation { continuation in
             let isClosed = state.withLock { state in

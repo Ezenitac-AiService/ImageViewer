@@ -703,6 +703,7 @@ public final class MacViewerModel: ObservableObject {
             rememberChoice: false
         )
         if settings.confirmBeforeTrash {
+            makeWayForPrompt()
             promptFiles = WatchedFiles([entry.url])
             trashConfirmation = captured
         } else {
@@ -1008,7 +1009,7 @@ public final class MacViewerModel: ObservableObject {
             return
         }
         guard let entry = target ?? session.currentEntry else { return }
-        stopSlideshow()
+        makeWayForPrompt()
         videoController.teardown()
         renameTarget = entry
         renameBaseNameInput = entry.url.deletingPathExtension().lastPathComponent
@@ -1404,7 +1405,7 @@ public final class MacViewerModel: ObservableObject {
             currentInfo = nil
             if !videoController.load(
                 url: url,
-                autoplay: settings.videoAutoplayEnabled,
+                autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
                 muted: settings.videoMutedByDefault,
                 loop: settings.videoLoopEnabled
             ) {
@@ -1504,7 +1505,7 @@ public final class MacViewerModel: ObservableObject {
                 self?.currentSurface = nil
                 self?.currentInfo = nil
                 if let desc = activeEntryDescriptor, desc.isEncrypted, err == .decodeFailed {
-                    self?.stopSlideshow()
+                    self?.makeWayForPrompt()
                     self?.pendingEncryptedArchiveURL = url
                     self?.archivePasswordFailure = .key("error.archiveWrongPassword")
                 } else if !keepsMessage {

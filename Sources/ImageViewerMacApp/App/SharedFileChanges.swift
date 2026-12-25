@@ -116,6 +116,7 @@ extension MacViewerModel {
             diagnostic = .key("batch.busy")
             return false
         }
+        gallery.giveUpLooks()
         return true
     }
 
@@ -472,6 +473,20 @@ extension MacViewerModel {
         cancelOpeningAddress()
         cancelRename()
         if pendingEncryptedArchiveURL != nil { clearActiveArchivePassword() }
+        gallery.giveUpLooks()
+    }
+
+    /// Every prompt calls this before it opens. Whatever would still show something else in this tab ends, so that no
+    /// key meant for the prompt reaches another file (Constitution VII, `019` T170).
+    func makeWayForPrompt() {
+        stopSlideshow()
+        let wasMoving = gallery.giveUpLooks()
+        if let opening = archiveOpening {
+            archiveOpening = nil
+            diagnostic = .key("archive.opening.givenUp", name: opening.name)
+        } else if wasMoving {
+            diagnostic = .key("container.givenUp")
+        }
     }
 
     // MARK: A lost folder

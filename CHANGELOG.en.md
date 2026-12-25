@@ -12,7 +12,8 @@ All notable changes to this project are documented in this file.
 - `Esc` did not close the question before an address opens and the Trash confirmation of one image when they had lost the keyboard focus.
 - "Opened" was also shown and announced when moving on to the next folder or archive was cancelled or failed. It now appears only when the folder or archive is shown.
 - When a file command was refused while the list of a returned tab was being updated, the message said that another window was changing files. It now gives the real reason.
-- Something that had started before one of these prompts opened went on behind it. When a move to the next folder ended late, it closed the Rename prompt, and with the confirmation of the Trash turned off, the next `Delete` could put a file into the Trash that nobody chose. A move that is still waiting is now given up, and a slideshow stops.
+- Something that had started before one of these prompts opened went on behind it. When a move to the next folder or the opening of an archive ended late, it closed the Rename prompt, and with the confirmation of the Trash turned off, the next keys could put a file into the Trash that nobody chose. When a prompt opens, a waiting move or opening is now given up and a message says so, a slideshow stops, and no video starts behind it.
+- Moving or trashing a file while the next folder was looked for could not be undone with `⌘Z` afterwards, and an archive opened meanwhile lost to the next folder.
 - The question before an address opens stayed when another folder or archive could not be opened.
 
 ## [2.0.0-alpha.1] - 2026-12-25 (Apple Silicon macOS-native Swift 6 cutover & features `008`–`019`)

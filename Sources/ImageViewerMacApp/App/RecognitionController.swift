@@ -220,7 +220,7 @@ extension MacViewerModel {
     /// Asks first. Nothing else sets the question, and only its answer opens an address (FR-017).
     func askToOpenChosenCode() {
         guard !shortcutContext.hasBlockingFocus, let chosenAddress else { return }
-        stopSlideshow()  // the next image would close the question
+        makeWayForPrompt()
         addressConfirmation = chosenAddress
     }
 

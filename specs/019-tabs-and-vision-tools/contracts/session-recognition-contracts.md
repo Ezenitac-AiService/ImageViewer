@@ -72,8 +72,10 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   capture date is still applied once, when all dates are there, and dates already read are kept.
 - The session's own list shows its operation too: files moved or copied into a listed subfolder appear there, and after Undo every
   listed file exists and is listed once.
-- While an archive is being read, `beginFileOperation` of that session fails with its own message, also for Undo and for a prompt
-  confirmed meanwhile, and nothing moves; prompts can still be opened. It works again as soon as the reading succeeds, fails, or is
+- While an archive is being read, `beginFileOperation` of that session fails with its own message, also for Undo, and nothing moves.
+  Opening a prompt gives the reading up, and a look for the next folder or archive too: the location stays, also after the prompt is
+  answered, and a localized message says so. A look is also given up by a later opening and by a file operation.
+  `beginFileOperation` works again as soon as the reading succeeds, fails, or is
   given up. Of several openings the last one wins: an earlier one changes neither the content, folder access, password, Undo
   step, nor history. An archive that goes away while it is read, for the first time or when it returns after Undo, shows the
   missing-folder state.

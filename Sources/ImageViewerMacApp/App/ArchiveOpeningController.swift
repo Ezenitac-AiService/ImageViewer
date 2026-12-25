@@ -20,7 +20,7 @@ struct ArchiveOpening {
 enum OpeningOutcome {
     case opened
     case failed
-    /// Another opening, Cancel, or the closed window came first. Nothing was changed.
+    /// Another opening, a prompt, Cancel, or the closed window came first. Nothing was changed.
     case givenUp
 }
 
@@ -178,7 +178,7 @@ extension MacViewerModel {
         browserSelectedID = nil
         browserSelection.clear()
         setUndoableAction(nil)
-        closeFilePrompts()  // one may have opened while the archive was read
+        closeFilePrompts()  // for the case that a prompt opened without giving the reading up
     }
 }
 
