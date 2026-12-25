@@ -66,7 +66,7 @@ No open "NEEDS CLARIFICATION" items.
 | VIII. License, clean-room | PASS | System frameworks and common conventions only. |
 | Safety caps, responsiveness at scale | PASS | New caps in data-model §3–§4. Budget tests for `FolderChange` with 10,000 items, tab switching, and memory. |
 | Target devices (`v6.0.0`) | OPEN | The time and memory limits were measured on the MacBook Neo (R1–R15 and the Verification log up to `aea562a`). T119 checks there what T115–T118 affect, T127 what T114 affects. |
-| Build, lint and test gate (`v6.0.0`) | OPEN | Local full run and division of the CI checks: T123 and T124 are done (PR ④), T128 is open. T119 proves them for PR ③ (R16). |
+| Build, lint and test gate (`v6.0.0`) | OPEN | Local full run and division of the CI checks: T123, T124 (PR ④), and T128 are done. T119 proves them on the last commit of PR ③ (R16). |
 | Default behavior stability | PASS | Both new settings default to today's behavior (FR-024). Existing tests pass with one window and no weakened check (SC-011). Independent windows are a stated correction. |
 
 **Gate result**: The design passes `v6.0.0` without violations. Three rows are OPEN. Pull request ③ does not merge before T115–T118, T123–T125, and T128 are done
