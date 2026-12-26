@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import os
 import pathlib
@@ -259,8 +260,9 @@ MAC = {"macOS": "27.3.1 (26D70)", "Xcode": "27.3 27C47", "Swift": "Apple Swift v
 
 def default_signals() -> None:
     """For a program that a test starts. `nohup` and a shell in the background pass on that they ignore some."""
-    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
         signal.signal(number, signal.SIG_DFL)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 class ProjectTests(unittest.TestCase):
@@ -665,6 +667,13 @@ class ProjectTests(unittest.TestCase):
                 self.assertEqual(len(told), 1 if newest is self.BEGUN else 0)
                 self.assertEqual("NOT signed off" in said, not expected)
 
+    def test_a_status_that_is_gone_is_not_called_another_result(self) -> None:
+        result, said, _ = self.sign(lambda *arguments: [])
+        self.assertFalse(result)
+        self.assertIn("NOT signed off", said)
+        self.assertIn("no result", said)
+        self.assertNotIn("None", said)
+
     def test_an_end_from_outside_during_the_wait_says_that_nothing_is_signed(self) -> None:
         def ended(*_):
             raise KeyboardInterrupt
@@ -702,7 +711,8 @@ class ProjectTests(unittest.TestCase):
         self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))
         waits = self.folder / "waits"
         self.stand_in("WAITS", str(waits))
-        for number, send in ((signal.SIGTERM, os.kill), (signal.SIGHUP, os.kill), (signal.SIGHUP, os.killpg), (signal.SIGTERM, os.killpg), (signal.SIGINT, os.killpg)):
+        for number, send in ((signal.SIGTERM, os.kill), (signal.SIGHUP, os.kill), (signal.SIGHUP, os.killpg), (signal.SIGTERM, os.killpg), (signal.SIGINT, os.killpg),
+                             (signal.SIGQUIT, os.killpg)):
             with self.subTest(number=number, send=send.__name__):
                 waits.write_text("", encoding="utf-8")
                 process = self.command("--sign-off")
@@ -710,7 +720,11 @@ class ProjectTests(unittest.TestCase):
                     if len(waits.read_text(encoding="utf-8").splitlines()) == 3 or process.poll() is not None:
                         break
                     time.sleep(0.05)
-                send(process.pid, number)
+                # Somebody who presses Ctrl-C presses it again.
+                for _ in range(4):
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        send(process.pid, number)
+                    time.sleep(0.02)
                 process.communicate(timeout=30)
                 self.assertNotEqual(process.returncode, 0)
                 self.assertEqual(self.project.statuses(self.head())[0]["state"], "failure")
@@ -724,12 +738,13 @@ class ProjectTests(unittest.TestCase):
                             time.sleep(0.05)
 
     def test_a_second_signal_does_not_disturb_the_end_and_an_ignored_one_stays_ignored(self) -> None:
-        for number in (signal.SIGTERM, signal.SIGHUP):
+        numbers = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT)
+        for number in numbers:
             self.addCleanup(signal.signal, number, signal.signal(number, signal.SIG_DFL))
         self.checker.end_cleanly()
-        with self.assertRaises(SystemExit):
-            signal.getsignal(signal.SIGHUP)(signal.SIGHUP, None)
-        self.assertEqual([signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)], [signal.SIG_IGN] * 2)
+        with self.assertRaises(SystemExit), mock.patch.object(os, "write"):
+            signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+        self.assertEqual([signal.getsignal(number) for number in numbers], [signal.SIG_IGN] * 4)
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
         self.checker.end_cleanly()
         self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
@@ -769,6 +784,39 @@ class ProjectTests(unittest.TestCase):
                         time.sleep(0.05)
                 self.assertFalse((self.folder / "out").exists())
                 self.assertIsNone(older.poll())
+
+    def test_the_launch_check_takes_only_the_app_that_it_started(self) -> None:
+        """With the real script, and an app that does not start. Neither one that ran before nor a program that only names the app is its app."""
+        app = self.folder / "Some.app"
+        program = f"{app}/Contents/MacOS/ImageViewerMacApp"
+        (app / "Contents/MacOS").mkdir(parents=True)
+        for name, code in (("sw_vers", "echo 27"), ("codesign", "true"), ("swift", "echo onscreen=1"), ("seq", "echo 1"),
+                           ("sleep", "exec /bin/sleep 0.01"), ("open", '[ -z "$NAMES" ] || { bash -c "$NAMES" >/dev/null 2>&1 & }\n/bin/sleep 0.3')):
+            (self.project.programs / name).write_text(f"#!/bin/bash\n{code}\n", encoding="utf-8")
+            (self.project.programs / name).chmod(0o755)
+        script = pathlib.Path(__file__).with_name("launch-check.sh")
+        note = self.folder / "other"
+        cases = {"ran before": "", "names it": f"echo $$ > '{note}'; exec '{sys.executable}' -c 'import time; time.sleep(60)' '{program}'"}
+        for case, names in cases.items():
+            with self.subTest(case):
+                note.unlink(missing_ok=True)
+                before = None if names else subprocess.Popen([program, "60"], executable="/bin/sleep")
+                try:
+                    result = subprocess.run(["bash", str(script), str(app), str(self.root / "source"), str(self.folder / "out")],
+                                            capture_output=True, text=True, timeout=30, env={**os.environ, "NAMES": names})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("did not start", result.stderr)
+                    if before:
+                        self.assertIsNone(before.poll())
+                    else:
+                        os.kill(int(note.read_text(encoding="utf-8")), 0)
+                finally:
+                    if before:
+                        before.kill()
+                        before.wait()
+                    elif note.exists():
+                        with contextlib.suppress(ProcessLookupError):
+                            os.kill(int(note.read_text(encoding="utf-8")), signal.SIGKILL)
 
     def test_nothing_of_the_shell_changes_the_app_without_a_word(self) -> None:
         names = {"GIT_DIR": "a", "GIT_NO_REPLACE_OBJECTS": "1", "IMAGEVIEWER_VERSION": "9.9.9", "MACOS_SIGNING_IDENTITY": "a"}

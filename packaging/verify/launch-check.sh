@@ -7,7 +7,7 @@ FIXTURE_PATH="${2:?Usage: launch-check.sh <ImageViewer.app> <fixture> <output-js
 OUT_JSON="${3:?Usage: launch-check.sh <ImageViewer.app> <fixture> <output-json>}"
 
 # macOS Launch Services `open -a` requires absolute paths for non-installed bundles.
-APP_ABS="$(cd "$(dirname "${APP_PATH}")" && pwd)/$(basename "${APP_PATH}")"
+APP_ABS="$(cd "$(dirname "${APP_PATH}")" && pwd -P)/$(basename "${APP_PATH}")"
 FIXTURE_ABS="$(cd "$(dirname "${FIXTURE_PATH}")" && pwd)/$(basename "${FIXTURE_PATH}")"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -23,7 +23,14 @@ fi
 
 APP_PID=""
 STARTED=""
-programs() { pgrep -f "${APP_ABS}/Contents/MacOS/ImageViewerMacApp" || true; }
+PROGRAM="${APP_ABS}/Contents/MacOS/ImageViewerMacApp"
+# Only one whose command begins with this path. Another can have the path among its arguments.
+programs() {
+  local pid command
+  ps -axww -o pid=,command= | while read -r pid command; do
+    [[ "${command}" != "${PROGRAM}" && "${command}" != "${PROGRAM} "* ]] || echo "${pid}"
+  done
+}
 # One that runs already belongs to somebody else.
 BEFORE="$(programs)"
 new_program() { programs | grep -vxF -e "${BEFORE:-none}" | tail -n 1 || true; }

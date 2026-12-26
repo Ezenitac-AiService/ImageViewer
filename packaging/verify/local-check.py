@@ -198,12 +198,16 @@ def clean_environment() -> None:
 
 
 def end_cleanly() -> None:
-    """An end from outside, also a closed window of the terminal, runs through every `finally`, as Ctrl-C does."""
-    signals = [number for number in (signal.SIGTERM, signal.SIGHUP) if signal.getsignal(number) != signal.SIG_IGN]
+    """Every end from outside, also Ctrl-C and a closed window of the terminal, runs once through every `finally`. A second signal
+    does not disturb that, because the steps run in sessions of their own and nobody else ends them."""
+    signals = [number for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT) if signal.getsignal(number) != signal.SIG_IGN]
 
     def end(*_: object) -> None:
         for number in signals:
             signal.signal(number, signal.SIG_IGN)
+        # Not `print`, which can fail when the signal comes during another one.
+        with contextlib.suppress(OSError):
+            os.write(2, b"\nEnding what was started; this can take a moment\n")
         sys.exit(1)
 
     for number in signals:
@@ -699,6 +703,9 @@ def sign(root: pathlib.Path, project: str, commit: str, state: str, text: str, b
                     if (newest.get("state"), newest.get("description")) == (state, text):
                         # Stored by the try before, whose answer was lost, or by another run with the same result.
                         return True
+                    if not newest:
+                        print("The commit is NOT signed off: GitHub has no result for it any more, not even the one of the start. Run it again", file=sys.stderr)
+                        return False
                     if (newest.get("state"), newest.get("description")) != ("failure", begun):
                         print(f"The commit is NOT signed off: GitHub has another result since this run began: {ascii(newest.get('description'))}. "
                               "Run it again, one at a time", file=sys.stderr)
