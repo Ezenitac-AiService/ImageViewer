@@ -2,7 +2,9 @@
 """Builds the file of a release on the development Mac and makes a draft of it on GitHub (019 T148, Constitution "Release Path Gate").
 
     python3 packaging/verify/release-build.py v2.0.0-alpha.2                         builds the commit of the tag, and makes the draft
-    python3 packaging/verify/release-build.py v2.0.0-alpha.2 --add-records <folder>  adds the launch records of both checked Macs to it
+    python3 packaging/verify/release-build.py v2.0.0-alpha.2 --add-records <folder>  adds the launch records of the checked Macs to it
+                                                                                     (--neo-not-checked: no check was made on the
+                                                                                     MacBook Neo; never for one that failed)
     python3 packaging/verify/release-build.py --try 2.0.0-alpha.2                    builds the present commit in the same way, without
                                                                                      a tag and without GitHub, into dist/release-try
 
@@ -219,7 +221,8 @@ def make_draft(root: pathlib.Path, project: str, tag: str, commit: str, version:
         raise Refused(f"{error}. An unfinished draft of {tag} may be on GitHub: delete it there before the next try")
     print(f"\nSHA-256 of {IMAGE}: {parts.sha256(folder / IMAGE)}")
     print(f"The draft of {tag} is on https://github.com/{project}/releases and is not published.\n"
-          "Download its files with a browser on both checked Macs, and run packaging/verify/release-check.py there.")
+          "Download its files with a browser on the MacBook Pro and the Mac mini, on the MacBook Neo too when it is there, and run "
+          "packaging/verify/release-check.py on each.")
     if not is_immutable(root, project):
         print(f"NOTE: {IMMUTABLE}. Turn it on in the settings before you add the records.")
 
@@ -227,25 +230,41 @@ def make_draft(root: pathlib.Path, project: str, tag: str, commit: str, version:
 # MARK: The records
 
 
-def read_records(folder: pathlib.Path, build_record: Dict[str, str]) -> Dict[str, pathlib.Path]:
+def other_files(folder: pathlib.Path) -> List[str]:
+    """What looks like a record and would be passed over, so that the text would say "not checked"."""
+    known = {IMAGE, SUMS, BUILD, *(path.name for path in folder.glob("launch-verification-*.json"))}
+    return sorted(local.harmless(path.name) for path in folder.iterdir()
+                  if path.name not in known and ("launch-verification" in path.name.lower() or path.name.lower().endswith(".json")))
+
+
+def read_records(folder: pathlib.Path, build_record: Dict[str, str], neo_not_checked: bool = False) -> Dict[str, pathlib.Path]:
     """The file of each checked Mac. A second one, a failed one, or one of another file ends it."""
     found: Dict[str, pathlib.Path] = {}
+    neo, neo_record = parts.CHECKED_MACS[parts.NOT_REQUIRED]
+    if neo_not_checked and (folder / neo_record).exists():
+        raise Refused(f"the folder has a record of the {neo}, so it was checked; leave out --neo-not-checked")
     for path in sorted(folder.glob("launch-verification-*.json")):
         record = parts.read_json(path)
         problems = parts.release_problems(record, build_record)
         if problems:
-            raise Refused(f"{path.name}: {'; '.join(problems)}")
+            advice = "It is no record of this release: make the check again with the files of this draft"
+            if not any(problem.startswith("it ") for problem in problems):
+                advice = "Do not publish this draft, and do not leave this record out: when the check failed, the cause is corrected first"
+            raise Refused(f"{local.harmless(path.name)}: {'; '.join(problems)}. {advice}")
         name = parts.CHECKED_MACS[record["mac_model"]][1]
         if name in found or path.name != name:
-            raise Refused(f"{path.name} is a second record of the same Mac, or has the name of another one")
+            raise Refused(f"{local.harmless(path.name)} is a second record of the same Mac, or has the name of another one")
         found[name] = path
-    missing = [title for title, name in parts.CHECKED_MACS.values() if name not in found]
+    missing = [title for title, name in parts.CHECKED_MACS.values() if name not in found and not (neo_not_checked and name == neo_record)]
     if missing:
-        raise Refused(f"no record of: {', '.join(missing)}")
+        hint = ". Only when no check was made there, say so with --neo-not-checked" if missing == [neo] else ""
+        raise Refused(f"no record of: {', '.join(missing)}{hint}")
     return found
 
 
-def add_records(root: pathlib.Path, project: str, tag: str, folder: pathlib.Path) -> None:
+def add_records(root: pathlib.Path, project: str, tag: str, folder: pathlib.Path, neo_not_checked: bool = False) -> None:
+    if not folder.is_dir():
+        raise Refused(f"{folder.name} is no folder")
     commit = tag_commit(root, project, tag)
     if local.output(["git", "rev-parse", "HEAD"], root) != commit or local.changed_files(root):
         raise Refused(f"check out {tag} without changes first, because the text of the release comes from it")
@@ -274,28 +293,44 @@ def add_records(root: pathlib.Path, project: str, tag: str, folder: pathlib.Path
         # What is compared is what is sent, also when somebody changes the folder meanwhile.
         copies = temporary / "records"
         copies.mkdir()
+        others = other_files(folder)
+        if others:
+            raise Refused(f"{', '.join(others)} is no file of this release; look at it, and give a record its right name back")
         for path in folder.glob("launch-verification-*.json"):
             shutil.copyfile(path, copies / path.name)
-        records = read_records(copies, record)
+        records = read_records(copies, record, neo_not_checked)
         there = {asset["name"]: asset.get("digest") for asset in draft["assets"] if asset["name"] in names}
         for file, digest in there.items():
+            if file not in records:
+                raise Refused(f"the draft holds {file}, but the folder does not; put it back into the folder, because the text would leave it out")
             if digest != f"sha256:{parts.sha256(records[file])}":
                 raise Refused(f"the draft holds another {file} already")
         subprocess.run([sys.executable, str(root / "packaging/verify/render-release-notes.py"), record["version"], str(copies), str(temporary / NOTES)],
                        check=True, stdout=subprocess.DEVNULL)
         new = [str(path) for file, path in records.items() if file not in there]
+        complete = {**expected, **{file: parts.sha256(path) for file, path in records.items()}}
         if new:
             need_draft(root, project, tag)
-            gh(root, "release", "upload", tag, *new, "--repo", project)
-        # Again, because somebody may have published it meanwhile. In the moment between this and the change GitHub would still take the text,
-        # so the user is asked not to publish now. The text goes to the number of this draft and says nothing about its state.
-        need_draft(root, project, tag)
-        gh(root, "api", "-X", "PATCH", f"repos/{project}/releases/{draft['id']}", "-F", f"body=@{temporary / NOTES}")
-        draft = need_draft(root, project, tag)
-        need_files(draft, {**expected, **{file: parts.sha256(path) for file, path in records.items()}})
-        if not same_text(draft.get("body"), (temporary / NOTES).read_text(encoding="utf-8")):
-            raise Refused("the text of the draft is not the one that was sent")
-    print(f"The draft of {tag} has the records of both checked Macs. It is not published; only you publish it.")
+        try:
+            if new:
+                gh(root, "release", "upload", tag, *new, "--repo", project)
+            # Again, because somebody may have published it or added a file meanwhile. In the moment between this and the change GitHub would still
+            # take the text, so the user is asked not to publish now. The text goes to the number of this draft and says nothing about its state.
+            need_files(need_draft(root, project, tag), complete)
+            gh(root, "api", "-X", "PATCH", f"repos/{project}/releases/{draft['id']}", "-F", f"body=@{temporary / NOTES}")
+            draft = need_draft(root, project, tag)
+            need_files(draft, complete)
+            if not same_text(draft.get("body"), (temporary / NOTES).read_text(encoding="utf-8")):
+                raise Refused("the text of the draft is not the one that was sent")
+        except (Refused, local.GitHubError) as error:
+            raise Refused(f"{error}. The files and the text of {tag} may not belong together now. While it is a draft, do not publish it: look at it, and run this again "
+                          "with all records. When it is published already, its text may not name all of them")
+    without = [title for title, name in parts.CHECKED_MACS.values() if name not in records]
+    if without:
+        print(f"Without a record: {', '.join(without)}. The text of the release says that it was not checked. Until you publish, this command can still add one, "
+              "from a folder with all records. When a check there fails, do not publish.")
+    print("This command does not look for the record of limits-check.py on the Mac mini. A release needs that one too.")
+    print(f"The draft of {tag} has the records that a release needs. It is not published; only you publish it.")
 
 
 # MARK: The command
@@ -309,13 +344,16 @@ def clean_environment() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     parser.add_argument("tag", nargs="?")
     parser.add_argument("--try", dest="version", metavar="VERSION")
     parser.add_argument("--add-records", type=pathlib.Path, metavar="FOLDER")
+    parser.add_argument("--neo-not-checked", action="store_true", help="no check was made on the MacBook Neo; never for a check that failed")
     options = parser.parse_args()
     if (options.tag is None) == (options.version is None) or (options.version and options.add_records):
         parser.error("name either a tag or --try with a version; --add-records needs a tag")
+    if options.neo_not_checked and not options.add_records:
+        parser.error("--neo-not-checked belongs to --add-records")
     clean_environment()
     root = pathlib.Path(__file__).resolve().parents[2]
     tag, version = options.tag or "", options.version or (options.tag or "")[1:]
@@ -328,7 +366,7 @@ def main() -> int:
         if local.links(root) or (root / LOGS).is_symlink() or (root / TRIAL).is_symlink() or (root / KEPT).is_symlink():
             raise Refused("dist or .build holds a link, and this command would write behind it")
         if options.add_records:
-            add_records(root, local.project_on_github(root), tag, options.add_records)
+            add_records(root, local.project_on_github(root), tag, options.add_records, options.neo_not_checked)
             return 0
         mac = local.machine(root)
         if mac["Mac"].split(", ")[0] != DEVELOPMENT_MAC:

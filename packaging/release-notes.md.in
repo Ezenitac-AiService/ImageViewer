@@ -23,8 +23,8 @@ This app is not notarized by Apple, so macOS blocks it at first. Try to open it 
 
 - **이 파일의 자동 실행 확인 / Automated launch check of this file**:
 @LAUNCH_CHECKS@
-- **대상 Mac**: MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo를 위해 만들었고, MacBook Pro와 MacBook Neo에서 개발하고 확인합니다. MacBook Air에서는 확인하지 않았습니다. 다른 Apple Silicon Mac에도 설치할 수 있지만 확인하지 않습니다.
-- **Target Macs**: made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), and the MacBook Neo, and developed and checked on the MacBook Pro and the MacBook Neo. It was not checked on a MacBook Air. It can be installed on other Macs with Apple Silicon, but is not checked there.
+- **대상 Mac**: MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo, Mac mini(M1)를 위해 만들었습니다. MacBook Pro에서 개발하고, MacBook Pro와 Mac mini에서 확인합니다. 속도와 메모리 기준은 Mac mini에서 판단합니다. MacBook Neo는 가능할 때만 확인하며, 거기서 이 파일을 실행해 봤는지는 위 목록에 있습니다. 거기서 그 기준도 확인했는지는 적지 않습니다. MacBook Air에서는 확인하지 않았습니다. 다른 Apple Silicon Mac에도 설치할 수 있지만 확인하지 않습니다.
+- **Target Macs**: made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), the MacBook Neo, and the Mac mini (M1). It is developed on the MacBook Pro and checked on the MacBook Pro and the Mac mini, and the time and memory limits are decided on the Mac mini. The MacBook Neo is checked only when it is available; the list above says whether this file was started there, and not whether the limits were checked there too. It was not checked on a MacBook Air. It can be installed on other Macs with Apple Silicon, but is not checked there.
 - **사람이 확인하지 않은 것**: 이 앱을 연 적이 없는 깨끗한 Mac에서의 첫 실행, VoiceOver, 실제 HDR 화면의 밝기, 실제 네트워크 볼륨.
 - **Not checked by a person**: the first launch on a clean Mac that never ran this app, VoiceOver, the brightness on a real HDR display, and a real network volume.
 
@@ -47,7 +47,7 @@ This app is not notarized by Apple, so macOS blocks it at first. Try to open it 
 - `ImageViewer-macos-arm64.dmg`: 앱 / the app
 - `SHA256SUMS.txt`: 내려받은 파일을 확인하는 체크섬 / checksums for the downloads
 - `build-record.json`: 태그, 커밋, 빌드 도구의 버전과 앱의 체크섬 / the tag, the commit, the versions of the build tools, and the checksum of the app
-- `launch-verification-*.json`: Mac마다 하나씩 있는 자동 실행 확인 기록 / the records of the automated launch check, one for each Mac
+- `launch-verification-*.json`: 실행해 본 Mac마다 하나씩 있는 자동 실행 확인 기록 / the records of the automated launch check, one for each Mac on which it was made
 
 ## 라이선스 / License
 

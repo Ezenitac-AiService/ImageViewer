@@ -19,14 +19,14 @@ body:
   - type: markdown
     attributes:
       value: |
-        이 앱은 **MacBook Pro 14형(M5)** 과 **MacBook Neo** 에서 확인합니다. 다른 Mac에서만 나타나는 문제는 답변한 뒤 닫습니다. 보안 문제는 이 양식 대신 [보안 정책](https://github.com/Ezenitac-AiService/ImageViewer/blob/main/SECURITY.md)을 따라 비공개로 제보해 주세요.
-        The app is checked on the **MacBook Pro 14-inch (M5)** and the **MacBook Neo**. A fault that appears only on another Mac is answered and closed. Please report a security problem privately as the [Security Policy](https://github.com/Ezenitac-AiService/ImageViewer/blob/main/SECURITY.en.md) says, not with this form.
+        이 앱의 대상은 **MacBook Pro 14형(M5)**, **MacBook Air(M5)**, **MacBook Neo**, **Mac mini(M1)** 입니다. 그 밖의 Mac에서만 나타나는 문제는 답변한 뒤 닫습니다. 보안 문제는 이 양식 대신 [보안 정책](https://github.com/Ezenitac-AiService/ImageViewer/blob/main/SECURITY.md)을 따라 비공개로 제보해 주세요.
+        The app is made for the **MacBook Pro 14-inch (M5)**, the **MacBook Air (M5)**, the **MacBook Neo**, and the **Mac mini (M1)**. A fault that appears only on any other Mac is answered and closed. Please report a security problem privately as the [Security Policy](https://github.com/Ezenitac-AiService/ImageViewer/blob/main/SECURITY.en.md) says, not with this form.
   - type: input
     id: mac
     attributes:
       label: Mac 모델 / Mac model
       description: Apple 메뉴 > 이 Mac에 관하여. 같은 창에 나오는 일련번호는 적지 마세요. / Apple menu > About This Mac. Leave out the serial number that the same window shows.
-      placeholder: "예: MacBook Neo, A18 Pro, 8 GB"
+      placeholder: "예: Mac mini, M1, 8 GB"
     validations:
       required: true
   - type: input

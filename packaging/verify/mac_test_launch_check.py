@@ -88,7 +88,7 @@ class LaunchCheckTests(unittest.TestCase):
         for (name, _, expected), record in zip(cases, records):
             with self.subTest(name):
                 self.assertEqual([record.result()[part] for part in parts.PROVEN], expected)
-                self.assertRegex(record.result()["mac_model"], r"^Mac\d+,\d+$")
+                self.assertRegex(record.result()["mac_model"], rf"^{parts.LAUNCH_FIELDS['mac_model']}$")
 
     def test_passes_in_every_language_when_all_three_are_proven(self) -> None:
         self.check_all([(f"good {language}", {"LC_ALL": language}, [True, True, True]) for language in ("C", "ko_KR.UTF-8")])

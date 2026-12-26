@@ -2,7 +2,7 @@
 
 # Capabilities & Tiers
 
-The tier **Core** is checked on the MacBook Pro 14-inch (M5) and the MacBook Neo with `macOS 27.3` or later. The MacBook Air (M5) is a target too but was not checked. The app can be installed on other Macs with Apple Silicon, but is not checked there.
+From the next release on, the tier **Core** is checked on the MacBook Pro 14-inch (M5) and the Mac mini (M1) with `macOS 27.3` or later. The MacBook Neo is a target too but is checked only when it is available, and the MacBook Air (M5) is a target that is not checked. The app can be installed on other Macs with Apple Silicon, but is not checked there.
 
 | Capability / Format | Tier | Notes |
 |---------------------|------|-------|

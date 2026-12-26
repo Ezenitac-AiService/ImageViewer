@@ -26,15 +26,16 @@ restoring is on (R9).
 **Testing**: Swift Testing (unit, contract, flow, layout bounds, budget), TSan, ASan, governance audit,
 packaged-app checks from [quickstart.md](./quickstart.md). The full run happens on the development Mac (R16)
 
-**Daily-use Mac**: MacBook Neo, A18 Pro. Decides about time and memory limits. It was the development Mac until 2026-12-24. It has 8 GB
-and runs `macOS 27.3.1` since 2026-12-24. The numbers of R1–R15 come from `macOS 27.3` on it. Its checks are started from the development Mac over SSH and run on it (see "Checks on the MacBook Neo")
+**Measuring Mac**: Mac mini, M1 (8 cores), 8 GB, `macOS 27.3.1`, since 2026-12-26 (R20). Decides about time and memory limits. Its checks are started from the development Mac over SSH and run on it (see "Limits check on another Mac"). No limit has been measured on it yet (T177)
+
+**Daily-use Mac**: MacBook Neo, A18 Pro, 8 GB, `macOS 27.3.1` since 2026-12-24. Checked when it is available. It was the development Mac until 2026-12-24 and decided about the limits until 2026-12-26. The numbers of R1–R15 come from `macOS 27.3` on it
 
 **Development Mac**: MacBook Pro 14-inch, M5 (10 cores), 32 GB, `macOS 27.3.1`, Xcode 27.3, Swift 6.4.4. Runs the local full run, which decides about a merge from PR ⑧ on (R19). It also builds
 the file of a release. GitHub then only runs the governance checks on Linux. The installed iOS simulators are not used, because the app is for macOS only
 
-**MacBook Air (M5)**: The third target. Nothing is checked on it. Its functions are judged by the development Mac with the same chip, its limits by the MacBook Neo (R19)
+**MacBook Air (M5)**: A target on which nothing is checked. Its functions are judged by the development Mac with the same chip, its limits by the Mac mini (R19, R20)
 
-**Target Platform**: `macOS 27.3` or later on the MacBook Pro 14-inch (M5), the MacBook Air (M5), and the MacBook Neo (FR-026, R19). It can be installed on other Macs with Apple Silicon, where it is not checked. Pull requests ① to ④ merged while the minimum was `macOS 26`, and the ones after them until PR ⑨ while it was `macOS 27.0`
+**Target Platform**: `macOS 27.3` or later on the MacBook Pro 14-inch (M5), the MacBook Air (M5), the MacBook Neo, and the Mac mini (M1) (FR-026, R19, R20). It can be installed on other Macs with Apple Silicon, where it is not checked. Pull requests ① to ④ merged while the minimum was `macOS 26`, and the ones after them until PR ⑨ while it was `macOS 27.0`
 
 **Project Type**: Desktop app with an isolated XPC decoder helper
 
@@ -45,35 +46,35 @@ within `200 ms`; 12 MP text recognition within `3 s` after the one-time preparat
 file operation at a time; one window without tabs behaves as today, except for the changes stated in the spec (FR-024)
 
 **Scale/Scope**: 10,000 items per folder, unlimited tabs with 10 as the measured case, 40 restored tabs, 29
-requirements, 5 stories, 3 pull requests and 10 smaller ones
+requirements, 5 stories, 3 pull requests and 11 smaller ones
 
 No open "NEEDS CLARIFICATION" items.
 
 ## Constitution Check
 
-*GATE: checked against `v5.1.0` before Phase 0 and again after Phase 1, against `v6.0.0` on 2026-12-24, against `v6.1.0` on 2026-12-25 (only the tests of the real text recognition changed, T135), and against `v7.0.0` on 2026-12-25 (the development Mac checks, GitHub keeps the least, the minimum is `macOS 27.3`; the rules of Principles I–VIII did not change). PASS means the design complies. OPEN means the design complies but the code or the checks do not yet; the named tasks close it.*
+*GATE: checked against `v5.1.0` before Phase 0 and again after Phase 1, against `v6.0.0` on 2026-12-24, against `v6.1.0` on 2026-12-25 (only the tests of the real text recognition changed, T135), and against `v7.0.0` on 2026-12-25 (the development Mac checks, GitHub keeps the least, the minimum is `macOS 27.3`; the rules of Principles I–VIII did not change), and against `v8.0.0` on 2026-12-26 (the Mac mini is the fourth target and decides about the limits; of the principles only the sentence of V about numbers of another Mac changed). PASS means the design complies. OPEN means the design complies but the code or the checks do not yet; the named tasks close it.*
 
 | Principle / Gate | Status | Evidence / Notes |
 |------------------|--------|------------------|
 | I. Korean communication | PASS | Replies and commits in Korean. Roadmap, capabilities, and changelog change in both languages (FR-025). |
-| II. English specs and code, VoiceOver | OPEN | Artifacts and identifiers in English. New text in `ko`/`en` with VoiceOver labels (FR-023). The indicator of a tab that waits for its location has no text (T136), and messages are not announced (T139) and hard to read (T142). |
+| II. English specs and code, VoiceOver | PASS | Artifacts and identifiers in English. New text in `ko`/`en` with VoiceOver labels (FR-023). Since PR ⑦ a tab that waits for its location says so in text (T136), and messages are announced (T139) and can be read (T142). Nobody has listened with VoiceOver yet (M1). |
 | III. TDD | PASS | Pure types (`SessionViewOptions`, `FolderChange`, `FileWatch`, `ClosedTabStack`, `SavedWindowList`, `CodeAction`, `TextSelection`) are written test first. New panes get layout-bounds tests. |
 | IV. No mocks or bypass | PASS | File operations run on real temporary folders. Only the browser hand-over sits behind a narrow protocol. |
 | V. Evidence | PASS | R2, R10, R11, R14, and parts of R15 and R18 are measured, others cite code or SDK headers. Estimates are marked. |
 | VI. Skeptical verification | PASS | Unproven points become the first tasks of their pull request (see Risks). Each pull request is checked in the packaged app. |
-| VII. Zero Trust | OPEN | The helper still receives only read-only file handles and keeps its entitlements (R12). `windows.json` and helper replies are validated as hostile input. Web addresses open only after confirmation (R13). The function that removes full paths from messages misses paths with spaces or Korean letters. No message with a full path was found, and T144 closes the gap (R18). A damaged `windows.json` can end the app at every start or hold it, and a named pipe that is opened holds the decoder of its tab (T171), and a host in the form of a number is offered for opening (T174). |
-| VII. Honest outcomes (`v6.0.0`) | OPEN | The design names each case (US2 scenario 5, US4 scenario 7, C5–C8). The code complies with them since T114, T115, T116, T118, and T130. T114 and T130 are part of PR ⑤ and were checked in the packaged app on 2026-12-25. The two untrue texts, "Opened" after a failed or cancelled opening (T138) and the reason of a refusal while the list is updated (T140), are corrected since PR ⑥. In fullscreen a refusal still shows nothing (T142), the message of a file action is lost when a picture that was still loading appears or the slideshow goes on, and the error of a picture that was deleted elsewhere stays over the next one (T169). A recognition can show the code of the next picture of an archive over the one before (T172). |
-| VII. Reversible file operations | OPEN | One operation at a time (R4). Closing and quitting keep the safe end of `018`. `windows.json` is emptied, not deleted (R9). A jump that was already running can no longer close a prompt (T170). Quitting on a silent volume could lose the list (T173). |
+| VII. Zero Trust | PASS | The helper still receives only read-only file handles and keeps its entitlements (R12). `windows.json` and helper replies are validated as hostile input. Web addresses open only after confirmation (R13). Since PR ⑦ messages lose full paths also with spaces or Korean letters (T144, R18), a damaged `windows.json` neither ends nor holds the start, only ordinary files are opened (T171), and a host in the form of a number is not offered for opening (T174). |
+| VII. Honest outcomes (`v6.0.0`) | PASS | The design names each case (US2 scenario 5, US4 scenario 7, C5–C8). The code complies with them since T114, T115, T116, T118, and T130. T114 and T130 are part of PR ⑤ and were checked in the packaged app on 2026-12-25. The two untrue texts, "Opened" after a failed or cancelled opening (T138) and the reason of a refusal while the list is updated (T140), are corrected since PR ⑥. Since PR ⑦ a refusal shows in fullscreen (T142), a message goes only with its own cause (T169), and only the picture on screen is recognized (T172). |
+| VII. Reversible file operations | PASS | One operation at a time (R4). Closing and quitting keep the safe end of `018`. `windows.json` is emptied, not deleted (R9). A jump that was already running can no longer close a prompt (T170). Quitting waits at most `2 s` for a silent volume and keeps the list (T173); a real volume was not tried. |
 | VIII. License, clean-room | PASS | System frameworks and common conventions only. |
 | Safety caps, responsiveness at scale | PASS | New caps in data-model §3–§4. Budget tests for `FolderChange` with 10,000 items, tab switching, and memory. |
-| Target devices, limits (`v7.0.0`) | PASS | The time and memory limits were measured on the MacBook Neo (R1–R15 and the Verification log up to `aea562a`). T119 checked there what T115–T118 affect, and every limit was met. T127 did the same for T114: restoring 20 tabs takes `412 ms` of `500 ms` there. |
-| Build, lint and test gate (`v7.0.0`) | PASS | Since PR ⑧ the local full run of a new copy decides about a merge, with its sign-off as a required check (T159), and GitHub runs no macOS job (T146). The lint is a step of it (T157), and PR ⑨ has passed it (T162). |
-| OS support policy, target devices (`v7.0.0`) | PASS | Code, packaging, checks, and public documents name `macOS 27.3` (T160) and the target and checked Macs (T163). The packaged app was checked on the development Mac (T162); the MacBook Neo follows before the release (T158). |
-| Review and security review gate (`v7.0.0`) | OPEN | PR ⑦, PR ⑧, and PR ⑨ are reviewed before their local full run (T149, T153, T162), and so was PR ⑩ (T167). The reviews of PR ⑥ and of the parts of PR ③ and PR ⑤ that matter for security were made up for (T151); T170 is corrected, and the other findings are open (T171–T174). |
-| Release path and launch gates (`v7.0.0`) | PASS | Written and tested: one command builds the release from the commit of the tag and refuses one without its own full run (T148), the app holds no local path (T165), and the launch check proves a window, a picture, and a clean end (T164). The reviews, the full run, and one trial of the whole way are done (T167). The draft on GitHub and the launch check on the MacBook Neo stay unverified until the next release (T158). |
+| Target devices, limits (`v8.0.0`) | OPEN | The Mac mini decides about the limits since 2026-12-26, and none was measured on it yet; T177 does it. Until then they were measured on the MacBook Neo (R1–R15 and the Verification log up to `aea562a`). T119 checked there what T115–T118 affect, and every limit was met. T127 did the same for T114: restoring 20 tabs takes `412 ms` of `500 ms` there. |
+| Build, lint and test gate (`v8.0.0`) | PASS | Since PR ⑧ the local full run of a new copy decides about a merge, with its sign-off as a required check (T159), and GitHub runs no macOS job (T146). The lint is a step of it (T157), and PR ⑨ has passed it (T162). |
+| OS support policy, target devices (`v8.0.0`) | PASS | Code, packaging, checks, and public documents name `macOS 27.3` (T160) and the target and checked Macs (T163, T175). The packaged app was checked on the development Mac (T162); the Mac mini follows before the release (T158). |
+| Review and security review gate (`v8.0.0`) | OPEN | PR ⑦ to PR ⑩ were reviewed before their local full run (T149, T153, T162, T167). The reviews of PR ⑥ and of the parts of PR ③ and PR ⑤ that matter for security were made up for (T151); their findings are corrected (T170–T174). T151 stays open until the maintainer has looked at those about security. |
+| Release path and launch gates (`v8.0.0`) | PASS | Written and tested: one command builds the release from the commit of the tag and refuses one without its own full run (T148), the app holds no local path (T165), and the launch check proves a window, a picture, and a clean end (T164). The reviews, the full run, and one trial of the whole way are done (T167). The draft on GitHub and the launch check on the Mac mini stay unverified until the next release (T158). |
 | Default behavior stability | PASS | Both new settings default to today's behavior (FR-024). Existing tests pass with one window and no weakened check (SC-011). Independent windows and the corrections named in FR-024 and FR-027 are stated. |
 
-**Gate result**: The design passes `v7.0.0` without violations. Five rows are OPEN. T154, T170, PR ⑧ (T146, T153, T159), PR ⑨ (T157, T160, T162, T163), and PR ⑩ (T148, T164, T165, T167) have merged; T151 waits until the maintainer has looked at its findings about security. T144, T136, T169, T139, T142, T149, and T171–T174 (PR ⑦) close them, and the next release waits for that and for T158. Pull request ③ does not merge before T115–T118, T129, T123–T125, and T128 are done
+**Gate result**: The design passes `v8.0.0` without violations. Two rows are OPEN: T177 measures the limits on the Mac mini, and T151 waits until the maintainer has looked at its findings about security. T154, T170, PR ⑧ (T146, T153, T159), PR ⑨ (T157, T160, T162, T163), PR ⑩ (T148, T164, T165, T167), and PR ⑦ (T136, T139, T141, T142, T144, T149, T169, T171–T174) have merged. The next release waits for T175–T177 (PR ⑪ and the first measurement) and T158. Pull request ③ does not merge before T115–T118, T129, T123–T125, and T128 are done
 and T119 has proven them. That is the case since 2026-12-25. T114 and T130 are not part of it; the first release waited for the merge of PR ⑤.
 
 **Post-design re-check**: PASS after one correction. The first design sent the decoded picture to the helper,
@@ -206,13 +207,13 @@ T150 and T156 were dropped, because no macOS job is left that could wait or run 
 | What | Where from PR ⑧ on |
 |------|--------------------|
 | Lint, build, all tests in three variants, packaging, launch | Development Mac, from a new copy of the commit; signs off the commit and keeps the app it checked in `dist/` (T159; lint with T157) |
-| Time and memory limits, all tests on a slower Mac | MacBook Neo, started over SSH from the development Mac, before a release (T158) |
+| Time and memory limits, all tests on a slower Mac | Mac mini, and the MacBook Neo when it is available, started over SSH from the development Mac, before a release (T158) |
 | Governance checks and the tests of the checks that need no `macOS` | GitHub, Linux, each commit of a pull request and `main` (T146) |
 | Tests of the checks that need tools of `macOS` or Xcode | Development Mac, in the local full run (T146) |
 | Secret scanning, push protection, code scanning of workflows and scripts | GitHub, without a Mac (T161, T168) |
 | Build of the released file, from PR ⑩ on | Development Mac, one command, from a new copy of the commit of the tag, as a draft (T148), without local paths (T165) |
 | Keeping the published file and the tag unchanged | GitHub, immutable releases, which the user turns on (T148) |
-| Starting the released file | Development Mac and MacBook Neo, with the files of the draft; their records go into the draft before the publication (T148) |
+| Starting the released file | Development Mac and Mac mini, and the MacBook Neo when it is available, with the files of the draft; their records go into the draft before the publication (T148) |
 
 - **Condition of a merge** (T159, T153): the ruleset requires the status `Local Full Run` and the check `Governance Audit`. Only the user changes the ruleset, right before PR ⑧
   merges, because the check that it requires today no longer runs then.
@@ -228,24 +229,28 @@ T150 and T156 were dropped, because no macOS job is left that could wait or run 
 - **Saved tabs of the user** (T159): the launch check of the local full run starts a copy with an identifier of its own from here on. Until then a full run can empty the saved windows and tabs on the development Mac (R19), so the user is asked before each one (T154).
 - **Settings of GitHub** (T168): the user turns on code scanning and Dependabot alerts after the merge. No pull request waits for them.
 
-### Checks on the MacBook Neo (Constitution `v7.0.0` "Daily-use check", R19)
+### Limits check on another Mac (Constitution `v8.0.0` "Limits check", R19, R20)
 
-Since 2026-12-25 the development Mac reaches the MacBook Neo over SSH. This changes how its checks run, not which ones a merge or a release needs. The commands are in quickstart.md, "Daily-use Mac".
+The development Mac reaches the Mac mini and the MacBook Neo over SSH. The check on the Mac mini is needed for a release, the one on the MacBook Neo is made when it is available. The commands are in quickstart.md, "Limits check".
 
 | What | How |
 |------|-----|
-| A result that is kept | The pushed commit is checked out in the repository of the MacBook Neo, `neo-check.py` runs there, and its record is copied back. It goes into the text of the pull request, or for a release into the pull request that prepared it, and into `measurements/` with the next pull request, because a further commit would have no sign-off. No branch of its own |
-| A trial of uncommitted work | A folder of its own, `~/work/ImageViewer`, without `.git`, `.build*`, `dist`, and `.claude/worktrees`. No record: `neo-check.py` needs the commit and stops there |
-| By hand on the MacBook Neo | The steps in the packaged app, VoiceOver, and the first start of the file that was downloaded with a browser (T148, T158) |
-| Never | A copy or a synchronization into the repository of the MacBook Neo |
+| A result that is kept | The pushed commit is checked out in a clone on that Mac that serves only this check, `limits-check.py` runs there, and its record, which names the Mac, is copied back. It goes into the text of the pull request, or for a release into the pull request that prepared it, and into `measurements/` with the next pull request, because a further commit would have no sign-off. No branch of its own |
+| A trial of uncommitted work | A folder of its own, `~/work/ImageViewer`, without `.git`, `.build*`, `dist`, and `.claude/worktrees`. No record: `limits-check.py` needs the commit and stops there |
+| By hand on the Mac mini | The steps in the packaged app, VoiceOver, and the first start of the file that was downloaded with a browser (T148, T158) |
+| Never | A copy or a synchronization into a repository on another Mac |
 
-The user says before each run that the MacBook Neo is free: other apps are closed, the power adapter is connected, and somebody is logged in with the screen unlocked, because the tests open windows.
+The user says before each run that the Mac is free: other apps are closed, a laptop has its power adapter connected, and somebody is logged in with the screen unlocked, because the tests open windows.
+
+### PR ⑪ The Mac mini as a target (Constitution `v8.0.0`, R20)
+
+T175 and its check T176, after PR ⑦ and before the release. The first measurement (T177) needs its merged commit, because the check command refuses a Mac that it does not know. A missed limit there is corrected in the app and not by a higher limit, and the release waits for that.
 
 ### PR ⑨ `macOS 27.3`, target devices, and lint (FR-026, R19)
 
 T160, T163, T157, and their check T162. It was part of PR ⑧ until 2026-12-25. Both together had more than 25 files of two kinds, and a small change is
 reviewed better ([Google](https://google.github.io/eng-practices/review/developer/small-cls.html)). The earlier reason to keep them together was wrong: the minimum only has to come after the last job of GitHub that starts the app.
-The price is one more local full run of about 12 minutes. Nothing waits for a Mac of GitHub or for the MacBook Neo, which checks before the release (T158).
+The price is one more local full run of about 12 minutes. Nothing waits for a Mac of GitHub or for the check of the limits, which comes before the release (T158).
 
 - **Minimum** (T160) and **target devices** (T163): both change the same public documents, so they come one after the other.
 - **Lint** (T157): `swift format lint` as a step of the local full run, with the corrections in the app and in the tests, so that the step passes in its own pull request. The configuration names every rule, because a rule that it leaves out is off (R19). Layout is only counted.
@@ -255,10 +260,10 @@ The price is one more local full run of about 12 minutes. Nothing waits for a Ma
 T165, T148, T164, and their check T167. These parts were in PR ⑧ and PR ⑨ until 2026-12-25 and made PR ⑧ large again. They belong together, because all of them serve the file of a release, and no merge needs them. The price is one more local full run of about 12 minutes.
 
 - **Local paths** (T165): removed from the programs before the signature.
-- **Release command** (T148): builds from the tag, creates the draft, and adds the records of both Macs to it. It accepts only a full run of the commit of the tag itself, not a sign-off of a commit that changed only documents.
+- **Release command** (T148): builds from the tag, creates the draft, and adds the records of the MacBook Pro and the Mac mini to it, and the one of the MacBook Neo when it was checked (T175). It accepts only a full run of the commit of the tag itself, not a sign-off of a commit that changed only documents.
 - **Launch check** (T164): it has to prove that a picture is shown and that the app ends cleanly. Both work without a permission of `macOS` in a small app on the development Mac (R19) and have to be proven with this one. The check of the released file cannot use a copy with another identifier, so it asks first.
 
-The launch check is also tried on the MacBook Neo over SSH in this pull request when that Mac is free (T167), so that a fault there is found before the tag is ready. The merge does not wait for it: without it the pull request lists it as unverified, and T158 checks it before the release. Restoring is on there, so it starts the copy of T159 as well (T164).
+The launch check is also tried on the MacBook Neo over SSH in this pull request when that Mac is free (T167), so that a fault there is found before the tag is ready. The merge does not wait for it: without it the pull request lists it as unverified, and T158 checks it before the release, since 2026-12-26 on the Mac mini (R20). Restoring is on there, so it starts the copy of T159 as well (T164).
 
 The release command is proven here with `--try`, without a tag and without an upload. The draft and the records in it cannot be proven before the next release and are listed as unverified until then.
 
@@ -280,15 +285,17 @@ a time ([Google](https://google.github.io/eng-practices/review/developer/small-c
 | Memory and tab-switch goals are estimates (R7) | Budget tests in PR ② before the interface work is finished |
 | Real photos are recognized less well than test pages (R10) | Disclosed. Manual check M3 |
 | GitHub runners may be slow or missing | From PR ⑧ on, a merge needs only a Linux job of about 10 seconds, and a release needs no Mac of GitHub either (T146, T148). Only the pull request of T154 still needs one, for at most 24 hours |
-| The file of a release comes from the Mac on which the maintainer also works. Unwanted software there could change it, and nobody else can prove from which commit it was built | Accepted (decision of 2026-12-25, R19). A new copy of the commit of the tag, the signed-off full run, the checksum, and the start of the downloaded file on both checked Macs limit it (T148), and the release notes say it. The two Macs are not independent of each other: the development Mac reaches the MacBook Neo over SSH, so whoever controls the first can also change what the second one reports |
+| The file of a release comes from the Mac on which the maintainer also works. Unwanted software there could change it, and nobody else can prove from which commit it was built | Accepted (decision of 2026-12-25, R19). A new copy of the commit of the tag, the signed-off full run, the checksum, and the start of the downloaded file on both checked Macs limit it (T148), and the release notes say it. The two Macs are not independent of each other: the development Mac reaches the MacBook Neo over SSH, so whoever controls the first can also change what the second one reports. The same holds for the Mac mini |
 | The file of a release tells the name of the user account through local paths | They are removed before the signature, and the check of the bundle fails when one is left (T165) |
-| A fault that only an older or slower Mac shows is not found. GitHub's slower Mac found such faults before that the development Mac had not, one of them in the app (T122), the last one in a test (T154) | Accepted for Macs that are no target (decision of 2026-12-25, R19). For the targets the MacBook Neo takes over: it is slower than the development Mac and runs all tests before a release (T158). The build from a new copy of the commit (T159) and the start of the released file on both checked Macs (T148) cover the rest |
-| Nothing is checked on the MacBook Air, and it has no fan ([Apple](https://www.apple.com/macbook-air/)) | It has the chip of the development Mac and more memory than the MacBook Neo, whose limits are met. A long load on it stays unverified, and the release notes say so (T163) |
-| The memory limit has little reserve on the MacBook Neo: `+138 MB` of `150 MB` with 10 tabs | It is measured there again before a release (T158). A pass on the development Mac does not replace it |
-| A check on the MacBook Neo over SSH ends early, because the connection breaks or the Mac sleeps, or fails, because the screen is locked | A command that was started over SSH goes on after the connection is cut (measured, R19), and two runs at once falsify the times. So the next one starts only when none is left there, and a run without a complete record is no result. `caffeinate -di` keeps the Mac and its screen awake, because `-i` alone lets the screen go off after 10 minutes, and it locks at once; the user is asked before. Windows and recognition were tried over SSH with an unlocked screen only (R19) |
-| Files on the MacBook Neo are lost through a synchronization, as on 2026-12-25 | Nothing is copied into its repository; trials have a folder of their own (constitution, "Daily-use check") |
+| A fault that only an older or slower Mac shows is not found. GitHub's slower Mac found such faults before that the development Mac had not, one of them in the app (T122), the last one in a test (T154) | Accepted for Macs that are no target (decision of 2026-12-25, R19). For the targets the Mac mini takes over: it is slower than the development Mac and runs all tests before a release (T158, R20). The build from a new copy of the commit (T159) and the start of the released file on both checked Macs (T148) cover the rest |
+| Nothing is checked on the MacBook Air, and it has no fan ([Apple](https://www.apple.com/macbook-air/)) | It has the chip of the development Mac and more memory than the Mac mini, which decides about the limits (T177). A long load on it stays unverified, and the release notes say so (T163) |
+| The memory limit has little reserve on the MacBook Neo: `+138 MB` of `150 MB` with 10 tabs | The Mac mini has as much memory and measures it before a release (T158, T177), and the MacBook Neo when it is available. A pass on the development Mac does not replace it |
+| The Mac mini is slower in a single core than the MacBook Neo, so a limit that held there can fail on it (R20) | It is measured before the next release is prepared (T177), so that there is time to make the app faster. The limits stay |
+| A fault that only the MacBook Neo shows reaches a release that was not checked there | Accepted (decision of 2026-12-26, R20). The Mac mini has as much memory and an older chip, the release notes say that it was not checked, and a check is made when it is available |
+| A check on another Mac over SSH ends early, because the connection breaks or the Mac sleeps, or fails, because the screen is locked | A command that was started over SSH goes on after the connection is cut (measured, R19), and two runs at once falsify the times. So the next one starts only when none is left there, and a run without a complete record is no result. `caffeinate -di` keeps the Mac and its screen awake, because `-i` alone lets the screen go off after 10 minutes, and it locks at once; the user is asked before. Windows and recognition were tried over SSH with an unlocked screen only (R19) |
+| Files on another Mac are lost through a synchronization, as on the MacBook Neo on 2026-12-25 | Nothing is copied into a repository there; the check has a clone and trials have a folder of their own (constitution, "Limits check") |
 | The sign-off can be set by everybody with write access, also by an agent with the login of the maintainer | It prevents a mistake and no fraud. Only the command sets it, the record stands in the pull request, and there is one person with write access (T159) |
-| The development Mac is the only place that checks. When it is away, nothing merges | Accepted. The MacBook Neo runs the tests as well, but without full Xcode it cannot sign off |
+| The development Mac is the only place that checks. When it is away, nothing merges | Accepted. The other Macs run the tests as well, but only the development Mac signs off |
 | A pull request of somebody else would run foreign code on the Mac of the maintainer | It is read completely before it is built there (constitution, T152). There was none so far |
 | The record of another file, commit, or Mac gets into a release | Every record holds the model, the tag, the commit, and the checksum, and the release command refuses what does not match (T148) |
 | A test of the checks needs a tool that Linux does not have and blocks every merge | These tests have a file name of their own and run in the local full run only. The governance check refuses them among the others (T146) |
@@ -297,14 +304,14 @@ a time ([Google](https://google.github.io/eng-practices/review/developer/small-c
 | Somebody with access exchanges all files of a draft before its publication. Their checksums then fit each other | The release command shows the checksum of the image it built and keeps the build record on the development Mac. `--add-records` compares the draft with it and refuses another one (T148) |
 | A message of the picture on screen comes late and makes a test of messages fail by chance | The test waits for the answer of the picture first (T154). T136, T169, T139, and T142 follow the same rule. The same delay also takes real messages away from the user, which T169 corrects |
 | Sanitizer faults that only a slow runner shows | TSan and ASan run in every local full run, and no longer on GitHub after PR ⑧. See the fault of another machine above |
-| Restoring 20 tabs has little reserve: `370–498 ms` of `500 ms` on the faster development Mac, and `593 ms` once at a first attempt (R16), and T114 adds a check of every location | All locations are checked side by side on threads of their own, with a common limit of `200 ms`, and no front tab waits for another location (data-model §3). T114 measures before and after and may not make it slower than the limit. On the MacBook Neo it took `403–463 ms` before the change (T119) and `412 ms` after it (T127). If it is ever over `500 ms` there, the start is made faster in a task of its own before the merge; the limit stays |
+| Restoring 20 tabs has little reserve: `370–498 ms` of `500 ms` on the faster development Mac, and `593 ms` once at a first attempt (R16), and T114 adds a check of every location | All locations are checked side by side on threads of their own, with a common limit of `200 ms`, and no front tab waits for another location (data-model §3). T114 measures before and after and may not make it slower than the limit. On the MacBook Neo it took `403–463 ms` before the change (T119) and `412 ms` after it (T127). If it is ever over `500 ms` there or on the Mac mini (T177), the start is made faster in a task of its own before the next release; the limit stays |
 | A location on a network volume or in iCloud Drive can take any time to answer ([Apple](https://developer.apple.com/documentation/foundation/improving-performance-and-stability-when-accessing-the-file-system)) | It never blocks the start: its tab stays and is checked when it is shown (C6, T114). Its check holds no thread that other tasks need, and the start connects no volume (R9) |
 | The call that names the browser may still open the app of the site (R13) | Checked in the packaged app (T125): the address opens in the browser. The app of the site opened only with the call used until T117 |
 | The accessibility tree of the tests depends on an attribute that Apple does not document (R18) | The tests require a known button first, so an empty tree fails. No test is left out on GitHub only. GitHub builds the tree (PR ⑥, 2026-12-25). If a later `macOS` stops doing so, these tests are replaced everywhere (R18) |
 | Announcements are never heard in an automated test, and two at once may lose one (R18) | Tests check the text and how often it is given out. Untrue ones are removed first (T138 and T140 before T139), and those of running work have low priority (T136). Hearing them is the manual check M1 |
 | A stuck recognition could block all later ones until the app is started again (R12, reported for an older interface on `macOS 27`) | Accepted as a known limit and named in the pull request. Letting the helper end itself was rejected, because it can delay and break the decoding of healthy images (R12) |
 | Accurate recognition fails on the `macOS 27` image of GitHub (R16) | It fails there on every compute device (T132, R17), so GitHub left out exactly the 8 tests that need it (T135). From PR ⑧ on no test runs there, and the exception ends (T146) |
-| The development Mac is faster than the daily-use Mac and has more memory, so a slow or large feature may go unnoticed | Limits are checked on the MacBook Neo (T119). What was not checked there is listed as unverified in the pull request |
+| The development Mac is faster than the measuring Mac and has more memory, so a slow or large feature may go unnoticed | Limits are checked on the Mac mini (T177), and were on the MacBook Neo before (T119). What was not checked there is listed as unverified in the pull request |
 
 ## Complexity Tracking
 

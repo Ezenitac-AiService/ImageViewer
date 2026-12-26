@@ -126,7 +126,7 @@ class ReleaseCheckTests(unittest.TestCase):
         self.assertEqual(list(self.files.glob("launch-*")), [])
 
     def test_writes_the_record_of_this_mac(self) -> None:
-        for model, name in (("Mac17,2", "macbook-pro-m5"), ("Mac17,5", "macbook-neo")):
+        for model, name in (("Mac17,2", "macbook-pro-m5"), ("Macmini9,1", "mac-mini-m1"), ("Mac17,5", "macbook-neo")):
             self.started.unlink(missing_ok=True)
             self.record.write_text(json.dumps({**RECORD, "mac_model": model}), encoding="utf-8")
             code, text = self.run_command(model=model)

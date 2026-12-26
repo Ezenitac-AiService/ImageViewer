@@ -6,11 +6,11 @@
 
 ## [Unreleased]
 
-GPLv3 §5(a)에 따른 수정 고지: 2026-12-26까지 `Ezenitac-AiService`가 Constitution `v6.1.0`–`v7.0.0`에 따라 수정했습니다.
+GPLv3 §5(a)에 따른 수정 고지: 2026-12-26까지 `Ezenitac-AiService`가 Constitution `v6.1.0`–`v8.0.0`에 따라 수정했습니다.
 
 ### 변경됨 (Changed)
 - **`macOS 27.3` 이상 필요**: `macOS 27.0`–`27.2`는 더 이상 지원하지 않습니다. 이 앱은 출처를 모르는 이미지를 열고, Apple이 27.2와 27.3에서 이미지 해석 취약점을 고쳤기 때문입니다. `macOS` 업데이트를 권하며, 업데이트하지 않으면 `2.0.0-alpha.1`을 계속 쓸 수 있습니다.
-- **대상 Mac 안내**: 이 앱은 MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo를 위해 만들고, MacBook Pro와 MacBook Neo에서 확인합니다. MacBook Air와 다른 Apple Silicon Mac에서는 확인하지 않습니다.
+- **대상 Mac 안내**: 이 앱은 MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo, Mac mini(M1)를 위해 만들고, MacBook Pro와 Mac mini에서 확인합니다. MacBook Neo는 가능할 때만 확인합니다. MacBook Air와 다른 Apple Silicon Mac에서는 확인하지 않습니다.
 - **시스템 로그 한 줄**: Finder 등에서 연 파일의 이미지를 처음 그리면 macOS 로그에 "first picture drawn"이라고 한 번 적습니다. 배포 전 자동 확인에 쓰며, 파일 이름이나 경로는 적지 않고 어디로도 보내지 않습니다.
 
 ### 수정됨 (Fixed)

@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Measures this version on the daily-use Mac, the MacBook Neo (019 T119, Constitution v7.0.0 "Daily-use check").
+"""Checks the time and memory limits of this version on the Mac mini (M1), which decides about them, or on the MacBook Neo when it is
+there (019 T119, T175, Constitution "Limits check").
 
-    python3 packaging/verify/neo-check.py           all tests of the normal build, the timing tests alone, and the start of the packaged app
-    python3 packaging/verify/neo-check.py memory    the memory of the running app and its helper, now and at most
+    python3 packaging/verify/limits-check.py           all tests of the normal build, the timing tests alone, and the start of the packaged app
+    python3 packaging/verify/limits-check.py memory    the memory of the running app and its helper, now and at most
 
 It needs only the Command Line Tools. It uses the parts of local-check.py: every test runs once, a failed one is never
-repeated, and no limit is wider than on the development Mac. Each run leaves a record of its own, also when it fails.
+repeated, and no limit is wider than on the development Mac. Each run leaves a record of its own, also when it fails, and the record names its Mac.
 """
 
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import pathlib
 import platform
 import re
@@ -19,14 +19,16 @@ import shutil
 import subprocess
 import sys
 import time
-from typing import Dict, List, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import release_parts as parts
 
 RECORDS = pathlib.Path("specs/019-tabs-and-vision-tools/measurements")
 PROCESSES = {"App": "ImageViewerMacApp", "Helper": "ImageViewerDecoderService"}
 BY_HAND = """
 ## In the packaged app (fill in)
 
-Open `dist/ImageViewer.app`. Read the memory with `python3 packaging/verify/neo-check.py memory`.
+Open `dist/ImageViewer.app`. Read the memory with `python3 packaging/verify/limits-check.py memory`.
 
 | # | Do | Expect | Result |
 |---|----|--------|--------|
@@ -41,16 +43,15 @@ Not checked:
 """
 
 
-def load_local_check():
-    path = pathlib.Path(__file__).with_name("local-check.py")
-    spec = importlib.util.spec_from_file_location("local_check", path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["local_check"] = module
-    spec.loader.exec_module(module)
-    return module
+local = parts.load("local-check")
 
 
-local = load_local_check()
+def name_of(mac: str) -> Optional[Tuple[str, str]]:
+    """The title of this Mac and the beginning of the names of its records. Nothing for a Mac on which no limit is checked: the development
+    Mac is faster, so a record of it would prove nothing."""
+    title, record = parts.CHECKED_MACS.get(mac.split(", ")[0], ("", ""))
+    slug = record[len("launch-verification-"):-len(".json")]
+    return None if slug in ("", "macbook-pro-m5") else (title, slug)
 
 
 def machine(root: pathlib.Path) -> Dict[str, str]:
@@ -71,11 +72,11 @@ def other_changes(changed: Sequence[str]) -> List[str]:
     return [line for line in changed if not line[3:].startswith(f"{RECORDS}/")]
 
 
-def next_record(folder: pathlib.Path, commit: str) -> pathlib.Path:
+def next_record(folder: pathlib.Path, slug: str, commit: str) -> pathlib.Path:
     """A file that does not exist yet, so that no earlier result is lost."""
     number = 1
     while True:
-        path = folder / f"macbook-neo-{commit[:7]}{'' if number == 1 else f'-{number}'}.md"
+        path = folder / f"{slug}-{commit[:7]}{'' if number == 1 else f'-{number}'}.md"
         if not path.exists():
             return path
         number += 1
@@ -116,9 +117,10 @@ def measure(root: pathlib.Path, mac: Dict[str, str]) -> bool:
     mac["Total time"] = f"{(time.monotonic() - started) / 60:.1f} min"
     passed = all(result.ok for result in run.results)
     text = local.record(mac, run.results, run.values).split("\n", 1)[1]
-    path = next_record(root / RECORDS, mac["Commit"])
+    title, slug = name_of(mac["Mac"])
+    path = next_record(root / RECORDS, slug, mac["Commit"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"# Daily-use Mac: {'PASS' if passed else 'FAIL'}\n{text}{BY_HAND}", encoding="utf-8")
+    path.write_text(f"# {title}: {'PASS' if passed else 'FAIL'}\n{text}{BY_HAND}", encoding="utf-8")
     print(f"\n{text}\nThe record is in {path.relative_to(root)}. Fill in its second part in the packaged app, dist/ImageViewer.app.")
     return passed
 
@@ -132,6 +134,9 @@ def main() -> int:
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         print("This needs a Mac with Apple Silicon.", file=sys.stderr)
         return 2
+    if name_of(local.output(["sysctl", "-n", "hw.model"])) is None:
+        print("The limits are checked on the Mac mini (M1) or the MacBook Neo, not on this Mac.", file=sys.stderr)
+        return 2
     changed = other_changes(local.changed_files(root))
     if changed:
         print("Commit or remove these changes first; the record names a commit:", *changed, sep="\n  ", file=sys.stderr)
@@ -142,7 +147,7 @@ def main() -> int:
         print("Connect the power adapter first: a Mac on battery can be slower.", file=sys.stderr)
         return 2
     print("Please close other apps, and leave the Mac alone until the end.\n", flush=True)
-    # Also when the connection to the Neo ends.
+    # Also when the connection to this Mac ends.
     local.end_cleanly()
     return 0 if measure(root, mac) else 1
 

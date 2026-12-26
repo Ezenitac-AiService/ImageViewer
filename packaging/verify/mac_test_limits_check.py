@@ -1,4 +1,4 @@
-"""The launch check of neo-check.py starts a copy, never the app in daily use (019 T164). The copy needs a signature, so these tests run
+"""The launch check of limits-check.py starts a copy, never the app in daily use (019 T164). The copy needs a signature, so these tests run
 only on the development Mac (T146)."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import release_parts as parts
 import stand_ins
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-neo = parts.load("neo-check")
+limits = parts.load("limits-check")
 # A small signed app in place of the real packaging.
 PACKAGE = """#!/usr/bin/env bash
 set -e
@@ -32,7 +32,7 @@ exit "$LAUNCH_ENDS"
 """
 
 
-class NeoLaunchTests(unittest.TestCase):
+class LimitsLaunchTests(unittest.TestCase):
     def test_starts_only_the_copy_and_a_failed_launch_fails_the_record(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             folder = pathlib.Path(name).resolve()
@@ -42,17 +42,17 @@ class NeoLaunchTests(unittest.TestCase):
             commit = project.commit({**real, "packaging/macos/package-macos.sh": PACKAGE, "packaging/verify/launch-check.sh": LAUNCH})
             started = folder / "started"
             with mock.patch.dict(os.environ, {**project.environment, "STARTED": str(started), "LAUNCH_ENDS": "0"}), mock.patch("builtins.print"):
-                self.assertTrue(neo.measure(project.root, {"Commit": commit, "Mac": "stand-in"}))
+                self.assertTrue(limits.measure(project.root, {"Commit": commit, "Mac": "Macmini9,1, stand-in"}))
                 # The second run finds the copy of the first one.
                 os.environ["LAUNCH_ENDS"] = "1"
-                self.assertFalse(neo.measure(project.root, {"Commit": commit, "Mac": "stand-in"}))
+                self.assertFalse(limits.measure(project.root, {"Commit": commit, "Mac": "Macmini9,1, stand-in"}))
             self.assertEqual(started.read_text(encoding="utf-8").splitlines(), ["dist/ImageViewer Check.app com.ezenitac.imageviewer.check"] * 2)
             app = project.root / "dist/ImageViewer.app"
             subprocess.run(["codesign", "--verify", "--strict", str(app)], check=True)
             shown = subprocess.run(["codesign", "-dvv", str(app)], capture_output=True, text=True).stderr
             self.assertIn("Identifier=com.ezenitac.imageviewer\n", shown)
-            records = sorted((project.root / neo.RECORDS).glob("*.md"), key=lambda path: len(path.name))
-            self.assertEqual([path.read_text(encoding="utf-8").splitlines()[0] for path in records], ["# Daily-use Mac: PASS", "# Daily-use Mac: FAIL"])
+            records = sorted((project.root / limits.RECORDS).glob("*.md"), key=lambda path: len(path.name))
+            self.assertEqual([path.read_text(encoding="utf-8").splitlines()[0] for path in records], ["# Mac mini (M1): PASS", "# Mac mini (M1): FAIL"])
 
 
 if __name__ == "__main__":

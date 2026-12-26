@@ -6,11 +6,11 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
-Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-26 under Constitution `v6.1.0`–`v7.0.0`.
+Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-26 under Constitution `v6.1.0`–`v8.0.0`.
 
 ### Changed
 - **Needs `macOS 27.3` or later**: `macOS 27.0`–`27.2` are no longer supported, because the app opens images from strangers and Apple corrected vulnerabilities in reading images in 27.2 and 27.3. An update of `macOS` is recommended; without it you can keep `2.0.0-alpha.1`.
-- **Named target Macs**: The app is made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), and the MacBook Neo, and is checked on the MacBook Pro and the MacBook Neo. It is not checked on a MacBook Air or any other Mac with Apple Silicon.
+- **Named target Macs**: The app is made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), the MacBook Neo, and the Mac mini (M1), and is checked on the MacBook Pro and the Mac mini. The MacBook Neo is checked only when it is available. It is not checked on a MacBook Air or any other Mac with Apple Silicon.
 - **One line in the system log**: After the first picture of something opened from Finder or another app, the app writes "first picture drawn" once into the log of macOS, for the automated check before a release. It holds no file name or path and is sent nowhere.
 
 ### Fixed

@@ -12,7 +12,7 @@ import unittest
 import release_parts as parts
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-PRO, NEO = "Mac17,2", "Mac17,5"
+PRO, MINI, NEO = "Mac17,2", "Macmini9,1", "Mac17,5"
 
 
 def launch(model: str = PRO, **values: object) -> dict:
@@ -36,23 +36,34 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return notes
 
-    def test_shows_the_result_of_both_macs(self) -> None:
-        notes = self.render({PRO: launch(), NEO: launch(NEO, os_version="27.4")})
+    def test_shows_the_result_of_each_mac(self) -> None:
+        notes = self.render({PRO: launch(), MINI: launch(MINI, os_version="27.3.2"), NEO: launch(NEO, os_version="27.4")})
         self.assertRegex(notes, r"  - MacBook Pro 14-inch \(M5\): `통과 / pass, macOS 27\.3\.1 ")
+        self.assertRegex(notes, r"  - Mac mini \(M1\): `통과 / pass, macOS 27\.3\.2 ")
         self.assertRegex(notes, r"  - MacBook Neo: `통과 / pass, macOS 27\.4 ")
         self.assertNotIn("@", notes)
 
     def test_a_draft_without_records_says_so(self) -> None:
         notes = self.render({})
-        self.assertEqual(notes.count("아직 확인하지 않음 / not checked yet"), 2)
+        self.assertEqual(notes.count("아직 확인하지 않음 / not checked yet"), 3)
         self.assertNotIn("/ pass", notes)
-        self.assertEqual(self.render({PRO: launch()}).count("not checked yet"), 1)
+        self.assertEqual(self.render({PRO: launch()}).count("not checked yet"), 2)
+        # With both records that a release needs, nothing is still to come (019 T176).
+        notes = self.render({PRO: launch(), MINI: launch(MINI)})
+        self.assertIn("  - MacBook Neo: `확인하지 않음 / not checked`", notes)
+        self.assertNotIn("not checked yet", notes)
+
+    def test_does_not_say_that_the_limits_were_checked(self) -> None:
+        """019 T176: the list holds only the launch check, and no command looks for a record of the limits."""
+        notes = self.render({PRO: launch(), MINI: launch(MINI), NEO: launch(NEO)})
+        for text in ("이 파일을 실행해 봤는지", "whether this file was started there", "the time and memory limits are decided on the Mac mini", "그 기준도 확인했는지는 적지 않습니다", "not whether the limits were checked there too"):
+            self.assertIn(text, notes)
 
     def test_nothing_else_reads_as_passed(self) -> None:
         bad = "27.3\n# Fake [a](https://example.com) @VERSION@"
         cases = [launch(**{name: value}) for name in parts.PROVEN for value in (False, None, "true", 1)]
         cases += [launch(status="fail"), launch(os_version=bad), launch(os_version=["27.3"]), launch(os_version="٢٧.٣"), launch(status=bad), launch(mac_model=bad),
-                  launch(NEO), launch(note=bad), {"status": "pass"}, [], "damaged", "[" * 100_000, json.dumps(launch()).replace('"status"', '"status": "fail", "status"')]
+                  launch(NEO), launch(MINI), launch(mac_model="Macmini9"), launch(note=bad), {"status": "pass"}, [], "damaged", "[" * 100_000, json.dumps(launch()).replace('"status"', '"status": "fail", "status"')]
         for record in cases:
             notes = self.render({PRO: record})
             self.assertIn("MacBook Pro 14-inch (M5): `NOT VERIFIED", notes, str(record)[:200])
@@ -60,7 +71,7 @@ class ReleaseNotesTests(unittest.TestCase):
                 self.assertNotIn(part, notes)
 
     def test_refuses_another_signature_than_the_one_the_text_describes(self) -> None:
-        for model in (PRO, NEO):
+        for model in (PRO, MINI, NEO):
             for mode in ("developer-id", ["ad-hoc"], {}):
                 result, notes = self.run_script({model: launch(model, signing_mode=mode)})
                 self.assertNotEqual(result.returncode, 0)
@@ -77,7 +88,7 @@ class ReleaseNotesTests(unittest.TestCase):
 
     def test_names_the_minimum_and_the_macs(self) -> None:
         notes = self.render({})
-        for text in ("macOS 27.3 이상", "macOS 27.3 or later", "MacBook Neo", "MacBook Air (M5)", "not checked on a MacBook Air", "2.0.0-alpha.1", "macOS 27.0–27.2"):
+        for text in ("macOS 27.3 이상", "macOS 27.3 or later", "Mac mini (M1)", "MacBook Neo", "MacBook Air (M5)", "not checked on a MacBook Air", "2.0.0-alpha.1", "macOS 27.0–27.2"):
             self.assertIn(text, notes)
 
     def test_names_what_is_no_longer_supported_and_what_users_can_keep(self) -> None:
