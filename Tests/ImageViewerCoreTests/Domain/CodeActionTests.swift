@@ -14,6 +14,11 @@ struct CodeActionTests {
         ("https://example.com:8443/a?b=c#d", "https://example.com:8443/a?b=c#d", "example.com"),
         ("https://[::1]/a", "https://[::1]/a", "[::1]"),
         ("https://example.com/한글?q=값", "https://example.com/%ED%95%9C%EA%B8%80?q=%EA%B0%92", "example.com"),
+        // Ordinary IPv4 addresses, and names that only look a little like numbers (T174).
+        ("http://127.0.0.1/", "http://127.0.0.1/", "127.0.0.1"), ("http://255.255.255.255:80/a", nil, "255.255.255.255"),
+        ("http://example.com./", "http://example.com./", "example.com."), ("http://1.example/", nil, "1.example"),
+        ("http://0x7f.example.com/", nil, "0x7f.example.com"), ("http://1.2.3.4a/", nil, "1.2.3.4a"), ("http://0xg/", nil, "0xg"),
+        ("http://[::ffff:7f00:1]/", nil, "[::ffff:7f00:1]"),
         // Cyrillic letters that look like Latin ones.
         ("https://аррӏе.com/", "https://xn--80ak6aa92e.com/", "xn--80ak6aa92e.com"),
     ] as [(String, String?, String)])
@@ -32,6 +37,10 @@ struct CodeActionTests {
         // Not one valid address as a whole.
         " https://example.com", "https://example.com ", "https://example.com\n", "https://example.com/a b", "https://example.com\nhttps://evil.com",
         "https://example.com/\u{202E}moc.live", "https://exam\u{200B}ple.com", "https://example.com/\u{0}", "https://example.com/\t",
+        // A number in disguise, which a browser reads as an address (T174).
+        "http://2130706433/", "http://2130706433./", "http://0x7f000001", "http://0X7F000001/", "http://0177.0.0.1/", "http://127.1/", "http://127.1./",
+        "http://127.0.0.1./", "http://127.0.0.01/", "http://127.0.0.256/", "http://127.0.0.0x1/", "http://1.2.3.4.5/", "http://example.1/",
+        "http://example.0x/", "http://１２７.1/", "http://0/", "http://00.0.0.0/", "http://1.1.1.99999999999999999999/",
         "javascript://example.com/%0Aalert(1)", "view-source:https://example.com",
     ])
     func textOnly(content: String) {

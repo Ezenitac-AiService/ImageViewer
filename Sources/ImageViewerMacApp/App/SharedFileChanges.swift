@@ -490,7 +490,6 @@ extension MacViewerModel {
         } else {
             return
         }
-        saysGivenUp = true
     }
 
     /// Asks again for the password that was wrong. Nobody asked for this prompt just now, so it gives nothing up: it waits
@@ -535,9 +534,8 @@ extension MacViewerModel {
     func show(_ missing: MissingLocation) {
         let isNew = missingLocation?.reason != missing.reason || missingLocation?.path != missing.path
         showCurrentEntry()
-        diagnostic = nil
         missingLocation = missing
-        if isNew, !isTabHidden { AccessibilityAnnouncer.announce(String(format: localized(missing.reason.textKey), missing.name)) }
+        if isNew, !isTabHidden { gallery.announce(String(format: localized(missing.reason.textKey), missing.name), .high) }
     }
 
     /// Opens a missing location again once the item itself is back.

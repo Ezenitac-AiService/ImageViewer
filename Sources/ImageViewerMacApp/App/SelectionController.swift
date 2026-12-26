@@ -598,6 +598,7 @@ extension MacViewerModel {
     /// The location has no item to show, or none yet. Nothing of the item before stays, also not one that is still
     /// being decoded (`019` FR-015, contract C8).
     func showNoPicture() {
+        pictureWillLoad(nil, opensByUser: false)
         endRecognition()
         decodeTask?.cancel()
         whileHidden.forgetItem()

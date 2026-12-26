@@ -131,6 +131,40 @@ struct SavedWindowListTests {
         }
     }
 
+    @Test("A count out of range counts as 0, keeps the tabs, and no sum passes the end of the range (T171)", arguments: [
+        (Int.max, 1), (.min, 1), (-1, 1), (0, 1), (1_000_000, 1_000_000), (999_999, 1_000_000), (1_000_001, 1),
+    ])
+    func omittedCount(stored: Int, loaded: Int) throws {
+        try withStore { store, _ in
+            var list = SavedWindowList(omittedCount: 0, grants: [Data([1])], windows: [Window(frontTab: 0, tabs: [tab("a"), tab("bad", grant: 7)])])
+            list.omittedCount = stored
+            try JSONEncoder().encode(list).write(to: store.fileURL)
+            #expect(store.load().omittedCount == loaded && paths(store.load()) == [["a"]])
+        }
+        #expect(SavedWindowList(omittedCount: stored, grants: [], windows: []).omittedCount == (0...1_000_000 ~= stored ? stored : 0))
+    }
+
+    @Test("A path longer than the system allows is not joined, and such a tab is not saved (T171)")
+    func longPath() throws {
+        let root = URL(fileURLWithPath: "/root")
+        let limit = String(repeating: "가", count: 341) + "a"  // 1,024 bytes
+        #expect(SavedWindowList.expectedURL(tab(limit), root: root) != nil && SavedWindowList.expectedURL(tab(limit + "a"), root: root) == nil)
+        let hostile = tab(Array(repeating: "a", count: 40_000).joined(separator: "/"))
+        let start = ContinuousClock.now
+        #expect(SavedWindowList.expectedURL(hostile, root: root) == nil && SavedWindowList.resolve(hostile, root: root).state == .notFound)
+        #expect(start.duration(to: .now) < .seconds(1))
+        let list = SavedWindowList.fitting(windows: [Window(frontTab: 0, tabs: [tab("a"), tab(limit + "a")])], grants: [Data([1])])
+        #expect(paths(list) == [["a"]] && list.omittedCount == 1)
+    }
+
+    @Test("A pipe at the place of the list does not hold the start (T171)", .timeLimit(.minutes(1)))
+    func pipe() throws {
+        try withStore { store, _ in
+            try #require(mkfifo(store.fileURL.path, 0o600) == 0)
+            #expect(store.load() == .empty)
+        }
+    }
+
     @Test("A tab never leads outside the folder of its grant")
     func resolving() throws {
         try withStore { _, root in

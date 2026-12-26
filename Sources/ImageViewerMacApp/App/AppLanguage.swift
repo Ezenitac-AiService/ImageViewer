@@ -52,10 +52,17 @@ enum AppLanguage {
 /// change of the language setting.
 public struct LocalizedMessage: Equatable, Sendable {
     private let render: @Sendable (AppLocale) -> String
+    /// What VoiceOver says when that is shorter than the text.
+    private let renderSpoken: (@Sendable (AppLocale) -> String)?
 
-    init(_ render: @escaping @Sendable (AppLocale) -> String) { self.render = render }
+    init(spoken: (@Sendable (AppLocale) -> String)? = nil, _ render: @escaping @Sendable (AppLocale) -> String) {
+        self.render = render
+        renderSpoken = spoken
+    }
 
     func text(in locale: AppLocale) -> String { render(locale) }
+
+    func spokenText(in locale: AppLocale) -> String { (renderSpoken ?? render)(locale) }
 
     /// Two messages are equal when they read the same in every language.
     public static func == (a: LocalizedMessage, b: LocalizedMessage) -> Bool {
@@ -119,6 +126,8 @@ public struct LocalizedMessage: Equatable, Sendable {
         }
     }
 
+    static let spokenNames = 5
+
     /// A batch that stopped at `name` and was put back.
     static func stopped(at name: String, reason: LocalizedMessage) -> LocalizedMessage {
         LocalizedMessage { String(format: AppLanguage.text("group.failedAt", in: $0), name, reason.text(in: $0)) }
@@ -134,10 +143,13 @@ public struct LocalizedMessage: Equatable, Sendable {
             }
             return (name: failure.itemName, reason: reason)
         }
-        return LocalizedMessage { locale in
-            let parts = items.map { "\($0.name) – \($0.reason.text(in: locale).trimmingCharacters(in: CharacterSet(charactersIn: ".")))" }
+        // The bar names every item. An announcement of many names could take minutes.
+        let render: @Sendable (AppLocale, Int) -> String = { locale, limit in
+            var parts = items.prefix(limit).map { "\($0.name) – \($0.reason.text(in: locale).trimmingCharacters(in: CharacterSet(charactersIn: ".")))" }
+            if items.count > limit { parts.append(String(format: AppLanguage.text("message.andOthers", in: locale), items.count - limit)) }
             return String(format: AppLanguage.text("batch.rollbackFailed", in: locale), parts.joined(separator: "; "))
         }
+        return LocalizedMessage(spoken: { render($0, Self.spokenNames) }, { render($0, .max) })
     }
 
     /// Tabs of the last run that did not come back (`019` FR-008a).

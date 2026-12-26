@@ -89,7 +89,7 @@ struct QRCodeFlowTests {
         defer { f.cleanUp() }
         let model = await showing(f)
         var spoken: [String] = []
-        model.gallery.announce = { spoken.append($0) }
+        model.gallery.announce = { text, _ in spoken.append(text) }
         model.readQRCodes()
         #expect(await waitUntil { desk.questions.count == 2 })
         desk.questions[1].answerUnreadable([], 1)
@@ -326,7 +326,8 @@ struct QRCodeFlowTests {
         #expect(model.session.currentIndex == 3)
     }
 
-    @Test("Two pages do not turn behind a prompt either (T170, `020`)", arguments: Prompt.allCases)
+    // No code is read from two pages, so nothing asks about its address.
+    @Test("Two pages do not turn behind a prompt either (T170, `020`)", arguments: Prompt.allCases.filter { $0 != .question })
     func pagesWait(prompt: Prompt) async throws {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }

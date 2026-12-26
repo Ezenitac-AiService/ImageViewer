@@ -91,7 +91,7 @@ extension MacViewerModel {
             try? await Task.sleep(for: Self.openingNoticeDelay)
             guard let self, archiveOpening?.id == opening.id else { return }
             archiveOpening?.isNoticeVisible = true
-            if let archiveOpeningNotice { AccessibilityAnnouncer.announce(archiveOpeningNotice) }
+            if let archiveOpeningNotice { gallery.announce(archiveOpeningNotice, .low) }
         }
         return opening.id
     }

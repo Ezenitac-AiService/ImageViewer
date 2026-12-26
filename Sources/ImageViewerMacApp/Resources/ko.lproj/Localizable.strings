@@ -425,3 +425,6 @@
 "spread.voiceOver.pair" = "%d–%d / %d 페이지";
 "spread.notice.shiftedOddEven" = "짝짓기 기준: 홀수 + 짝수";
 "spread.notice.shiftedEvenOdd" = "짝짓기 기준: 표지 + 짝수 + 홀수";
+"message.andOthers" = "외 %d개";
+"tab.waiting" = "“%@” 응답을 기다리는 중…";
+"message.close" = "메시지 닫기";

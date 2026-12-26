@@ -70,19 +70,23 @@ extension WindowCoordinator {
         placeRestored(isFinal: true)  // a quit right after the start
         var grants: [Data] = []
         var known: [String: Int] = [:]
-        /// The place of the bookmark for `base`, or `-1`, which counts as not saved.
-        func grantIndex(_ base: URL) -> Int {
-            if let index = known[base.path] { return index }
+        // Nothing here may ask a volume on the main actor: one that does not answer would hold the end of the app (T173).
+        func place(_ controller: ViewerWindowController) -> ClosedTabRecord? { controller.model.place(canonicalize: { $0 }) }
+        func base(_ place: ClosedTabRecord) -> URL { (place.grant as? TabAccess).flatMap { $0.root ?? $0.grant?.url } ?? place.url }
+        let folders = context.locations.savedFolders(of: controllers.compactMap(place).filter { ($0.grant as? TabAccess)?.stored == nil }.map { (base($0), $0) })
+        /// The place of the bookmark for `folder`, or `-1`, which counts as not saved.
+        func grantIndex(_ folder: URL) -> Int {
+            if let index = known[folder.path] { return index }
             var index = -1
-            if let bookmark = try? bookmarks.createBookmark(for: base) {
+            if let bookmark = folders[folder.path]?.bookmark {
                 index = grants.count
                 grants.append(bookmark)
             }
-            known[base.path] = index
+            known[folder.path] = index
             return index
         }
         func saved(_ controller: ViewerWindowController) -> SavedWindowList.Tab? {
-            guard let place = controller.model.place else { return nil }
+            guard let place = place(controller) else { return nil }
             let access = place.grant as? TabAccess
             if var tab = access?.stored?.tab, let bookmark = access?.stored?.bookmark {
                 // Nobody knows whether it exists, and asking could take any time.
@@ -90,8 +94,9 @@ extension WindowCoordinator {
                 if tab.grantIndex == grants.count { grants.append(bookmark) }
                 return tab
             }
-            let base = access?.root ?? access?.grant?.url ?? place.url
-            let (path, basePath) = (ContainerLocation.canonicalize(place.url).path, ContainerLocation.canonicalize(base).path)
+            let base = base(place)
+            guard let folder = folders[base.path] else { return nil }
+            let (path, basePath) = (folder.items[place.url.path] ?? place.url.path, folder.path)
             let relative = path == basePath ? "" : path.hasPrefix(basePath + "/") ? String(path.dropFirst(basePath.count + 1)) : nil
             return .init(grantIndex: relative == nil ? -1 : grantIndex(base), relativePath: relative ?? "", kind: place.kind,
                          currentItemID: place.currentItemID, viewMode: place.viewMode)
@@ -116,8 +121,6 @@ extension WindowCoordinator {
         let groups = tabGroups
         return Array(groups.prefix(1)) + groups.dropFirst().sorted { depth($0) < depth($1) }
     }
-
-    private var bookmarks: FolderBookmarkStoring { MacBookmarkStore() }
 
     // MARK: Restoring
 
@@ -201,7 +204,7 @@ extension WindowCoordinator {
 
     private func addTabs(of window: RestoringWindows.Window) {
         let tabs = window.places.indices.compactMap { index in window.place(index).map { (index, $0.place) } }
-        notRestoredCount += window.places.count - tabs.count
+        notRestoredCount = SavedWindowList.omitted(notRestoredCount, and: window.places.count - tabs.count)
         guard let (host, front) = window.host else { return }
         guard controllers.contains(where: { $0 === host }) else {
             // The user has closed the window meanwhile.

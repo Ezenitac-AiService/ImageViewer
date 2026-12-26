@@ -92,6 +92,8 @@ struct RecognitionFlowTests {
         #expect(model.recognitionDelays == .init(progress: .milliseconds(500), preparing: .seconds(3)))
         // Far enough apart for a slow machine to see each of them.
         model.recognitionDelays = .init(progress: .seconds(1), preparing: .seconds(3))
+        var low: [String] = []
+        model.gallery.announce = { if $1 == .low { low.append($0) } }
         await start(model)
         #expect(model.recognition == .running(.quiet) && model.recognitionNotice == nil)
         #expect(await waitUntil { model.recognition == .running(.visible) })
@@ -103,6 +105,7 @@ struct RecognitionFlowTests {
         #expect(model.recognitionNotice == nil)
         try await Task.sleep(for: .milliseconds(250))
         #expect(model.recognizedText != nil, "an old timer changes nothing")
+        #expect(low == [model.localized("recognition.running"), model.localized("recognition.preparing")])
     }
 
     @Test("The time of an earlier recognition does not count for the next one, also when its connection closes slowly")
@@ -218,6 +221,8 @@ struct RecognitionFlowTests {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
         let model = await showing(f)
+        // On a busy Mac the progress would appear meanwhile, which is another state.
+        model.recognitionDelays = .init(progress: .seconds(60), preparing: .seconds(90))
         if running { await start(model) } else { await result(model, "text") }
         let (before, picture) = (model.recognition, model.currentSurface?.metadata.generationID)
         #expect(!model.openFolder(url: f.root.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: false))
@@ -387,6 +392,44 @@ struct RecognitionFlowTests {
         #expect(entry.id == "img001.png" && data == password.map { Data($0.utf8) })
         desk.questions[0].answer(.success(.sample("in the archive")))
         #expect(await waitUntil { model.recognizedText?.fullText == "in the archive" })
+    }
+
+    @Test("Nothing is read while the picture on screen is not that of the current item (T172)", arguments: [true, false])
+    func delayedPicture(inArchive: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = model(f)
+        if inArchive { model.openArchive(url: try f.zip(["img001.png", "img002.png"])) } else { model.openFolder(url: f.a, persistBookmark: false) }
+        #expect(await waitUntil { model.currentSurface != nil && model.canRecognize })
+        let gate = ArchiveGate()
+        gate.close()
+        desk.afterDecoding = { _ in await gate.pass() }
+        model.selectEntry(at: 1)
+        #expect(await waitUntil { gate.waitingCount == 1 })
+        #expect(model.session.currentIndex == 1 && model.currentSurface != nil && !model.canRecognize)
+        model.recognizeText()
+        model.readQRCodes()
+        #expect(model.recognition == .idle && model.recognitionTask == nil && model.gallery.notice == nil)
+        gate.open()
+        #expect(await waitUntil { model.canRecognize })
+        await start(model)
+        #expect(desk.questions.count == 1)
+        if inArchive, case .archiveEntry(let entry, _) = desk.questions[0].source { #expect(entry.id == "img002.png") }
+    }
+
+    @Test("Two pages side by side offer no recognition, and a result of one page goes when the second one comes (T172)")
+    func twoPages() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        await result(model, "one page")
+        model.setPageLayoutMode(.twoPage)
+        try #require(model.activeSpread?.isPaired == true)
+        #expect(model.recognition == .idle && !model.canRecognize)
+        model.recognizeText()
+        #expect(desk.questions.count == 1 && model.recognitionTask == nil)
+        model.setPageLayoutMode(.single)
+        #expect(model.canRecognize)
     }
 
     // MARK: Keys

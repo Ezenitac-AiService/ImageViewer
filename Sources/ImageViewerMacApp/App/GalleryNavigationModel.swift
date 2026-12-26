@@ -31,6 +31,8 @@ public struct GalleryNotice: Equatable, Sendable {
         case tabsNotRestored
         /// How a recognition ended without a result (`019` FR-012).
         case recognition
+        /// Which pages now stand side by side (`020`).
+        case pagePairing
     }
 
     public let kind: Kind
@@ -77,8 +79,8 @@ public final class GalleryNavigationModel: ObservableObject {
     private var looks: [UUID: Look] = [:]
     var isLooking: Bool { !looks.isEmpty }
     private var noticeClearTask: Task<Void, Never>?
-    /// Speaks a notice with VoiceOver.
-    var announce: @MainActor (String) -> Void = { AccessibilityAnnouncer.announce($0) }
+    /// Speaks with VoiceOver. Every announcement of the window goes through this, so that tests hear it.
+    var announce: @MainActor (String, AccessibilityAnnouncer.Priority) -> Void = { AccessibilityAnnouncer.announce($0, priority: $1) }
 
     public init(qualifier: ArchiveQualifying, clock: MonotonicClock = SystemMonotonicClock()) {
         self.navigator = SiblingContainerNavigator(qualifier: qualifier)
@@ -89,7 +91,7 @@ public final class GalleryNavigationModel: ObservableObject {
     func post(_ kind: GalleryNotice.Kind, _ message: LocalizedMessage, after spoken: String? = nil) {
         let posted = GalleryNotice(kind: kind, message: message, locale: locale)
         notice = posted
-        announce([spoken, posted.text].compactMap(\.self).joined(separator: " "))
+        announce([spoken, posted.text].compactMap(\.self).joined(separator: " "), .high)
         noticeClearTask?.cancel()
         noticeClearTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2.5))
