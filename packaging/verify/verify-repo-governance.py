@@ -108,19 +108,57 @@ def check_retired_paths(root: pathlib.Path) -> list[str]:
     return errors
 
 
+def _is_private_negation(line: str, private_lower: set[str]) -> bool:
+    stripped = line.strip()
+    if not stripped.startswith("!"):
+        return False
+    target = stripped[1:].lstrip("/")
+    return any(part.lower() in private_lower for part in pathlib.PurePosixPath(target).parts)
+
+
 def check_private_folders(root: pathlib.Path) -> list[str]:
     """No file of these folders is in the public history, and `.gitignore` keeps them out of the next commit."""
-    ignored = (root / ".gitignore").read_text(encoding="utf-8").splitlines() if (root / ".gitignore").is_file() else []
+    gitignore_path = root / ".gitignore"
+    ignored = gitignore_path.read_text(encoding="utf-8").splitlines() if gitignore_path.is_file() else []
+    private_lower = {name.lower() for name in PRIVATE_FOLDERS}
+    has_git = (root / ".git").exists()
     errors: list[str] = []
+
+    if has_git:
+        raw = subprocess.run(["git", "ls-files", "-z"], cwd=root, check=True, capture_output=True).stdout
+        tracked = [entry for entry in raw.decode("utf-8", errors="surrogateescape").split("\0") if entry]
+        flagged: dict[str, str] = {}
+        for entry in tracked:
+            for part in pathlib.PurePosixPath(entry).parts:
+                low = part.lower()
+                if low in private_lower and low not in flagged:
+                    flagged[low] = part
+        for name in PRIVATE_FOLDERS:
+            if name.lower() in flagged:
+                errors.append(f"{flagged[name.lower()]}/ is private and must not be committed here")
+    else:
+        for name in PRIVATE_FOLDERS:
+            candidate = root / name
+            if candidate.exists() or candidate.is_symlink():  # a copy of a commit has nothing else
+                errors.append(f"{name}/ is private and must not be committed here")
+
     for name in PRIVATE_FOLDERS:
-        if (root / ".git").exists():
-            found = bool(subprocess.run(["git", "ls-files", "-z", "--", name], cwd=root, check=True, capture_output=True).stdout)
-        else:
-            found = (root / name).exists()  # a copy of a commit has nothing else
-        if found:
-            errors.append(f"{name}/ is private and must not be committed here")
         if f"{name}/" not in ignored:
             errors.append(f".gitignore does not name the private folder {name}/")
+    for line in ignored:
+        if _is_private_negation(line, private_lower):
+            errors.append(f".gitignore must not negate a private folder: {line.strip()}")
+    if has_git:
+        for name in PRIVATE_FOLDERS:
+            probe = subprocess.run(
+                ["git", "check-ignore", "--no-index", "-q", f"{name}/_probe"],
+                cwd=root,
+                capture_output=True,
+            )
+            if probe.returncode not in (0, 1):
+                raise subprocess.CalledProcessError(probe.returncode, probe.args, probe.stdout, probe.stderr)
+            if probe.returncode == 1:
+                errors.append(f".gitignore does not effectively ignore {name}/")
     return errors
 
 

@@ -479,8 +479,6 @@ def is_document(name: str) -> bool:
     path = pathlib.PurePosixPath(name)
     if path.parts[:2] == (".github", "ISSUE_TEMPLATE"):
         return path.suffix in (".yml", ".md")
-    if path.parts[:2] == (".specify", "memory"):
-        return path.suffix == ".md"
     # A Mac does not distinguish upper and lower case in the name of a folder.
     return (path.suffix == ".md" and path.parts[0].lower() not in ("sources", "tests", "packaging")
             and (len(path.parts) == 1 or not path.parts[0].startswith(".")) and path.stem.upper() not in ("CLAUDE", "AGENTS", "GEMINI"))

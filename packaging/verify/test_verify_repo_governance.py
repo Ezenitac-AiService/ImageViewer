@@ -554,9 +554,43 @@ class PrivateFoldersTests(unittest.TestCase):
         self.git("init", "-q")
         _write(self.root, ".gitignore", ".agents/\n.claude/\n.specify/\n# specs/\n")
         errors = self.verifier.check_private_folders(self.root)
-        self.assertEqual(len(errors), 2, errors)
-        self.assertIn("specs/", errors[0])
-        self.assertIn(".meta.git/", errors[1])
+        self.assertTrue(any("specs/" in e for e in errors), errors)
+        self.assertTrue(any(".meta.git/" in e for e in errors), errors)
+
+    def test_gitignore_negation_is_rejected(self) -> None:
+        self.git("init", "-q")
+        base = "".join(f"{name}/\n" for name in self.verifier.PRIVATE_FOLDERS)
+        _write(self.root, ".gitignore", base + "!.agents/\n!specs/foo.md\n")
+        errors = self.verifier.check_private_folders(self.root)
+        self.assertTrue(any("!.agents/" in e for e in errors), errors)
+        self.assertTrue(any("!specs/foo.md" in e for e in errors), errors)
+
+    def test_missing_gitignore_fails(self) -> None:
+        self.git("init", "-q")
+        (self.root / ".gitignore").unlink()
+        errors = self.verifier.check_private_folders(self.root)
+        for name in self.verifier.PRIVATE_FOLDERS:
+            self.assertTrue(any(f"{name}/" in e for e in errors), errors)
+
+    def test_case_variant_and_nested_tracked_paths_are_rejected(self) -> None:
+        self.git("init", "-q")
+        _write(self.root, "Specs/leak.md", "a\n")
+        _write(self.root, "sub/.agents/secret.md", "a\n")
+        self.git("add", "-f", "Specs/leak.md", "sub/.agents/secret.md")
+        errors = self.verifier.check_private_folders(self.root)
+        self.assertTrue(any("Specs/" in e for e in errors), errors)
+        self.assertTrue(any(".agents/" in e for e in errors), errors)
+
+    def test_dangling_symlink_without_git_fails(self) -> None:
+        (self.root / ".agents").symlink_to(self.root / "nonexistent-target")
+        errors = self.verifier.check_private_folders(self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(".agents/", errors[0])
+
+    def test_git_ls_files_failure_fails_closed(self) -> None:
+        (self.root / ".git").mkdir()
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.verifier.check_private_folders(self.root)
 
 
 class TestsOfTheChecksTests(unittest.TestCase):

@@ -43,7 +43,7 @@
 - **Awaiting manual checks (`T066`)**: sandboxed `.app` bookmark size, VoiceOver boundary announcement, fullscreen cursor hide, SMB latency
 
 ### `020-two-page-spread-view` (merged as PR #45, checks `T036` and `T041` open)
-- **Awaiting manual checks**: in the packaged app, in the order of `quickstart.md`: the four arrangements, the change with the window size, moving with the arrow keys, edge clicks, and the wheel, `⌥⌘P`, the state of each tab, VoiceOver, and the Korean and English texts
+- **Awaiting manual checks**: in the packaged app, the four arrangements, the change with the window size, moving with the arrow keys, edge clicks, and the wheel, `⌥⌘P`, the state of each tab, VoiceOver, and the Korean and English texts
 
 ---
 
