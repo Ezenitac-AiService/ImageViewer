@@ -497,4 +497,39 @@ struct ArchiveAnimationFlowTests {
             #expect(transport.archiveFrames().allSatisfy { $0 == 0 })
         }
     }
+
+    @Test("Truncated ZIP during playback reports decodeFailed instead of pixelLimitExceeded (021 T021)")
+    func truncatedZipReportsDecodeFailed() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("archive-trunc-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let zipURL = dir.appendingPathComponent("trunc.zip")
+        let gifData = try makeAnimatedGIF(frameCount: 2, delaySeconds: 0.05)
+        try TestZipBuilder.write(entries: [("01.gif", gifData)], to: zipURL)
+
+        let indexHandle = try FileHandle(forReadingFrom: zipURL)
+        let index = try ZipArchiveReader.indexArchive(fileHandle: indexHandle, maxEntries: 10, sortMode: .windowsCompatible)
+        try indexHandle.close()
+        let desc = try #require(index.entries.first)
+
+        // Truncate the ZIP so `compressedSize > fileSize - dataOffset`.
+        let fullData = try Data(contentsOf: zipURL)
+        let truncated = fullData.prefix(Int(desc.localHeaderOffset) + 32)
+        try truncated.write(to: zipURL, options: [.atomic])
+
+        let readHandle = try FileHandle(forReadingFrom: zipURL)
+        defer { try? readHandle.close() }
+        let encoded = try JSONEncoder().encode(desc)
+        let decoder = IsolatedImageDecoder()
+        let err: ViewerError? = await withCheckedContinuation { c in
+            decoder.decodeArchiveEntry(
+                generationID: 1, fileHandle: readHandle, descriptorData: encoded, passwordData: nil,
+                frameIndex: 0, maxPixelCount: ResourceLimits.defaultPixelCount, maxOutputBytes: ResourceLimits.defaultMaxAnimationStreamBytes
+            ) { surface, _, code in
+                c.resume(returning: surface != nil ? nil : code.flatMap { ViewerError(rawValue: $0.intValue) })
+            }
+        }
+        #expect(err == .decodeFailed)
+    }
 }

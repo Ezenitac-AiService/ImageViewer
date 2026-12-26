@@ -254,6 +254,11 @@ extension MacViewerModel {
                         self.secondaryImage = nil
                         self.secondarySurface = nil
                         self.secondaryEntryID = nil
+                        // If a different partner is now paired (e.g., skipping an animated page), decode it.
+                        if let currentAnchor = self.session.currentIndex,
+                           self.activeSpread?.partner(of: currentAnchor) != nil {
+                            self.syncSpreadPartnerDecode(generationToken: token)
+                        }
                         return
                     }
                     self.secondaryImage = nil

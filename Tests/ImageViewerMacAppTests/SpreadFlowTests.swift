@@ -1,6 +1,8 @@
 import CoreGraphics
+import CoreVideo
 import Foundation
 import ImageViewerCore
+import IOSurface
 import Testing
 @testable import ImageViewerMacApp
 
@@ -147,4 +149,80 @@ struct SpreadFlowTests {
         #expect(model.activeSpread == .solo(index: 0))
         #expect(model.activeSpread?.partner(of: 0) == nil)
     }
+
+    @Test("Jumping over an undecoded animated page re-schedules the new partner so the right slot never stays blank (021 T023)")
+    func jumpingOverUndecodedAnimatedPageLoadsNewPartner() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("spread-repartner-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let entries = (0..<5).map { idx -> ImageEntry in
+            let name = idx == 2 ? "03_anim.webp" : String(format: "%02d.png", idx + 1)
+            let url = dir.appendingPathComponent(name)
+            try? Data([UInt8(idx == 2 ? 1 : 0)]).write(to: url)
+            return ImageEntry(id: name, url: url, detectedFormat: idx == 2 ? .webp : .png, fileSizeBytes: 1024, mediaKind: .image)
+        }
+        let transport = SpreadRepartnerTransport(animatedName: "03_anim.webp")
+        let client = IsolatedDecoderClient(transportFactory: { transport })
+        let store = SettingsStore(fileURL: dir.appendingPathComponent("settings.json"))
+        let context = ViewerAppContext(settingsStore: store)
+        let model = MacViewerModel(context: context, isolatedDecoderClient: client)
+        model.session = ViewerSession(accessMode: .folder(rootURL: dir, bookmarkState: .active), entries: entries, currentIndex: 3)
+        model.spreadViewportSize = CGSize(width: 1600, height: 1000)
+        model.setPageLayoutMode(.twoPage)
+        model.setReadingDirection(.leftToRight)
+        model.setSpreadPairingOffset(.oddEven)
+
+        // Initially index 2 (`03_anim.webp`) has unknown metadata, so activeSpread pairs (2, 3).
+        #expect(model.activeSpread == .pair(leftIndex: 2, rightIndex: 3, anchorIndex: 3))
+        model.syncSpreadPartnerDecode(generationToken: 0)
+
+        // Once 03_anim.webp reports frameCount == 4, spread re-pairs (3, 4) and MUST decode index 4 (`05.png`).
+        #expect(await waitUntil(timeout: .seconds(2)) { model.secondaryEntryID == "05.png" })
+        #expect(model.activeSpread == .pair(leftIndex: 3, rightIndex: 4, anchorIndex: 3))
+        #expect(model.secondarySurface != nil)
+        model.endSession()
+    }
+}
+
+private final class SpreadRepartnerTransport: DecoderXPCTransport, @unchecked Sendable {
+    let animatedName: String
+    init(animatedName: String) { self.animatedName = animatedName }
+
+    private func makeFrame(generationID: UInt64, isAnimated: Bool) throws -> IsolatedDecodedFrame {
+        let props: [IOSurfacePropertyKey: Any] = [
+            .width: 16, .height: 24, .pixelFormat: kCVPixelFormatType_32BGRA, .bytesPerElement: 4,
+        ]
+        guard let surface = IOSurface(properties: props) else { throw ViewerError.decodeFailed }
+        let meta = DecodedFrameMetadata(
+            generationID: generationID,
+            format: isAnimated ? .webp : .png,
+            pixelWidth: 16,
+            pixelHeight: 24,
+            frameCount: isAnimated ? 4 : 1,
+            fileSizeBytes: 1024,
+            exifOrientation: .up,
+            frameDurationSeconds: 0.1,
+            colorSpace: ColorSpacePayload(canonicalName: "kCGColorSpaceSRGB", iccProfileData: nil),
+            declaredPixelFormat: .bgra8
+        )
+        return IsolatedDecodedFrame(surface: surface, metadata: meta)
+    }
+
+    func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata { throw ViewerError.helperUnavailable }
+    func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        // Marker byte written by the test: 1 => animated partner (`03_anim.webp`), 0 => static portrait.
+        try? fileHandle.seek(toOffset: 0)
+        let marker = (try? fileHandle.read(upToCount: 1))?.first ?? 0
+        return try makeFrame(generationID: generationID, isAnimated: marker == 1)
+    }
+    func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.helperUnavailable }
+    func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult { throw ViewerError.helperUnavailable }
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.helperUnavailable }
+    func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.helperUnavailable }
+    func invalidate() async {}
+
+    private let lock = NSLock()
+    private var returnedAnimated = false
 }
