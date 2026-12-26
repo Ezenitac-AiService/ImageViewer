@@ -7,7 +7,7 @@ extension:
   description: "Runs clarify or analyze with two independent agents when the user asks for it"
   author: "Ezenitac-AiService"
   repository: "https://github.com/Ezenitac-AiService/ImageViewer"
-  license: "GPL-3.0-or-later"
+  license: "GPL-3.0-only"
 
 requires:
   speckit_version: ">=1.5.1"
