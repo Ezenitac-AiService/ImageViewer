@@ -72,12 +72,12 @@ A record that exists already is not replaced. The steps for a real release belon
 
 The checks run on the Mac mini and are started from the development Mac over SSH (`m1` and `neo` are the names of the connections in the SSH settings of the development Mac; for the MacBook Neo write `neo` in every command). Only the Mac mini decides about the limits. Ask the user first whether that Mac is free: other apps closed, a laptop
 on its power adapter, somebody logged in, and the screen unlocked. Use the same pushed commit as the full run, never a branch of its own. First see that no earlier run is left there, because a command goes on
-after its connection was cut, and that the clone for this check has no changes. It is a clone of its own, so that no other work on that Mac is touched; make it once with `git clone https://github.com/Ezenitac-AiService/ImageViewer.git ~/work/ImageViewer-check`.
+after its connection was cut, and that the clone for this check has no changes. It is a clone of its own, so that no other work on that Mac is touched; make it once with `git clone https://github.com/Ezenitac-AiService/ImageViewer.git ~/work/limits-check`.
 The first command must print `none` and nothing else:
 
 ```bash
-ssh m1 'pgrep -fl "[l]imits-check.py|[s]wift-(build|test)" || echo none; cd ~/work/ImageViewer-check && git status --short'
-ssh m1 'cd ~/work/ImageViewer-check && git fetch origin && git switch --detach <commit> && caffeinate -di python3 packaging/verify/limits-check.py'
+ssh m1 'pgrep -fl "[l]imits-check.py|[s]wift-(build|test)" || echo none; cd ~/work/limits-check && git status --short'
+ssh m1 'cd ~/work/limits-check && git fetch origin && git switch --detach <commit> && caffeinate -di python3 packaging/verify/limits-check.py'
 ```
 
 Copy only the new record back with `scp` and compare both files. It goes into the text of the pull request, or for a release into the pull request that prepared it, and into `measurements/` with the next pull request; a further commit would have
@@ -86,11 +86,11 @@ connection was cut, wait until nothing is left there. Without a complete record 
 
 At its end `limits-check.py` packages the app and starts a copy with an identifier of its own, so a window appears there for a moment (T164). The saved windows and tabs of the app in daily use stay.
 
-Uncommitted work can only be tried, in a folder of its own. It gives no record, and its result is called a trial. In the folder of the change on the development Mac:
+Uncommitted work can only be tried, in a folder of its own. It gives no record, and its result is called a trial. `rsync --delete` deletes what the development Mac does not have, so the first command goes on only when that folder is no repository. In the folder of the change on the development Mac:
 
 ```bash
-ssh m1 'mkdir -p ~/work/ImageViewer'
-rsync -a --delete --exclude .git --exclude '.build*' --exclude dist --exclude .claude/worktrees ./ m1:work/ImageViewer/
+ssh m1 'mkdir -p ~/work/ImageViewer && test ! -e ~/work/ImageViewer/.git' &&
+rsync -a --delete --exclude .git --exclude '.build*' --exclude dist --exclude .claude/worktrees ./ m1:work/ImageViewer/ &&
 ssh m1 'cd ~/work/ImageViewer && caffeinate -di swift test --no-parallel --filter <tests> -Xswiftc -swift-version -Xswiftc 6'
 ```
 

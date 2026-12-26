@@ -210,11 +210,13 @@ class PlatformBaselineTests(unittest.TestCase):
     def test_detects_a_public_text_that_hides_which_macs_are_checked(self) -> None:
         """019 T163: the form for a fault asks for the Mac, and the release notes name the checked ones."""
         form, notes = ".github/ISSUE_TEMPLATE/bug_report.yml", "packaging/release-notes.md.in"
-        good = {form: "  - type: input\n    id: mac\n    validations:\n      required: true\n  - type: input\n    id: macos\n    validations:\n      required: true\n",
+        public = "MacBook Pro, MacBook Air, MacBook Neo, Mac mini\n"
+        good = {"README.md": public, "docs/FIRST_LAUNCH.en.md": public, form: f"# {public}  - type: input\n    id: mac\n    validations:\n      required: true\n  - type: input\n    id: macos\n    validations:\n      required: true\n",
                 notes: "MacBook Pro 14-inch (M5), MacBook Air (M5): not checked, MacBook Neo, Mac mini (M1)\n"}
         cases = [(form, "", "", 0), (form, "id: macos", "id: os", 1), (form, "id: mac\n", "id: model\n", 1), (form, "required: true", "required: false", 2),
                  (form, "  - type", "        - iOS (arm64)\n  - type", 1), (notes, "MacBook Pro 14-inch (M5)", "Mac", 1), (notes, "MacBook Air (M5): not checked", "", 1),
-                 (notes, "MacBook Neo", "", 1), (notes, "Mac mini (M1)", "", 1)]
+                 (notes, "MacBook Neo", "", 1), (notes, "Mac mini (M1)", "", 1),
+                 ("README.md", "Mac mini", "", 1), ("docs/FIRST_LAUNCH.en.md", "MacBook Neo", "", 1), (form, "MacBook Air", "", 1)]
         for name, old, new, count in cases:
             with self.subTest(old=old, new=new), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp)
@@ -226,6 +228,7 @@ class PlatformBaselineTests(unittest.TestCase):
 
     def test_the_repository_itself_names_the_checked_macs(self) -> None:
         root = pathlib.Path(__file__).resolve().parents[2]
+        self.assertEqual([name for name in self.verifier.MACS_NAMED_IN if not (root / name).is_file()], [])
         self.assertEqual(self.verifier.check_target_devices(root) + self.verifier.check_platform_baseline(root), [])
 
     def _write_entitlements(self, root: pathlib.Path, app: str = "", helper: str = "") -> None:

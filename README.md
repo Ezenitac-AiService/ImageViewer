@@ -45,7 +45,7 @@
 
 - **지원**: Apple Silicon(`arm64`), **macOS 27.3 이상**, Swift 6.4 이상 도구체인(Xcode 또는 Command Line Tools)
 - **대상 Mac**: MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo, Mac mini(M1). MacBook Pro에서 개발하고, 다음 릴리스부터 MacBook Pro와 Mac mini에서 확인합니다(`2.0.0-alpha.1`은 MacBook Pro와 MacBook Neo에서 확인했습니다). MacBook Neo는 가능할 때만 확인하며, 릴리스 노트에 확인 여부를 적습니다. MacBook Air에서는 확인하지 않습니다. `macOS 27.3`이 설치된 다른 Apple Silicon Mac에도 설치할 수 있지만, 그 Mac에서는 확인하지 않습니다.
-- **다른 Mac에서 생긴 문제**: 확인하는 두 Mac에서도 나타나면 고치고, 그렇지 않으면 답변한 뒤 닫습니다. 보안 제보는 어느 Mac에서 왔든 코드를 기준으로 판단합니다([보안 정책](SECURITY.md)).
+- **다른 Mac에서 생긴 문제**: 대상 Mac에서도 나타나면 다루고, 그렇지 않으면 답변한 뒤 닫습니다. 보안 제보는 어느 Mac에서 왔든 코드를 기준으로 판단합니다([보안 정책](SECURITY.md)).
 - **`macOS 27.0`–`27.2`**: 지원하지 않습니다. 이 앱은 출처를 모르는 이미지를 열고, Apple이 27.2와 27.3에서 이미지 해석 취약점을 고쳤기 때문입니다. `macOS` 업데이트를 권합니다. 업데이트하지 않으면 이 버전을 지원한 마지막 릴리스 `2.0.0-alpha.1`을 계속 쓸 수 있지만, 취약점은 남습니다.
 - **지원 제외**: `macOS 26 Tahoe` 이하, `iOS`(현재 미지원), `Linux`, `Android`, Intel `x86_64`, `Windows`
 

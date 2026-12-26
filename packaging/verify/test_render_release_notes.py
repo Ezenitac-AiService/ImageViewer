@@ -48,6 +48,16 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(notes.count("아직 확인하지 않음 / not checked yet"), 3)
         self.assertNotIn("/ pass", notes)
         self.assertEqual(self.render({PRO: launch()}).count("not checked yet"), 2)
+        # With both records that a release needs, nothing is still to come (019 T176).
+        notes = self.render({PRO: launch(), MINI: launch(MINI)})
+        self.assertIn("  - MacBook Neo: `확인하지 않음 / not checked`", notes)
+        self.assertNotIn("not checked yet", notes)
+
+    def test_does_not_say_that_the_limits_were_checked(self) -> None:
+        """019 T176: the list holds only the launch check, and no command looks for a record of the limits."""
+        notes = self.render({PRO: launch(), MINI: launch(MINI), NEO: launch(NEO)})
+        for text in ("이 파일을 실행해 봤는지", "whether this file was started there", "the limits are decided on the Mac mini"):
+            self.assertIn(text, notes)
 
     def test_nothing_else_reads_as_passed(self) -> None:
         bad = "27.3\n# Fake [a](https://example.com) @VERSION@"

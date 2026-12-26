@@ -87,9 +87,10 @@ AVAILABLE_RE = re.compile(r"[#@](?:un)?available\s*\(([^)]{0,500})\)")
 AVAILABLE_OPEN_RE = re.compile(r"[#@](?:un)?available\s*\((?![^)]{0,500}\))")
 AVAILABLE_MACOS_RE = re.compile(r"\b(?:(?:macOS|OSX)(?:ApplicationExtension)?|anyAppleOS)(?:\s+|\s*,[^)]*?\bintroduced\s*:\s*)(\d+(?:\.\d+)*)")
 
-# 019 T163, Constitution "Target Devices": the public texts name the Macs that are checked and the one that is not.
+# 019 T163, Constitution "Target Devices": the public texts name every target Mac.
 BUG_REPORT, RELEASE_NOTES = ".github/ISSUE_TEMPLATE/bug_report.yml", "packaging/release-notes.md.in"
 NAMED_MACS = ("MacBook Pro 14-inch (M5)", "MacBook Air (M5)", "MacBook Neo", "Mac mini (M1)")
+MACS_NAMED_IN = (BUG_REPORT, *(f"{name}{end}" for name in ("README", "CONTRIBUTING", "SECURITY", "docs/CAPABILITIES", "docs/FIRST_LAUNCH") for end in (".md", ".en.md")))
 
 STRINGS_KEY_RE = re.compile(r'^\s*"([^"]+)"\s*=\s*"((?:\\.|[^"\\])*)"\s*;')
 
@@ -237,7 +238,7 @@ def check_platform_baseline(root: pathlib.Path) -> list[str]:
 
 
 def check_target_devices(root: pathlib.Path) -> list[str]:
-    """019 T163: a report of a fault names the Mac and its macOS, and the release notes name the Macs."""
+    """019 T163: a report of a fault names the Mac and its macOS, and the release notes and the public documents name the Macs."""
     errors: list[str] = []
     texts = {rel: (root / rel).read_text(encoding="utf-8") if (root / rel).exists() else "" for rel in (BUG_REPORT, RELEASE_NOTES)}
     if not texts[BUG_REPORT]:
@@ -253,6 +254,10 @@ def check_target_devices(root: pathlib.Path) -> list[str]:
         errors.append(f"Missing {RELEASE_NOTES}")
     else:
         errors.extend(f"{RELEASE_NOTES} does not name the {mac}" for mac in NAMED_MACS if mac not in texts[RELEASE_NOTES])
+    for rel in MACS_NAMED_IN:
+        text = (root / rel).read_text(encoding="utf-8") if (root / rel).is_file() else ""
+        # Without the chip, because the two languages write it in different ways.
+        errors.extend(f"{rel} does not name the {mac}" for mac in (name.split(" (")[0].removesuffix(" 14-inch") for name in NAMED_MACS) if text and mac not in text)
     return errors
 
 

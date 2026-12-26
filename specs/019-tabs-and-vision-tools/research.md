@@ -360,7 +360,7 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   program alone had none either, also with two requests at once or after a cancel. The time limit for restoring windows failed as well. Alone, both pass. Recognition and time limits therefore run alone.
 - **Decision**: The full run is local and is the gate for a merge. GitHub checks each commit of a pull request once, on `macOS 26` with Swift 6.3 (since R17 on `macOS 27`), without
   sanitizers and timing tests, which should take 6–12 minutes [INFERRED from the steps above]. TSan and ASan run there after the merge and before a release.
-- **Devices**: The development Mac shows regressions. The MacBook Neo decides about time and memory limits, because the app is used most on it and it is
+- **Devices**: The development Mac shows regressions. The MacBook Neo decides about time and memory limits (until 2026-12-26; since then the Mac mini, R20), because the app is used most on it and it is
   slower. After pull request ③, `macOS 27` becomes the minimum, and CI moves to the image `xcode-27`, which runs on `macOS 27` ([GitHub
   changelog](https://github.blog/changelog/2026-10-16-xcode-27-runner-image-generally-available/)). Then the versions of CI and of both Macs agree.
   **Risk [REPORTED]**, followed up in R17: On that image accurate recognition fails with `e5rtError`, because the model cannot be prepared without a Neural Engine ([clipsody
@@ -556,7 +556,7 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
 ## R19. The development Mac checks, GitHub keeps the least, `macOS 27.3`, and three target Macs
 
 - **Decision** (user, 2026-12-25): The local full run on the development Mac is the only condition of a merge besides the governance checks, which run on Linux. GitHub uses no Mac at all: the development Mac
-  also builds the file of a release. The minimum is `macOS 27.3`. The app is made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), and the MacBook Neo, and is developed and checked on the first and the last.
+  also builds the file of a release. The minimum is `macOS 27.3`. The app is made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), and the MacBook Neo, and is developed and checked on the first and the last (since 2026-12-26 the Mac mini is a target too and takes the place of the last in the checks, R20).
 - **What GitHub could never check [MEASURED]**: Its Macs are virtual machines. On `macos-26` the log of the system said "On-device compilation within a VM only supports CPU currently.", and a page of 12 MP took `10–14 s` (R12), against `1.1 s` on the
   development Mac. On `xcode-27` there is no Neural Engine, only a virtual GPU and the CPU, and the accurate recognition fails on each of them (R17). So **text recognition was never checked on GitHub with `macOS 27`**. One test there draws with
   Metal (`CanvasWindowReuseTests`) and passed, but it also passes when Metal is not used, so it proves little about a GPU. This is the strongest reason for the development Mac, which has all three.
@@ -564,7 +564,7 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   from 33 to 42 had 22 runs; with today's workflows that is about 10 macOS jobs for each one, the push to `main` included.
 - **What GitHub found [MEASURED] [CODE]**: Of the jobs since 2026-12-21 that are still listed, 5 ran and failed: 4 did not compile on `macos-15`, which is no longer supported, and one was the unreliable test of T154. This count
   is not complete, because it does not see faults in runs that were cancelled or removed. R16 names three more from the time before: a slow file change with hidden tabs, a compile error with Swift 6.3, and
-  the progress timer of a cancelled recognition, **a real fault of the app** (T122, found by TSan). The development Mac did not show the faults of order and time. The MacBook Neo, which is slower, now runs all tests before a release and takes this place (T158).
+  the progress timer of a cancelled recognition, **a real fault of the app** (T122, found by TSan). The development Mac did not show the faults of order and time. The MacBook Neo, which is slower, now runs all tests before a release and takes this place (T158; since 2026-12-26 the Mac mini, R20).
 - **Others [REPORTED]**: 37signals moved its checks to the computers of its developers ([2024](https://world.hey.com/dhh/we-re-moving-continuous-integration-back-to-developer-machines-3ac6c611)) and publishes a tool that
   signs off a commit with a status ([gh-signoff](https://github.com/basecamp/gh-signoff)). It is not used here, because the command of T123 can set the status itself and the project adds no foreign code.
 - **Sign-off [GITHUB]**: A required check can be a check or a status. Everybody with write access can set a status, and only a GitHub App can be named as its source

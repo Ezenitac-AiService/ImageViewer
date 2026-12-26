@@ -52,7 +52,7 @@ No open "NEEDS CLARIFICATION" items.
 
 ## Constitution Check
 
-*GATE: checked against `v5.1.0` before Phase 0 and again after Phase 1, against `v6.0.0` on 2026-12-24, against `v6.1.0` on 2026-12-25 (only the tests of the real text recognition changed, T135), and against `v7.0.0` on 2026-12-25 (the development Mac checks, GitHub keeps the least, the minimum is `macOS 27.3`; the rules of Principles I–VIII did not change), and against `v8.0.0` on 2026-12-26 (the Mac mini is the fourth target and decides about the limits; of the principles only the sentence of II about numbers of another Mac changed). PASS means the design complies. OPEN means the design complies but the code or the checks do not yet; the named tasks close it.*
+*GATE: checked against `v5.1.0` before Phase 0 and again after Phase 1, against `v6.0.0` on 2026-12-24, against `v6.1.0` on 2026-12-25 (only the tests of the real text recognition changed, T135), and against `v7.0.0` on 2026-12-25 (the development Mac checks, GitHub keeps the least, the minimum is `macOS 27.3`; the rules of Principles I–VIII did not change), and against `v8.0.0` on 2026-12-26 (the Mac mini is the fourth target and decides about the limits; of the principles only the sentence of V about numbers of another Mac changed). PASS means the design complies. OPEN means the design complies but the code or the checks do not yet; the named tasks close it.*
 
 | Principle / Gate | Status | Evidence / Notes |
 |------------------|--------|------------------|
@@ -260,7 +260,7 @@ The price is one more local full run of about 12 minutes. Nothing waits for a Ma
 T165, T148, T164, and their check T167. These parts were in PR ⑧ and PR ⑨ until 2026-12-25 and made PR ⑧ large again. They belong together, because all of them serve the file of a release, and no merge needs them. The price is one more local full run of about 12 minutes.
 
 - **Local paths** (T165): removed from the programs before the signature.
-- **Release command** (T148): builds from the tag, creates the draft, and adds the records of both Macs to it. It accepts only a full run of the commit of the tag itself, not a sign-off of a commit that changed only documents.
+- **Release command** (T148): builds from the tag, creates the draft, and adds the records of the MacBook Pro and the Mac mini to it, and the one of the MacBook Neo when it was checked (T175). It accepts only a full run of the commit of the tag itself, not a sign-off of a commit that changed only documents.
 - **Launch check** (T164): it has to prove that a picture is shown and that the app ends cleanly. Both work without a permission of `macOS` in a small app on the development Mac (R19) and have to be proven with this one. The check of the released file cannot use a copy with another identifier, so it asks first.
 
 The launch check is also tried on the MacBook Neo over SSH in this pull request when that Mac is free (T167), so that a fault there is found before the tag is ready. The merge does not wait for it: without it the pull request lists it as unverified, and T158 checks it before the release, since 2026-12-26 on the Mac mini (R20). Restoring is on there, so it starts the copy of T159 as well (T164).

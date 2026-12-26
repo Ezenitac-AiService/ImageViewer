@@ -4,7 +4,7 @@
 Usage: render-release-notes.py <version> <records-dir> <output.md>
 
 Each Mac has a record of its own (release_parts.CHECKED_MACS), which release-check.py writes. Without one the notes say that this
-Mac is not checked yet, as in the first draft. Only a record that proves every part reads as passed.
+Mac is not checked yet, as in the first draft, or that it was not checked, once the records that a release needs are there. Only a record that proves every part reads as passed.
 """
 
 import pathlib
@@ -20,6 +20,9 @@ SIGNING = {"ad-hoc"}
 def status(directory: pathlib.Path, model: str, name: str) -> str:
     path = directory / name
     if not path.exists():
+        needed = [file for mac, (_, file) in parts.CHECKED_MACS.items() if mac != parts.NOT_REQUIRED]
+        if model == parts.NOT_REQUIRED and all((directory / file).exists() for file in needed):
+            return "확인하지 않음 / not checked"
         return "아직 확인하지 않음 / not checked yet"
     try:
         record = parts.read_json(path)

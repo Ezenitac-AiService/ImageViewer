@@ -15,8 +15,8 @@ IMAGE, SUMS, BUILD = "ImageViewer-macos-arm64.dmg", "SHA256SUMS.txt", "build-rec
 CHECKED_MACS = {"Mac17,2": ("MacBook Pro 14-inch (M5)", "launch-verification-macbook-pro-m5.json"),
                 "Macmini9,1": ("Mac mini (M1)", "launch-verification-mac-mini-m1.json"),
                 "Mac17,5": ("MacBook Neo", "launch-verification-macbook-neo.json")}
-# No release waits for this one, because it is often taken along (019 T175). A record of it that says "fail" still ends the release.
-NOT_REQUIRED = ("Mac17,5",)
+# No release waits for this one, because it is often taken along (019 T175). When it was not checked, a person has to say so (019 T176).
+NOT_REQUIRED = "Mac17,5"
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?"
 MACOS = r"[0-9]+(?:\.[0-9]+){1,2}"
 # Everything that goes into a public release has one of these forms, and nothing else goes there. An empty tag stands for a trial.

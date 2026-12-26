@@ -19,8 +19,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        이 앱의 대상은 **MacBook Pro 14형(M5)**, **MacBook Air(M5)**, **MacBook Neo**, **Mac mini(M1)** 이고, MacBook Pro와 Mac mini에서 확인합니다. 그 밖의 Mac에서만 나타나는 문제는 답변한 뒤 닫습니다. 보안 문제는 이 양식 대신 [보안 정책](https://github.com/Ezenitac-AiService/ImageViewer/blob/main/SECURITY.md)을 따라 비공개로 제보해 주세요.
-        The app is made for the **MacBook Pro 14-inch (M5)**, the **MacBook Air (M5)**, the **MacBook Neo**, and the **Mac mini (M1)**, and is checked on the MacBook Pro and the Mac mini. A fault that appears only on any other Mac is answered and closed. Please report a security problem privately as the [Security Policy](https://github.com/Ezenitac-AiService/ImageViewer/blob/main/SECURITY.en.md) says, not with this form.
+        이 앱의 대상은 **MacBook Pro 14형(M5)**, **MacBook Air(M5)**, **MacBook Neo**, **Mac mini(M1)** 입니다. 그 밖의 Mac에서만 나타나는 문제는 답변한 뒤 닫습니다. 보안 문제는 이 양식 대신 [보안 정책](https://github.com/Ezenitac-AiService/ImageViewer/blob/main/SECURITY.md)을 따라 비공개로 제보해 주세요.
+        The app is made for the **MacBook Pro 14-inch (M5)**, the **MacBook Air (M5)**, the **MacBook Neo**, and the **Mac mini (M1)**. A fault that appears only on any other Mac is answered and closed. Please report a security problem privately as the [Security Policy](https://github.com/Ezenitac-AiService/ImageViewer/blob/main/SECURITY.en.md) says, not with this form.
   - type: input
     id: mac
     attributes:

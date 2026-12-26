@@ -48,6 +48,17 @@ class LimitsCheckTests(unittest.TestCase):
         measure.assert_not_called()
         self.assertIn("not on this Mac", shown.call_args.args[0])
 
+    def test_starts_on_the_macs_that_decide_or_are_checked(self) -> None:
+        for model in ("Macmini9,1", "Mac17,5"):
+            mac = {"Commit": "0" * 40, "Mac": f"{model}, stand-in", "Power": "adapter"}
+            with self.subTest(model), mock.patch.object(limits.platform, "system", return_value="Darwin"), \
+                    mock.patch.object(limits.platform, "machine", return_value="arm64"), mock.patch.object(limits.sys, "argv", ["limits-check.py"]), \
+                    mock.patch.object(limits.local, "output", return_value=model), mock.patch.object(limits.local, "changed_files", return_value=[]), \
+                    mock.patch.object(limits.local, "end_cleanly"), mock.patch.object(limits, "machine", return_value=mac), \
+                    mock.patch.object(limits, "measure", side_effect=[True, False]) as measure, mock.patch("builtins.print"):
+                self.assertEqual([limits.main(), limits.main()], [0, 1])
+                measure.assert_called_with(mock.ANY, mac)
+
     def test_memory_has_the_present_and_the_highest_value(self) -> None:
         text = "App [1]: 64-bit    Footprint: 180 MB\n 0 B  Owned physical footprint\n    phys_footprint: 180 MB\n    phys_footprint_peak: 1292 MB\n"
         self.assertEqual(limits.memory(text), {"now": "180 MB", "at most": "1292 MB"})

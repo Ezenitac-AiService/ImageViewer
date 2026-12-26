@@ -5,7 +5,7 @@
 - 모든 코드·테스트·문서 주석·스펙(`.agents/`, `.specify/`, `specs/`)은 영문으로 작성합니다.
 - 사용자 응답·Git 커밋 메시지·루트 기본 문서는 한국어로 작성하며, 대응 영문 문서(`*.en.md`)를 함께 동기화합니다.
 - **TDD 필수**: 실패하는 테스트를 먼저 작성한 뒤 최소 구현으로 통과시킵니다(외부 Swift 패키지 `0개` 유지).
-- **지원 타깃**: Apple Silicon `arm64` **`macOS 27.3+`** 전용. `macOS 27.2` 이하는 지원하지 않습니다(헌장 `v8.0.0`). 대상은 MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo, Mac mini(M1)이고, 릴리스마다 MacBook Pro와 Mac mini에서 확인합니다. MacBook Neo는 가능할 때만 확인하고, MacBook Air에서는 확인하지 않습니다. 대상이 아닌 Mac에서만 나타나는 문제는 답변한 뒤 닫으며, 그 Mac만을 위한 코드는 넣지 않습니다. 보안 제보는 어느 Mac에서 왔든 코드를 기준으로 판단합니다. `Linux`, `Android`, Intel `x86_64`, `Windows` 지원은 은퇴했습니다.
+- **지원 타깃**: Apple Silicon `arm64` **`macOS 27.3+`** 전용. `macOS 27.2` 이하는 지원하지 않습니다(헌장 `v8.0.0`). 대상은 MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo, Mac mini(M1)이고, 다음 릴리스부터 릴리스마다 MacBook Pro와 Mac mini에서 확인합니다. MacBook Neo는 가능할 때만 확인하고, MacBook Air에서는 확인하지 않습니다. 대상이 아닌 Mac에서만 나타나는 문제는 답변한 뒤 닫으며, 그 Mac만을 위한 코드는 넣지 않습니다. 보안 제보는 어느 Mac에서 왔든 코드를 기준으로 판단합니다. `Linux`, `Android`, Intel `x86_64`, `Windows` 지원은 은퇴했습니다.
 - **병합은 개발 Mac의 전체 검사로 결정합니다**(헌장 `v8.0.0`). PR의 마지막 커밋이 관리자의 개발 Mac에서 전체 검사를 통과하고, 그 커밋에 `Local Full Run` 서명이 있어야 병합합니다. 아래 "PR 검토와 병합"을 따릅니다.
 
 ## 기여자가 할 일
