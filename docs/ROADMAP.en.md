@@ -2,12 +2,12 @@
 
 # ImageViewer Roadmap, Analysis & Research Record
 
-> Last updated: `2026-12-26` (`main` @ `1a8a95c`, Constitution `v8.0.0`)
+> Last updated: `2026-12-26` (`main` @ `382f7d9`, Constitution `v8.0.0`)
 > Durable reference restoring project status, verified research findings, and deferred milestones across sessions.
 
 ---
 
-## 1. Completed & Merged Milestones (`main` @ `d309ddd`)
+## 1. Completed & Merged Milestones (`main` @ `382f7d9`)
 
 | Feature | PR / Commit | Summary |
 |---------|-------------|---------|
@@ -23,7 +23,7 @@
 | `016-video-media` | PR #18 (`a733ea0`) | Native `.mp4`/`.mov`/`.m4v` thumbnails (`image(at:)`) & inline playback (muted autoplay + loop), context `Space`, `⌘O` archive routing fix |
 | `017-flowvision-ui-ux-parity` | PR #21 (`463f114`) | Unified toolbar, `Justified` rows, sidebar, `⌘F` filter, continuous traversal of folders and archives (details in section 2) |
 | `018-gestures-and-view-locks` | PR #23 (`df48323`), #24 (`b192240`), #25 (`d7eab86`), #26 (`54f397b`) | Minimum OS `macOS 26`, hold-to-zoom, rotation and zoom locks, right-drag gestures, wheel and edge-click options, browser multi-select and batches, New Folder from Selection, Show Info |
-| `019-tabs-and-vision-tools` | PR #31 (`480452a`), #33 (`62f6b06`), #35 (`b72d5aa`), #36 (`f64e209`), #38 (`c9b8b1c`), #39 (`ae61aa1`), #40 (`8193d6c`), #41 (`7c04597`), #42 (`c7962d9`), #43 (`1d73ef7`), #46 (`9cf3ca2`), #44 (`d309ddd`), #47 (`6b93587`), #49 (`5309fb1`), #50 (`1a8a95c`) | Independent windows, tabs and restoring windows, Always on Top, `Vision` text and QR recognition, checks divided with the local full run, minimum OS `macOS 27`, locations that cannot be read, release `2.0.0-alpha.1`, corrected commands and notices while a prompt is open, the checks that decide about a merge moved to the development Mac, nothing goes on behind an open prompt, minimum OS `macOS 27.3` and the named target Macs, commands that build and check the release file, corrected messages, waiting tabs, damaged lists, and recognition |
+| `019-tabs-and-vision-tools` | PR #31 (`480452a`), #33 (`62f6b06`), #35 (`b72d5aa`), #36 (`f64e209`), #38 (`c9b8b1c`), #39 (`ae61aa1`), #40 (`8193d6c`), #41 (`7c04597`), #42 (`c7962d9`), #43 (`1d73ef7`), #46 (`9cf3ca2`), #44 (`d309ddd`), #47 (`6b93587`), #49 (`5309fb1`), #50 (`1a8a95c`), #52 (`382f7d9`) | Independent windows, tabs and restoring windows, Always on Top, `Vision` text and QR recognition, checks divided with the local full run, minimum OS `macOS 27`, locations that cannot be read, release `2.0.0-alpha.1`, corrected commands and notices while a prompt is open, the checks that decide about a merge moved to the development Mac, nothing goes on behind an open prompt, minimum OS `macOS 27.3` and the named target Macs, commands that build and check the release file, corrected messages, waiting tabs, damaged lists, and recognition, the Mac mini (M1) as a target that decides about the time and memory limits |
 | `020-two-page-spread-view` | PR #45 (`4fd5100`) | Two-page view for wide screens: one page, two pages, or two pages only in a wide window, reading direction (from the left or the right), shifting by one page (`⌥⌘P`), one page alone for videos, moving images, and wide images |
 
 ---
@@ -31,7 +31,7 @@
 ## 2. Merged, Manual Checks Open
 
 ### `017-flowvision-ui-ux-parity` (merged as PR #21, manual checks `T066` open)
-- Path: `specs/017-flowvision-ui-ux-parity/` (spec, plan, research, data model, contracts, tasks; PRs #19 and #20 merged)
+- PRs #19 and #20 merged
 - **Clean-room rule**: Zero `FlowVision` GPL code copied; UX patterns only.
 - **Implemented scope (`US1`–`US4`, tasks `T001`–`T067`)**:
   - `US4`: Folders and `.zip`/`.cbz` as equal virtual containers with continuous traversal, Back/Forward history (50), stop at boundary + `2 s` confirm auto-advance
@@ -43,7 +43,6 @@
 - **Awaiting manual checks (`T066`)**: sandboxed `.app` bookmark size, VoiceOver boundary announcement, fullscreen cursor hide, SMB latency
 
 ### `020-two-page-spread-view` (merged as PR #45, checks `T036` and `T041` open)
-- Path: `specs/020-two-page-spread-view/`
 - **Awaiting manual checks**: in the packaged app, in the order of `quickstart.md`: the four arrangements, the change with the window size, moving with the arrow keys, edge clicks, and the wheel, `⌥⌘P`, the state of each tab, VoiceOver, and the Korean and English texts
 
 ---
@@ -74,6 +73,6 @@
 - **ISO BMFF `ftyp` Disambiguation**: `HEIC`/`HEICS`/`AVIF` share `ftyp` at offset `4`. `VideoMagicByteSniffer` rejects scriptable payloads first and allowlists video brands only (`isom`, `mp42`, `qt  `, `M4V `, etc.), keeping `videoExtensions` separate from `candidateExtensions`.
 - **(Historical, before `macos-15` CI was dropped) Xcode 16.4 SILGen Crash**: `@MainActor` default arguments on `MacViewerModel.init(...)` crash SILGen inside `@StateObject` (`signal 11/10`). Always use optional `= nil` defaults.
 - **CLT-Only `SwiftUIMacros` Limit**: `@State` in SwiftUI views fails on CLT-only hosts; use `@Published` on `ObservableObject`. The current development Mac (MacBook Pro 14-inch, M5, 32 GB) has full Xcode 27.3 and no such limit, but the rule stays for contributors with CLT only.
-- **Division of PR checks (Constitution `v7.0.0`, `019` PR ⑧)**: The full run on the development Mac (normal, TSan, ASan, timing, real text recognition, packaging, launch) decides about a merge and leaves the `Local Full Run` sign-off on the commit when it passes. GitHub runs only the repository checks on Linux and no macOS job, because some macOS jobs of GitHub never received a runner and were cancelled, the passed PR runs took 8 to 145 minutes (median 23) until the result, and the virtual Macs of GitHub could not check the real text recognition or the timing. How: `CONTRIBUTING.en.md`. Evidence: `specs/019-tabs-and-vision-tools/research.md` R16 and R19.
+- **Division of PR checks (Constitution `v7.0.0`, `019` PR ⑧)**: The full run on the development Mac (normal, TSan, ASan, timing, real text recognition, packaging, launch) decides about a merge and leaves the `Local Full Run` sign-off on the commit when it passes. GitHub runs only the repository checks on Linux and no macOS job, because some macOS jobs of GitHub never received a runner and were cancelled, the passed PR runs took 8 to 145 minutes (median 23) until the result, and the virtual Macs of GitHub could not check the real text recognition or the timing. How: `CONTRIBUTING.en.md`.
 - **GitHub Ruleset**: Blocks `--admin` bypass; the required checks `Local Full Run` and `Governance Audit` must report `SUCCESS` before merge (before PR ⑧: `Build, Test & Package` and `Governance Audit`).
 - **5-Rule Natural Sort (`012`)**: CP949/CP932 fallback → NFC + pure-Swift ASCII fullwidth mapping (never `.fullwidthToHalfwidth` on Hangul) → path segment split → base-name before extension → numeric tokens with deferred leading-zero tie-break.

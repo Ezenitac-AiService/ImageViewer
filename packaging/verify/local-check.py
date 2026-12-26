@@ -8,7 +8,7 @@
 Makes a new copy of the commit, lints it, builds and tests it there in three variants (normal, TSan, ASan), and runs the
 governance, packaging, and launch checks. It ends with a record for the pull request, and a passed run leaves its app in dist/.
 Recognition and timing tests run alone, because other work on the Mac changes their result
-(specs/019-tabs-and-vision-tools/research.md R16). A failed test is never repeated.
+(`019` research R16). A failed test is never repeated.
 """
 
 from __future__ import annotations

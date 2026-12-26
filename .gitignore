@@ -497,3 +497,10 @@ Packages/
 
 # Packaging outputs
 dist/
+
+# Local-only AI/spec tooling (tracked in .meta.git, not published to GitHub)
+.agents/
+.claude/
+.specify/
+specs/
+.meta.git/

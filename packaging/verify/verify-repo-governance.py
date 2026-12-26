@@ -4,7 +4,7 @@
 Checks:
 - SC-001: Zero retired Rust/Linux/Android/Intel paths on main.
 - SC-002: Zero stale claims of active Linux/Android/Intel/Rust support in current root docs
-  (excluding historical CHANGELOG*, NOTICE*, and archived specs/001-*..006-*).
+  (excluding historical CHANGELOG* and NOTICE*).
 - SC-006: Synchronized Korean/English root doc pairs with bidirectional links and ko/en string parity.
 - SC-007: Zero external Swift package dependencies in Package.swift / Package.resolved.
 - 018 US1, 019 T160: macOS 27.3+ platform baseline. `LSMinimumSystemVersion` 27.3 in both plist templates, `.macOS("27.3")` in Package.swift, no
@@ -12,6 +12,7 @@ Checks:
 - 019 FR-019, FR-021: no network entitlement for the app or the helper, and `Vision` only in the isolated helper.
 - 019 T146 (Constitution v7.0.0): GitHub runs these checks on Linux and no macOS job, and the tests of the checks that need
   macOS or Xcode are kept apart. See `check_division_of_checks` and `check_tests_of_the_checks`.
+- No specification and no setting of an agent is published. See `check_private_folders`.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import ast
 import pathlib
 import plistlib
 import re
+import subprocess
 import sys
 from xml.parsers.expat import ExpatError
 
@@ -31,6 +33,9 @@ RETIRED_PATHS = (
     "packaging/linux",
     "packaging/verify/component-count.sh",
 )
+
+# Specifications, plans, and the settings of the agents. They have a history of their own (.meta.git) on the Mac of the maintainer.
+PRIVATE_FOLDERS = (".agents", ".claude", ".specify", "specs", ".meta.git")
 
 BILINGUAL_DOC_PAIRS = (
     ("README.md", "README.en.md"),
@@ -100,6 +105,22 @@ def check_retired_paths(root: pathlib.Path) -> list[str]:
     for rel in RETIRED_PATHS:
         if (root / rel).exists():
             errors.append(f"Retired path still exists: {rel}")
+    return errors
+
+
+def check_private_folders(root: pathlib.Path) -> list[str]:
+    """No file of these folders is in the public history, and `.gitignore` keeps them out of the next commit."""
+    ignored = (root / ".gitignore").read_text(encoding="utf-8").splitlines() if (root / ".gitignore").is_file() else []
+    errors: list[str] = []
+    for name in PRIVATE_FOLDERS:
+        if (root / ".git").exists():
+            found = bool(subprocess.run(["git", "ls-files", "-z", "--", name], cwd=root, check=True, capture_output=True).stdout)
+        else:
+            found = (root / name).exists()  # a copy of a commit has nothing else
+        if found:
+            errors.append(f"{name}/ is private and must not be committed here")
+        if f"{name}/" not in ignored:
+            errors.append(f".gitignore does not name the private folder {name}/")
     return errors
 
 
@@ -496,6 +517,7 @@ def check_tests_of_the_checks(root: pathlib.Path) -> list[str]:
 def run_all(root: pathlib.Path) -> list[str]:
     errors: list[str] = []
     errors.extend(check_retired_paths(root))
+    errors.extend(check_private_folders(root))
     errors.extend(check_zero_external_swift_deps(root))
     errors.extend(check_localization_parity(root))
     errors.extend(check_bilingual_doc_links(root))
