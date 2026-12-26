@@ -130,7 +130,7 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
   locations answer within it, as on a local disk, all windows open together and in their usual order. A window that comes later lies behind those before it and behind what the user has opened.
   Items from Finder wait for this first step as well, and for nothing else.
 - A quit before the end of these checks saves the tabs that are still unknown as they were.
-- A quit makes the bookmarks of the other tabs on threads of their own, side by side, with one common limit of `2 s`. A location that has not answered by then keeps the
+- A quit makes the bookmarks of the other tabs on threads of their own, side by side, with one common limit of `2 s`. A location that has not answered by then, or that gives no new bookmark, keeps the
   bookmark that it had at the start of the app. Without one its tab is not saved and counts in `omittedCount`.
 - A tab that is shown, also the front tab of a window at the start, checks an unknown location again with a limit of `2 s`, and the volume may then
   be connected. Without an answer, or when the volume is still not connected, it shows `noAnswer`, and checks again whenever it is shown

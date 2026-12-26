@@ -50,6 +50,7 @@ final class WindowFixture {
 
 final class OffscreenWindow: NSWindow {
     convenience init() {
+        _ = PasswordAutoFill.isOff
         self.init(contentRect: CGRect(x: -6000, y: -6000, width: 700, height: 480),
                   styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
     }

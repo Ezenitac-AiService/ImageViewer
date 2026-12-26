@@ -44,6 +44,7 @@ struct WaitingPlaceTests {
         #expect(model.showsEmptyPrompt == (mode == .singleImage))
         // Set by hand: the real wait ends after 2 s, which a busy Mac needs for the layout alone.
         model.madeFor = ClosedTabRecord(location: .folder(f.b), currentItemID: nil, viewMode: mode)
+        #expect(!model.showsEmptyPrompt, "also before the text comes (T149)")
         model.isWaitingForPlace = true
         let expected = String(format: model.localized("tab.waiting"), "B")
         #expect(expected.contains("B") && model.waitingText == expected && !model.showsEmptyPrompt)

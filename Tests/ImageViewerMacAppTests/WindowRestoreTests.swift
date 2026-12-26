@@ -429,6 +429,23 @@ struct WindowRestoreTests {
         await answer.value
     }
 
+    @Test("A restored tab whose folder gives no new bookmark at the end keeps the one of the last run (T149)")
+    func quitWithRefusedBookmark() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let list = try save([[f.files.b], [f.files.a]], in: f)
+        var access = LocationAccess()
+        access.bookmark = { _ in throw CocoaError(.fileReadNoSuchFile) }
+        let next = nextRun(f, locations: access)
+        defer { close(next) }
+        await launch(next)
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.madeFor == nil } })
+        next.saveWindows()
+        let saved = try savedList(f)
+        #expect(saved.omittedCount == 0 && Set(bookmarks(saved)) == Set(bookmarks(list)))
+        #expect(saved.windows.map { $0.tabs.map(\.relativePath) } == list.windows.map { $0.tabs.map(\.relativePath) })
+    }
+
     @Test("The highest count and a path of 40,000 parts in a saved list do not hold or end the start (T171)", .timeLimit(.minutes(1)))
     func hostileNumbers() async throws {
         let f = try WindowFixture()

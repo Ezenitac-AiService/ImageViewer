@@ -36,6 +36,7 @@ public enum LogRedactor {
                 (canBegin, index) = (true, end)
                 continue
             }
+            if !canBegin, scalars[index] == "/", isTopFolder(after: index, in: scalars) { return index }
             if canBegin, scalars[index] == "/" {
                 // What is removed later does not count as the next character.
                 let next = scalars[(index + 1)...].first { !isRemoved($0) }
@@ -46,6 +47,16 @@ public enum LogRedactor {
             index += 1
         }
         return nil
+    }
+
+    /// The folders at the top of a Mac below which names of the user stand. Where nothing else shows that a path begins, as directly
+    /// after a letter or a bracket, their name does. Every other sign can belong to a folder: `여행 (2024)/a.png`.
+    private static let topFolders = ["users", "volumes", "private", "var", "tmp", "network", "library", "applications", "system", "opt", "usr", "home"]
+        .map { Array("\($0)/".unicodeScalars) }
+
+    private static func isTopFolder(after slash: Int, in scalars: [Unicode.Scalar]) -> Bool {
+        let next = Array(scalars[(slash + 1)...].lazy.filter { !isRemoved($0) }.prefix(13)).map { $0.properties.lowercaseMapping }
+        return topFolders.contains { name in next.count >= name.count && zip(name, next).allSatisfy { String($0) == $1 } }
     }
 
     /// Where the ANSI code that starts here ends.

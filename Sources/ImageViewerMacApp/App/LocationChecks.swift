@@ -150,7 +150,7 @@ final class LocationChecks {
     }
 
     /// Makes the bookmarks for the folders of `tabs`, all side by side and within `quitLimit`, because the app ends after it. The
-    /// caller waits meanwhile. A folder that has not answered by then keeps its bookmark of the last run, if it has one.
+    /// caller waits meanwhile. A folder that has given none by then keeps its bookmark of the last run, if it has one.
     func savedFolders(of tabs: [(folder: URL, place: ClosedTabRecord)]) -> [String: SavedFolder] {
         let shared = Answers()
         let group = DispatchGroup()
@@ -173,6 +173,10 @@ final class LocationChecks {
         }
         _ = group.wait(timeout: .now() + .milliseconds(Int(Self.quitLimit / .milliseconds(1))))
         var found = shared.all
+        for (path, folder) in found where folder.bookmark == nil {
+            // It answered with an error, as a volume does that has just gone.
+            found[path] = SavedFolder(bookmark: lastBookmarks[path], path: folder.path, items: folder.items)
+        }
         for (path, tabs) in folders where found[path] == nil {
             found[path] = SavedFolder(bookmark: lastBookmarks[path], path: path, items: Dictionary(tabs.map { ($0.place.url.path, $0.place.url.path) }) { first, _ in first })
         }

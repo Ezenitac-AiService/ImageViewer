@@ -432,6 +432,25 @@ struct RecognitionFlowTests {
         #expect(model.canRecognize)
     }
 
+    @Test("A result of one page goes when turning it brings the second page back (T149)", arguments: [true, false])
+    func turnedPages(clockwise: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        for entry in model.session.entries {
+            model.knownSpreadMetadata[entry.id] = ImageMetadata(format: .png, pixelWidth: 600, pixelHeight: 900, frameCount: 1, fileSizeBytes: 1, exifOrientation: .up)
+        }
+        model.setPageLayoutMode(.twoPage)
+        try #require(model.activeSpread?.isPaired == true)
+        func turn() { if clockwise { model.rotateClockwise() } else { model.rotateCounterClockwise() } }
+        turn()
+        try #require(model.activeSpread?.isPaired == false)
+        #expect(model.secondaryEntryID == nil && model.canRecognize)
+        await result(model, "one page")
+        turn()
+        #expect(model.activeSpread?.isPaired == true && model.recognition == .idle && !model.canRecognize)
+    }
+
     // MARK: Keys
 
     private func key(_ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow) throws -> NSEvent {

@@ -221,6 +221,7 @@ Disposable files only.
 | 14 | Press `⇧⌘K` and `Esc` at once, three times, then once without `Esc` (T172) | No result appears after a cancel, and the last one gives its result |
 | 15 | With restoring on and a tab on a network volume, cut the connection and quit (T173) | The app ends within `3 s`, and the other tabs return at the next start |
 | 16 | Cause a message as in step 6, press `Tab` until its button is marked, then `Space` (T142). Cause it again, press `Space` without `Tab` | First the message closes and no slideshow starts; then the slideshow starts and the message stays |
+| 17 | Lock the next picture and hold the helper as in step 6, go to that picture, and Trash it at once. Then let the helper go on, and unlock the file (T149) | A message says that it was not moved to the Trash. The picture on screen and its name in the Info HUD are those of the locked file, not of the one before |
 
 ## Checks that need a person
 

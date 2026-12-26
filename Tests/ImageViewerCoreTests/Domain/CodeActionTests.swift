@@ -12,6 +12,7 @@ struct CodeActionTests {
         ("https://example.com/a", "https://example.com/a", "example.com"),
         ("HTTP://EXAMPLE.COM", nil, "example.com"),
         ("https://example.com:8443/a?b=c#d", "https://example.com:8443/a?b=c#d", "example.com"),
+        ("http://[::ffff:127.0.0.1]/", "http://[::ffff:127.0.0.1]/", "[::ffff:127.0.0.1]"),
         ("https://[::1]/a", "https://[::1]/a", "[::1]"),
         ("https://example.com/한글?q=값", "https://example.com/%ED%95%9C%EA%B8%80?q=%EA%B0%92", "example.com"),
         // Ordinary IPv4 addresses, and names that only look a little like numbers (T174).

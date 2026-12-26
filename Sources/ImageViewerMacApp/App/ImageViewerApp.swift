@@ -54,7 +54,7 @@ public final class MacViewerModel: ObservableObject {
     var recognitionDelays = RecognitionDelays()
     @Published public var currentInfo: ImageInfoSnapshot?
     @Published var diagnostic: LocalizedMessage? {
-        didSet { messageDidChange() }
+        didSet { messageDidChange(from: oldValue) }
     }
     var messageBar = MessageBarState()
     /// `currentSurface` shows the current item, not the one before, which stays until the next one is decoded (`019` T172).
@@ -343,7 +343,10 @@ public final class MacViewerModel: ObservableObject {
         if let err = context.settings.loadError {
             self.diagnostic = .error(err)
         }
-        if diagnostic != nil { messageDidChange() }  // an initializer does not observe its own changes
+        if diagnostic != nil {
+            messageDidChange()  // an initializer does not observe its own changes
+            messageBar.settingsError = messageBar.id
+        }
         context.settings.register(self)
         // Menus and overlays read `batchRunner.isRunning` through this model (FR-015b, FR-019).
         batchStateForwarder = batchRunner.$state
@@ -606,12 +609,14 @@ public final class MacViewerModel: ObservableObject {
         guard !isTrashConfirmationPresented else { return }
         session.rotateClockwise()
         recordUserTransformForLocks()
+        syncSpreadPartnerDecode()  // a page that is wide now stands alone
     }
 
     public func rotateCounterClockwise() {
         guard !isTrashConfirmationPresented else { return }
         session.rotateCounterClockwise()
         recordUserTransformForLocks()
+        syncSpreadPartnerDecode()
     }
 
     public func toggleInfoHUD() {
@@ -957,7 +962,10 @@ public final class MacViewerModel: ObservableObject {
             let newEntryID = listed?.id ?? renamedURL.lastPathComponent
             let isCurrent = listed != nil && listed?.id == session.currentEntry?.id
             if isCurrent { decodeTask?.cancel() }
-            try fileOrganizer.renameItem(at: renamedURL, to: originalURL)
+            do { try fileOrganizer.renameItem(at: renamedURL, to: originalURL) } catch {
+                resumePicture()
+                throw error
+            }
             publishChange(renamed: [renamedURL: originalURL], undoes: undoOperation)
             guard let restoredEntry = listed?.relocated(to: originalURL) else { return }
             thumbnailCoordinator.purgeThumbnail(for: newEntryID)
@@ -1076,8 +1084,10 @@ public final class MacViewerModel: ObservableObject {
             if isCurrent { scheduleDecode(url: renamedURL, isSlideshowAdvance: false) }
         } catch let err as FileOrganizationError {
             renameFailure = .organize(err)
+            resumePicture()
         } catch {
             renameFailure = .key("error.organizeFailed")
+            resumePicture()
         }
     }
 
@@ -1119,8 +1129,10 @@ public final class MacViewerModel: ObservableObject {
             }
         } catch let err as FileOrganizationError {
             diagnostic = .organize(err)
+            resumePicture()
         } catch {
             diagnostic = .key("error.organizeFailed")
+            resumePicture()
         }
     }
 
@@ -1265,8 +1277,10 @@ public final class MacViewerModel: ObservableObject {
             }
         } catch let err as TrashDeletionError {
             diagnostic = .trash(err)
+            resumePicture()
         } catch {
             diagnostic = .key("error.trashFailed")
+            resumePicture()
         }
     }
 
@@ -1388,7 +1402,7 @@ public final class MacViewerModel: ObservableObject {
 
     /// Nothing is shown and nothing is waited for: the canvas says how to open something.
     var showsEmptyPrompt: Bool {
-        missingLocation == nil && !isWaitingForPlace && viewMode == .singleImage && session.currentEntry?.mediaKind != .video
+        missingLocation == nil && madeFor == nil && viewMode == .singleImage && session.currentEntry?.mediaKind != .video
             && currentImage == nil && currentSurface == nil
     }
 

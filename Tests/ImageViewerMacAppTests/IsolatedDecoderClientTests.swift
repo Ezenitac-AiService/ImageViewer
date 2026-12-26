@@ -370,6 +370,9 @@ private final class RecognitionTransport: DecoderXPCTransport, @unchecked Sendab
     private let lock = NSLock()
     private var _invalidateCount = 0
     var invalidateCount: Int { lock.withLock { _invalidateCount } }
+    private var _endCount = 0
+    /// How often it was closed for good.
+    var endCount: Int { lock.withLock { _endCount } }
     private let onInvalidate = AsyncStream<Void>.makeStream()
     let answer: @Sendable (UInt64) async throws -> RecognitionReply
 
@@ -383,6 +386,10 @@ private final class RecognitionTransport: DecoderXPCTransport, @unchecked Sendab
     func invalidate() async {
         lock.withLock { _invalidateCount += 1 }
         onInvalidate.continuation.finish()
+    }
+    func end() async {
+        lock.withLock { _endCount += 1 }
+        await invalidate()
     }
 
     func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata { throw ViewerError.decodeFailed }
@@ -427,7 +434,7 @@ struct RecognitionClientTests {
                 #expect(text == Self.hello)
             }
             #expect(made.all.count == 3 && made.all[0].invalidateCount == 0, "the connection for decoding is not touched")
-            #expect(made.all.dropFirst().allSatisfy { $0.invalidateCount > 0 })
+            #expect(made.all[0].endCount == 0 && made.all.dropFirst().allSatisfy { $0.endCount > 0 }, "for good (T172)")
         }
     }
 
@@ -495,6 +502,7 @@ struct RecognitionClientTests {
             let start = ContinuousClock.now
             work.cancel()
             await #expect(throws: CancellationError.self) { try await work.value }
+            #expect(await waitUntil { made.all[0].endCount > 0 }, "for good (T172)")
             #expect(start.duration(to: .now) < .seconds(5) && made.all[0].invalidateCount > 0)
             #expect(await client.healthState == .idle)
         }

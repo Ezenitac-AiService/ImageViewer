@@ -273,6 +273,7 @@ public enum CodeAction: Equatable, Sendable {
     /// `127.1.` are all `127.0.0.1` ([WHATWG](https://url.spec.whatwg.org/#ends-in-a-number-checker)). Only the ordinary notation
     /// shows the user where it leads (`019` T174).
     private static func isNumberInDisguise(_ host: String) -> Bool {
+        if host.contains(":") { return false }  // IPv6, which can end in an ordinary IPv4 address
         let written = host.split(separator: ".", omittingEmptySubsequences: false)
         let parts = written.count > 1 && written.last == "" ? written.dropLast() : written[...]
         guard let last = parts.last?.lowercased(), !last.isEmpty else { return false }

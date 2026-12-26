@@ -24,6 +24,10 @@ struct MessageBarState {
     /// What the next change of `diagnostic` is.
     var next = Kind.message
     var picture: Picture?
+    /// It has no answer yet: neither shown nor refused.
+    var isPictureLoading = false
+    /// The message that says that the settings could not be read. Every tab shows it, and only the first one says it.
+    var settingsError: UUID?
     /// The message that goes when the picture that the user opened has its answer.
     var leaving: UUID?
     /// The error of the current picture, until the message that is shown now is gone.
@@ -41,7 +45,11 @@ struct MessageBarState {
 
 extension MacViewerModel {
     /// Called for every change of `diagnostic`.
-    func messageDidChange() {
+    func messageDidChange(from old: LocalizedMessage? = nil) {
+        // It is still true when the message in its place is gone, and it was said when it appeared.
+        if case .message = messageBar.next, diagnostic != nil, messageBar.isPictureError, let old {
+            messageBar.waiting = (old, messageBar.isUnspoken)
+        }
         messageBar.didChange(hasMessage: diagnostic != nil)
         if diagnostic == nil {
             if let waiting = messageBar.waiting { showPictureError(waiting.error, isSpoken: waiting.isSpoken) }
@@ -70,6 +78,7 @@ extension MacViewerModel {
             messageBar.picture = picture
             if messageBar.isPictureError { diagnostic = nil }
         }
+        messageBar.isPictureLoading = picture != nil
         if opensByUser { messageBar.leaving = diagnostic == nil ? nil : messageBar.id }
     }
 
@@ -77,6 +86,7 @@ extension MacViewerModel {
     func pictureDidLoad(error: LocalizedMessage? = nil, opensByUser: Bool = false, isSlideshowAdvance: Bool = false) {
         let givesWay = diagnostic == nil || messageBar.isPictureError || messageBar.leaving == messageBar.id
         messageBar.leaving = nil
+        messageBar.isPictureLoading = false
         guard let error else {
             if givesWay, diagnostic != nil { diagnostic = nil }
             return
@@ -84,6 +94,14 @@ extension MacViewerModel {
         // Nobody asked for the picture of a slideshow. An error that is there already is not said again.
         let isSpoken = !isSlideshowAdvance && (opensByUser || !messageBar.isPictureError || messageBar.isUnspoken)
         if givesWay { showPictureError(error, isSpoken: isSpoken) } else { messageBar.waiting = (error, isSpoken) }
+    }
+
+    /// The same picture has another name now.
+    func pictureWasRenamed(to entry: ImageEntry) { messageBar.picture = .init(id: entry.id, url: entry.url) }
+
+    /// A file action stopped the decoding of the current picture and then failed. Without this the picture before it would stay.
+    func resumePicture() {
+        if messageBar.isPictureLoading { showCurrentEntry() }
     }
 
     // MARK: VoiceOver (T139, FR-027 (b))
@@ -95,6 +113,7 @@ extension MacViewerModel {
         Task { [weak self] in
             guard let self, messageBar.id == id, messageBar.isUnspoken, !isTabHidden, let diagnostic else { return }
             messageBar.isUnspoken = false
+            if messageBar.settingsError == id, !context.settings.takeLoadErrorAnnouncement() { return }
             gallery.announce(LogRedactor.sanitize(diagnostic.spokenText(in: settings.locale)), .high)
         }
     }
@@ -183,7 +202,7 @@ struct CanvasOverlayColumn: View {
     /// Reports the frames of `message` and `status` (layout tests).
     var onFrame: (@MainActor (String, CGRect) -> Void)?
 
-    private static let space = "canvasOverlayColumn"
+    private nonisolated static let space = "canvasOverlayColumn"
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 0) {

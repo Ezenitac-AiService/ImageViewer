@@ -131,6 +131,112 @@ struct MessageBarTests {
         #expect(model.diagnosticMessage == nil)
     }
 
+    @Test("A message in the place of the error of the picture gives it back when it is closed, and it is said once (T149)")
+    func errorComesBack() async throws {
+        let f = try fixture(damaged: 2)
+        defer { f.cleanUp() }
+        let model = await showing(f, at: 1)
+        let ear = await listen(to: model)
+        await turn()
+        ear.texts = []
+        let message = try fail(.tag, in: model, f)
+        _ = try fail(.tag, in: model, f)
+        await turn()
+        model.closeMessage()
+        await turn()
+        #expect(model.diagnosticMessage == pictureError(model) && ear.texts == [message])
+        model.closeMessage()
+        #expect(model.diagnosticMessage == nil)
+        _ = try fail(.tag, in: model, f)
+        await open(2, in: model)
+        #expect(model.diagnosticMessage == nil && model.currentSurface != nil)
+    }
+
+    @Test("The error of a picture that another window renames is not said again (T149)", arguments: [true, false])
+    func renamedElsewhere(isSingleFile: Bool) async throws {
+        let f = try fixture(damaged: 1)
+        defer { f.cleanUp() }
+        let model = isSingleFile ? session(f) : await showing(f)
+        if isSingleFile {
+            model.openSingleFile(url: f.a.appendingPathComponent("img001.png"))
+            await model.decodeTask?.value
+        }
+        #expect(model.diagnosticMessage == pictureError(model))
+        let ear = await listen(to: model)
+        await turn()
+        ear.texts = []
+        let other = await f.session(showing: f.a)
+        other.requestRename(other.session.entries.first)
+        other.renameBaseNameInput = "img001b"
+        other.confirmRename()
+        #expect(await waitUntil { model.session.currentEntry?.url.lastPathComponent == "img001b.png" })
+        await model.decodeTask?.value
+        await turn()
+        #expect(model.diagnosticMessage == pictureError(model) && ear.texts.isEmpty, "\(ear.texts)")
+    }
+
+    enum Refused: CaseIterable { case trash, move, rename }
+
+    @Test("A file action that fails while the picture is being decoded does not leave the picture before it on screen (T149)", arguments: Refused.allCases)
+    func failsWhileDecoding(action: Refused) async throws {
+        let f = try fixture()
+        defer { f.cleanUp() }
+        f.context.settings.update { $0.confirmBeforeTrash = false }
+        f.trash.failOn("img002.png")
+        let model = await showing(f)
+        let first = model.currentSurface?.metadata.generationID
+        await hold(1, in: model)
+        switch action {
+        case .trash: model.requestMoveToTrash()
+        case .move:
+            try Data("in the way".utf8).write(to: f.b.appendingPathComponent("img002.png"))
+            model.moveCurrentToFolder(destinationFolderURL: f.b)
+        case .rename:
+            model.requestRename()
+            model.renameBaseNameInput = "new"
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: f.a.path)
+            model.confirmRename()
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.a.path)
+            #expect(model.renameError != nil)
+        }
+        let message = model.diagnosticMessage
+        #expect((message == nil) == (action == .rename))
+        pictures.open()
+        #expect(await waitUntil(timeout: .seconds(5)) { model.isPictureOfCurrentItem })
+        #expect(model.session.currentEntry?.id == "img002.png" && model.currentInfo?.basename == "img002.png")
+        #expect(model.currentSurface?.metadata.generationID != first && model.diagnosticMessage == message)
+    }
+
+    @Test("Settings that cannot be read are said once, and not again with each new tab (T149)")
+    func settingsError() async throws {
+        let f = try fixture()
+        defer { f.cleanUp() }
+        try Data("{".utf8).write(to: f.root.appendingPathComponent("broken.json"))
+        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: f.root.appendingPathComponent("broken.json")))
+        var said: [String] = []
+        for _ in 0..<2 {
+            let model = MacViewerModel(context: context, trashOperator: f.trash, clipboardPresenter: RevealRecorder())
+            model.gallery.announce = { text, _ in said.append(text) }
+            #expect(model.diagnosticMessage != nil)
+            await turn()
+        }
+        #expect(said.count == 1)
+    }
+
+    @Test("The Rename prompt shows an extension without characters that break the line (T149)")
+    func extensionInPrompt() async throws {
+        let f = try fixture()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        let hosted = Hosted(RenameOverlay(model: model, originalExtension: "g\u{2028}p\nj"), size: CGSize(width: 400, height: 300))
+        defer { hosted.window.close() }
+        await AccessibilityTree.enabled {
+            await hosted.layout()
+            let texts = AccessibilityTree.elements(in: hosted.host).compactMap(\.text)
+            #expect(texts.contains(".gpj"), "\(texts)")
+        }
+    }
+
     @Test("The same message given again while the picture is being decoded stays")
     func sameMessageAgain() async throws {
         let f = try fixture()

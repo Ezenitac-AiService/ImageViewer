@@ -286,6 +286,7 @@ extension MacViewerModel {
         updated.currentIndex = result.currentIndex
         updated.generation &+= 1
         if result.current == .replaced { updated.transform.reset() }
+        if let old = session.currentEntry, let entry = updated.currentEntry, result.renamedIDs[old.id] == entry.id { pictureWasRenamed(to: entry) }
         session = updated
         if !browserSelection.isEmpty { browserSelection.retain(only: browserVisibleOrder) }
         if result.current != .unchanged { showCurrentEntry() }
@@ -384,6 +385,7 @@ extension MacViewerModel {
         updated.accessMode = .singleFile(url: renamed)
         updated.entries = [entry]
         session = updated
+        pictureWasRenamed(to: entry)
         showCurrentEntry()
     }
 
