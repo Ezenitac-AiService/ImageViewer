@@ -142,7 +142,7 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 | Field | Rule |
 |-------|------|
 | `version: Int` | must be `1`, otherwise ignored |
-| `omittedCount: Int` | `>= 0`, otherwise `0`; tabs not saved because of the limit |
+| `omittedCount: Int` | `0…1,000,000`, otherwise `0`; tabs not saved because of a limit. A sum with it stops at `1,000,000`, also when it is written |
 | `grants: [Data]` | each `<= 4 KB` |
 | `windows[].frontTab: Int` | clamped to a valid tab |
 | `windows[].tabs[]` | `grantIndex`, `relativePath`, `kind` (`folder`, `archive`, `file`), `currentItemID?`, `viewMode` |
@@ -151,7 +151,7 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
   others in order, and counts the rest in `omittedCount`. If more than `40` windows are open, the front `40`
   windows keep their front tab. If the file would exceed its size, the writer drops tabs from the end of the
   same order and counts them too. Larger or malformed files are ignored as a whole.
-- `relativePath` passes the existing root-boundary and symlink checks. An entry that fails is skipped
+- `relativePath` has at most `1,024` bytes of UTF-8 (`PATH_MAX`), which is looked at before its parts are joined, and passes the existing root-boundary and symlink checks. An entry that fails is skipped
   and counted.
 
 ## 4. Recognition (PR ③)
@@ -175,7 +175,7 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 - `RecognizedCodesReply.unreadableCount: Int`: codes that were found but whose content is not text. `0…100`, and at most `100` together
   with the readable ones; otherwise the reply is refused as a whole. It carries no content and no guess.
 - `CodeAction.classify(content)` returns `.web(url, host)` only for `http`/`https` with a non-empty
-  host and no user name or password. Everything else is `.textOnly`.
+  host that is not a number in disguise (contract C9) and no user name or password. Everything else is `.textOnly`.
 
 ### `RecognitionState`
 

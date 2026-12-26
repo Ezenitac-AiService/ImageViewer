@@ -514,7 +514,7 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   protection and no known leak. An error message with a full path is an example of a known weakness ([CWE-209](https://cwe.mitre.org/data/definitions/209.html)), and Constitution VII asks for its removal.
 - **Decision**: `sanitize` also replaces everything from a `/` that begins a path to the last `/` after it (T144). A `/` begins a path at the start of the text or after a
   space, a line break, a tab or another control or invisible formatting character, a quotation mark, an opening bracket, a dash other than `-`, or one of `, ; : = < > |`, when no space and no end of the text follows. This happens before control characters
-  are removed. A small program outside the app removed the paths of 8 messages completely, left `3 / 10`, `1/2`, `사진/여름 휴가/a.png`, a relative path with an emoji, and the message about forbidden characters
+  are removed. An ANSI code counts as such a character as well (tried on 2026-12-26: when the codes are removed first, a path directly after a letter and a code stays whole). A small program outside the app removed the paths of 8 messages completely, left `3 / 10`, `1/2`, `사진/여름 휴가/a.png`, a relative path with an emoji, and the message about forbidden characters
   in a name as they are, and took less than `10 ms` for `100 KB`. What is removed today is still removed.
 - **Corrected on 2026-12-25 [MEASURED]**: the first form of this rule knew only the space, quotation marks, opening brackets, `<`, `:`, and `=`. It left `/Users/홍길동/사진/a.png` whole after a line break, a tab, a comma, and a dash (`—`).
 - **Evidence [MEASURED]**, same Mac, 2026-12-25: In a test process SwiftUI builds its accessibility tree only after
