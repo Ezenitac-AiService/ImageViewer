@@ -716,4 +716,17 @@ struct MessageBarTests {
             #expect(model.selectedBrowserItems.isEmpty)
         }
     }
+
+    @Test("Slideshow is disallowed while a text input is focused")
+    func slideshowBlockedWhileTextInputFocused() async throws {
+        let f = try fixture()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        try #require(model.session.canNavigateSiblings && !model.isMessageButtonFocused)
+        #expect(model.allows(.slideshow))
+        model.isTextInputFocused = true
+        #expect(!model.allows(.slideshow))
+        model.isTextInputFocused = false
+        #expect(model.allows(.slideshow))
+    }
 }

@@ -376,6 +376,7 @@ extension MacViewerModel {
     func forgetDetails() {
         entryTags = [:]
         lostDetails = []
+        knownSpreadMetadata = [:]
     }
 
     private func followSingleFileRename(_ url: URL, to name: String) {

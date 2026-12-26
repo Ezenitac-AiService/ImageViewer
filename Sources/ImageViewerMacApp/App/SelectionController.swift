@@ -601,6 +601,7 @@ extension MacViewerModel {
         pictureWillLoad(nil, opensByUser: false)
         endRecognition()
         decodeTask?.cancel()
+        clearSpreadPartner()
         whileHidden.forgetItem()
         videoController.teardown()
         currentImage = nil

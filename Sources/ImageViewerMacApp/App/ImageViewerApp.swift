@@ -71,7 +71,12 @@ public final class MacViewerModel: ObservableObject {
     @Published public var isBottomHovering: Bool = false
     @Published public var isDropTargeted: Bool = false
     @Published public var viewMode: BrowserViewMode = .singleImage {
-        didSet { if viewMode != .singleImage { endRecognition() } }
+        didSet {
+            if viewMode != .singleImage {
+                endRecognition()
+                clearSpreadPartner()
+            }
+        }
     }
     @Published public var authorizedParentRootURL: URL?
     @Published public var trashConfirmation: TrashConfirmationState? {
@@ -1441,6 +1446,7 @@ public final class MacViewerModel: ObservableObject {
         isPictureOfCurrentItem = false
         endRecognition()
         decodeTask?.cancel()
+        clearSpreadPartner()
         waitingPasswordURL = nil
         if isNewImage { applyViewLocksForNewImage() }
         guard !isTabHidden else { return whileHidden.forgetItem() }  // decoded when the tab is shown
@@ -1605,6 +1611,7 @@ public final class MacViewerModel: ObservableObject {
         stopSlideshow()
         videoController.teardown()
         decodeTask?.cancel()
+        clearSpreadPartner()
         relistTask?.cancel()
         thumbnailCoordinator.resetForNewSession()
         scanCoordinator.reset()
