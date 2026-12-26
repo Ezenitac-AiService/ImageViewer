@@ -928,11 +928,29 @@ Test first; each new test failed before its correction, except those of E8, whic
 - **E5** Each step runs in a session of its own, so a signal to the group reaches only the command, which ends the steps with everything below them. This replaces the ignored SIGHUP of D8 and holds for SIGTERM and Ctrl-C too.
 - **E6** `launch-check.sh` looks for the app also when it is ended while `open` runs, and leaves an app alone that ran before from the same place.
 - **E7** The guide checks out the pushed commit, in both languages. **E8** Both commands have a test. **E9** The message names quotes in a list and invisible characters. **E10** The test does not remove the file before the end of the script.
-- 15 changes that take one of these protections away were tried, and each makes a test fail. 120,000 random changes of two workflows, now also with such characters, were compared with Ruby: of 2,255 accepted ones 1,088 are no valid YAML and
+- 15 changes that take one of these protections away were tried, and each made a test fail; one of them changed a second line too, and alone it is not noticed (G1). 120,000 random changes of two workflows, now also with such characters, were compared with Ruby: of 2,255 accepted ones 1,088 are no valid YAML and
   1,167 mean nothing that is forbidden. The check before these corrections accepted, in one of these sets of 30,000, two files whose keys Ruby reads differently.
 - 169 tests of the checks (163 also for Linux, 6 for a Mac) and the governance checks passed, also when started with `nohup`.
 
 Not checked: a real full run, the build, the launch check with the real app, a real status on GitHub, and the tests on Linux. These corrections have not been read by another agent.
+
+### Fourth reviews and full run of PR ⑧ (2026-12-26, development Mac, T153)
+
+- **Full run** of `ccee622`: passed in 13.9 min on the M5 with `macOS 27.3.1` and Xcode 27.3: 766 app tests in 3 variants, 169 tests of the checks, the packaging, and the launch with the real app. GitHub stored `Local Full Run` as `success`.
+  The record is in [pull request 46](https://github.com/Ezenitac-AiService/ImageViewer/pull/46).
+- **Linux**: `Governance Audit` passed on GitHub in 1 min 18 s, with 163 tests of the checks.
+- **Reviews**: The same two agents read only `ccee622`, after the full run and not before it as the constitution asks. E1 to E10 are corrected, and nothing has to be corrected before the merge. The security agent compared 2,820,485 random
+  changes with Ruby without a difference, and found no way to sign a commit whose own run did not pass.
+
+Five low findings, all repeated here in copies. None changes a result or a sign-off, and none is corrected yet:
+
+- **G1** No test notices when `launch-check.sh` no longer remembers the apps that ran before. The code itself is right.
+- **G2 (new with E5)** A second Ctrl-C within about 0.05 s leaves up to three steps running. The code before left none of these steps in the same trial. The status stays `failure`.
+- **G3 (new with E5)** SIGQUIT (Ctrl-\) or SIGKILL to the whole group leaves the steps running; before, they ended with it.
+- **G4** When GitHub shows no status at all, the message speaks of another result, `None`. Refusing is right.
+- **G5 (older)** `launch-check.sh`, called directly, can take a program that only has the path of the app among its arguments for the app, and end it.
+
+Not checked: the sign-off with `--documents` on GitHub, and both required checks together in the ruleset.
 
 ## Phase 9: Convergence
 
