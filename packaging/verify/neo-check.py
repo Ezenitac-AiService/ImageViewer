@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures this version on the daily-use Mac, the MacBook Neo (019 T119, Constitution v7.0.0 "Daily-use check").
 
-    python3 packaging/verify/neo-check.py           all tests of the normal build, the timing tests alone, and the packaged app
+    python3 packaging/verify/neo-check.py           all tests of the normal build, the timing tests alone, and the start of the packaged app
     python3 packaging/verify/neo-check.py memory    the memory of the running app and its helper, now and at most
 
 It needs only the Command Line Tools. It uses the parts of local-check.py: every test runs once, a failed one is never
@@ -15,6 +15,7 @@ import importlib.util
 import pathlib
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -109,7 +110,9 @@ def measure(root: pathlib.Path, mac: Dict[str, str]) -> bool:
     if run.build():
         for part in ["recognition", "timing", "other"]:
             run.test(part, ["normal"])
-    run.finish(local.run_together([run.step("Packaging", ["bash", "packaging/macos/package-macos.sh"])], root))
+    # The launch check starts the copy with an identifier of its own, so the app in daily use keeps its saved windows and tabs (019 T164).
+    shutil.rmtree(root / local.CHECK_COPY, ignore_errors=True)
+    run.packaging(governance=False)
     mac["Total time"] = f"{(time.monotonic() - started) / 60:.1f} min"
     passed = all(result.ok for result in run.results)
     text = local.record(mac, run.results, run.values).split("\n", 1)[1]
