@@ -1,7 +1,9 @@
-"""The copy of the app that the launch check starts (019 T159). Needs `codesign` and `plutil`, so it runs only on a Mac (T146)."""
+"""The copy of the app that the launch check starts (019 T159), and the linter (019 T157). They need `codesign`, `plutil`, and
+`swift format`, so these tests run only on the development Mac (T146)."""
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import plistlib
@@ -11,9 +13,45 @@ import tempfile
 import unittest
 from unittest import mock
 
+from test_local_check import load_checker
+
 FOLDER = pathlib.Path(__file__).resolve().parent
 MACOS = FOLDER.parent / "macos"
 SCRIPT = FOLDER / "check-copy.sh"
+RULES = FOLDER.parents[1] / ".swift-format"
+# The shortest code that each rule finds.
+FINDINGS = {
+    "AlwaysUseLowerCamelCase": "let Some_name = 1\n",
+    "AmbiguousTrailingClosureOverload": "func a(b: () -> Void) {}\nfunc a(c: () -> Void) {}\n",
+    "AvoidRetroactiveConformances": "extension Int: @retroactive Error {}\n",
+    "DontRepeatTypeInStaticProperties": "struct Color {\n    static let redColor = Color()\n}\n",
+    "FileScopedDeclarationPrivacy": "fileprivate let a = 1\n",
+    "FullyIndirectEnum": "enum A {\n    indirect case b(A)\n    indirect case c(A)\n}\n",
+    "GroupNumericLiterals": "let a = 123456789\n",
+    "IdentifiersMustBeASCII": "let é = 1\n",
+    "NoAccessLevelOnExtensionDeclaration": "public extension Int {\n    var a: Int { 1 }\n}\n",
+    "NoAssignmentInExpressions": "func a() {\n    var b = 1\n    return b = 2\n}\n",
+    "NoBlockComments": "/* a */\nlet a = 1\n",
+    "NoCasesWithOnlyFallthrough": "switch a {\ncase 1: fallthrough\ncase 2: b()\ndefault: break\n}\n",
+    "NoEmptyTrailingClosureParentheses": "a() { b }\n",
+    "NoLabelsInCasePatterns": "switch a {\ncase .b(c: let c): d(c)\n}\n",
+    "NoParensAroundConditions": "if (a) { b() }\n",
+    "NoPlaygroundLiterals": "let a = #colorLiteral(red: 1, green: 1, blue: 1, alpha: 1)\n",
+    "NoVoidReturnOnFunctionSignature": "func a() -> Void {}\n",
+    "OneCasePerLine": "enum A {\n    case b, c(Int)\n}\n",
+    "OneVariableDeclarationPerLine": "let a = 1, b = 2\n",
+    "OnlyOneTrailingClosureArgument": "a(b: { 1 }) { 2 }\n",
+    "OrderedImports": "import B\nimport A\n",
+    "ReplaceForEachWithForLoop": "a.forEach { b($0) }\n",
+    "ReturnVoidInsteadOfEmptyTuple": "let a: () -> () = {}\n",
+    "TypeNamesShouldBeCapitalized": "struct a {}\n",
+    "UseExplicitNilCheckInConditions": "if let _ = a { b() }\n",
+    "UseLetInEveryBoundCaseVariable": "switch a {\ncase let .b(c, d): e(c, d)\n}\n",
+    "UseShorthandTypeNames": "let a: Array<Int> = []\n",
+    "UseSingleLinePropertyGetter": "var a: Int {\n    get { 1 }\n}\n",
+    "UseSynthesizedInitializer": "struct A {\n    let b: Int\n    init(b: Int) {\n        self.b = b\n    }\n}\n",
+    "UseTripleSlashForDocumentationComments": "/** a */\nlet a = 1\n",
+}
 
 
 def run(*command: object, ok: bool = True) -> subprocess.CompletedProcess:
@@ -93,6 +131,55 @@ class CheckCopyTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PATH": f"{programs}:{os.environ['PATH']}"}):
             self.assertNotEqual(run("bash", SCRIPT, self.app, self.copy, ok=False).returncode, 0)
         self.assertFalse(self.copy.exists())
+
+
+class LintTests(unittest.TestCase):
+    """With the configuration of the project and the real linter."""
+
+    def setUp(self) -> None:
+        self.checker = load_checker()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name).resolve()
+        for name in ("Sources", "Tests", "logs"):
+            (self.root / name).mkdir()
+        (self.root / "Package.swift").write_text("let layout  = 1\n", encoding="utf-8")
+        shutil.copy(RULES, self.root)
+
+    def lint(self):
+        run_there = self.checker.Run(self.root, self.root / "logs")
+        with mock.patch("builtins.print"):
+            run_there.lint()
+        return run_there.results[0]
+
+    def test_a_finding_of_every_rule_that_is_turned_on_fails(self) -> None:
+        rules = json.loads(RULES.read_text(encoding="utf-8"))["rules"]
+        self.assertEqual({rule for rule, on in rules.items() if on}, set(FINDINGS))
+        for rule, code in FINDINGS.items():
+            (self.root / "Sources" / f"{rule}.swift").write_text(code, encoding="utf-8")
+        result = self.lint()
+        self.assertFalse(result.ok)
+        for rule in FINDINGS:
+            self.assertTrue(any(f"Sources/{rule}.swift" in problem and f"[{rule}]" in problem for problem in result.problems), rule)
+
+    def test_a_layout_finding_is_only_counted(self) -> None:
+        result = self.lint()
+        self.assertEqual((result.ok, result.problems, result.note), (True, [], "1 places differ only in layout"))
+
+    def test_code_that_cannot_be_read_and_a_clean_tree_fail(self) -> None:
+        for code in ("let a = (1\n", "let a = 1\n"):
+            (self.root / "Package.swift").write_text(code, encoding="utf-8")
+            self.assertFalse(self.lint().ok, code)
+
+    def test_a_rule_that_the_configuration_does_not_name_fails(self) -> None:
+        rules = json.loads(RULES.read_text(encoding="utf-8"))
+        del rules["rules"]["OrderedImports"]
+        (self.root / ".swift-format").write_text(json.dumps(rules), encoding="utf-8")
+        self.assertIn("OrderedImports", " ".join(self.lint().problems))
+
+    def test_a_missing_tool_fails(self) -> None:
+        with mock.patch.dict(os.environ, {"PATH": str(self.root)}):
+            self.assertFalse(self.lint().ok)
 
 
 if __name__ == "__main__":

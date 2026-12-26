@@ -20,6 +20,12 @@ with open(os.environ["STAND_IN_CALLS"], "a") as calls:
 tests = os.environ["STAND_IN_TESTS"].split(",")
 if "--sanitize=thread" in arguments:
     tests = [test for test in tests if test != os.environ.get("STAND_IN_TSAN_LACKS")]
+if arguments[:2] == ["format", "dump-configuration"]:
+    print('{"rules": {"DoNotUseSemicolons": true, "OrderedImports": true}}')
+    sys.exit(0)
+if arguments[:2] == ["format", "lint"]:
+    print(f"{os.getcwd()}/Sources/a.swift:1:1: warning: [" + os.environ.get("STAND_IN_FINDS", "Indentation") + "] a", file=sys.stderr)
+    sys.exit(0)
 if os.environ.get("STAND_IN_WAITS") and arguments[0] == "build":
     # A child in a process group of its own, as the test tool starts them.
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
@@ -86,6 +92,7 @@ echo image > dist/ImageViewer-macos-arm64.dmg
 """
 NOTE_ARGUMENTS = '#!/usr/bin/env bash\necho "$(basename "$0")" "$@" >> "$STAND_IN_CALLS"\n'
 FILES = {
+    ".swift-format": '{"rules": {"DoNotUseSemicolons": false, "OrderedImports": true}}\n',
     "source": "one\n",
     "README.md": "one\n",
     ".gitignore": ".build/\ndist/\n*.log\n__pycache__/\n",

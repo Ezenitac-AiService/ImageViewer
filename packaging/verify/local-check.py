@@ -5,8 +5,8 @@
     python3 packaging/verify/local-check.py --sign-off    the full run, and its result as a status of the pushed commit
     python3 packaging/verify/local-check.py --documents   signs a pushed commit that changed only documents since a full run
 
-Makes a new copy of the commit, builds and tests it there in three variants (normal, TSan, ASan), and runs the governance,
-packaging, and launch checks. It ends with a record for the pull request, and a passed run leaves its app in dist/.
+Makes a new copy of the commit, lints it, builds and tests it there in three variants (normal, TSan, ASan), and runs the
+governance, packaging, and launch checks. It ends with a record for the pull request, and a passed run leaves its app in dist/.
 Recognition and timing tests run alone, because other work on the Mac changes their result
 (specs/019-tabs-and-vision-tools/research.md R16). A failed test is never repeated.
 """
@@ -44,6 +44,11 @@ LOGS = pathlib.Path(".build/local-check")
 # Apart, so that the record of the full run stays.
 DOCUMENT_LOGS = pathlib.Path(".build/local-check-documents")
 STEP_LIMIT = 30 * 60
+LINT_RULES, LINTED = ".swift-format", ["Sources", "Tests", "Package.swift"]
+# No rule of the linter turns these off. They are only counted, because the code is not formatted as a whole (019 T157).
+LAYOUT = {"Indentation", "AddLines", "RemoveLine", "Spacing", "SpacingCharacter", "TrailingComma", "TrailingWhitespace", "EndOfLineComment", "LineLength"}
+# The only rules that the toolchain turns on and this project does not, each with its reason.
+LINT_OFF = {"DoNotUseSemicolons": "a short guard sets a value and returns in one line, at more than 200 places"}
 # What a passed run leaves in dist/, for the checks by hand, with the number of its commit beside it.
 APP, IMAGE, LAUNCH = "dist/ImageViewer.app", "dist/ImageViewer-macos-arm64.dmg", "dist/launch-verification-local.json"
 COMMIT_FILE = "ImageViewer-commit.txt"
@@ -77,6 +82,7 @@ class Result:
     tests: Optional[int] = None
     problems: List[str] = dataclasses.field(default_factory=list)
     empty: bool = False
+    note: str = ""
 
 
 @dataclasses.dataclass
@@ -143,6 +149,41 @@ def compare(expected: Sequence[str], report: pathlib.Path) -> List[str]:
     for outcome, tag in [("skipped", "skipped"), ("failed", "failure")]:
         problems += [f"{outcome}: {name}" for name, case in zip(names, cases) if case.find(tag) is not None]
     return problems
+
+
+# MARK: The lint and the warnings of the compiler
+
+
+def lint_problems(text: str, own: str, defaults: str, root: pathlib.Path) -> Tuple[List[str], int]:
+    """What the linter found and a merge does not allow, and how many places differ only in the layout. The linter ends with 0 also
+    with findings, and a rule that its configuration does not name is off without a word."""
+    problems = []
+    try:
+        rules, known = json.loads(own)["rules"], json.loads(defaults)["rules"]
+    except (ValueError, KeyError, TypeError) as error:
+        return [f"the rules cannot be read: {type(error).__name__}"], 0
+    problems += [f"{LINT_RULES} does not name the rule {rule}" for rule in sorted(set(known) - set(rules))]
+    problems += [f"{LINT_RULES} names a rule that the linter does not know: {rule}" for rule in sorted(set(rules) - set(known))]
+    problems += [f"{LINT_RULES} turns {rule} off without a reason in LINT_OFF" for rule in sorted(known) if known[rule] and rules.get(rule) is False and rule not in LINT_OFF]
+    layout, found = 0, []
+    for line in filter(str.strip, text.splitlines()):
+        match = re.fullmatch(r"(.+?:\d+:\d+): (warning|error|note): (?:\[(\w+)\] )?(.*)", line)
+        if match and match.group(2) == "note":
+            continue
+        if match and match.group(2) == "warning" and match.group(3) in LAYOUT:
+            layout += 1
+        else:
+            found.append(line.replace(f"{root}/", ""))
+    # The linter names some places twice.
+    problems += dict.fromkeys(found)
+    if not layout and not found:
+        problems.append("the linter reported nothing at all, not even the known differences in layout")
+    return problems, layout
+
+
+def compiler_warnings(text: str, root: pathlib.Path) -> List[str]:
+    plain = re.sub(r"\x1b(?:\[[0-9;]*m|\]8;;.*?(?:\x1b\\|\x07))", "", text)
+    return [f"{place.replace(f'{root}/', '')}: {warning}" for place, warning in re.findall(r"^(\S.*?\.swift:\d+):\d+: warning: (.*)$", plain, re.MULTILINE)]
 
 
 # MARK: Measured values
@@ -494,17 +535,20 @@ def table(rows: Sequence[Row]) -> List[str]:
     return lines
 
 
-def record(mac: Dict[str, str], results: Sequence[Result], values: Dict[str, List[Row]]) -> str:
+def record(mac: Dict[str, str], results: Sequence[Result], values: Dict[str, List[Row]], warnings: Sequence[str] = ()) -> str:
     passed = bool(results) and all(result.ok for result in results)
     lines = [f"## Local full run: {'PASS' if passed else 'FAIL'}", ""]
     lines += [f"- {key}: {value}" for key, value in mac.items()]
     lines += ["", "| Part | Result | Tests | Time |", "|------|--------|-------|------|"]
     for result in results:
         outcome = "no tests in this tree" if result.empty else "pass" if result.ok else "**FAIL**"
+        outcome += f", {result.note}" if result.note else ""
         lines.append(f"| {result.name} | {outcome} | {'' if result.tests is None else result.tests} | {result.seconds:.0f} s |")
     problems = [f"- {result.name}: {problem}" for result in results for problem in result.problems]
     if problems:
         lines += ["", "Problems:", "", *problems]
+    if warnings:
+        lines += ["", f"<details><summary>Warnings of the compiler: {len(warnings)}</summary>", "", *(f"- `{warning}`" for warning in warnings), "", "</details>"]
     if values.get("normal"):
         lines += ["", "Measured values (normal build):", "", *table(values["normal"])]
     for variant in values:
@@ -524,6 +568,7 @@ class Run:
         self.results: List[Result] = []
         self.values: Dict[str, List[Row]] = {}
         self.tests: Dict[str, Dict[str, List[str]]] = {}
+        self.warnings: List[str] = []
 
     def step(self, name: str, command: List[str]) -> Step:
         return Step(name, command, self.logs / f"{re.sub(r'[^a-z0-9]+', '-', name.lower())}.log")
@@ -531,16 +576,32 @@ class Run:
     def finish(self, results: Sequence[Result]) -> bool:
         for result in results:
             self.results.append(result)
-            count = "" if result.tests is None else f", {result.tests} tests"
+            count = ("" if result.tests is None else f", {result.tests} tests") + (f", {result.note}" if result.note else "")
             print(f"  {'ok  ' if result.ok else 'FAIL'} {result.name}{count}, {result.seconds:.0f} s", flush=True)
             for problem in result.problems:
                 print(f"       {problem}", flush=True)
         return all(result.ok for result in results)
 
+    def lint(self) -> bool:
+        """019 T157. Every finding of a rule that is turned on fails. Differences in layout are only counted."""
+        step = self.step("Lint", ["swift", "format", "lint", "--recursive", "--parallel", "--no-color-diagnostics", "--configuration", LINT_RULES, *LINTED])
+        try:
+            own = (self.root / LINT_RULES).read_text(encoding="utf-8")
+            defaults = output(["swift", "format", "dump-configuration"], self.root)
+        except (OSError, subprocess.CalledProcessError) as error:
+            return self.finish([Result("Lint", False, 0, problems=[f"the linter or its rules are missing: {type(error).__name__}"])])
+        result = run_together([step], self.root)[0]
+        problems, layout = lint_problems(step.log.read_text(encoding="utf-8", errors="replace"), own, defaults, self.root)
+        result.problems += problems
+        result.ok = not result.problems
+        result.note = f"{layout} places differ only in layout"
+        return self.finish([result])
+
     def build(self) -> bool:
         """The builds, and the list of all tests in each of them."""
         steps = [self.step(f"Build, {name}", ["swift", "build", "--build-tests", *options, *SWIFT_6]) for name, options in VARIANTS.items()]
         results = run_together(steps, self.root)
+        self.warnings = sorted({warning for step in steps for warning in compiler_warnings(step.log.read_text(encoding="utf-8", errors="replace"), self.root)})
         for result, (name, options) in zip(results, VARIANTS.items()):
             if result.ok:
                 tests = output(["swift", "test", "list", "--skip-build", *options, *SWIFT_6], self.root).splitlines()
@@ -619,6 +680,10 @@ class Run:
                 failed.add(name)
 
     def all(self) -> None:
+        # Takes seconds, so nobody waits for the builds to learn of a finding.
+        print("Linting", flush=True)
+        if not self.lint():
+            return
         print("Building", flush=True)
         if self.build():
             for part in PARTS:
@@ -678,7 +743,7 @@ def full_run(root: pathlib.Path, mac: Dict[str, str], sign_off: bool = False) ->
             if passed:
                 keep_app(copy, root, commit)
         mac = {**mac, "Total time": f"{(time.monotonic() - started) / 60:.1f} min"}
-        record_text = record(mac, run.results, run.values)
+        record_text = record(mac, run.results, run.values, run.warnings)
         (logs / "record.md").write_text(record_text, encoding="utf-8")
         print(f"\n{record_text}\nAlso in {LOGS / 'record.md'}")
         state, text = "success" if passed else "failure", summary(run, mac, passed)

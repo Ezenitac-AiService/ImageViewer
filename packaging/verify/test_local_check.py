@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import json
 import os
 import pathlib
 import shutil
@@ -119,6 +120,44 @@ class LocalCheckTests(unittest.TestCase):
 
     def test_a_run_without_a_report_is_a_failure(self) -> None:
         self.assertTrue(self.checker.compare([OTHER], self.root / "none.xml"))
+
+    # MARK: The lint and the warnings of the compiler
+
+    def lint(self, text: str, own=None, defaults=None) -> tuple:
+        rules = {"OrderedImports": True, "DoNotUseSemicolons": True, "NeverForceUnwrap": False}
+        own = {**rules, "DoNotUseSemicolons": False} if own is None else own
+        return self.checker.lint_problems(text, json.dumps({"rules": own}), json.dumps({"rules": rules if defaults is None else defaults}), pathlib.Path("/copy"))
+
+    LAYOUT = "/copy/Sources/a.swift:1:1: warning: [Indentation] indent by 4 spaces\n"
+
+    def test_counts_differences_in_layout_and_fails_for_every_other_finding(self) -> None:
+        self.assertEqual(self.lint(self.LAYOUT * 2), ([], 2))
+        finding = "/copy/Sources/a.swift:2:1: warning: [OrderedImports] sort import statements\n"
+        note = "/copy/Sources/a.swift:3:1: note: add it here\n"
+        self.assertEqual(self.lint(self.LAYOUT + finding * 2 + note), (["Sources/a.swift:2:1: warning: [OrderedImports] sort import statements"], 1))
+        for other in ("/copy/a.swift:1:11: error: expected ')'\n", "/copy/a.swift:1:1: error: [Indentation] a\n", "Unable to open\n"):
+            self.assertEqual(len(self.lint(self.LAYOUT + other)[0]), 1, other)
+
+    def test_a_linter_that_says_nothing_is_a_failure(self) -> None:
+        self.assertEqual(len(self.lint("")[0]), 1)
+        self.assertEqual(self.checker.lint_problems(self.LAYOUT, "{", "{}", self.root)[1], 0)
+        self.assertEqual(len(self.checker.lint_problems(self.LAYOUT, "{", "{}", self.root)[0]), 1)
+
+    def test_every_rule_is_named_and_none_is_off_without_a_reason(self) -> None:
+        own = {"OrderedImports": True, "DoNotUseSemicolons": False, "NeverForceUnwrap": False}
+        for change, words in (({"OrderedImports": None}, "does not name the rule OrderedImports"), ({"NeverForceUnwrap": None}, "does not name"),
+                              ({"OrderedImports": False}, "without a reason"), ({"Other": True}, "does not know: Other")):
+            rules = {rule: on for rule, on in {**own, **change}.items() if on is not None}
+            problems = self.lint(self.LAYOUT, own=rules)[0]
+            self.assertTrue(len(problems) == 1 and words in problems[0], problems)
+
+    def test_lists_the_warnings_of_the_compiler_once_and_without_the_folder(self) -> None:
+        log = ("/copy/Sources/a.swift:7:3: \x1b[1;33mwarning: \x1b[1;39mold\x1b[0;0m [#\x1b]8;;https://x\x1b\\Old\x1b]8;;\x1b\\]\n"
+               "  7 | warning: no line of the compiler\nBuild complete!\n")
+        warnings = self.checker.compiler_warnings(log, pathlib.Path("/copy"))
+        self.assertEqual(warnings, ["Sources/a.swift:7: old [#Old]"])
+        self.assertIn("compiler: 1", self.checker.record({}, [self.checker.Result("Lint", True, 1, note="2 places")], {}, warnings))
+        self.assertIn("pass, 2 places", self.checker.record({}, [self.checker.Result("Lint", True, 1, note="2 places")], {}))
 
     # MARK: Measured values
 
@@ -330,7 +369,7 @@ class ProjectTests(unittest.TestCase):
         parts = {"Text recognition": f"--filter {recognition}", "Timing tests": f"--filter {timing} --skip {recognition}",
                  "All other tests": f"--skip {recognition} --skip {timing}"}
         checks = ["Tests of the checks", "Governance", "Packaging", "Bundle and entitlements", "Copy for the launch", "Launch", "Launch record"]
-        self.assertEqual(together, [[f"Build, {name}" for name in options],
+        self.assertEqual(together, [["Lint"], [f"Build, {name}" for name in options],
                                     *[[f"{part}, {name}"] for part in ("Text recognition", "Timing tests") for name in options],
                                     [f"All other tests, {name}" for name in options], *[[name] for name in checks]])
         commands = {step.name: " ".join(step.command) for step in steps}
@@ -339,8 +378,21 @@ class ProjectTests(unittest.TestCase):
             for part, selection in parts.items():
                 report = next(step.log for step in steps if step.name == f"{part}, {name}").with_suffix(".xml")
                 self.assertEqual(commands[f"{part}, {name}"], f"swift test --skip-build --no-parallel {selection} --xunit-output {report} {option}{swift_6}")
+        self.assertEqual(commands["Lint"], "swift format lint --recursive --parallel --no-color-diagnostics --configuration .swift-format Sources Tests Package.swift")
         self.assertTrue(commands["Governance"].endswith(" packaging/verify/verify-repo-governance.py"))
         self.assertTrue(commands["Launch record"].endswith(f" packaging/verify/e2e-acceptance-check.py {self.checker.LAUNCH}"))
+
+    def test_a_finding_of_the_linter_fails_the_run_before_the_builds(self) -> None:
+        self.stand_in("FINDS", "OrderedImports")
+        self.assertEqual(self.full_run(), 1)
+        self.assertIn("Sources/a.swift:1:1: warning: [OrderedImports]", self.record())
+        self.assertNotIn(str(self.temporary), self.record())
+        self.assertFalse(any("build" in call.split()[1:] for call in self.calls()))
+
+    def test_a_missing_configuration_of_the_linter_fails_the_run(self) -> None:
+        self.project.git("rm", "--quiet", ".swift-format")
+        self.project.commit()
+        self.assertEqual(self.full_run(), 1)
 
     def test_a_test_that_did_not_run_fails_the_run(self) -> None:
         self.stand_in("OMITS", stand_ins.TESTS[2])
