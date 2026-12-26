@@ -1,9 +1,9 @@
 import CoreGraphics
 import CoreVideo
 import Foundation
+import IOSurface
 import ImageIO
 import ImageViewerCore
-import IOSurface
 
 /// Sandboxed XPC service implementation decoding untrusted image data strictly from an
 /// open read-only `FileHandle` into a bounded `IOSurface` (`FR-001`, `FR-002`, `FR-005`, `FR-006`).
@@ -612,5 +612,5 @@ private final class RunningRecognitions: @unchecked Sendable {
 
     private func end(_ id: UUID) { lock.withLock { tasks[id] = nil } }
 
-    func cancelAll() { lock.withLock { tasks.values.forEach { $0.cancel() } } }
+    func cancelAll() { lock.withLock { for task in tasks.values { task.cancel() } } }
 }

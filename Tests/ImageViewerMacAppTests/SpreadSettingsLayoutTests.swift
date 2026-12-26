@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
 import ImageViewerCore
-@testable import ImageViewerMacApp
 import SwiftUI
 import Testing
+@testable import ImageViewerMacApp
 
 @Suite("SpreadSettingsSection Layout Bounds")
 @MainActor

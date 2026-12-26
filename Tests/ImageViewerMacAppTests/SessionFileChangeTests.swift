@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
-import os
 import SwiftUI
 import Testing
+import os
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
 
@@ -1538,7 +1538,7 @@ struct SessionFileChangeTests {
         }
         let (front, others) = (windows[0], windows.dropFirst())
         let (hidden, visible) = (others.prefix(2), others.suffix(1))
-        hidden.forEach { $0.hideTab() }
+        for model in hidden { model.hideTab() }
         var partly = 0
         /// Looks at every turn of the main actor whether the windows still differ.
         func watch(_ count: Int, while work: Task<Void, Never>) async {
@@ -1561,7 +1561,7 @@ struct SessionFileChangeTests {
         #expect(windows.allSatisfy { $0.session.entries.count == 400 } && context.fileLock.owner == nil)
         #expect(partly > 0, "the windows are told one by one")
         await front.undoAndWait()
-        hidden.forEach { $0.showTab() }
+        for model in hidden { model.showTab() }
         #expect(await waitUntil { windows.allSatisfy { $0.session.entries.count == 1_200 && !$0.isCatchingUp } })
         #expect(context.fileLock.owner == nil && front.lastUndoableAction == nil)
     }
@@ -1807,10 +1807,10 @@ struct SessionFileChangeTests {
             window.layoutIfNeeded()
             return window
         }
-        defer { windows.forEach { $0.close() } }
+        defer { for window in windows { window.close() } }
         func shown() async -> Bool {
             await waitUntil {
-                windows.forEach { $0.layoutIfNeeded() }
+                for window in windows { window.layoutIfNeeded() }
                 return [one, two].allSatisfy { shownSeconds("one.mp4", in: $0) == 1 }
             }
         }

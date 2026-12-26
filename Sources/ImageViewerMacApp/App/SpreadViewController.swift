@@ -211,7 +211,7 @@ extension MacViewerModel {
             return
         }
         let partnerEntry = session.entries[partnerIndex]
-        if secondaryEntryID == partnerEntry.id, (secondarySurface != nil || secondaryImage != nil) {
+        if secondaryEntryID == partnerEntry.id, secondarySurface != nil || secondaryImage != nil {
             return
         }
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)

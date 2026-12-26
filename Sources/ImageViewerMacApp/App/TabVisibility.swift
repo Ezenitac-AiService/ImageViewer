@@ -70,7 +70,7 @@ extension MacViewerModel {
 
     /// Reads the folder again when it changed meanwhile, and only its cards otherwise.
     private func catchUpWithFolder() {
-        guard case .folder(let url, _) = session.accessMode, url.path != "/" else { return isListStale = false }
+        guard case .folder(let url, _) = session.accessMode, url.path != "/" else { isListStale = false; return }
         if isListStale {
             isListStale = false
             isCatchingUp = true

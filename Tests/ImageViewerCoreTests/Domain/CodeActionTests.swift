@@ -57,7 +57,8 @@ struct CodeActionTests {
 
     @Test("A reply with codes is checked as a whole")
     func reply() throws {
-        let good = code("https://example.com"), box = good.box
+        let good = code("https://example.com")
+        let box = good.box
         let reply = RecognizedCodesReply(generationID: 7, codes: [good, code("text\n")])
         let data = try reply.encoded()
         let read = try #require(RecognizedCodesReply(data: data))

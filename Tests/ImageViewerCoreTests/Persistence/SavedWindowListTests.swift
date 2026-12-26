@@ -134,7 +134,8 @@ struct SavedWindowListTests {
     @Test("A tab never leads outside the folder of its grant")
     func resolving() throws {
         try withStore { _, root in
-            let allowed = root.appendingPathComponent("allowed"), outside = root.appendingPathComponent("allowed-evil")
+            let allowed = root.appendingPathComponent("allowed")
+            let outside = root.appendingPathComponent("allowed-evil")
             for folder in [allowed.appendingPathComponent("sub"), outside] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
             for file in [allowed.appendingPathComponent("a.png"), allowed.appendingPathComponent("b.cbz"), outside.appendingPathComponent("x.png")] { try Data([1]).write(to: file) }
             try FileManager.default.createSymbolicLink(at: allowed.appendingPathComponent("link"), withDestinationURL: outside)
@@ -152,7 +153,8 @@ struct SavedWindowListTests {
     @Test("A folder, an archive, and a file that cannot be read are told apart from missing ones (T114)")
     func unreadable() throws {
         try withStore { _, root in
-            let folder = root.appendingPathComponent("sub"), closed = root.appendingPathComponent("closed")
+            let folder = root.appendingPathComponent("sub")
+            let closed = root.appendingPathComponent("closed")
             for url in [folder, closed] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
             let files = ["b.cbz", "a.png", "closed/inner.png"].map { root.appendingPathComponent($0) }
             for file in files { try Data([1]).write(to: file) }

@@ -1,6 +1,6 @@
 import Foundation
-import os
 import Testing
+import os
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
 
@@ -22,7 +22,7 @@ final class ArchiveGate: Sendable {
             defer { state.waiting = []; state.isClosed = false }
             return state.waiting
         }
-        waiting.forEach { $0.resume() }
+        for waiter in waiting { waiter.resume() }
     }
 
     /// Lets only the oldest reply go. The gate stays closed for the others.

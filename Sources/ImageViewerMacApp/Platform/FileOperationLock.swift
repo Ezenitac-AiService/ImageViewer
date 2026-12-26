@@ -34,7 +34,7 @@ public final class FileOperationLock: ObservableObject {
         isMovingFiles = false
         let resumed = waiters
         waiters = []
-        resumed.forEach { $0.resume() }
+        for waiter in resumed { waiter.resume() }
     }
 
     func waitUntilSettled() async {

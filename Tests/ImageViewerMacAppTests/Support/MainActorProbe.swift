@@ -76,7 +76,7 @@ struct TimingTurn: SuiteTrait, TestTrait, TestScoping {
     @MainActor private static var waiting: [CheckedContinuation<Void, Never>] = []
 
     @MainActor private static func take() async {
-        guard isTaken else { return isTaken = true }
+        guard isTaken else { isTaken = true; return }
         await withCheckedContinuation { waiting.append($0) }
     }
 

@@ -1,6 +1,6 @@
+import Foundation
 import ImageIO
 import ImageViewerCore
-import Foundation
 
 /// Process-wide one-shot bootstrap for `CGImageSourceSetAllowableTypes(_:)`.
 /// Apple restricts this API to a single effective invocation per process, so all

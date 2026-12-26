@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 import ImageIO
-import os
 import Testing
+import os
 @testable import ImageViewerCore
 @testable import ImageViewerDecoderService
 @testable import ImageViewerMacApp
@@ -28,7 +28,7 @@ private final class HoldingThumbnailTransport: DecoderXPCTransport, Sendable {
             state.held.remove(name)
             return state.waiting.removeValue(forKey: name) ?? []
         }
-        waiting.forEach { $0.resume() }
+        for waiter in waiting { waiter.resume() }
     }
 
     func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
