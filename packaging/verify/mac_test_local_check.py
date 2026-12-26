@@ -170,6 +170,11 @@ class LintTests(unittest.TestCase):
         result = self.lint()
         self.assertEqual((result.ok, result.problems, result.note), (True, [], "1 places differ only in layout"))
 
+    def test_a_long_line_is_layout(self) -> None:
+        (self.root / "Package.swift").write_text(f'let a = "{"a" * 100}" + "{"b" * 100}"\n', encoding="utf-8")
+        result = self.lint()
+        self.assertEqual((result.ok, result.problems), (True, []))
+
     def test_code_that_cannot_be_read_and_a_clean_tree_fail(self) -> None:
         for code in ("let a = (1\n", "let a = 1\n"):
             (self.root / "Package.swift").write_text(code, encoding="utf-8")

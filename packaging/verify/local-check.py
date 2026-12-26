@@ -59,8 +59,10 @@ STATUS = "Local Full Run"
 FULL, DOCUMENTS = "Full run", "Documents only"
 # GitHub names no limit for the text of a status. A longer one would not be read there anyway.
 LONGEST_TEXT = 140
-# Of each list in the record and on the terminal, and of each line in it. The logs have everything.
+# Of each list in the record and on the terminal, and of each line in it.
 MOST_LINES, LONGEST_LINE = 50, 300
+# Of the measured values. The record shows them, so nothing else may stand there.
+UNITS = ("ms", "MB")
 # Between two tries to reach GitHub, in seconds.
 PAUSE = 5
 # How long a passed run is reported again while GitHub does not answer, in seconds, because the run took longer. The last try starts
@@ -145,12 +147,11 @@ def compare(expected: Sequence[str], report: pathlib.Path) -> List[str]:
     reported = [f"{case.get('classname')}/{case.get('name')}" for case in cases]
     names = [listed_as.get(name, name) for name in reported]
     ran, listed = collections.Counter(names), collections.Counter(expected)
-    problems = [f"did not run: {test}" for test in sorted(listed - ran)]
+    # The record shows only the first of a long list, so what failed comes first.
+    problems = [f"{outcome}: {name}" for outcome, tag in [("failed", "failure"), ("skipped", "skipped")] for name, case in zip(names, cases) if case.find(tag) is not None]
+    problems += [f"did not run: {test}" for test in sorted(listed - ran)]
     problems += [f"ran {ran[test]} times: {test}" for test in sorted(ran) if test in listed and ran[test] > listed[test]]
-    problems += [f"ran, but was not expected: {test}" for test in sorted(ran) if test not in listed]
-    for outcome, tag in [("skipped", "skipped"), ("failed", "failure")]:
-        problems += [f"{outcome}: {name}" for name, case in zip(names, cases) if case.find(tag) is not None]
-    return problems
+    return problems + [f"ran, but was not expected: {test}" for test in sorted(ran) if test not in listed]
 
 
 # MARK: The lint and the warnings of the compiler
@@ -199,18 +200,18 @@ def not_linted(root: pathlib.Path) -> List[str]:
 
     for folder, folders, files in os.walk(root, onerror=unreadable):
         if folder == str(root):
-            # `.git` and `.build`.
-            folders[:] = [name for name in folders if not name.startswith(".")]
+            folders[:] = [name for name in folders if name not in (".git", ".build")]
         for name in sorted(folders + files):
             path = pathlib.Path(folder, name)
             place = path.relative_to(root)
             inside = str(place) in LINTED or place.parts[0] in LINTED
+            is_swift = path.suffix.lower() == ".swift"
             if path.is_symlink():
-                if inside or path.suffix == ".swift":
+                if inside or is_swift:
                     problems.append(f"{place} is a link, which the linter passes over")
-            elif path.suffix == ".swift" and path.is_file():
-                if not inside:
-                    problems.append(f"{place} is not linted; add it to LINTED")
+            elif is_swift and path.is_file():
+                if not inside or path.suffix != ".swift":
+                    problems.append(f"{place} is not linted: it is not below LINTED, or does not end in .swift")
                 if ":" in str(place) or not str(place).isprintable():
                     problems.append(f"{place} has a character in its name that can hide a finding")
                 if b"swift-format-ignore" in path.read_bytes():
@@ -238,6 +239,8 @@ def read_values(text: str) -> Values:
             continue
         try:
             test, name, measured, limit, unit, attempt = fields
+            if unit not in UNITS:
+                raise ValueError(unit)
             found.values.append(Value(test, name, float(measured), float(limit), unit, int(attempt)))
         except ValueError:
             found.damaged.append(line)
@@ -566,10 +569,10 @@ def number(value: float) -> str:
 
 def table(rows: Sequence[Row]) -> List[str]:
     lines = ["| Value | Best | Limit | All attempts | Limit met at attempt |", "|-------|------|-------|--------------|----------------------|"]
-    for row in rows:
-        attempts = ", ".join(number(value) for value in row.attempts)
+    for row in rows[:MOST_LINES]:
+        attempts = ", ".join(shortened([number(value) for value in row.attempts]))
         lines.append(f"| `{harmless(row.name)}` | {number(row.best)} {row.unit} | {number(row.limit)} {row.unit} | {attempts} | {row.met_at or 'never'} |")
-    return lines
+    return [*lines, "", f"and {len(rows) - MOST_LINES} more"] if len(rows) > MOST_LINES else lines
 
 
 def harmless(text: str) -> str:
@@ -581,7 +584,7 @@ def harmless(text: str) -> str:
 
 
 def shortened(lines: Sequence[str]) -> List[str]:
-    """The logs have the rest."""
+    """The first lines, and how many more there are."""
     return [*lines[:MOST_LINES], f"and {len(lines) - MOST_LINES} more"] if len(lines) > MOST_LINES else list(lines)
 
 

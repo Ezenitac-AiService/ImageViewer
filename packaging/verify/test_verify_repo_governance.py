@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -138,10 +139,31 @@ class PlatformBaselineTests(unittest.TestCase):
             key = "<key>LSMinimumSystemVersion</key>"
             _write(root, "packaging/macos/Info.plist.in", f"<dict><!-- {key}<string>27.3</string> -->{key}<string>26.0</string></dict>")
             self.assertEqual(len(self.verifier.check_platform_baseline(root)), 1)
+            _write(root, "packaging/macos/Info.plist.in", f"<dict>{key}<string>26.0</string>{key}<string>27.3</string></dict>")
+            self.assertEqual(len(self.verifier.check_platform_baseline(root)), 1)
+
+    def test_detects_another_minimum_in_the_check_of_the_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_compliant_baseline(root)
+            script = (pathlib.Path(__file__).resolve().parents[2] / "packaging/verify/assert-macos-bundle.sh").read_text(encoding="utf-8")
+            _write(root, "packaging/verify/assert-macos-bundle.sh", script)
+            self.assertEqual(self.verifier.check_platform_baseline(root), [])
+            _write(root, "packaging/verify/assert-macos-bundle.sh", script.replace('"27.3"', '"27.0"'))
+            self.assertEqual(len(self.verifier.check_platform_baseline(root)), 1)
+
+    def test_accepts_a_text_that_excludes_older_versions(self) -> None:
+        self.assertIsNone(self.verifier.OLD_SUPPORT_CLAIM_RE.search("macOS 27.0부터 27.2까지는 지원하지 않습니다"))
+        self.assertIsNotNone(self.verifier.OLD_SUPPORT_CLAIM_RE.search("macOS 27.0부터 지원합니다"))
+
+    def test_many_open_brackets_take_no_time(self) -> None:
+        started = time.monotonic()
+        list(self.verifier.AVAILABLE_RE.finditer("@available(" * 20_000))
+        self.assertLess(time.monotonic() - started, 1)
 
     def test_detects_every_form_of_an_availability_guard(self) -> None:
         old = ("#unavailable(macOS 27.1)", "@available(macOS 27.1, *)", "#available(iOS 27, macOS 26, *)", "#available(\n    macOS 27.0, *)", "#available(macOS 27.3.0, *)",
-               "@available(macOS, introduced: 26.0)", "@available(macOSApplicationExtension 27, *)")
+               "@available(macOS, introduced: 26.0)", "@available(macOSApplicationExtension 27, *)", "#available(OSX 26, *)", "#available(anyAppleOS 26.1, *)")
         new = ("#unavailable(macOS 27.4)", "@available(macOS 28, *)", "@available(*, unavailable)", "case .available(let place)", "@available(macOS 27.3.1, *)")
         for text in (*old, *new):
             with self.subTest(text), tempfile.TemporaryDirectory() as tmp:

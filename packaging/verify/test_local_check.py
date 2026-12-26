@@ -176,10 +176,13 @@ class LocalCheckTests(unittest.TestCase):
             (root / "Tests/folder").symlink_to(root / "Sources")
             (root / "Sources/a:1:1: note: x.swift").write_text("", encoding="utf-8")
             (root / "other.swift").write_text("", encoding="utf-8")
+            (root / "Sources/upper.SWIFT").write_text("", encoding="utf-8")
+            (root / ".hidden").mkdir()
+            (root / ".hidden/b.swift").write_text("", encoding="utf-8")
             (root / "packaging/verify/window-probe.swift").unlink()
             problems = self.checker.not_linted(root)
-            self.assertEqual(len(problems), 6, problems)
-            for name in ("off.swift", "link.swift", "Tests/folder", "note: x.swift", "other.swift", "window-probe.swift"):
+            self.assertEqual(len(problems), 8, problems)
+            for name in ("upper.SWIFT", ".hidden/b.swift", "off.swift", "link.swift", "Tests/folder", "note: x.swift", "other.swift", "window-probe.swift"):
                 self.assertTrue(any(name in problem for problem in problems), name)
 
     def test_foreign_text_in_the_record_is_only_text(self) -> None:
@@ -245,6 +248,22 @@ class LocalCheckTests(unittest.TestCase):
         output = self.checker.read_values(f"PERF | {NESTED} | none | checks the measuring itself\n")
         self.assertEqual(self.checker.without_value([NESTED], output), [])
         self.assertEqual(output.values, [])
+
+    def test_a_unit_that_no_test_uses_is_a_damaged_value(self) -> None:
+        for unit in ("ms @someone [a](https://example.com)", "\x1b[2J", ""):
+            output = self.checker.read_values(f"PERF | {TIMING} | switch | 1 | 2 | {unit} | 1\n")
+            self.assertEqual((len(output.damaged), output.values), (1, []), unit)
+
+    def test_a_long_table_in_the_record_is_cut(self) -> None:
+        rows = [self.checker.Row(f"value {index}", 1, 2, "ms", [1.0] * 1_000, 1) for index in range(10_000)]
+        text = self.checker.record({}, [self.checker.Result("Timing", True, 1)], {"normal": rows})
+        self.assertLess(len(text), 50_000)
+        self.assertIn("\nand 9950 more", text)
+
+    def test_a_failed_test_comes_before_all_that_did_not_run(self) -> None:
+        problems = self.compare([NESTED, *(f"A.B/t{index}()" for index in range(100))], xunit(NESTED, failed=NESTED))
+        self.assertEqual((len(problems), problems[0]), (101, f"failed: {NESTED}"))
+        self.assertIn(NESTED, self.checker.record({}, [self.checker.Result("Other", False, 1, problems=problems)], {}))
 
     def test_a_damaged_value_line_is_an_error(self) -> None:
         output = self.checker.read_values(f"PERF | {TIMING} | switch | fast | 100.0 | ms | 1\n")
