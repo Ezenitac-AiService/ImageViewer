@@ -543,7 +543,8 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   one without it. A window that opens with such a button gives it the focus at once, so `Space` would have closed the message instead of starting the slideshow. **Decision**: the button takes the focus only after it has appeared (T142).
   AppKit moves the focus by `Tab` only in the key window, which a test process never has; the tests call `selectNextKeyView` instead.
 - **Paths directly after a sign** (review T149, 2026-12-26) **[MEASURED]**: `/Users/홍길동/비밀/a.png` stayed whole after `.`, `!`, `)`, `→`, a letter of another script, and some others. Taking each of these as the
-  beginning of a path was rejected: folders are called `여행 (2024)` and `부산!`, and `여행 (2024)/a.png` would lose its name. **Decision**: there the names of the folders at the top of a Mac decide.
+  beginning of a path was rejected: folders are called `여행 (2024)` and `부산!`, and `여행 (2024)/a.png` would lose its name. **Decision**: there `/Users/`, `/Volumes/`, `/var/`, `/tmp/`, and `/Network/`
+  decide. `/Home/`, `/Library/`, and others were tried and left out: they are also names of folders of pictures, and the names of the user do not stand directly below them.
 - **A test process and text fields** (review T149) **[MEASURED]**, development Mac, 2026-12-26: a text field that gets the focus makes password AutoFill of `macOS` ask for a view of another process. Twice on that day a reply of
   such a view ended a whole test run with an exception on a background thread (`NSRemoteView`); that AutoFill caused both is likely and not proven, because the exception could not be repeated. **Decision**: the test target
   turns this one step off, which Apple does not document; then no view is asked for, and typing still works. A test fails when `macOS` renames the method. The app keeps AutoFill. The key

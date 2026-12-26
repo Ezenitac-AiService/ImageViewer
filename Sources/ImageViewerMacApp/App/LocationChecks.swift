@@ -139,6 +139,13 @@ final class LocationChecks {
         return ClosedTabRecord(url: found.url, kind: place.kind, currentItemID: place.currentItemID, viewMode: place.viewMode, grant: access)
     }
 
+    /// The user gave access to `url` in this run. Another folder can have had its path when the app started, and its bookmark would
+    /// lead there (`019` T149).
+    func forgetBookmark(of url: URL) {
+        guard !lastBookmarks.isEmpty else { return }
+        for url in [url, ContainerLocation.canonicalize(url)] { lastBookmarks[url.path] = nil }
+    }
+
     // MARK: Quitting (T173)
 
     /// A folder with a bookmark, as it is saved, and the paths below it without symlinks.

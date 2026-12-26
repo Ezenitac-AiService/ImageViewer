@@ -152,6 +152,50 @@ struct MessageBarTests {
         #expect(model.diagnosticMessage == nil && model.currentSurface != nil)
     }
 
+    @Test("The error that a message replaced does not come back when its picture is gone, and nothing of the picture stays (T149)", arguments: [true, false])
+    func movedIntoNewFolder(isDamaged: Bool) async throws {
+        let f = try isDamaged ? fixture(damaged: 1) : fixture()
+        defer { f.cleanUp() }
+        for name in SessionFixture.names.dropFirst() { try FileManager.default.removeItem(at: f.a.appendingPathComponent(name)) }
+        let model = await showing(f)
+        _ = try fail(.tag, in: model, f)
+        model.requestNewFolderFromSelection(model.browserItems.filter { $0.name == "img001.png" })
+        #expect(await model.confirmNewFolder() != nil)
+        await model.decodeTask?.value
+        #expect(model.session.currentEntry == nil && model.diagnosticMessage == nil && model.currentSurface == nil)
+    }
+
+    @Test("An error that was said is not said again when the same picture is decoded again behind a message (T149)", arguments: [true, false])
+    func decodedAgainBehindMessage(byHiding: Bool) async throws {
+        let f = try fixture(damaged: 1)
+        defer { f.cleanUp() }
+        f.trash.failOn("img003.png")
+        let model = await showing(f)
+        let ear = await listen(to: model)
+        await turn()
+        ear.texts = []
+        if byHiding {
+            _ = try fail(.tag, in: model, f)
+            await turn()
+            model.hideTab()
+            model.showTab()
+        } else {
+            await model.requestBatchTrash(model.items("img002.png", "img003.png"))
+            await model.confirmBatchTrash()
+        }
+        await model.decodeTask?.value
+        await turn()
+        #expect(model.diagnosticMessage != nil && model.diagnosticMessage != pictureError(model))
+        model.closeMessage()
+        await turn()
+        #expect(model.diagnosticMessage == pictureError(model) && ear.texts.count == 1, "\(ear.texts)")
+        // The user opens it: said again.
+        await open(1, in: model)
+        await open(0, in: model)
+        await turn()
+        #expect(ear.texts.count == 2)
+    }
+
     @Test("The error of a picture that another window renames is not said again (T149)", arguments: [true, false])
     func renamedElsewhere(isSingleFile: Bool) async throws {
         let f = try fixture(damaged: 1)

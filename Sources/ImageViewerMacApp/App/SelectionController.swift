@@ -440,7 +440,7 @@ extension MacViewerModel {
             // The ID of its card. With subfolders listed there are no folder cards (`018` C8, `019` T104).
             browserSelectedID = isRecursiveEffective ? nil : folderURL.lastPathComponent
             diagnostic = nil
-            if let next = session.currentEntry { scheduleDecode(url: next.url, isSlideshowAdvance: false) }
+            if let next = session.currentEntry { scheduleDecode(url: next.url, isSlideshowAdvance: false) } else { showNoPicture() }
             return folderURL
         case .rolledBack(let name, let error):
             if let name {

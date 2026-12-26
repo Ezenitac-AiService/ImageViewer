@@ -486,7 +486,10 @@ public final class MacViewerModel: ObservableObject {
             }
             stopSlideshow()
             videoController.teardown()
-            if authorizedParentRoot == nil { replaceAccess(with: access) }
+            if authorizedParentRoot == nil {
+                replaceAccess(with: access)
+                context.locations.forgetBookmark(of: url)
+            }
             authorizedParentRootURL = authorizedParentRoot ?? url
             gallery.pendingRestore = nil
             gallery.pendingPush = nil
@@ -1596,7 +1599,10 @@ public final class MacViewerModel: ObservableObject {
 
     /// Replaces this window's folder access. The new one starts first, so opening the same folder
     /// again never loses access in between.
-    private func takeAccess(to url: URL?) { replaceAccess(with: url.flatMap(context.access.grant(for:))) }
+    private func takeAccess(to url: URL?) {
+        if let url { context.locations.forgetBookmark(of: url) }
+        replaceAccess(with: url.flatMap(context.access.grant(for:)))
+    }
 
     func replaceAccess(with access: FolderAccessGrant?) {
         releaseActiveSecurityScope()

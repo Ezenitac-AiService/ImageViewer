@@ -161,6 +161,7 @@ extension MacViewerModel {
         if replacesAccess {
             replaceAccess(with: access)
             authorizedParentRootURL = nil
+            context.locations.forgetBookmark(of: url)
         }
         clearActiveArchivePassword()
         gallery.pendingRestore = nil

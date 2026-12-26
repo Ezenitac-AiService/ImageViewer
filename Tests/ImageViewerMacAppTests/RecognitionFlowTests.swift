@@ -330,6 +330,41 @@ struct RecognitionFlowTests {
         #expect(await waitUntil { model.currentSurface?.frameIndex != index })
     }
 
+    @Test("An animated image goes on after a file action on it that failed, and stays turned (T149)", arguments: ["trash", "move", "rename"])
+    func animationAfterFailure(action: String) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        f.context.settings.update { $0.confirmBeforeTrash = false }
+        let url = try movingImage(f)
+        f.trash.failOn(url.lastPathComponent)
+        let model = model(f)
+        model.openSingleFile(url: url)
+        #expect(await waitUntil { (model.currentSurface?.frameIndex ?? 0) > 0 })
+        model.rotateClockwise()
+        let transform = model.session.transform
+        switch action {
+        case "trash": model.requestMoveToTrash()
+        case "move":
+            try Data("in the way".utf8).write(to: f.a.appendingPathComponent(url.lastPathComponent))
+            model.moveCurrentToFolder(destinationFolderURL: f.a)
+        default:
+            let folder = url.deletingLastPathComponent().path
+            model.requestRename()
+            model.renameBaseNameInput = "new"
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+            model.confirmRename()
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
+            #expect(model.renameError != nil)
+        }
+        #expect(action == "rename" || model.diagnosticMessage != nil)
+        var shown: Set<Int> = []
+        #expect(await waitUntil(timeout: .seconds(10)) {
+            if let index = model.currentSurface?.frameIndex { shown.insert(index) }
+            return shown.count > 1
+        })
+        #expect(model.session.transform == transform)
+    }
+
     @Test("A recognition that starts while the next frame is about to be shown keeps the frame it reads")
     func recognitionBetweenFrames() async throws {
         let f = try SessionFixture.build()

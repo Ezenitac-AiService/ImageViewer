@@ -97,7 +97,7 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   toolbar, covers neither the lock indicator nor the Info HUD, and lets the pointer through beside it. It is at most `120 pt` high and scrolls beyond that, so that every name in it can be read. Its button gets the keyboard focus only by `Tab`, never because a window opens; while it has it, `Space` and `Return` close the message.
 - Every message of the message bar is announced by VoiceOver once each time an action causes it, also when the text is the same as before.
   Drawing it again or changing the language announces nothing, and neither does a picture that the slideshow shows by itself. A message of a hidden tab is announced when the tab is shown, if it is still there and was not announced before. Of many names the announcement says the first `5` and the number of the others.
-- A message that is shown or announced contains no full path of this Mac, whatever letters and spaces the path has: everything up to its last `/` is replaced. Directly after a letter, a closing bracket, or another sign that a folder name can end with, a path is known by its first folder (`/Users/`, `/Volumes/`, and the others at the top of a Mac). If a
+- A message that is shown or announced contains no full path of this Mac, whatever letters and spaces the path has: everything up to its last `/` is replaced. Directly after a letter, a closing bracket, or another sign that a folder name can end with, a path is known by `/Users/`, `/Volumes/`, `/var/`, `/tmp/`, or `/Network/`, below which names of the user stand; what stands before that and other paths stay there. If a
   message has several paths, the text between them may go too. A counter such as `3 / 10` stays.
 - A name from the disk, an archive, or a saved file that is shown or announced contains no control character (U+0000–U+001F, U+007F–U+009F), no line or paragraph
   separator (U+2028, U+2029), and no explicit directional formatting character (U+202A–U+202E, U+2066–U+2069), so it can neither break a message nor
@@ -121,7 +121,7 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 - A `FolderChange` for up to `10,000` items reaches other visible sessions within `1 s` and never blocks controls
   for more than `100 ms`, however many tabs show the folder. The result of a batch with more than `500` files reaches one session after
   the other, visible ones first, and the main actor is free in between. The operation holds the lock until all of them have it.
-- A Trash, Move, Rename, or Undo that fails while the current picture is still being decoded lets the decoding go on. The picture before it never stays on screen for the current item.
+- A Trash, Move, Rename, or Undo that fails while the current picture is still being decoded lets the decoding go on, and an animated picture too. The picture before it never stays on screen for the current item.
 - An injected failure at any item leaves no file lost or displaced, and every tab shows the real folder
   (SC-010).
 
@@ -150,7 +150,7 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   priority like every announcement of work that is still running (an archive being opened, a recognition), so that it never holds back the result. When the missing-folder state is
   already shown and the location is checked again, that state stays, without the text and its announcement.
 - Items opened from Finder during restoring open in addition and come to the front.
-- A quit waits at most `2 s` for all locations together. A tab whose location has not answered by then, or gives no new bookmark, is saved with the bookmark of the last run; without one it is not saved and is counted.
+- A quit waits at most `2 s` for all locations together. A tab whose location has not answered by then, or gives no new bookmark, is saved with the bookmark of the last run, unless the user has opened that location anew since, because another folder can have had its path; without one it is not saved and is counted.
 - After start the stored list is empty until the next normal quit, so a crash restores nothing.
 - Only an ordinary file is opened as a file. A named pipe, a device, or a socket is refused at once, from the saved list, by dropping, and from Finder, and the tab goes on showing other pictures.
 - Hostile files (over `256 KB`, wrong version, bad JSON, symlink, `..` paths, absolute paths, index out of

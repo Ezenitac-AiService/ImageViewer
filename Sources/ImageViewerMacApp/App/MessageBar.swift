@@ -26,6 +26,8 @@ struct MessageBarState {
     var picture: Picture?
     /// It has no answer yet: neither shown nor refused.
     var isPictureLoading = false
+    /// Its error needs no announcement any more when the same picture is decoded again.
+    var isErrorKnown = false
     /// The message that says that the settings could not be read. Every tab shows it, and only the first one says it.
     var settingsError: UUID?
     /// The message that goes when the picture that the user opened has its answer.
@@ -72,8 +74,10 @@ extension MacViewerModel {
     /// Another picture, or the same one again, is going to be shown.
     /// - Parameter opensByUser: Not for one that comes by itself: in a slideshow, after a change of the list, or when the tab is shown again.
     func pictureWillLoad(_ entry: ImageEntry?, opensByUser: Bool) {
+        let isKnown = messageBar.waiting.map { !$0.isSpoken } ?? (messageBar.isPictureError && !messageBar.isUnspoken)
         messageBar.waiting = nil
         let picture = entry.map { MessageBarState.Picture(id: $0.id, url: $0.url) }
+        messageBar.isErrorKnown = isKnown && picture == messageBar.picture && !opensByUser
         if picture != messageBar.picture {
             messageBar.picture = picture
             if messageBar.isPictureError { diagnostic = nil }
@@ -92,16 +96,20 @@ extension MacViewerModel {
             return
         }
         // Nobody asked for the picture of a slideshow. An error that is there already is not said again.
-        let isSpoken = !isSlideshowAdvance && (opensByUser || !messageBar.isPictureError || messageBar.isUnspoken)
+        let isKnown = messageBar.isErrorKnown || messageBar.isPictureError && !messageBar.isUnspoken
+        let isSpoken = !isSlideshowAdvance && (opensByUser || !isKnown)
         if givesWay { showPictureError(error, isSpoken: isSpoken) } else { messageBar.waiting = (error, isSpoken) }
     }
 
     /// The same picture has another name now.
     func pictureWasRenamed(to entry: ImageEntry) { messageBar.picture = .init(id: entry.id, url: entry.url) }
 
-    /// A file action stopped the decoding of the current picture and then failed. Without this the picture before it would stay.
+    /// A file action stopped the decoding of the current picture and then failed. Without this the picture before it would stay, and
+    /// an animated one would stand still.
     func resumePicture() {
-        if messageBar.isPictureLoading { showCurrentEntry() }
+        let isAnimated = isPictureOfCurrentItem && (currentInfo?.frameCount ?? 1) > 1
+        guard messageBar.isPictureLoading || isAnimated, let entry = session.currentEntry else { return }
+        scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true, isNewImage: false)
     }
 
     // MARK: VoiceOver (T139, FR-027 (b))

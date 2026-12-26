@@ -446,6 +446,28 @@ struct WindowRestoreTests {
         #expect(saved.windows.map { $0.tabs.map(\.relativePath) } == list.windows.map { $0.tabs.map(\.relativePath) })
     }
 
+    @Test("A folder that the user opened anew is never saved with the bookmark of another folder that had its path (T149)")
+    func quitWithReplacedFolder() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        _ = try save([[f.files.b], [f.files.a]], in: f)
+        let next = nextRun(f)
+        defer { close(next) }
+        await launch(next)
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.madeFor == nil } })
+        for controller in next.controllers where controller.model.place?.url.lastPathComponent == "A" { controller.window.close() }
+        try FileManager.default.moveItem(at: f.files.a, to: f.files.root.appendingPathComponent("Moved"))
+        try FileManager.default.createDirectory(at: f.files.a, withIntermediateDirectories: true)
+        try GalleryFixtureBuilder.writeImage("new.png", in: f.files.a)
+        next.open([f.files.a])
+        #expect(await waitUntil { next.sessions.contains { $0.session.entries.map(\.id) == ["new.png"] } })
+        try FileManager.default.removeItem(at: f.files.a)
+        next.saveWindows()
+        let saved = try savedList(f)
+        #expect(saved.omittedCount == 1)
+        #expect(!saved.grants.contains { MacBookmarkStore.expectedURL(of: $0)?.lastPathComponent == "A" })
+    }
+
     @Test("The highest count and a path of 40,000 parts in a saved list do not hold or end the start (T171)", .timeLimit(.minutes(1)))
     func hostileNumbers() async throws {
         let f = try WindowFixture()

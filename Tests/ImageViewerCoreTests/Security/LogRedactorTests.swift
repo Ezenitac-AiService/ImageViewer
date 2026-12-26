@@ -42,7 +42,9 @@ struct LogRedactorTests {
         ("Failed/Users/alice/a.png", "Failed<redacted>/a.png"),
         ("경로/Users/홍길동/비밀/a.png", "경로<redacted>/a.png"),
         ("Failed./Volumes/외장 디스크/a.png", "Failed.<redacted>/a.png"),
-        ("(x)/private/var/홍길동/a.png", "(x)<redacted>/a.png"),
+        ("(x)/private/var/홍길동/a.png", "(x)/private<redacted>/a.png"),
+        ("x/Us\u{1B}[31mers/홍길동/a.png", "x<redacted>/a.png"),
+        ("x/\u{1B}[0mUsers/홍길동/a.png", "x<redacted>/a.png"),
         ("x→/USERS/홍길동/a.png", "x→<redacted>/a.png"),
         ("x//Users/홍길동/a.png", "x/<redacted>/a.png"),
         ("x。/Us\u{202E}ers/홍길동/a.png", "x。<redacted>/a.png"),
@@ -67,7 +69,7 @@ struct LogRedactorTests {
 
     @Test("What is no path and belongs to a script or an emoji stays", arguments: [
         "3 / 10", "1/2", "사진/여름 휴가/a.png", "가족 👨‍👩‍👧/여름 ☀️/a.png", "한글 이름.png", "صورة\u{200F}.png", "a\u{200E}b", "/a.png",
-        "The name can’t contain “/” or “:”.", "여행 (2024)/부산!/a.png", "사진/Users 모음/a.png",
+        "The name can’t contain “/” or “:”.", "여행 (2024)/부산!/a.png", "사진/Users 모음/a.png", "여행/Home/여름/a.png", "사진/Library/가을/a.png",
     ])
     func keeps(message: String) { #expect(LogRedactor.sanitize(message) == message) }
 

@@ -10,6 +10,7 @@ public enum LogRedactor {
         var result = withoutFolders(message)
         let fullRange = NSRange(result.startIndex..<result.endIndex, in: result)
         result = ansiEscapePattern.stringByReplacingMatches(in: result, options: [], range: fullRange, withTemplate: "")
+        result = withoutFolders(result)  // a code can also stand inside the path
 
         // A path of plain letters directly after another letter.
         let pathRange = NSRange(result.startIndex..<result.endIndex, in: result)
@@ -50,13 +51,18 @@ public enum LogRedactor {
     }
 
     /// The folders at the top of a Mac below which names of the user stand. Where nothing else shows that a path begins, as directly
-    /// after a letter or a bracket, their name does. Every other sign can belong to a folder: `여행 (2024)/a.png`.
-    private static let topFolders = ["users", "volumes", "private", "var", "tmp", "network", "library", "applications", "system", "opt", "usr", "home"]
-        .map { Array("\($0)/".unicodeScalars) }
+    /// after a letter or a bracket, their name does. Every sign there can belong to a folder: `여행 (2024)/a.png`.
+    private static let topFolders = ["users/", "volumes/", "var/", "tmp/", "network/"].map { $0.unicodeScalars.map(String.init) }
 
     private static func isTopFolder(after slash: Int, in scalars: [Unicode.Scalar]) -> Bool {
-        let next = Array(scalars[(slash + 1)...].lazy.filter { !isRemoved($0) }.prefix(13)).map { $0.properties.lowercaseMapping }
-        return topFolders.contains { name in next.count >= name.count && zip(name, next).allSatisfy { String($0) == $1 } }
+        var name: [String] = []
+        for scalar in scalars[(slash + 1)...] where !isRemoved(scalar) {
+            name.append(scalar.properties.lowercaseMapping)
+            // Most names differ in their first letters.
+            guard topFolders.contains(where: { $0.starts(with: name) }) else { return false }
+            if topFolders.contains(name) { return true }
+        }
+        return false
     }
 
     /// Where the ANSI code that starts here ends.
