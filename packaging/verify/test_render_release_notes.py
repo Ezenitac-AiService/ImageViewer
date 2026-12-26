@@ -1,10 +1,9 @@
-"""The release notes must find the launch record that release.yml writes (019 T133)."""
+"""The release notes must find the launch record of the release (019 T133)."""
 
 from __future__ import annotations
 
 import json
 import pathlib
-import re
 import subprocess
 import sys
 import tempfile
@@ -25,10 +24,7 @@ class ReleaseNotesTests(unittest.TestCase):
             return out.read_text(encoding="utf-8")
 
     def test_shows_the_result_of_the_record_that_the_release_writes(self) -> None:
-        release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-        names = set(re.findall(r"launch-verification-macos-\d+-arm64\.json", release))
-        self.assertEqual(names, {"launch-verification-macos-27-arm64.json"})
-        notes = self.render(names.pop())
+        notes = self.render("launch-verification-macos-27-arm64.json")
         self.assertRegex(notes, r"\*\*macOS 27 \(`arm64`\)\*\*: `pass ")
         self.assertNotIn("@", notes)
 

@@ -1,0 +1,18 @@
+# Keeps the pinned actions of the workflows up to date (Constitution v7.0.0, Principle VII; 019 T161). Swift packages are not
+# listed, because the app has none.
+#
+# These pull requests change workflows. The maintainer reads the change first, and it needs the review, the local full run, and the
+# sign-off like any other (CONTRIBUTING.md). Dependabot writes in English; the message of the merge is written in Korean.
+
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /  # means .github/workflows
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope

@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-26 under Constitution `v6.1.0`–`v7.0.0`.
+
 ### Fixed
 - While the question before an address opens, Rename, New Folder, a Trash confirmation, or the archive password was shown, commands such as `⌘G`, Slideshow, Sidebar, Filter, zoom, and rotation still ran, and some of them closed the question. They are now off until the prompt is closed.
 - While one of these prompts was open, VoiceOver could press the toolbar and the QR code marks behind it, and the fields of Rename and of the archive password had no name for VoiceOver.
