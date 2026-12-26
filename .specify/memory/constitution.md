@@ -117,7 +117,8 @@ direct codebase/runtime inspection.
 - **Measurements Belong to a Machine**: A recorded measurement MUST name the hardware, `macOS`, and
   toolchain it comes from. When a target device or its toolchain changes, `research.md` and `plan.md`
   of the active feature MUST name the new one, and older numbers MUST be marked with the device they
-  come from. A number from the development Mac MUST NOT be cited as proof for the daily-use Mac.
+  come from. A number from the development Mac MUST NOT be cited as proof of a
+  limit, and a number from one Mac MUST NOT be reported as measured on another one.
 - **Compliance Check**: Every research artifact, plan, and review evaluation lists traceable
   external citations or empirical command outputs backing each technical judgment.
 
@@ -257,30 +258,37 @@ third-party attribution, and courteous upstream boundaries at all times.
     later)** on the Macs named under "Target Devices". Every release artifact MUST build AND pass Launch Services / launch verification
     (starts, displays UI window, renders reference image, exits cleanly) before publication; any
     failure blocks publication.
-  - **Target Devices**: The app is made for exactly three Macs: the **MacBook Pro 14-inch (M5)**, the
-    **MacBook Air (M5)**, and the **MacBook Neo (A18 Pro)**. It is developed and checked on two of them,
-    the *checked Macs*. Both MUST run the newest generally available `macOS` release before a release
-    of the app is verified on them.
+  - **Target Devices**: The app is made for exactly four Macs: the **MacBook Pro 14-inch (M5)**, the
+    **MacBook Air (M5)**, the **MacBook Neo (A18 Pro)**, and the **Mac mini (M1)**. Every release is
+    checked on two of them, the MacBook Pro and the Mac mini, called the *checked Macs*. Both MUST run
+    the newest generally available `macOS` release before a release of the app is verified on them.
     - **Development Mac: MacBook Pro 14-inch** (M5, 32 GB), since 2026-12-24. It shortens builds and
       tests, runs the local full run, and decides whether a function works. It is faster than the
-      daily-use Mac, so its results do not prove a time or memory limit.
+      measuring Mac, so its results do not prove a time or memory limit.
+    - **Measuring Mac: Mac mini** (M1, 8 GB memory; [Apple
+      specifications](https://support.apple.com/en-us/111894)), since 2026-12-26. It decides whether the
+      app is fast and small enough, because it stays in one place, has the oldest chip of the four, and
+      has no more memory than any of them.
     - **Daily-use Mac: MacBook Neo** (A18 Pro, 8 GB memory; [Apple
-      specifications](https://support.apple.com/en-us/126322)). The app is used most on it, and it
-      was the development Mac until 2026-12-24. It decides whether the app is fast and small enough.
+      specifications](https://support.apple.com/en-us/126322)). The app is used most on it, but it is
+      often taken along and cannot be counted on for checks. It is checked when it is available, and no
+      release waits for it. Without a check its functions are judged by the development Mac and its limits
+      by the measuring Mac, which is a conclusion and no measurement. A release that was not checked on it MUST say so, and no result of the Mac
+      mini MAY be reported as one of the MacBook Neo. A check that was made there and failed MUST be
+      explained and corrected before the release, as on a checked Mac.
     - **MacBook Air** ([M5, 16 GB or more](https://support.apple.com/en-us/126320)): Nothing is checked on
       it. Its functions are judged by the development Mac, which has the same chip, and its time and
-      memory limits by the daily-use Mac, which has a slower chip and less memory. The Air has no fan, so a long load on it
+      memory limits by the measuring Mac, which has a slower chip and less memory. The Air has no fan, so a long load on it
       stays unverified. A release MUST say that it was not checked on an Air, and no result of another
       Mac MAY be reported as one of the Air.
     - **Every other Mac**: `macOS 27` also runs on [older Apple Silicon
       Macs](https://support.apple.com/en-us/127255), so the app can be installed there. It is not checked
       there, and public documents MUST say so. A function that passed on the development Mac counts as
-      working. A fault reported from another Mac is handled only when it also appears on a checked Mac;
+      working. A fault reported from another Mac is handled only when it also appears on a target device;
       otherwise it is answered and closed. A report about security is the exception: it MUST be judged
       by the code, whatever Mac it comes from, because the target devices run the same code. Code only
       for another Mac MUST NOT be added.
-    - A pass on the development Mac does not settle a fault that appears on the daily-use Mac, because
-      both are targets.
+    - A pass on the development Mac does not settle a fault that appears on another target device.
   - **OS Support Policy**: The minimum supported `macOS` is **`macOS 27.3`**, a release of the
     **newest generally available major** that both checked Macs have reached.
     - **Why not `27.0`**: The app opens images from strangers with `ImageIO`, and Apple corrected 31
@@ -290,8 +298,9 @@ third-party attribution, and courteous upstream boundaries at all times.
       matters for what the app reads, a needed function, or a new major. It MUST NOT follow every
       update of a Mac, and it names a minor release, not a patch such as `27.3.1`.
     - **New major**: The target moves only after both checked Macs run it and the development Mac
-      has the Xcode for it. Older majors are deliberately **excluded**, also while Apple still
-      updates them (currently `macOS 26 Tahoe` and `macOS 15 Sequoia`), because no checked Mac
+      has the Xcode for it. When Apple no longer supports a checked Mac with the new major, an amendment
+      MUST name another one before the target moves. Older majors are deliberately **excluded**, also
+      while Apple still updates them (currently `macOS 26 Tahoe` and `macOS 15 Sequoia`), because no checked Mac
       runs them and their different SDKs and toolchains cause failures that say nothing about the
       app in use. A target MUST NEVER be an OS that no longer receives Apple security updates, so
       untrusted image parsing never depends on EOL OS codecs.
@@ -436,20 +445,20 @@ third-party attribution, and courteous upstream boundaries at all times.
     research R12, R16, R17). A wider limit for a virtual machine MUST NOT exist. A wider limit for a sanitizer MAY exist,
     because the tool itself slows the app down, but MUST NOT be cited as proof that the real one is
     met. A missed limit MUST be answered by a faster app, not by a higher limit (Principle IV).
-  - **Daily-use check**: Every time and memory limit of a success criterion MUST be met by the
-    packaged app or the timing tests on the daily-use Mac before a release, and all tests of the
+  - **Limits check**: Every time and memory limit of a success criterion MUST be met by the
+    packaged app or the timing tests on the measuring Mac before a release, and all tests of the
     normal build MUST pass there, because a slower Mac shows faults of order and time that the
     development Mac hides. A pull request that affects such a limit MUST record this check, or list it
     as unverified.
     - **How it runs**: What needs no person MUST be started from the development Mac over SSH and run
-      on the daily-use Mac itself. A step that needs a person to look, listen, or open a downloaded
+      on the checked Mac itself. A step that needs a person to look, listen, or open a downloaded
       file stays by hand there. The run starts only after the user has said that the Mac is free.
     - **Record**: A result that is kept or cited MUST come from a pushed commit that is checked out in
-      the repository of the daily-use Mac, through the check command of that commit. No branch of its
-      own is needed for it.
-    - **Trial**: Uncommitted work MAY be tried there only in a folder of its own outside the
+      a clone on the Mac that is checked, through the check command of that commit, and MUST name that
+      Mac. No branch of its own is needed for it.
+    - **Trial**: Uncommitted work MAY be tried there only in a folder of its own outside every
       repository. Its result MUST be called a trial and MUST NOT be cited as this check.
-    - **Protected folder**: Changes reach the repository of the daily-use Mac only through Git. Files
+    - **Protected folder**: Changes reach a repository on another Mac only through Git. Files
       MUST NOT be copied or synchronized into it, because that can delete work that only exists there.
     - **Access**: Passwords, keys, and addresses of the connection MUST NOT enter the repository.
   - **Missing runner**: A GitHub job that never received a runner is neither a pass nor a failure. It
@@ -483,7 +492,7 @@ third-party attribution, and courteous upstream boundaries at all times.
   confirming **zero non-system dynamic libraries** and least-privilege entitlements for both
   the main app and any embedded helper) plus TCC-free Launch Services (`open -a`) +
   `CGWindowListCopyWindowInfo` launch verification (starts, opens fixture safely under App
-  Sandbox, displays window, renders image, exits cleanly) on the development Mac and on the daily-use Mac;
+  Sandbox, displays window, renders image, exits cleanly) on the development Mac and on the measuring Mac;
   any failure blocks publication. Both checks MUST use the file downloaded from the
   draft release, with its checksum compared.
   Release notes MUST disclose interactive clean-Mac acceptance status (`AXUIElement`/VoiceOver/`XCUITest`
@@ -519,4 +528,4 @@ third-party attribution, and courteous upstream boundaries at all times.
   `/speckit-tasks`, `/speckit-analyze`, `/speckit-implement`) and code review MUST verify
   adherence to Principles I–VIII and record verification evidence explicitly.
 
-**Version**: 7.0.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-25
+**Version**: 8.0.0 | **Ratified**: 2026-11-15 | **Last Amended**: 2026-12-26
