@@ -2,6 +2,7 @@ import CoreVideo
 import Foundation
 import IOSurface
 import Testing
+import os
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
 
@@ -15,20 +16,30 @@ private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sen
         case wrongGeneration(UInt64)
     }
 
-    private let lock = NSLock()
-    var mode: Mode
-    private(set) var callCount = 0
-    private(set) var invalidateCount = 0
+    /// The test reads and changes these while a request runs on another thread.
+    private struct State {
+        var mode: Mode
+        var callCount = 0
+        var invalidateCount = 0
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+    var mode: Mode {
+        get { state.withLock { $0.mode } }
+        set { state.withLock { $0.mode = newValue } }
+    }
+    var callCount: Int { state.withLock { $0.callCount } }
+    var invalidateCount: Int { state.withLock { $0.invalidateCount } }
 
     init(mode: Mode) {
-        self.mode = mode
+        state = OSAllocatedUnfairLock(initialState: State(mode: mode))
     }
 
     private func nextMode() -> Mode {
-        lock.lock()
-        defer { lock.unlock() }
-        callCount += 1
-        return mode
+        state.withLock {
+            $0.callCount += 1
+            return $0.mode
+        }
     }
 
     func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata {
@@ -70,9 +81,7 @@ private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sen
     }
 
     private func recordInvalidate() {
-        lock.lock()
-        invalidateCount += 1
-        lock.unlock()
+        state.withLock { $0.invalidateCount += 1 }
     }
 
     func invalidate() async {
@@ -106,16 +115,13 @@ private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sen
 }
 
 private final class SpawnCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    var count = 0
-    var lastTransport: FaultInjectingTransport?
+    private let state = OSAllocatedUnfairLock(initialState: (count: 0, lastTransport: FaultInjectingTransport?.none))
+    var count: Int { state.withLock { $0.count } }
+    var lastTransport: FaultInjectingTransport? { state.withLock { $0.lastTransport } }
 
     func next(_ mode: FaultInjectingTransport.Mode) -> FaultInjectingTransport {
-        lock.lock()
-        defer { lock.unlock() }
-        count += 1
         let t = FaultInjectingTransport(mode: mode)
-        lastTransport = t
+        state.withLock { $0 = ($0.count + 1, t) }
         return t
     }
 }
