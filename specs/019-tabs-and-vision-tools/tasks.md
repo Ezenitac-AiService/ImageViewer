@@ -979,9 +979,9 @@ Two agents that did not write the change read `0a547c9`, one the code and one th
 All other findings are low, except the first, which the code agent called medium to low. The main ones were repeated here in copies. No Swift code of the app or its tests changed after the review.
 
 - **The lint could be passed without a word**: by a comment `swift-format-ignore`, by a link, by a file name that looks like a finding, and at a place that is not in the list. `not_linted` refuses all four, and `window-probe.swift` is linted too. The project had no such comment and no link. `.swift-format` in another form is now a failure of the step with a record and not an exception.
-- **Text of the commit in the record**: a warning of the compiler, a finding, or the name of a measured value could bring links, `@names`, and control characters into the public pull request. All of it now stands in code spans, without control and invisible characters and without the name of a home folder, at most 300 characters in a line and 50 lines in a list. The logs keep everything.
+- **Text of the commit in the record**: a warning of the compiler, a finding, or the name of a measured value could bring links, `@names`, and control characters into the public pull request. All of it now stands in code spans, without control characters and those that Python calls not printable, at most 300 characters in a line and 50 lines in a list. The name of a home folder is replaced in its usual form, `/Users/name`. The unit of a measured value was forgotten here and followed after the second check below.
   One pattern needed 1 s for 40 KB of unfinished links and about four times as long for twice as much. It is replaced, and a test holds 200 KB below 1 s.
-- **Tests that noticed nothing**: a linter that crashes after its first line, the way of the warnings into the record, and `pwd -P` have tests now. Each of five deliberate faults made one fail.
+- **Tests that noticed nothing**: a linter that crashes after its first line, the way of the warnings into the record, and `pwd -P` have tests now. Each of five deliberate faults made one fail: without the exit code, without the warnings, without `not_linted`, without UTF-8 for `ps`, and without `pwd -P`.
 - **`launch-check.sh`**: found no app in a folder that is not ASCII when the locale is `C`, and left it running. It now asks `ps` in UTF-8 and refuses a path with a line break. Its record names the model of the Mac.
 - **Release notes**: they name the Mac of the record instead of always the MacBook Pro, and take only a version, a known model, and a known status from it.
 - **Governance check**: reads the minimum of the templates as a plist, refuses a `platforms` in a comment or a second one, and finds `#unavailable`, `@available`, several platforms in one guard, `27.3.0`, and claims such as "macOS 27부터". It still reads Swift as text; `assert-macos-bundle.sh` looks at the built app.
@@ -989,6 +989,20 @@ All other findings are low, except the first, which the code agent called medium
 - **Not corrected, older, low**: a program that a step starts in the moment in which the run is ended can stay (`stop` lists the programs once). The code agent saw it in 20 of 40 runs with stand-ins that start one exactly then, and in 14 of 40 on `d309ddd`. Not repeated here. The status and the copy were right each time.
 - **Not corrected, on purpose**: a signal in the moment in which GitHub stores the `success` of a run that passed makes the command say "NOT signed off". That is the safe side.
 - **Run here**: all tests of the checks, 187 that also run on Linux and 13 that need a Mac, the lint of the project (1,808 places of layout, no finding), and the governance check. Not run: the full run, GitHub's Linux, and a review of these corrections.
+
+### Second check of PR ⑨ and corrections (2026-12-26, development Mac, T162)
+
+The same two agents read only `0a547c9..dc7d83e`. Both found nothing that must be corrected before the full run or the merge, and no way to a wrong sign-off. All findings are low. Corrected, each with a test that failed before:
+
+- **A failed test could be missing from the record**, because the list is cut at 50 lines and "failed" came last. New with the corrections above. What failed now comes first.
+- **The unit of a measured value** went into the record as it was, and a table had no limit. Only `ms` and `MB` are accepted now, any other line is a damaged value, and a table has at most 50 rows.
+- **`not_linted`** passed over every hidden folder beside `Package.swift` and files that end in `.SWIFT`. It now passes over only `.git` and `.build`. The agents disagreed about whether Swift compiles `.SWIFT`; in a small package here it did not.
+- **Governance check**: a text such as "27.0부터 27.2까지" is no claim any more, a key that stands twice in a plist is refused again, many open brackets take no time, `anyAppleOS` and `OSX` are found, and the minimum in `assert-macos-bundle.sh` has to be the same.
+- **Without a test before**: `LineLength` as layout and the minimum of `assert-macos-bundle.sh` have one now. Three deliberate faults made one fail each.
+
+Left as it is, low: `end_cleanly()` in `neo-check.py` and some refusals of damaged input have no test. A home folder with a space in its name is replaced only in part. The governance check reads Swift as text, so unusual forms pass it, and it refuses a sentence such as "macOS 27.2 and newer versions fix it". A damaged `signing_mode` ends `render-release-notes.py` with an exception and without notes.
+
+**Run here**: all tests of the checks, 193 that also run on Linux and 14 that need a Mac, the lint of the project (1,808 places of layout, no finding), and the governance check. No agent read these last corrections; the user was told so, and the pull request says it too. Not run: the full run and GitHub's Linux.
 
 ## Phase 9: Convergence
 
