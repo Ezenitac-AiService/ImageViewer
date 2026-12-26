@@ -37,6 +37,7 @@ public protocol DecoderXPCTransport: Sendable {
         fileHandle: FileHandle,
         descriptor: ArchiveEntryDescriptor,
         passwordData: Data?,
+        frameIndex: Int,
         limits: ResourceLimits
     ) async throws -> IsolatedDecodedFrame
 
@@ -335,6 +336,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
         fileHandle: FileHandle,
         descriptor: ArchiveEntryDescriptor,
         passwordData: Data?,
+        frameIndex: Int,
         limits: ResourceLimits
     ) async throws -> IsolatedDecodedFrame {
         let descriptorData = try JSONEncoder().encode(descriptor)
@@ -355,6 +357,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
                 fileHandle: fileHandle,
                 descriptorData: descriptorData,
                 passwordData: passwordData,
+                frameIndex: frameIndex,
                 maxPixelCount: limits.maxPixelCount,
                 maxOutputBytes: limits.maxAnimationStreamBytes
             ) { surface, data, errorCode in
@@ -727,6 +730,7 @@ public actor IsolatedDecoderClient {
         generationID: UInt64,
         descriptor: ArchiveEntryDescriptor,
         passwordData: Data?,
+        frameIndex: Int = 0,
         limits: ResourceLimits = .default
     ) async throws -> IsolatedDecodedFrame {
         let handle: FileHandle
@@ -746,10 +750,23 @@ public actor IsolatedDecoderClient {
                     fileHandle: handle,
                     descriptor: descriptor,
                     passwordData: passwordData,
+                    frameIndex: frameIndex,
                     limits: limits
                 )
             }
+            guard frame.metadata.generationID == generationID else {
+                throw ViewerError.decodeFailed
+            }
+            try IOSurfaceValidator.validate(
+                surface: frame.surface,
+                expectedWidth: frame.metadata.pixelWidth,
+                expectedHeight: frame.metadata.pixelHeight,
+                declaredFormat: frame.metadata.declaredPixelFormat,
+                colorSpace: frame.metadata.colorSpace,
+                limits: limits
+            )
             frame.file = read
+            frame.frameIndex = frameIndex
             return frame
         } catch let err as ViewerError {
             if err == .helperCrashed || err == .helperTimedOut {

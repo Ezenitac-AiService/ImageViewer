@@ -83,10 +83,10 @@ final class GatedArchiveTransport: DecoderXPCTransport, Sendable {
         try await base.decodeThumbnail(generationID: generationID, fileHandle: fileHandle, maxPixelSize: maxPixelSize, limits: limits)
     }
 
-    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
         await pictures.pass()
         if descriptor.isEncrypted { throw ViewerError.decodeFailed }
-        return try await base.decodeArchiveEntry(generationID: generationID, fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData, limits: limits)
+        return try await base.decodeArchiveEntry(generationID: generationID, fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData, frameIndex: frameIndex, limits: limits)
     }
 
     func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {

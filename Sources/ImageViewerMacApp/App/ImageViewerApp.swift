@@ -1506,12 +1506,42 @@ public final class MacViewerModel: ObservableObject {
                         // The frame stays while its text is read and shown.
                         await self?.waitForRecognitionToEnd()
                         guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
-                        let nextFrame = try await decoderClient.decodeFrame(
-                            url: url,
-                            generationID: token,
-                            frameIndex: nextIndex,
-                            limits: limits
-                        )
+                        let nextFrame: IsolatedDecodedFrame
+                        do {
+                            if let activeEntryDescriptor {
+                                nextFrame = try await decoderClient.decodeArchiveEntry(
+                                    url: url,
+                                    generationID: token,
+                                    descriptor: activeEntryDescriptor,
+                                    passwordData: archivePassword,
+                                    frameIndex: nextIndex,
+                                    limits: limits
+                                )
+                            } else {
+                                nextFrame = try await decoderClient.decodeFrame(
+                                    url: url,
+                                    generationID: token,
+                                    frameIndex: nextIndex,
+                                    limits: limits
+                                )
+                            }
+                        } catch is CancellationError {
+                            return
+                        } catch let err as ViewerError {
+                            guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
+                            // Retain the last valid displayed frame on mid-animation failure (`021`, FR-003).
+                            // Frame 0 already decrypted with the captured password, so a k > 0 error is reported honestly
+                            // as a decode error rather than misreporting `error.archiveWrongPassword` or bypassing
+                            // `askForWaitingPassword()`.
+                            if !keepsMessage, self?.saysGivenUp != true {
+                                self?.diagnostic = .error(err)
+                            }
+                            return
+                        } catch {
+                            guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
+                            if !keepsMessage, self?.saysGivenUp != true { self?.diagnostic = .error(.helperCrashed) }
+                            return
+                        }
                         // Asking the coordinator takes a moment, in which a recognition of the old frame can start.
                         // Nothing may wait between the last look at it and the change of the frame.
                         repeat {

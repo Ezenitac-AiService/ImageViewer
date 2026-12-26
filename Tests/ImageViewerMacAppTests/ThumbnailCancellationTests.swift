@@ -68,7 +68,7 @@ private final class GatedTransport: DecoderXPCTransport, @unchecked Sendable {
         throw ViewerError.decodeFailed
     }
 
-    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
         throw ViewerError.decodeFailed
     }
 

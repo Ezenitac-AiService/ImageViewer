@@ -64,11 +64,16 @@ public enum MagicByteSniffer {
         if bytes.count >= 4 && Array(bytes[0..<4]) == [0x00, 0x00, 0x01, 0x00] {
             return .ico
         }
-        // WebP: RIFF....WEBP
+        // WebP: RIFF<size>WEBP<VP8 |VP8L|VP8X> (RFC 9649, `021` FR-005).
         if bytes.count >= 12
             && String(bytes: bytes[0..<4], encoding: .ascii) == "RIFF"
             && String(bytes: bytes[8..<12], encoding: .ascii) == "WEBP"
         {
+            guard bytes.count >= 16,
+                  let chunk = String(bytes: bytes[12..<16], encoding: .ascii),
+                  chunk == "VP8 " || chunk == "VP8L" || chunk == "VP8X" else {
+                throw ViewerError.unsupportedFormat
+            }
             return .webp
         }
         // ISO BMFF (HEIC / HEICS / AVIF): ....ftyp<brand>

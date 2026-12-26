@@ -104,11 +104,11 @@ final class RecognitionFlowTransport: DecoderXPCTransport, @unchecked Sendable {
         await desk.afterDecoding?(frameIndex)
         return frame
     }
-    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
         let data = try JSONEncoder().encode(descriptor)
         return try await withCheckedThrowingContinuation { continuation in
             decoder.decodeArchiveEntry(generationID: generationID, fileHandle: fileHandle, descriptorData: data, passwordData: passwordData,
-                                       maxPixelCount: limits.maxPixelCount, maxOutputBytes: limits.maxAnimationStreamBytes) { continuation.resume(with: Self.frame($0, $1, $2)) }
+                                       frameIndex: frameIndex, maxPixelCount: limits.maxPixelCount, maxOutputBytes: limits.maxAnimationStreamBytes) { continuation.resume(with: Self.frame($0, $1, $2)) }
         }
     }
     func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.helperUnavailable }

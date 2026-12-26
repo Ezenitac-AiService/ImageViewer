@@ -181,12 +181,14 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         fileHandle: FileHandle,
         descriptorData: Data,
         passwordData: Data?,
+        frameIndex: Int,
         maxPixelCount: Int64,
         maxOutputBytes: Int64,
         reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
     ) {
         autoreleasepool {
             do {
+                let safeFrameIndex = max(0, frameIndex)
                 guard let descriptor = try? JSONDecoder().decode(ArchiveEntryDescriptor.self, from: descriptorData) else {
                     reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
                     return
@@ -206,7 +208,7 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                     data: data,
                     format: format,
                     generationID: generationID,
-                    frameIndex: 0,
+                    frameIndex: safeFrameIndex,
                     limits: limits
                 )
                 guard let surface = makeIOSurface(from: cgImage, envelope: envelope, maxBytes: limits.maxAnimationStreamBytes) else {
