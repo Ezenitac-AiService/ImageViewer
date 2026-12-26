@@ -128,6 +128,7 @@
 "menu.goUp" = "Enclosing Folder";
 "container.grantFolderAccess" = "To move between folders and archives, choose Grant Parent Folder Access….";
 "container.opened" = "Opened %@";
+"container.givenUp" = "Moving to another location was cancelled because a prompt opened.";
 "boundary.hintNext" = "Last image — press → again to open %@.";
 "boundary.hintPrevious" = "First image — press ← again to open %@.";
 "boundary.noMoreNext" = "No more images after this one.";
@@ -356,6 +357,7 @@
 "batch.busyElsewhere" = "Another window is changing files. Try again when it has finished.";
 "archive.opening.wait" = "Try again when the archive has opened.";
 "archive.opening.notice" = "Opening “%@”…";
+"archive.opening.givenUp" = "Opening “%@” was cancelled because a prompt opened.";
 "missing.message" = "“%@” was moved or put in the Trash from another window.";
 "missing.notFound" = "“%@” cannot be found.";
 "missing.unreadable" = "“%@” cannot be opened. You may not have permission to read it.";

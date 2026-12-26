@@ -76,9 +76,11 @@ struct QRCodeFlowTests {
         #expect(model.recognition == .idle && model.gallery.notice?.text == model.localized("qr.noCode"))
         await read(model, ["https://example.com"])
         model.askToOpenChosenCode()
-        #expect(model.addressConfirmation != nil)
         model.nextImage()
-        #expect(model.recognition == .idle && model.addressConfirmation == nil && opener.opened.isEmpty)
+        #expect(model.session.currentIndex == 0 && model.addressConfirmation != nil)
+        model.cancelOpeningAddress()
+        model.nextImage()
+        #expect(model.session.currentIndex == 1 && model.recognition == .idle && opener.opened.isEmpty)
     }
 
     @Test("A code whose content is not text is never reported as no code, and offers nothing")
@@ -299,6 +301,177 @@ struct QRCodeFlowTests {
         model.toggleSpaceAction()
         #expect(model.session.isSlideshowActive)
         model.stopSlideshow()
+    }
+
+    @Test("A running slideshow stops when a prompt opens, and nothing shows another picture behind it (T170)", arguments: Prompt.allCases)
+    func picturesWait(prompt: Prompt) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com", "two")
+        model.toggleSlideshow()
+        try #require(model.session.isSlideshowActive)
+        await prompt.open(in: model)
+        // The password is asked for by a picture; see `passwordDuringSlideshow`.
+        if prompt == .password { model.stopSlideshow() }
+        #expect(!model.session.isSlideshowActive)
+        model.nextImage(isSlideshowAdvance: true)
+        model.previousImage()
+        model.selectEntry(at: 3)
+        model.openEntryFromBrowser(at: 3)
+        model.toggleSlideshow()
+        #expect(model.session.currentIndex == 0 && !model.session.isSlideshowActive && model.hasOpenPrompt)
+        prompt.cancel(in: model)
+        model.selectEntry(at: 3)
+        #expect(model.session.currentIndex == 3)
+    }
+
+    @Test("Two pages do not turn behind a prompt either (T170, `020`)", arguments: Prompt.allCases)
+    func pagesWait(prompt: Prompt) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com", "two")
+        model.spreadViewportSize = CGSize(width: 1600, height: 1000)
+        model.setReadingDirection(.leftToRight)
+        model.setSpreadPairingOffset(.oddEven)
+        model.setPageLayoutMode(.twoPage)
+        try #require(model.activeSpread == .pair(leftIndex: 0, rightIndex: 1, anchorIndex: 0))
+        await prompt.open(in: model)
+        await model.navigateHorizontal(.right)
+        await model.navigateVertical(.down)
+        await model.runEdgeClick(.next)
+        #expect(model.session.currentIndex == 0 && model.hasOpenPrompt)
+        prompt.cancel(in: model)
+        await model.navigateHorizontal(.right)
+        #expect(model.session.currentIndex == 2)
+    }
+
+    @Test("A slideshow stops when a picture of an archive asks for the password again (T170)")
+    func passwordDuringSlideshow() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let locked = try GalleryFixtureBuilder.writeArchive("locked.cbz", in: f.b, data: GalleryFixtureBuilder.imageZip(encrypted: true))
+        let model = await showing(f, "two")
+        await model.loadArchive(url: locked, acquireSecurityScope: false, authorizedRoot: nil)
+        try #require(model.isArchivePasswordPresented)
+        model.submitArchivePassword("wrong")
+        model.toggleSlideshow()
+        try #require(model.session.isSlideshowActive && !model.isArchivePasswordPresented)
+        await model.decodeTask?.value
+        #expect(model.isArchivePasswordPresented && !model.session.isSlideshowActive)
+    }
+
+    @Test("A location that cannot be opened closes every prompt; a prompt that opens during the reading ends the reading and stays (T170)",
+          arguments: Prompt.allCases.filter { $0 != .password }, [true, false])
+    func failedOpening(prompt: Prompt, isOpenBefore: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let damaged = f.b.appendingPathComponent("damaged.zip")
+        try Data("not an archive".utf8).write(to: damaged)
+        let model = await showing(f, "https://example.com")
+        if isOpenBefore { await prompt.open(in: model) }
+        #expect(model.handleDroppedURLs([damaged]))
+        #expect(!model.hasOpenPrompt && model.isOpeningArchive)
+        if isOpenBefore {
+            #expect(await waitUntil { !model.isOpeningArchive })
+        } else {
+            await prompt.open(in: model)
+            #expect(!model.isOpeningArchive)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(!model.isArchiveSession)
+        #expect(model.diagnosticMessage == (isOpenBefore ? model.localized("error.archiveCorrupt") : String(format: model.localized("archive.opening.givenUp"), "damaged.zip")))
+        #expect(model.hasOpenPrompt == !isOpenBefore && opener.opened.isEmpty && f.trash.trashedNames.isEmpty)
+    }
+
+    @Test("A prompt is still there when its tab returns; only the question for an address ends with the recognition (T170)", arguments: Prompt.allCases)
+    func hiddenTab(prompt: Prompt) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com")
+        model.toggleSlideshow()
+        await prompt.open(in: model)
+        if prompt == .password { model.stopSlideshow() }
+        model.hideTab()
+        #expect(model.hasOpenPrompt == (prompt != .question))
+        model.showTab()
+        #expect(model.hasOpenPrompt == (prompt != .question) && !model.session.isSlideshowActive)
+        #expect(opener.opened.isEmpty && f.trash.trashedNames.isEmpty)
+    }
+
+    @Test("The question for an address closes and opens nothing when its picture is trashed or renamed in another tab (T170)", arguments: [true, false])
+    func pictureGoneElsewhere(isTrash: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com")
+        model.askToOpenChosenCode()
+        try #require(model.addressConfirmation != nil)
+        let other = await f.session(showing: f.a)
+        if isTrash {
+            other.requestMoveToTrash()
+            other.confirmMoveToTrash()
+        } else {
+            other.requestRename()
+            other.renameBaseNameInput = "new"
+            other.confirmRename()
+        }
+        #expect(await waitUntil { model.addressConfirmation == nil })
+        model.openConfirmedAddress()
+        #expect(model.recognition == .idle && opener.opened.isEmpty && model.session.currentEntry?.id == (isTrash ? "img002.png" : "new.png"))
+    }
+
+    @Test("A video does not start behind a prompt when its tab returns (T170)", arguments: [true, false])
+    func videoBehindPrompt(hasPrompt: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let clip = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: f.b, frames: 240)
+        let model = f.session()
+        model.settings.videoAutoplayEnabled = true
+        model.openSingleVideo(url: clip)
+        try #require(model.videoController.isPlaying)
+        if hasPrompt { model.requestRename() }
+        model.hideTab()
+        model.showTab()
+        #expect(model.hasOpenPrompt == hasPrompt && model.videoController.player != nil && model.videoController.isPlaying == !hasPrompt)
+    }
+
+    @Test("A video that was playing stays paused behind a prompt when its tab returns (T170)", arguments: [true, false])
+    func playingVideoBehindPrompt(hasPrompt: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        try await GalleryFixtureBuilder.writeClip("a.mp4", in: f.a, frames: 240)
+        let model = await f.session(showing: f.a)
+        model.settings.videoAutoplayEnabled = true
+        model.viewMode = .singleImage
+        model.selectEntry(at: 0)
+        try #require(model.session.currentEntry?.mediaKind == .video && model.videoController.isPlaying)
+        let player = try #require(model.videoController.player)
+        #expect(await waitUntil { player.currentItem?.status == .readyToPlay && player.rate > 0 })  // only then it has a position
+        model.viewMode = .browser
+        if hasPrompt { model.requestNewFolderFromSelection(model.items("img001.png", "img002.png")) }
+        #expect(model.videoController.isPlaying)
+        model.hideTab()
+        model.showTab()
+        #expect(model.hasOpenPrompt == hasPrompt && model.videoController.player != nil && model.videoController.isPlaying == !hasPrompt)
+    }
+
+    @Test("The controls behind a prompt are disabled, not only covered (T170)", arguments: Prompt.allCases)
+    func controlsAreDisabled(prompt: Prompt) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com", "two")
+        model.toggleFilterBar()
+        let hosted = Hosted(MainViewerView(model: model), size: CGSize(width: 1_100, height: 700))
+        defer { hosted.window.close() }
+        func filterField() async throws -> NSTextField {
+            await hosted.layout()
+            func fields(in view: NSView) -> [NSTextField] { [view as? NSTextField].compactMap { $0 } + view.subviews.flatMap(fields) }
+            return try #require(fields(in: hosted.host).first { $0.placeholderString == model.localized("filter.placeholder") })
+        }
+        try #require(await filterField().isEnabled)
+        await prompt.open(in: model)
+        #expect(try await !filterField().isEnabled)
+        prompt.cancel(in: model)
+        #expect(try await filterField().isEnabled)
     }
 
     @Test("VoiceOver reaches only the prompt while it is open, and everything again afterwards", arguments: Prompt.allCases, [AppLocale.ko, .en])

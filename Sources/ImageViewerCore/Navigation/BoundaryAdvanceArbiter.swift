@@ -51,6 +51,12 @@ public struct BoundaryAdvanceArbiter {
         return false
     }
 
+    /// Whether a press in this direction would confirm the hint now (`019` T170).
+    public func isWaitingForConfirmation(_ direction: FolderNavigationDirection) -> Bool {
+        guard case .armed(direction, _, let deadline) = state else { return false }
+        return clock.now() <= deadline
+    }
+
     /// Any other input, a modal, or text focus disarms the pending second press.
     public mutating func disarm() {
         state = .idle

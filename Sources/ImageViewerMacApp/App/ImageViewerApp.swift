@@ -53,7 +53,9 @@ public final class MacViewerModel: ObservableObject {
     var recognitionKind = RecognitionKind.text
     var recognitionDelays = RecognitionDelays()
     @Published public var currentInfo: ImageInfoSnapshot?
-    @Published var diagnostic: LocalizedMessage?
+    @Published var diagnostic: LocalizedMessage? {
+        didSet { saysGivenUp = false }  // `makeWayForPrompt` sets it after its message
+    }
     /// `diagnostic` in the current language. The app itself sets `diagnostic`.
     public var diagnosticMessage: String? {
         get { diagnostic?.text(in: settings.locale) }
@@ -213,6 +215,11 @@ public final class MacViewerModel: ObservableObject {
     var deferredRecursiveListing: Bool?
     @Published public var pendingEncryptedArchiveURL: URL?
     @Published var archivePasswordFailure: LocalizedMessage?
+    /// The archive whose password was wrong for the current item, until the prompt opens.
+    var waitingPasswordURL: URL?
+    /// The shown message says that a prompt has given up a move or an opening, and came after the picture began to be
+    /// decoded. The picture keeps it.
+    var saysGivenUp = false
     public var archivePasswordError: String? { archivePasswordFailure?.text(in: settings.locale) }
     @Published public var archivePasswordInput: String = ""
     var activeArchivePassword: Data?
@@ -551,19 +558,19 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func nextImage(isSlideshowAdvance: Bool = false) {
-        guard !isTrashConfirmationPresented else { return }
+        guard !hasOpenPrompt else { return }
         guard session.nextImage(), let entry = session.currentEntry else { return }
         scheduleDecode(url: entry.url, isSlideshowAdvance: isSlideshowAdvance)
     }
 
     public func previousImage() {
-        guard !isTrashConfirmationPresented else { return }
+        guard !hasOpenPrompt else { return }
         guard session.previousImage(), let entry = session.currentEntry else { return }
         scheduleDecode(url: entry.url, isSlideshowAdvance: false)
     }
 
     public func selectEntry(at index: Int) {
-        guard !isTrashConfirmationPresented else { return }
+        guard !hasOpenPrompt else { return }
         guard session.selectIndex(index), let entry = session.currentEntry else { return }
         scheduleDecode(url: entry.url, isSlideshowAdvance: false)
     }
@@ -638,7 +645,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func openEntryFromBrowser(at index: Int) {
-        guard !isTrashConfirmationPresented, !isArchivePasswordPresented else { return }
+        guard !hasOpenPrompt else { return }
         guard session.selectIndex(index), let entry = session.currentEntry else { return }
         viewMode = .singleImage
         scheduleDecode(url: entry.url, isSlideshowAdvance: false)
@@ -668,6 +675,7 @@ public final class MacViewerModel: ObservableObject {
         archivePasswordInput = ""
         thumbnailCoordinator.activeArchivePasswordData = nil
         pendingEncryptedArchiveURL = nil
+        waitingPasswordURL = nil
         archivePasswordFailure = nil
     }
 
@@ -711,6 +719,7 @@ public final class MacViewerModel: ObservableObject {
             rememberChoice: false
         )
         if settings.confirmBeforeTrash {
+            makeWayForPrompt()
             promptFiles = WatchedFiles([entry.url])
             trashConfirmation = captured
         } else {
@@ -1016,7 +1025,7 @@ public final class MacViewerModel: ObservableObject {
             return
         }
         guard let entry = target ?? session.currentEntry else { return }
-        stopSlideshow()
+        makeWayForPrompt()
         videoController.teardown()
         renameTarget = entry
         renameBaseNameInput = entry.url.deletingPathExtension().lastPathComponent
@@ -1263,7 +1272,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func toggleSlideshow() {
-        guard !isTrashConfirmationPresented else { return }
+        guard !hasOpenPrompt else { return }
         if session.isSlideshowActive {
             stopSlideshow()
             return
@@ -1404,6 +1413,8 @@ public final class MacViewerModel: ObservableObject {
         let keepsMessage = keepsMessage && diagnostic != nil
         endRecognition()
         decodeTask?.cancel()
+        waitingPasswordURL = nil
+        saysGivenUp = false
         if isNewImage { applyViewLocksForNewImage() }
         guard !isTabHidden else { return whileHidden.forgetItem() }  // decoded when the tab is shown
         if session.currentEntry?.mediaKind == .video {
@@ -1412,7 +1423,7 @@ public final class MacViewerModel: ObservableObject {
             currentInfo = nil
             if !videoController.load(
                 url: url,
-                autoplay: settings.videoAutoplayEnabled,
+                autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
                 muted: settings.videoMutedByDefault,
                 loop: settings.videoLoopEnabled
             ) {
@@ -1473,7 +1484,7 @@ public final class MacViewerModel: ObservableObject {
                     self?.activeTransitionEffect = .none
                 }
 
-                if !keepsMessage { self?.diagnostic = nil }
+                if !keepsMessage, self?.saysGivenUp != true { self?.diagnostic = nil }
                 self?.currentImage = nil
                 self?.currentSurface = frame
                 if let entryID = self?.session.currentEntry?.id {
@@ -1520,9 +1531,9 @@ public final class MacViewerModel: ObservableObject {
                 self?.currentSurface = nil
                 self?.currentInfo = nil
                 if let desc = activeEntryDescriptor, desc.isEncrypted, err == .decodeFailed {
-                    self?.pendingEncryptedArchiveURL = url
-                    self?.archivePasswordFailure = .key("error.archiveWrongPassword")
-                } else if !keepsMessage {
+                    self?.waitingPasswordURL = url
+                    self?.askForWaitingPassword()
+                } else if !keepsMessage, self?.saysGivenUp != true {
                     self?.diagnostic = .error(err)
                 }
             } catch {
@@ -1530,7 +1541,7 @@ public final class MacViewerModel: ObservableObject {
                 self?.currentImage = nil
                 self?.currentSurface = nil
                 self?.currentInfo = nil
-                if !keepsMessage { self?.diagnostic = .error(.helperCrashed) }
+                if !keepsMessage, self?.saysGivenUp != true { self?.diagnostic = .error(.helperCrashed) }
             }
         }
     }

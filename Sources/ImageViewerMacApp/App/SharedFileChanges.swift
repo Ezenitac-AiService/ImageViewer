@@ -116,6 +116,7 @@ extension MacViewerModel {
             diagnostic = .key("batch.busy")
             return false
         }
+        gallery.giveUpLooks()
         return true
     }
 
@@ -469,8 +470,37 @@ extension MacViewerModel {
         batchTrashConfirmation = nil
         newFolderPrompt = nil
         promptFiles = WatchedFiles()
+        cancelOpeningAddress()
         cancelRename()
         if pendingEncryptedArchiveURL != nil { clearActiveArchivePassword() }
+        gallery.giveUpLooks()
+    }
+
+    /// Every prompt calls this before it opens, except the first question for the password of an archive that has just
+    /// opened, which has ended everything else already. Whatever would still show something else in this tab ends, so that
+    /// no key meant for the prompt reaches another file (Constitution VII, `019` T170).
+    func makeWayForPrompt() {
+        stopSlideshow()
+        let wasMoving = gallery.giveUpLooks()
+        if let opening = archiveOpening {
+            archiveOpening = nil
+            diagnostic = .key("archive.opening.givenUp", name: opening.name)
+        } else if wasMoving {
+            diagnostic = .key("container.givenUp")
+        } else {
+            return
+        }
+        saysGivenUp = true
+    }
+
+    /// Asks again for the password that was wrong. Nobody asked for this prompt just now, so it gives nothing up: it waits
+    /// for what the user is opening, and comes when that has shown nothing else (`019` T170).
+    func askForWaitingPassword() {
+        guard let url = waitingPasswordURL, !isOpeningArchive, !gallery.isLooking, !hasOpenPrompt, !isTabHidden else { return }
+        waitingPasswordURL = nil
+        makeWayForPrompt()
+        pendingEncryptedArchiveURL = url
+        archivePasswordFailure = .key("error.archiveWrongPassword")
     }
 
     // MARK: A lost folder
