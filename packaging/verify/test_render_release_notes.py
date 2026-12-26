@@ -52,7 +52,7 @@ class ReleaseNotesTests(unittest.TestCase):
         bad = "27.3\n# Fake [a](https://example.com) @VERSION@"
         cases = [launch(**{name: value}) for name in parts.PROVEN for value in (False, None, "true", 1)]
         cases += [launch(status="fail"), launch(os_version=bad), launch(os_version=["27.3"]), launch(os_version="٢٧.٣"), launch(status=bad), launch(mac_model=bad),
-                  launch(NEO), launch(note=bad), {"status": "pass"}, [], "damaged", "[" * 100_000]
+                  launch(NEO), launch(note=bad), {"status": "pass"}, [], "damaged", "[" * 100_000, json.dumps(launch()).replace('"status"', '"status": "fail", "status"')]
         for record in cases:
             notes = self.render({PRO: record})
             self.assertIn("MacBook Pro 14-inch (M5): `NOT VERIFIED", notes, str(record)[:200])
@@ -61,9 +61,11 @@ class ReleaseNotesTests(unittest.TestCase):
 
     def test_refuses_another_signature_than_the_one_the_text_describes(self) -> None:
         for model in (PRO, NEO):
-            result, notes = self.run_script({model: launch(model, signing_mode="developer-id")})
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIsNone(notes)
+            for mode in ("developer-id", ["ad-hoc"], {}):
+                result, notes = self.run_script({model: launch(model, signing_mode=mode)})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("FAIL: release-notes.md.in", result.stderr)
+                self.assertIsNone(notes)
 
     def test_refuses_a_version_that_is_none(self) -> None:
         self.assertNotEqual(self.run_script({}, "1.0.0) [a](https://example.com")[0].returncode, 0)

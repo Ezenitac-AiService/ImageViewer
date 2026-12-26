@@ -33,6 +33,8 @@ DEVELOPMENT_MAC = "Mac17,2"
 AUDIT, GITHUB_ACTIONS = "Governance Audit", 15368
 TRIAL = pathlib.Path("dist/release-try")
 LOGS = pathlib.Path(".build/release-build")
+# What was built here for a tag. The files of a draft prove only that they belong together.
+KEPT = pathlib.Path(".build/release-build-records")
 NOTES = "notes.md"
 
 
@@ -133,7 +135,7 @@ def build(copy: pathlib.Path, logs: pathlib.Path, commit: str, version: str, tag
     run = local.Run(copy, logs)
     folder, empty = copy / "dist/release", copy / "dist/no-records"
     for name, command in [
-        ("Packaging", ["env", f"IMAGEVIEWER_VERSION={version}", "bash", "packaging/macos/package-macos.sh"]),
+        ("Packaging", ["env", "-u", "GH_TOKEN", "-u", "GITHUB_TOKEN", f"IMAGEVIEWER_VERSION={version}", "bash", "packaging/macos/package-macos.sh"]),
         ("Bundle and entitlements", ["bash", "packaging/verify/assert-macos-bundle.sh", local.APP]),
         ("Release notes", [sys.executable, "packaging/verify/render-release-notes.py", version, str(empty), str(folder / NOTES)]),
     ]:
@@ -188,7 +190,19 @@ def need_files(draft: dict, expected: Dict[str, str], others: Sequence[str] = ()
             raise Refused(f"{name} is not in the draft as it was sent")
 
 
-def make_draft(root: pathlib.Path, project: str, tag: str, version: str, folder: pathlib.Path) -> None:
+IMMUTABLE = "\"Enable release immutability\" is not turned on, or cannot be read"
+
+
+def is_immutable(root: pathlib.Path, project: str) -> bool:
+    """Whether a published release can no longer be changed. The command reads this setting and never changes it."""
+    try:
+        setting = local.github(root, f"repos/{project}/immutable-releases")
+    except local.GitHubError:
+        return False
+    return isinstance(setting, dict) and setting.get("enabled") is True
+
+
+def make_draft(root: pathlib.Path, project: str, tag: str, commit: str, version: str, folder: pathlib.Path) -> None:
     names = (IMAGE, SUMS, BUILD)
     before = ["--prerelease"] if "-" in version else []
     try:
@@ -198,17 +212,15 @@ def make_draft(root: pathlib.Path, project: str, tag: str, version: str, folder:
         need_files(draft, {name: parts.sha256(folder / name) for name in names})
         if not same_text(draft.get("body"), (folder / NOTES).read_text(encoding="utf-8")) or draft.get("prerelease") is not bool(before):
             raise Refused("the text of the draft is not the one that was sent")
+        if tag_commit(root, project, tag) != commit:
+            raise Refused(f"the tag {tag} was moved meanwhile")
     except (Refused, local.GitHubError) as error:
         raise Refused(f"{error}. An unfinished draft of {tag} may be on GitHub: delete it there before the next try")
-    print(f"\nThe draft of {tag} is on https://github.com/{project}/releases and is not published.\n"
+    print(f"\nSHA-256 of {IMAGE}: {parts.sha256(folder / IMAGE)}")
+    print(f"The draft of {tag} is on https://github.com/{project}/releases and is not published.\n"
           "Download its files with a browser on both checked Macs, and run packaging/verify/release-check.py there.")
-    # The command reads this setting and never changes it.
-    try:
-        setting = local.github(root, f"repos/{project}/immutable-releases")
-    except local.GitHubError:
-        setting = None
-    if not isinstance(setting, dict) or setting.get("enabled") is not True:
-        print("NOTE: \"Enable release immutability\" is not turned on, or cannot be read. Turn it on in the settings before you publish.")
+    if not is_immutable(root, project):
+        print(f"NOTE: {IMMUTABLE}. Turn it on in the settings before you add the records.")
 
 
 # MARK: The records
@@ -236,15 +248,20 @@ def add_records(root: pathlib.Path, project: str, tag: str, folder: pathlib.Path
     commit = tag_commit(root, project, tag)
     if local.output(["git", "rev-parse", "HEAD"], root) != commit or local.changed_files(root):
         raise Refused(f"check out {tag} without changes first, because the text of the release comes from it")
+    if not is_immutable(root, project):
+        # Without it, records could still get into a release that somebody publishes in the same moment.
+        raise Refused(f"{IMMUTABLE}. Turn it on in the settings first")
+    kept = root / KEPT / f"{tag}.json"
+    if not kept.is_file():
+        raise Refused(f"{KEPT / kept.name} is missing. Run this in the folder where {tag} was built; when it is lost, delete the draft and build again")
+    record = parts.checked_build(parts.read_json(kept))
+    if (record["tag"], record["commit"]) != (tag, commit):
+        raise Refused(f"{KEPT / kept.name} names another tag or commit")
     draft = need_draft(root, project, tag)
     names = [name for _, name in parts.CHECKED_MACS.values()]
-    built = next((asset for asset in draft.get("assets") or [] if asset.get("name") == BUILD), {})
-    if not isinstance(built.get("id"), int):
-        raise Refused(f"{BUILD} is not in the draft")
-    record = parts.checked_build(local.github(root, "-H", "Accept: application/octet-stream", f"repos/{project}/releases/assets/{built['id']}"))
-    if (record["tag"], record["commit"]) != (tag, commit):
-        raise Refused(f"{BUILD} of the draft names another tag or commit")
-    # The sums hold the checksum of the build record, which is known here only as GitHub names it.
+    for asset in draft.get("assets") or []:
+        if asset.get("name") in names and asset.get("state") != "uploaded":
+            raise Refused(f"an earlier upload of {asset['name']} did not end; delete this file in the draft on GitHub, and run this again")
     text = json.dumps(record, indent=2) + "\n"
     with tempfile.TemporaryDirectory() as name:
         temporary = pathlib.Path(name)
@@ -252,15 +269,21 @@ def add_records(root: pathlib.Path, project: str, tag: str, folder: pathlib.Path
         (temporary / SUMS).write_text(f"{record['image_sha256']}  {IMAGE}\n{parts.sha256(temporary / BUILD)}  {BUILD}\n", encoding="utf-8")
         expected = {IMAGE: record["image_sha256"], **{file: parts.sha256(temporary / file) for file in (BUILD, SUMS)}}
         need_files(draft, expected, names)
-        records = read_records(folder, record)
+        # What is compared is what is sent, also when somebody changes the folder meanwhile.
+        copies = temporary / "records"
+        copies.mkdir()
+        for path in folder.glob("launch-verification-*.json"):
+            shutil.copyfile(path, copies / path.name)
+        records = read_records(copies, record)
         there = {asset["name"]: asset.get("digest") for asset in draft["assets"] if asset["name"] in names}
         for file, digest in there.items():
             if digest != f"sha256:{parts.sha256(records[file])}":
                 raise Refused(f"the draft holds another {file} already")
-        subprocess.run([sys.executable, str(root / "packaging/verify/render-release-notes.py"), record["version"], str(folder), str(temporary / NOTES)],
+        subprocess.run([sys.executable, str(root / "packaging/verify/render-release-notes.py"), record["version"], str(copies), str(temporary / NOTES)],
                        check=True, stdout=subprocess.DEVNULL)
         new = [str(path) for file, path in records.items() if file not in there]
         if new:
+            need_draft(root, project, tag)
             gh(root, "release", "upload", tag, *new, "--repo", project)
         # Again, because somebody may have published it meanwhile. The text goes to the number of this draft and says nothing about its state.
         need_draft(root, project, tag)
@@ -299,7 +322,7 @@ def main() -> int:
             raise Refused("this needs the development Mac")
         if not re.fullmatch(parts.VERSION, version, re.ASCII) or tag not in ("", f"v{version}"):
             raise Refused("a tag looks like v2.0.0-alpha.2, and a version like 2.0.0-alpha.2")
-        if local.links(root) or (root / LOGS).is_symlink() or (root / TRIAL).is_symlink():
+        if local.links(root) or (root / LOGS).is_symlink() or (root / TRIAL).is_symlink() or (root / KEPT).is_symlink():
             raise Refused("dist or .build holds a link, and this command would write behind it")
         if options.add_records:
             add_records(root, local.project_on_github(root), tag, options.add_records)
@@ -322,7 +345,9 @@ def main() -> int:
                 # The build took a while, and the tag or a check can be another one now.
                 if commit_for_release(root, project, tag, mac) != commit:
                     raise Refused(f"the tag {tag} was moved during the build")
-                make_draft(root, project, tag, version, folder)
+                (root / KEPT).mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(folder / BUILD, root / KEPT / f"{tag}.json")
+                make_draft(root, project, tag, commit, version, folder)
             else:
                 shutil.rmtree(root / TRIAL, ignore_errors=True)
                 (root / TRIAL).parent.mkdir(exist_ok=True)

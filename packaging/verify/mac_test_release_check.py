@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -22,6 +23,11 @@ check = parts.load("release-check")
 LAUNCH = """#!/usr/bin/env bash
 echo "$1" >> "$STARTED"
 xattr -r "$1" >> "$STARTED"
+if [[ -n "${LEAVES:-}" ]]; then
+  ln -s /bin/sleep "$(dirname "$1")/left"
+  "$(dirname "$1")/left" 50 > /dev/null 2>&1 &
+  echo $! > "$LEAVES"
+fi
 cat "$1/Contents/program" >> "$STARTED"
 cp "$RECORD" "$3"
 """
@@ -34,18 +40,33 @@ class Terminal(io.StringIO):
         return True
 
 
+class Waiting(Terminal):
+    """A person who takes a moment, in which something happens."""
+
+    def __init__(self, meanwhile) -> None:
+        super().__init__("yes\n")
+        self.meanwhile = meanwhile
+
+    def readline(self, *size: int) -> str:
+        self.meanwhile()
+        return super().readline(*size)
+
+
 class ReleaseCheckTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
         cls.images = pathlib.Path(folder.name).resolve()
-        for name, extra in (("good", False), ("other", True)):
+        for name, extra in (("good", False), ("other", True), ("link", False)):
             app = cls.images / name / "ImageViewer.app/Contents"
             app.mkdir(parents=True)
             (app / "program").write_text("the program\n", encoding="utf-8")
             if extra:
                 (cls.images / name / "Another.app").mkdir()
+            if name == "link":
+                shutil.move(str(cls.images / name / "ImageViewer.app"), str(cls.images / "elsewhere.app"))
+                (cls.images / name / "ImageViewer.app").symlink_to(cls.images / "elsewhere.app")
             subprocess.run(["hdiutil", "create", "-quiet", "-srcfolder", str(cls.images / name), "-volname", "T", str(cls.images / f"{name}.dmg")], check=True)
             # As a browser marks a download.
             subprocess.run(["xattr", "-w", "com.apple.quarantine", "0083;676d0000;Safari;", str(cls.images / f"{name}.dmg")], check=True)
@@ -55,7 +76,8 @@ class ReleaseCheckTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = pathlib.Path(folder.name).resolve()
         self.project = stand_ins.Project(self.folder)
-        self.commit = self.project.commit({"packaging/verify/launch-check.sh": LAUNCH})
+        self.commit = self.project.commit({"packaging/verify/launch-check.sh": LAUNCH,
+                                           "packaging/verify/assert-macos-bundle.sh": 'cat "$1/Contents/program" > "$BUNDLE"\nexit "${BUNDLE_CHECK_ENDS:-0}"\n'})
         self.started, self.record = self.folder / "started", self.folder / "record"
         self.record.write_text(json.dumps(RECORD), encoding="utf-8")
         self.files = self.folder / "files"
@@ -70,15 +92,17 @@ class ReleaseCheckTests(unittest.TestCase):
         (self.files / parts.BUILD).write_text(json.dumps(build), encoding="utf-8")
         (self.files / parts.SUMS).write_text("".join(f"{parts.sha256(self.files / name)}  {name}\n" for name in (parts.IMAGE, parts.BUILD)), encoding="utf-8")
 
-    def run_command(self, answer: str = "yes\n", terminal: bool = True, model: str = "Mac17,2", program: str = "/nobody has this") -> tuple:
+    def run_command(self, answer: str = "yes\n", terminal: bool = True, model: str = "Mac17,2", program: str = "/nobody has this", stdin: object = None,
+                    **environment: str) -> tuple:
         out = Terminal() if terminal else io.StringIO()
         real = check.local.output
         with contextlib.ExitStack() as stack:
             for patch in (mock.patch.object(check, "__file__", str(self.project.root / "packaging/verify/release-check.py")), mock.patch.object(check, "PROGRAM", program.encode()),
                           mock.patch.object(check.local, "output", lambda command, *rest: model if command[0] == "sysctl" else real(command, *rest)),
                           mock.patch.object(check.local, "end_cleanly"), mock.patch.object(sys, "argv", ["release-check.py", str(self.files)]),
-                          mock.patch.object(sys, "stdin", Terminal(answer) if terminal else io.StringIO(answer)), mock.patch.object(tempfile, "tempdir", str(self.folder)),
-                          mock.patch.dict(os.environ, {**self.project.environment, "STARTED": str(self.started), "RECORD": str(self.record)}),
+                          mock.patch.object(sys, "stdin", stdin or Terminal(answer) if terminal else io.StringIO(answer)), mock.patch.object(tempfile, "tempdir", str(self.folder)),
+                          mock.patch.dict(os.environ, {**self.project.environment, "STARTED": str(self.started), "RECORD": str(self.record),
+                                                       "BUNDLE": str(self.folder / "bundle"), **environment}),
                           contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
                 stack.enter_context(patch)
             code = check.main()
@@ -166,10 +190,34 @@ class ReleaseCheckTests(unittest.TestCase):
             self.release()
             (self.files / name).unlink()
             self.refuses(f"{name} is missing")
-        self.release(image="other")
-        code, text = self.run_command()
-        self.assertEqual((code, self.started.exists()), (1, False), text)
-        self.assertIn("something else than the app", text)
+        for image in ("other", "link"):
+            self.release(image=image)
+            self.refuses(f"{parts.IMAGE} holds something else than the app")
+
+    def test_starts_the_image_that_was_compared(self) -> None:
+        def exchange() -> None:
+            shutil.copyfile(self.images / "other.dmg", self.files / parts.IMAGE)
+
+        before = parts.sha256(self.files / parts.IMAGE)
+        code, text = self.run_command(stdin=Waiting(exchange))
+        self.assertEqual(code, 0, text)
+        self.assertNotEqual(parts.sha256(self.files / parts.IMAGE), before)
+        self.assertEqual(json.loads((self.files / "launch-verification-macbook-pro-m5.json").read_text(encoding="utf-8"))["image_sha256"], before)
+
+    def test_checks_the_bundle_before_the_start(self) -> None:
+        code, text = self.run_command(BUNDLE_CHECK_ENDS="1")
+        self.assertEqual((code, self.started.exists(), list(self.files.glob("launch-*"))), (1, False, []), text)
+        self.assertEqual((self.folder / "bundle").read_text(encoding="utf-8"), "the program\n")
+
+    def test_looks_again_for_the_open_app_and_leaves_nothing(self) -> None:
+        with mock.patch.object(check, "need_closed_app", side_effect=[None, parts.Refused("ImageViewer is open")]):
+            self.refuses("ImageViewer is open")
+        code, text = self.run_command(LEAVES=str(self.folder / "left"))
+        self.assertEqual(code, 0, text)
+        with self.assertRaises(ProcessLookupError):
+            for _ in range(20):
+                os.kill(int((self.folder / "left").read_text(encoding="utf-8")), 0)
+                time.sleep(0.1)
 
     def test_refuses_another_commit_and_another_mac(self) -> None:
         self.refuses("releases are not checked on this Mac", model="Mac17,3")

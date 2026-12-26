@@ -65,8 +65,8 @@ python3 packaging/verify/release-build.py --try 2.0.0-alpha.2
 python3 packaging/verify/release-check.py dist/release-try
 ```
 
-Expected: `PASS`, and `launch-verification-macbook-pro-m5.json` in that folder with `window_onscreen`, `picture_shown`, and `clean_end` all `true`. The check removes the mark of a download from its own temporary copy, so it does not show the warning at the first opening.
-A record that exists already is not replaced. The steps for a real release belong to T158.
+Expected: `PASS`, and `launch-verification-macbook-pro-m5.json` in that folder with `window_onscreen`, `picture_shown`, and `clean_end` all `true`. The check starts a private copy without the mark of a download, so it does not show the warning at the first opening.
+A record that exists already is not replaced. The steps for a real release belong to T158. `--add-records` needs `.build/release-build-records` of the folder in which the release was built, so do not delete `.build` there between the draft and the publication.
 
 ## Daily-use Mac (time and memory limits)
 

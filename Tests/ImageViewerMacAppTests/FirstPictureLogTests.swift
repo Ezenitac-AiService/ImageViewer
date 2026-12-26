@@ -28,6 +28,51 @@ struct FirstPictureLogTests {
         #expect(drawn.withLock { $0 } > 0)
     }
 
+    @Test("A canvas reports to the log only in a window that macOS asked for", .enabled(if: MTLCreateSystemDefaultDevice() != nil))
+    func onlyWhenAsked() throws {
+        let host = CanvasHostNSView(frame: NSRect(x: 0, y: 0, width: 320, height: 240))
+        guard host.isUsingMetal else { return }
+        let metalView = try #require(host.subviews.compactMap { $0 as? MTKView }.first)
+        let renderer = try #require(metalView.delegate as? MetalImageRenderer)
+        #expect(renderer.pictureWasDrawn == nil)
+        host.reportsPicture = true
+        #expect(renderer.pictureWasDrawn != nil)
+        host.reportsPicture = false
+        #expect(renderer.pictureWasDrawn == nil)
+    }
+
+    @Test("Only the window of the file that macOS opens reports it, never a restored one", arguments: [FinderOpenTarget.newWindow, .newTab])
+    func restoredWindowsDoNotCount(target: FinderOpenTarget) async throws {
+        let restore = WindowRestoreTests()
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update {
+            $0.restoreWindowsAndTabs = true
+            $0.finderOpenTarget = target
+        }
+        f.coordinator.open([f.files.a])
+        f.coordinator.saveWindows()
+        let next = restore.nextRun(f)
+        defer { restore.close(next) }
+        next.open([f.files.b])
+        next.finishLaunching()
+        #expect(await waitUntil { next.restoring == nil && next.controllers.count == 2 })
+        let reporting = next.sessions.filter(\.wasOpenedByMacOS)
+        #expect(reporting.map { $0.place?.url.lastPathComponent } == [f.files.b.lastPathComponent])
+        // The mark reaches the canvas in the view of each window or tab.
+        for controller in next.controllers {
+            controller.model.viewMode = .singleImage
+            controller.window.tabGroup?.selectedWindow = controller.window
+            next.updateVisibility()
+            let isAsked = controller.model.wasOpenedByMacOS
+            #expect(await waitUntil { canvas(in: controller.window.contentView)?.reportsPicture == isAsked })
+        }
+    }
+
+    private func canvas(in view: NSView?) -> CanvasHostNSView? {
+        (view as? CanvasHostNSView) ?? view?.subviews.lazy.compactMap { self.canvas(in: $0) }.first
+    }
+
     @Test("The log of the system gets one entry, without the name of a file")
     func writesOneEntry() throws {
         let start = Date.now

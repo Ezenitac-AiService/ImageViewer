@@ -56,13 +56,17 @@ def add(release, names):
         number = 100 + len(files)
         files[str(number)] = content.decode("utf-8", "replace")
         release["assets"].append({"id": number, "name": path.name, "size": len(content), "state": "uploaded", "digest": "sha256:" + hashlib.sha256(content).hexdigest()})
-        if "ends halfway" in faults:
+        if "unfinished" in faults:
+            release["assets"][-1]["state"] = "starter"
+        if "ends halfway" in faults or "unfinished" in faults and words[1] == "upload":
             end(problem="connection lost")
 
 if words[:2] == ["release", "create"]:
     assert words[words.index("--repo") + 1] == slug and "--draft" in words and "--verify-tag" in words
     release = {"id": 7, "tag_name": words[2], "draft": "publishes" not in faults, "prerelease": "--prerelease" in words, "assets": [],
-               "name": words[words.index("--title") + 1], "body": pathlib.Path(words[words.index("--notes-file") + 1]).read_text()}
+               "name": words[words.index("--title") + 1], "body": pathlib.Path(words[words.index("--notes-file") + 1]).read_text() + ("x" if "another text" in faults else "")}
+    if "moves the tag" in faults:
+        answers[f"repos/{slug}/git/ref/tags/{words[2]}"] = {"object": {"type": "commit", "sha": "a" * 40}}
     listed.insert(0, release)
     add(release, [word for word in words[3:words.index("--repo")]])
     end()
@@ -79,11 +83,15 @@ if "PATCH" in words:
     field = words[words.index("-F") + 1]
     assert field.startswith("body=@") and words.count("-F") == 1
     release = next(release for release in listed if path == f"repos/{slug}/releases/{release['id']}")
-    release["body"] = pathlib.Path(field[6:]).read_text()
+    release["body"] = pathlib.Path(field[6:]).read_text() + ("x" if "another text" in faults else "")
     end(release)
 assert not {"-X", "-f", "-F"} & set(words), words
-if "/releases/assets/" in path:
-    end(files[path.rsplit("/", 1)[1]])
+if "published before the upload" in faults and path.endswith("&page=1"):
+    # Right after the first look at it.
+    faults.remove("published before the upload")
+    before = json.dumps(listed)
+    listed[0]["draft"] = False
+    end(before)
 end(answers[path]) if answers.get(path) is not None else end(problem="no answer")
 '''
 PACKAGE = """#!/usr/bin/env bash
@@ -110,6 +118,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.root = self.project.root
         real = {f"packaging/verify/{name}": (HERE / name).read_text(encoding="utf-8") for name in ("render-release-notes.py", "release_parts.py")}
         real["packaging/release-notes.md.in"] = (HERE.parent / "release-notes.md.in").read_text(encoding="utf-8")
+        real["packaging/verify/assert-macos-bundle.sh"] = 'echo "bundle check" "$@" >> "$STAND_IN_CALLS"\nexit "${BUNDLE_CHECK_ENDS:-0}"\n'
         self.commit = self.project.commit({**real, "packaging/macos/package-macos.sh": PACKAGE})
         self.project.git("tag", TAG)
         self.answer(f"git/ref/tags/{TAG}", {"object": {"type": "commit", "sha": self.commit}})
@@ -184,6 +193,10 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertEqual(draft["body"].count("not checked yet"), 2)
         self.assertEqual(len(self.sent()), 1)
         self.assertNotIn("NOTE", text)
+        # What the user can compare, and what --add-records compares.
+        self.assertIn(checksum, text)
+        self.assertEqual((self.root / release.KEPT / f"{TAG}.json").read_text(encoding="utf-8"), files["102"])
+        self.assertIn(f"bundle check {release.local.APP}", self.project.calls.read_text(encoding="utf-8"))
 
     def test_a_version_without_a_suffix_is_no_prerelease(self) -> None:
         self.project.git("tag", "v2.0.0")
@@ -287,18 +300,32 @@ class ReleaseBuildTests(unittest.TestCase):
     def test_refuses_a_failed_step_and_a_changed_copy(self) -> None:
         self.refuses("Packaging failed", DURING_BUILD="exit 1")
         self.refuses("changed during the build", DURING_BUILD="echo changed > source")
+        self.refuses("Bundle and entitlements failed", BUNDLE_CHECK_ENDS="1")
+
+    def test_the_settings_of_git_and_the_shell_do_not_reach_the_build(self) -> None:
+        home, trace = self.folder / "home", self.folder / "trace"
+        (home / "hooks").mkdir(parents=True)
+        hook = home / "hooks/post-checkout"
+        hook.write_text(f'#!/bin/sh\necho hook >> "{trace}"\n', encoding="utf-8")
+        hook.chmod(0o755)
+        (home / ".gitconfig").write_text(f'[core]\n\thooksPath = "{home}/hooks"\n', encoding="utf-8")
+        code = f'echo "${{GH_TOKEN:-}}${{GITHUB_TOKEN:-}}${{SDKROOT:-}}${{BASH_ENV:-}}" >> "{trace}"'
+        code, text = self.run_command(TAG, HOME=str(home), DURING_BUILD=code, GH_TOKEN="a", GITHUB_TOKEN="b", SDKROOT="c", BASH_ENV="d")
+        self.assertEqual((code, trace.read_text(encoding="utf-8")), (0, "\n"), text)
 
     def test_refuses_a_link_in_place_of_its_folders(self) -> None:
         (self.root / "dist").symlink_to(self.folder)
         self.refuses("holds a link")
 
     def test_what_github_did_wrong_is_no_success(self) -> None:
-        for fault, reason in (("damaged upload", "as it was sent"), ("ends halfway", "connection lost"), ("publishes", "not exactly one draft")):
+        for fault, reason in (("damaged upload", "as it was sent"), ("ends halfway", "connection lost"), ("publishes", "not exactly one draft"),
+                              ("unfinished", "as it was sent"), ("another text", "the text of the draft"), ("moves the tag", "different commits")):
             self.project.change(answers={**self.project.known()["answers"], LIST: []}, files={}, faults=[fault])
             code, text = self.run_command(TAG)
             self.assertEqual(code, 1, text)
             self.assertIn(reason, text)
             self.assertIn("An unfinished draft", text)
+            self.answer(f"git/ref/tags/{TAG}", {"object": {"type": "commit", "sha": self.commit}})
 
     # MARK: The trial
 
@@ -353,6 +380,42 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertEqual(self.run_command(TAG, "--add-records", folder)[0], 0)
         self.assertEqual(len(self.releases()[0]["assets"]), 5)
 
+    def test_says_what_to_do_about_an_unfinished_file(self) -> None:
+        folder = self.records(self.draft())
+        self.project.change(faults=["unfinished"])
+        self.assertEqual(self.run_command(TAG, "--add-records", folder)[0], 1)
+        self.project.change(faults=[])
+        self.add_refused("did not end; delete this file in the draft", folder)
+
+    def test_what_github_did_wrong_with_the_records_is_no_success(self) -> None:
+        folder = self.records(self.draft())
+        before = self.project.known()
+        for fault, reason in (("damaged upload", "as it was sent"), ("another text", "the text of the draft")):
+            self.project.change(**{**before, "faults": [fault]})
+            code, text = self.run_command(TAG, "--add-records", folder)
+            self.assertEqual(code, 1, text)
+            self.assertIn(reason, text)
+
+    def test_adds_nothing_to_a_release_that_can_be_changed_or_was_published(self) -> None:
+        folder = self.records(self.draft())
+        self.project.change(faults=["published before the upload"])
+        self.add_refused("published already", folder)
+        for answer in ({"enabled": False}, {}, None):
+            self.answer("immutable-releases", answer)
+            self.add_refused("release immutability", folder)
+
+    def test_needs_what_was_kept_of_the_build(self) -> None:
+        build = self.draft()
+        folder, kept = self.records(build), self.root / release.KEPT / f"{TAG}.json"
+        for change in ({"tag": "v2.0.0", "version": "2.0.0"}, {"commit": "a" * 40}):
+            kept.write_text(json.dumps({**build, **change}), encoding="utf-8")
+            self.add_refused("names another tag or commit", folder)
+        # Another image than the one built here, also when the files of the draft belong together.
+        kept.write_text(json.dumps({**build, "image_sha256": "a" * 64}), encoding="utf-8")
+        self.add_refused("is not in the draft as it was sent", folder)
+        kept.unlink()
+        self.add_refused("where v2.0.0-alpha.2 was built", folder)
+
     def add_refused(self, reason: str, folder: str) -> None:
         before = len(self.sent())
         code, text = self.run_command(TAG, "--add-records", folder)
@@ -373,8 +436,9 @@ class ReleaseBuildTests(unittest.TestCase):
         neo.with_name("launch-verification-second.json").unlink()
         neo.unlink()
         self.add_refused("no record of: MacBook Neo", folder)
-        neo.write_text("damaged", encoding="utf-8")
-        self.add_refused("cannot be read", folder)
+        for damaged in ("damaged", json.dumps(launch("Mac17,5", build)).replace('"status"', '"status": "/Users/someone", "status"')):
+            neo.write_text(damaged, encoding="utf-8")
+            self.add_refused("cannot be read", folder)
 
     def test_never_changes_a_published_or_another_release(self) -> None:
         folder = self.records(self.draft())

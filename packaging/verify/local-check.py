@@ -271,11 +271,17 @@ def output(command: Sequence[str], root: Optional[pathlib.Path] = None) -> str:
     return subprocess.run(command, cwd=root, check=True, capture_output=True, text=True).stdout.strip("\n")
 
 
+# DEVELOPER_DIR stays, because the record names the Xcode that it chooses.
+FOREIGN = {"IMAGEVIEWER_VERSION", "MACOS_SIGNING_IDENTITY", "SDKROOT", "TOOLCHAINS", "SWIFT_EXEC", "BASH_ENV", "ENV", "CDPATH", "GREP_OPTIONS", "PYTHONPATH"}
+
+
 def clean_environment() -> None:
     """Takes away what the shell or a hook of Git may have set, and what would change the run without a word in the record."""
     for name in list(os.environ):
-        if name.startswith("GIT_") or name in ("IMAGEVIEWER_VERSION", "MACOS_SIGNING_IDENTITY"):
+        if name.startswith(("GIT_", "DYLD_")) or name in FOREIGN:
             del os.environ[name]
+    # A hook or a filter in the settings of the user could change the files of the new copy, and Git would not show it.
+    os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
 
 def end_cleanly() -> None:

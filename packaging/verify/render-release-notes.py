@@ -43,7 +43,7 @@ def main() -> int:
             record = parts.read_json(directory / name)
         except parts.Refused:
             continue
-        if isinstance(record, dict) and record.get("signing_mode", "ad-hoc") not in SIGNING:
+        if isinstance(record, dict) and str(record.get("signing_mode", "ad-hoc")) not in SIGNING:
             print("FAIL: release-notes.md.in and FIRST_LAUNCH describe an ad-hoc app, but a record says something else. Correct them first.", file=sys.stderr)
             return 1
     checks = "\n".join(f"  - {title}: `{status(directory, model, name)}`" for model, (title, name) in parts.CHECKED_MACS.items())

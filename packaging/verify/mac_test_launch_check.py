@@ -50,7 +50,7 @@ class LaunchCheckTests(unittest.TestCase):
         subprocess.run(["clang", str(root / "a.c"), "-o", str(root / "program")], check=True)
         (root / "programs").mkdir()
         start = '"$(cd "$3" && pwd -P)/Contents/MacOS/ImageViewerMacApp" >/dev/null 2>&1 &\necho $! > "$NOTE"'
-        probe = 'if [[ "$3" == end ]]; then kill -USR1 "$2"; else echo "onscreen=${WINDOWS:-1}"; fi'
+        probe = 'if [[ "$3" == end ]]; then kill -USR1 "$2"; elif [[ -n "$BROKEN" ]]; then echo "error in print(\\"onscreen=(count)\\")"; exit 1; else [[ "${WINDOWS:-1}" -ge 1 ]]; fi'
         for name, code in (("swift", probe), ("open", start)):
             (root / "programs" / name).write_text(f"#!/bin/bash\n{code}\n", encoding="utf-8")
             (root / "programs" / name).chmod(0o755)
@@ -96,6 +96,7 @@ class LaunchCheckTests(unittest.TestCase):
     def test_fails_without_each_of_the_three(self) -> None:
         self.check_all([
             ("no window", {"WINDOWS": "0"}, [False, True, True]),
+            ("probe that does not compile", {"BROKEN": "1"}, [False, True, True]),
             ("damaged picture", {"NO_PICTURE": "1"}, [True, False, True]),
             ("another entry", {"CATEGORY": "other"}, [True, False, True]),
             ("does not quit", {"STAYS": "1"}, [True, True, False]),

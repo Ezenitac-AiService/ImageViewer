@@ -57,9 +57,16 @@ def wrong_fields(found: object, texts: Dict[str, str], answers: tuple = ()) -> L
     return wrong + (["a field that is not known"] if set(found) - set(texts) - set(answers) else [])
 
 
+def once(pairs: List[tuple]) -> dict:
+    """Python would take the last value of a name that stands twice, and the first one would go into the release unseen."""
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("a name stands twice")
+    return dict(pairs)
+
+
 def read_json(path: pathlib.Path) -> object:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=once)
     except (OSError, ValueError, RecursionError) as error:
         raise Refused(f"{path.name} cannot be read: {type(error).__name__}")
 

@@ -129,6 +129,7 @@ struct ViewerWindowRoot: View {
     var body: some View {
         MainViewerView(model: model)
             .environment(\.hoverTooltipsEnabled, model.settings.hoverTooltipsEnabled)
+            .environment(\.wasOpenedByMacOS, model.wasOpenedByMacOS)
             .frame(minWidth: ViewerWindowController.minContentSize.width, maxWidth: .infinity,
                    minHeight: ViewerWindowController.minContentSize.height, maxHeight: .infinity)
     }

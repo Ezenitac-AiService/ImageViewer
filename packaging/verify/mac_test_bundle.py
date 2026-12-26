@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 APP, HELPER = "Contents/MacOS/ImageViewerMacApp", "Contents/XPCServices/DecoderService.xpc/Contents/MacOS/ImageViewerDecoderService"
@@ -77,7 +78,9 @@ class BundleTests(unittest.TestCase):
         for text in ("/Users/someone/project", "/private/var/folders/aa/bb/T/project", "/var/folders/aa", "/private/tmp/project", f"{self.root}/a.o", f"{pathlib.Path.home()}/a"):
             note.write_bytes(b"\0a" + os.fsencode(text) + b"\0")
             self.sign()
-            result = self.check()
+            # Without the correction, this setting would make every search end without a result.
+            with mock.patch.dict(os.environ, {"GREP_OPTIONS": "--exclude=*"}):
+                result = self.check()
             self.assertNotEqual(result.returncode, 0, text)
             self.assertIn("Contents/Resources/note", result.stderr)
             # The message can go into a public record.

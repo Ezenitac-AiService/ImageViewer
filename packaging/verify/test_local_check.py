@@ -987,7 +987,8 @@ class ProjectTests(unittest.TestCase):
                             os.kill(int(note.read_text(encoding="utf-8")), signal.SIGKILL)
 
     def test_nothing_of_the_shell_changes_the_app_without_a_word(self) -> None:
-        names = {"GIT_DIR": "a", "GIT_NO_REPLACE_OBJECTS": "1", "IMAGEVIEWER_VERSION": "9.9.9", "MACOS_SIGNING_IDENTITY": "a"}
+        names = {"GIT_DIR": "a", "GIT_NO_REPLACE_OBJECTS": "1", "IMAGEVIEWER_VERSION": "9.9.9", "MACOS_SIGNING_IDENTITY": "a",
+                 "SDKROOT": "a", "TOOLCHAINS": "a", "BASH_ENV": "a", "GREP_OPTIONS": "a", "PYTHONPATH": "a", "DYLD_INSERT_LIBRARIES": "a"}
         with mock.patch.dict(os.environ, {**names, "IMAGEVIEWER_OTHER": "a"}):
             self.checker.clean_environment()
             self.assertEqual([name for name in names if name in os.environ], [])

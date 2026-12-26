@@ -107,8 +107,7 @@ if [[ -z "${APP_PID}" ]]; then
 fi
 
 for _ in $(seq 1 15); do
-  PROBE_OUT="$(swift "${PROBE_SWIFT}" "${APP_PID}" 2>&1 || true)"
-  if [[ "${PROBE_OUT}" == *"onscreen="* && "${PROBE_OUT}" != *"onscreen=0"* ]]; then
+  if swift "${PROBE_SWIFT}" "${APP_PID}" >/dev/null 2>&1; then
     WINDOW_OK="true"
     break
   fi
@@ -116,7 +115,8 @@ for _ in $(seq 1 15); do
 done
 [[ "${WINDOW_OK}" == "true" ]] || echo "FAIL: no window of the app is on screen" >&2
 
-# The app writes one entry into the log of the system after the GPU has drawn the first picture (FirstPictureLog.swift). `log` alone is
+# The app writes one entry into the log of the system after the GPU has drawn the first
+# picture of what macOS asked it to open, not of a window that was restored (FirstPictureLog.swift). `log` alone is
 # a command of zsh. Only an administrator can read the log.
 ENTRY="processID == ${APP_PID} AND subsystem == \"com.ezenitac.imageviewer\" AND category == \"launch\" AND eventMessage == \"first picture drawn\""
 LOG_OUT=""
@@ -151,7 +151,7 @@ fi
 if [[ "${END_OK}" == "true" ]]; then
   APP_PID=""
   STARTED=""
-  # macOS writes the report of a crash a moment later.
+  # macOS writes the report of a crash a moment later, within 0.6 s in three trials with a small program.
   sleep 3
 fi
 NEW_REPORTS="$(reports | grep -vxF -e "${REPORTS_BEFORE:-none}" || true)"

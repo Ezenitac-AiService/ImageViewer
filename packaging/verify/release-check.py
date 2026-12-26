@@ -4,8 +4,9 @@
     python3 packaging/verify/release-check.py <folder>
 
 The folder holds the files of the draft, or dist/release-try. Run it from the checked-out commit of the tag, in a terminal; over SSH
-with `ssh -t`. It needs no login. It starts the released app itself, not a copy with another identifier, and that can lose the saved
-windows and tabs of the app in daily use. So it asks first, and only a person can answer.
+with `ssh -t`. It needs no login. The checksums come from the same draft as the image, so they prove only that these files belong together. It starts the released app itself, not a copy with another identifier, and that can lose the saved
+windows and tabs of the app in daily use. So it asks first in a terminal, and only a person
+may answer, never a script or an agent.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import tempfile
 from typing import Iterator
 
 import release_parts as parts
-from release_parts import BUILD, IMAGE, Refused
+from release_parts import BUILD, IMAGE, SUMS, Refused
 
 local = parts.load("local-check")
 
@@ -55,29 +56,39 @@ def need_yes() -> None:
 
 @contextlib.contextmanager
 def app_of(image: pathlib.Path) -> Iterator[pathlib.Path]:
-    """The app of the image in a new folder, without the mark of a download. With it macOS would ask a person first, or start the app at
-    another place. Only this copy lacks the mark, and its checksum was compared. The maintainer tries the first opening by hand."""
-    with tempfile.TemporaryDirectory(prefix="imageviewer-release-check-") as name:
-        folder = pathlib.Path(name).resolve()
-        mounted = folder / "image"
-        mounted.mkdir()
-        subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", str(mounted), str(image)],
-                       check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
-        try:
-            if sorted(path.name for path in mounted.iterdir() if not path.name.startswith(".")) != [APP]:
-                raise Refused(f"{IMAGE} holds something else than the app")
-            subprocess.run(["cp", "-R", str(mounted / APP), str(folder / APP)], check=True)
-            subprocess.run(["xattr", "-d", "-r", "com.apple.quarantine", str(folder / APP)], check=True)
-        finally:
-            subprocess.run(["hdiutil", "detach", "-force", str(mounted)], check=True, stdout=subprocess.DEVNULL, start_new_session=True)
-        try:
-            yield folder / APP
-        finally:
-            local.stop_below(folder)
+    """The app of the image, beside it."""
+    folder = image.parent
+    mounted = folder / "mounted"
+    mounted.mkdir()
+    subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", str(mounted), str(image)],
+                   check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+    try:
+        if [path.name for path in mounted.iterdir() if not path.name.startswith(".")] != [APP] or (mounted / APP).is_symlink():
+            raise Refused(f"{IMAGE} holds something else than the app")
+        subprocess.run(["cp", "-R", str(mounted / APP), str(folder / APP)], check=True)
+    finally:
+        subprocess.run(["hdiutil", "detach", "-force", str(mounted)], check=True, stdout=subprocess.DEVNULL, start_new_session=True)
+    try:
+        yield folder / APP
+    finally:
+        local.stop_below(folder)
 
 
 def check(root: pathlib.Path, folder: pathlib.Path) -> bool:
-    build = parts.files_of_release(folder)
+    with tempfile.TemporaryDirectory(prefix="imageviewer-release-check-") as name:
+        # Only this copy is compared and started, so nobody can exchange a file while the question waits. It has the content alone and not
+        # the mark of a download. With it macOS would ask a person first, or start the app at another place. The maintainer tries the first
+        # opening by hand.
+        copy = pathlib.Path(name).resolve()
+        for file in (IMAGE, SUMS, BUILD):
+            if (folder / file).is_file():
+                # Every tool of macOS that copies files, also `shutil`, would bring the mark along.
+                (copy / file).write_bytes((folder / file).read_bytes())
+        return check_copy(root, folder, copy)
+
+
+def check_copy(root: pathlib.Path, folder: pathlib.Path, copy: pathlib.Path) -> bool:
+    build = parts.files_of_release(copy)
     if local.output(["git", "rev-parse", "HEAD"], root) != build["commit"] or local.changed_files(root):
         raise Refused(f"check out {build['tag'] or build['commit'][:12]} without changes first, because the check has to be the one of this release")
     model = local.output(["sysctl", "-n", "hw.model"])
@@ -89,7 +100,7 @@ def check(root: pathlib.Path, folder: pathlib.Path) -> bool:
         raise Refused(f"{path.name} exists already; look at it, and move it away for another check")
     need_closed_app()
     need_yes()
-    with app_of(folder / IMAGE) as app:
+    with app_of(copy / IMAGE) as app:
         subprocess.run(["bash", "packaging/verify/assert-macos-bundle.sh", str(app)], cwd=root, check=True)
         need_closed_app()
         started = app.parent / "launch.json"

@@ -2,6 +2,8 @@
 # Asserts arm64-only architecture, LSMinimumSystemVersion=27.3, strict codesign,
 # and least-privilege App Sandbox entitlements (Constitution v7.0.0, macOS 27.3+ baseline).
 set -euo pipefail
+# It could let grep pass over the files that it has to read.
+unset GREP_OPTIONS
 
 EXPECTED_MIN_OS="27.3"
 
