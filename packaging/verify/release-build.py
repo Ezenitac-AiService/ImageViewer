@@ -6,7 +6,8 @@
     python3 packaging/verify/release-build.py --try 2.0.0-alpha.2                    builds the present commit in the same way, without
                                                                                      a tag and without GitHub, into dist/release-try
 
-It never publishes and never changes a published release. Only the maintainer publishes. It uses the login of `gh`, and neither shows
+It never publishes, and it changes nothing once it sees that a release is published. Only the maintainer publishes, and never while
+this command runs: GitHub lets the text of a published release be changed, also with immutable releases. It uses the login of `gh`, and neither shows
 nor stores it.
 """
 
@@ -257,6 +258,7 @@ def add_records(root: pathlib.Path, project: str, tag: str, folder: pathlib.Path
     record = parts.checked_build(parts.read_json(kept))
     if (record["tag"], record["commit"]) != (tag, commit):
         raise Refused(f"{KEPT / kept.name} names another tag or commit")
+    print(f"Do not publish {tag} before this command has ended.", flush=True)
     draft = need_draft(root, project, tag)
     names = [name for _, name in parts.CHECKED_MACS.values()]
     for asset in draft.get("assets") or []:
@@ -285,7 +287,8 @@ def add_records(root: pathlib.Path, project: str, tag: str, folder: pathlib.Path
         if new:
             need_draft(root, project, tag)
             gh(root, "release", "upload", tag, *new, "--repo", project)
-        # Again, because somebody may have published it meanwhile. The text goes to the number of this draft and says nothing about its state.
+        # Again, because somebody may have published it meanwhile. In the moment between this and the change GitHub would still take the text,
+        # so the user is asked not to publish now. The text goes to the number of this draft and says nothing about its state.
         need_draft(root, project, tag)
         gh(root, "api", "-X", "PATCH", f"repos/{project}/releases/{draft['id']}", "-F", f"body=@{temporary / NOTES}")
         draft = need_draft(root, project, tag)

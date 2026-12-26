@@ -309,8 +309,12 @@ class ReleaseBuildTests(unittest.TestCase):
         hook.write_text(f'#!/bin/sh\necho hook >> "{trace}"\n', encoding="utf-8")
         hook.chmod(0o755)
         (home / ".gitconfig").write_text(f'[core]\n\thooksPath = "{home}/hooks"\n', encoding="utf-8")
-        code = f'echo "${{GH_TOKEN:-}}${{GITHUB_TOKEN:-}}${{SDKROOT:-}}${{BASH_ENV:-}}" >> "{trace}"'
-        code, text = self.run_command(TAG, HOME=str(home), DURING_BUILD=code, GH_TOKEN="a", GITHUB_TOKEN="b", SDKROOT="c", BASH_ENV="d")
+        # Git reads this file also without the settings of the user.
+        (home / "git").mkdir()
+        (home / "git/attributes").write_text("*.in text eol=crlf\n", encoding="utf-8")
+        code = f'grep -q "$(printf "\\r")" packaging/release-notes.md.in && echo attributes >> "{trace}"; mkdir other; echo "${{CPATH:-}}${{GH_TOKEN:-}}${{GITHUB_TOKEN:-}}${{SDKROOT:-}}${{BASH_ENV:-}}" >> "{trace}"'
+        code, text = self.run_command(TAG, HOME=str(home), DURING_BUILD=code, GH_TOKEN="a", GITHUB_TOKEN="b", SDKROOT="c", BASH_ENV="d",
+                                      XDG_CONFIG_HOME=str(home), CPATH="e", **{"BASH_FUNC_mkdir%%": f'() {{ echo function >> "{trace}"; command mkdir "$@"; }}'})
         self.assertEqual((code, trace.read_text(encoding="utf-8")), (0, "\n"), text)
 
     def test_refuses_a_link_in_place_of_its_folders(self) -> None:
@@ -367,6 +371,11 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertTrue(draft["draft"])
         self.assertEqual(len(draft["assets"]), 5)
         self.assertEqual(draft["body"].count("/ pass, macOS 27.3.1"), 2)
+        self.assertIn(f"Do not publish {TAG}", text)
+        # What was compared is sent, and not what stands in the folder by then.
+        (upload,) = [words for words in self.sent() if words[:2] == ["release", "upload"]]
+        self.assertEqual([word for word in upload if word.startswith(folder)], [])
+        self.assertEqual(len([word for word in upload if word.endswith(".json")]), 2)
         # The same again changes no file.
         self.assertEqual(self.run_command(TAG, "--add-records", folder)[0], 0)
         self.assertEqual(self.releases(), [draft])

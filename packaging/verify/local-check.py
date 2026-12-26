@@ -272,16 +272,21 @@ def output(command: Sequence[str], root: Optional[pathlib.Path] = None) -> str:
 
 
 # DEVELOPER_DIR stays, because the record names the Xcode that it chooses.
-FOREIGN = {"IMAGEVIEWER_VERSION", "MACOS_SIGNING_IDENTITY", "SDKROOT", "TOOLCHAINS", "SWIFT_EXEC", "BASH_ENV", "ENV", "CDPATH", "GREP_OPTIONS", "PYTHONPATH"}
+FOREIGN = {"IMAGEVIEWER_VERSION", "MACOS_SIGNING_IDENTITY", "SDKROOT", "TOOLCHAINS", "SWIFT_EXEC", "BASH_ENV", "ENV", "CDPATH", "GREP_OPTIONS", "PYTHONPATH",
+           "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "LIBRARY_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX", "CCC_OVERRIDE_OPTIONS",
+           "MACOSX_DEPLOYMENT_TARGET", "SHELLOPTS", "BASHOPTS"}
 
 
 def clean_environment() -> None:
-    """Takes away what the shell or a hook of Git may have set, and what would change the run without a word in the record."""
+    """Takes away what the shell or a hook of Git may have set, and what would change the run without a word in the record. It names what is
+    known to do that. PATH and HOME stay, so this does not stop somebody who controls the shell of the user."""
     for name in list(os.environ):
-        if name.startswith(("GIT_", "DYLD_")) or name in FOREIGN:
+        if name.startswith(("GIT_", "DYLD_", "BASH_FUNC_")) or name in FOREIGN:
             del os.environ[name]
-    # A hook or a filter in the settings of the user could change the files of the new copy, and Git would not show it.
-    os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    # A hook, a filter, or an attribute in the settings of the user could change the files of the new copy, and Git would not show it. Git
+    # reads the attributes of the user also without the settings, so they need one of their own.
+    os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1",
+                      GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.attributesFile", GIT_CONFIG_VALUE_0=os.devnull)
 
 
 def end_cleanly() -> None:

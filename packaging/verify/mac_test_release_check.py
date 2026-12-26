@@ -58,7 +58,7 @@ class ReleaseCheckTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
         cls.images = pathlib.Path(folder.name).resolve()
-        for name, extra in (("good", False), ("other", True), ("link", False)):
+        for name, extra in (("good", False), ("other", True), ("link", False), ("inside", False)):
             app = cls.images / name / "ImageViewer.app/Contents"
             app.mkdir(parents=True)
             (app / "program").write_text("the program\n", encoding="utf-8")
@@ -67,6 +67,14 @@ class ReleaseCheckTests(unittest.TestCase):
             if name == "link":
                 shutil.move(str(cls.images / name / "ImageViewer.app"), str(cls.images / "elsewhere.app"))
                 (cls.images / name / "ImageViewer.app").symlink_to(cls.images / "elsewhere.app")
+            if name == "inside":
+                # Python follows the link when it removes a folder that cannot be written.
+                (cls.images / "outside").write_text("1", encoding="utf-8")
+                (cls.images / "outside").chmod(0o600)
+                (app / "locked").mkdir()
+                (app / "locked/link").symlink_to(cls.images / "outside")
+                (app / "locked").chmod(0o500)
+                cls.addClassCleanup((app / "locked").chmod, 0o700)
             subprocess.run(["hdiutil", "create", "-quiet", "-srcfolder", str(cls.images / name), "-volname", "T", str(cls.images / f"{name}.dmg")], check=True)
             # As a browser marks a download.
             subprocess.run(["xattr", "-w", "com.apple.quarantine", "0083;676d0000;Safari;", str(cls.images / f"{name}.dmg")], check=True)
@@ -193,6 +201,18 @@ class ReleaseCheckTests(unittest.TestCase):
         for image in ("other", "link"):
             self.release(image=image)
             self.refuses(f"{parts.IMAGE} holds something else than the app")
+
+        self.release(image="inside")
+        self.refuses(f"the app in {parts.IMAGE} holds a link")
+        self.assertEqual((self.images / "outside").stat().st_mode & 0o777, 0o600)
+
+    def test_writes_no_record_behind_a_link(self) -> None:
+        elsewhere = self.folder / "elsewhere.json"
+        path = self.files / "launch-verification-macbook-pro-m5.json"
+        path.symlink_to(elsewhere)
+        code, text = self.run_command()
+        self.assertEqual((code, self.started.exists(), elsewhere.exists()), (1, False, False), text)
+        self.assertIn("exists already", text)
 
     def test_starts_the_image_that_was_compared(self) -> None:
         def exchange() -> None:

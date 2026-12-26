@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import pathlib
 import platform
 import subprocess
@@ -65,6 +66,9 @@ def app_of(image: pathlib.Path) -> Iterator[pathlib.Path]:
     try:
         if [path.name for path in mounted.iterdir() if not path.name.startswith(".")] != [APP] or (mounted / APP).is_symlink():
             raise Refused(f"{IMAGE} holds something else than the app")
+        # The app has none. Python can follow one when it removes the copy, and change the rights of a file outside.
+        if any(os.path.islink(os.path.join(place, name)) for place, folders, files in os.walk(mounted / APP) for name in folders + files):
+            raise Refused(f"the app in {IMAGE} holds a link")
         subprocess.run(["cp", "-R", str(mounted / APP), str(folder / APP)], check=True)
     finally:
         subprocess.run(["hdiutil", "detach", "-force", str(mounted)], check=True, stdout=subprocess.DEVNULL, start_new_session=True)
@@ -76,7 +80,7 @@ def app_of(image: pathlib.Path) -> Iterator[pathlib.Path]:
 
 def check(root: pathlib.Path, folder: pathlib.Path) -> bool:
     with tempfile.TemporaryDirectory(prefix="imageviewer-release-check-") as name:
-        # Only this copy is compared and started, so nobody can exchange a file while the question waits. It has the content alone and not
+        # Only this copy is compared and started, so a file exchanged in the folder while the question waits changes nothing. It has the content alone and not
         # the mark of a download. With it macOS would ask a person first, or start the app at another place. The maintainer tries the first
         # opening by hand.
         copy = pathlib.Path(name).resolve()
@@ -95,7 +99,7 @@ def check_copy(root: pathlib.Path, folder: pathlib.Path, copy: pathlib.Path) -> 
     if model not in parts.CHECKED_MACS:
         raise Refused("releases are not checked on this Mac")
     path = folder / parts.CHECKED_MACS[model][1]
-    if path.exists():
+    if path.exists() or path.is_symlink():
         # It may say that the check has failed.
         raise Refused(f"{path.name} exists already; look at it, and move it away for another check")
     need_closed_app()
