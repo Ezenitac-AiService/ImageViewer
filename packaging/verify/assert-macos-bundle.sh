@@ -116,4 +116,19 @@ for xpc_forbidden in \
   fi
 done
 
+# No file names a folder of the Mac that built the app, because the name of the user account is one of them (019 T165).
+APP_ABS="$(cd "${APP_PATH}" && pwd -P)"
+LOCAL_PATHS=("/Users/" "/var/folders/" "/private/tmp/")
+[[ "${#HOME}" -lt 2 ]] || LOCAL_PATHS+=("${HOME}")
+[[ "$(basename "$(dirname "${APP_ABS}")")" != "dist" ]] || LOCAL_PATHS+=("$(dirname "$(dirname "${APP_ABS}")")")
+PATTERNS=()
+for local_path in "${LOCAL_PATHS[@]}"; do PATTERNS+=(-e "${local_path}"); done
+FOUND=0
+WITH_PATHS="$(cd "${APP_ABS}" && LC_ALL=C grep -rlaF "${PATTERNS[@]}" .)" || FOUND=$?
+if [[ "${FOUND}" -ne 1 ]]; then
+  echo "FAIL: these files name a folder of the Mac that built the app, or cannot be read:" >&2
+  echo "${WITH_PATHS}" >&2
+  exit 1
+fi
+
 echo "OK: bundle verified (arm64, macOS 27.3+, least-privilege App Sandbox + standalone XPC helper)."
