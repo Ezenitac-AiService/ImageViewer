@@ -32,6 +32,9 @@ mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources" "${XPC_DIR}
 
 cp "${BIN_PATH}" "${APP_DIR}/Contents/MacOS/ImageViewerMacApp"
 cp "${XPC_BIN_PATH}" "${XPC_DIR}/Contents/MacOS/ImageViewerDecoderService"
+# The debug information names the folder of the build, with the name of the user account (019 T165). The names of the functions stay, so a
+# crash report can still be read.
+strip -S "${APP_DIR}/Contents/MacOS/ImageViewerMacApp" "${XPC_DIR}/Contents/MacOS/ImageViewerDecoderService"
 if [[ -d "${RES_BUNDLE}" ]]; then
   cp -R "${RES_BUNDLE}" "${APP_DIR}/Contents/Resources/"
 fi

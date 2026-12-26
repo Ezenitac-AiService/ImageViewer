@@ -1,5 +1,6 @@
 import Foundation
 import ImageViewerCore
+import SwiftUI
 
 /// The sandbox access of a tab, and the folder that the user allowed with it. A new, closed, or restored
 /// tab on the same folder shares it (`019` R6).
@@ -27,20 +28,23 @@ struct StoredTab: Sendable {
 extension MacViewerModel {
     /// The location that this tab shows, never one that is still being opened. A tab that has shown nothing
     /// yet counts with the one that it was made for; an empty tab has none.
-    var place: ClosedTabRecord? {
+    var place: ClosedTabRecord? { place(canonicalize: ContainerLocation.canonicalize) }
+
+    /// `canonicalize` asks the volume, which can take any time.
+    func place(canonicalize: (URL) -> URL) -> ClosedTabRecord? {
         if let madeFor { return madeFor }
         let access = TabAccess(grant: activeAccess, root: authorizedParentRootURL)
         let item = missingLocation?.currentItemID ?? session.currentEntry?.id
         switch session.accessMode {
         case .folder(let url, _):
             guard url.path != "/" else { return nil }
-            return ClosedTabRecord(location: .folder(ContainerLocation.canonicalize(url)), currentItemID: item, viewMode: viewMode, grant: access)
+            return ClosedTabRecord(location: .folder(canonicalize(url)), currentItemID: item, viewMode: viewMode, grant: access)
         case .archive(let url, _):
-            let archive = ContainerLocation.canonicalize(url)
+            let archive = canonicalize(url)
             return ClosedTabRecord(location: .archive(archive, parentFolder: archive.deletingLastPathComponent()), currentItemID: item,
                                    viewMode: viewMode, grant: access)
         case .singleFile(let url):
-            return ClosedTabRecord(location: .folder(ContainerLocation.canonicalize(url.deletingLastPathComponent())),
+            return ClosedTabRecord(location: .folder(canonicalize(url.deletingLastPathComponent())),
                                    currentItemID: url.lastPathComponent, viewMode: viewMode, grant: access, openedAsSingleFile: true)
         }
     }
@@ -64,10 +68,18 @@ extension MacViewerModel {
             try? await Task.sleep(for: LocationChecks.startLimit)
             guard let self, placeCheck == check else { return }
             isWaitingForPlace = missingLocation == nil
-            try? await Task.sleep(for: LocationChecks.shownLimit - LocationChecks.startLimit)
+            try? await Task.sleep(for: LocationChecks.announcedAfter - LocationChecks.startLimit)
+            if placeCheck == check, !isTabHidden, !isOpeningArchive, let waitingText { gallery.announce(waitingText, .low) }
+            try? await Task.sleep(for: LocationChecks.shownLimit - LocationChecks.announcedAfter)
             guard placeCheck == check, !isTabHidden, !isOpeningArchive else { return }
             showMissingPlace(place, reason: .noAnswer, nearestParent: nil)
         }
+    }
+
+    /// Which location the tab waits for (`019` T136, contract C6).
+    var waitingText: String? {
+        guard isWaitingForPlace, let madeFor else { return nil }
+        return String(format: localized("tab.waiting"), LogRedactor.sanitize(madeFor.url.lastPathComponent))
     }
 
     private func stopWaitingForPlace() {
@@ -104,6 +116,7 @@ extension MacViewerModel {
                               selectedItemID: place.currentItemID) else { return }
             // It answered, but its content cannot be listed.
             madeFor = place
+            diagnostic = nil  // the state below says it
             showMissingPlace(place, reason: .unreadable, nearestParent: place.url.deletingLastPathComponent())
         }
     }
@@ -126,5 +139,27 @@ extension MacViewerModel {
                                 localePreference: settings.locale, isSidebarVisible: session.isSidebarVisible)
         show(MissingLocation(name: LogRedactor.sanitize(place.url.lastPathComponent), reason: reason, watch: FileWatch(path: place.url.path),
                              nearestParent: nearestParent, currentItemID: place.currentItemID))
+    }
+}
+
+/// Shown while a tab waits for its location. No black canvas is behind it.
+struct WaitingPlaceView: View {
+    let text: String
+    /// Not in tests that look at the text alone.
+    var showsIndicator = true
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if showsIndicator { ProgressView() }
+            Text(text)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 420)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }

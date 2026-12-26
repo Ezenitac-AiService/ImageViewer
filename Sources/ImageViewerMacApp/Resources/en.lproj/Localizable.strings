@@ -425,3 +425,6 @@
 "spread.voiceOver.pair" = "Pages %d and %d of %d";
 "spread.notice.shiftedOddEven" = "Page pairing: Odd + Even";
 "spread.notice.shiftedEvenOdd" = "Page pairing: Cover + Even + Odd";
+"message.andOthers" = "%d more";
+"tab.waiting" = "Waiting for “%@”…";
+"message.close" = "Close Message";

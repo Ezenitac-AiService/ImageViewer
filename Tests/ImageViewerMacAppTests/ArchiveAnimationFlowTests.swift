@@ -352,6 +352,30 @@ struct ArchiveAnimationFlowTests {
         model.endSession()
     }
 
+    @Test("The error of a later frame does not take away the message of a file action, and appears when that is closed (T020)")
+    func laterFailureWaitsBehindMessage() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("archive-message-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let zipURL = dir.appendingPathComponent("anim.zip")
+        try TestZipBuilder.write(entries: [("01.gif", try makeAnimatedGIF(frameCount: 3, delaySeconds: 0.5))], to: zipURL)
+        let transport = RecordingArchiveDecoderTransport()
+        transport.failAtFrameIndex = 1
+        let model = MacViewerModel(
+            settingsStore: SettingsStore(fileURL: dir.appendingPathComponent("settings.json")),
+            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { transport })
+        )
+        defer { model.endSession() }
+        model.openArchive(url: zipURL)
+        #expect(await waitUntil { model.currentSurface != nil })
+        try #require(model.diagnostic == nil)
+        model.diagnostic = .key("error.organizeFailed")
+        #expect(await waitUntil { model.messageBar.waiting != nil })
+        #expect(model.diagnostic == .key("error.organizeFailed") && model.currentSurface?.frameIndex == 0)
+        model.closeMessage()
+        #expect(model.diagnostic == .error(.decodeFailed) && model.currentSurface != nil)
+    }
+
     @Test("Switching entries cancels prior animation loop cleanly with no stale frame overwrite")
     func switchingEntriesCancelsAnimationLoop() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("archive-cancel-\(UUID().uuidString)", isDirectory: true)

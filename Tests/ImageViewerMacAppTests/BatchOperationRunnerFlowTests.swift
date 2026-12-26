@@ -559,7 +559,7 @@ struct BatchOperationRunnerFlowTests {
 }
 
 /// A copy that leaves a partial file behind and then fails.
-private struct PartialCopyOrganizer: FileOrganizing {
+struct PartialCopyOrganizer: FileOrganizing {
     func renameItem(at sourceURL: URL, to destinationURL: URL) throws {}
     func moveItem(at sourceURL: URL, to destinationURL: URL) throws {}
     func copyItem(at sourceURL: URL, to destinationURL: URL) throws {

@@ -11,6 +11,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2
 ### Changed
 - **Needs `macOS 27.3` or later**: `macOS 27.0`–`27.2` are no longer supported, because the app opens images from strangers and Apple corrected vulnerabilities in reading images in 27.2 and 27.3. An update of `macOS` is recommended; without it you can keep `2.0.0-alpha.1`.
 - **Named target Macs**: The app is made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), and the MacBook Neo, and is checked on the MacBook Pro and the MacBook Neo. It is not checked on a MacBook Air or any other Mac with Apple Silicon.
+- **One line in the system log**: After the first picture of something opened from Finder or another app, the app writes "first picture drawn" once into the log of macOS, for the automated check before a release. It holds no file name or path and is sent nowhere.
 
 ### Fixed
 - While the question before an address opens, Rename, New Folder, a Trash confirmation, or the archive password was shown, commands such as `⌘G`, Slideshow, Sidebar, Filter, zoom, and rotation still ran, and some of them closed the question. They are now off until the prompt is closed.
@@ -21,6 +22,17 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2
 - Something that had started before one of these prompts opened went on behind it. When a move to the next folder or the opening of an archive ended late, it closed the Rename prompt, and with the confirmation of the Trash turned off, the next keys could put a file into the Trash that nobody chose. When a prompt opens, a waiting move or opening is now given up and a message says so, a slideshow stops, and no video starts behind it. The password prompt that comes back by itself after a wrong password cancels nothing and waits until the opening has ended.
 - Moving or trashing a file while the next folder was looked for could not be undone with `⌘Z` afterwards, and an archive opened meanwhile lost to the next folder.
 - The question before an address opens stayed when another folder or archive could not be opened.
+- Messages went away for reasons that had nothing to do with them. When a picture that was still loading appeared or the slideshow went on, the message of a failed file action was lost, so you could miss that a copy had left files behind. A message now stays until you open another picture, use another command, or press its close button.
+- The error of a damaged picture that was deleted in another tab stayed over the next picture.
+- In fullscreen no message could be seen while the toolbar was hidden. The text is also easier to read, a button closes the message, and VoiceOver reads it.
+- A tab that waits for its location did not say what it waits for. It now names the location on screen and for VoiceOver.
+- Paths with Korean letters or spaces could appear whole in a message, and a file name with characters that turn the order of the text around looked like another name.
+- A damaged list of saved windows and tabs could end the app at every start or hold it for a long time.
+- After something that is no ordinary file (a named pipe) was opened, its tab showed no other picture either. A message now says that the format is not supported.
+- Quitting could hang while a tab was on a network volume that did not answer. It now waits at most `2 s`.
+- Reading a QR code or text while moving to the next picture of an archive could show the result of the next picture over the one before. While two pages are shown side by side, recognition is not offered.
+- An address of a QR code whose site is written as a number that hides the real target, such as `http://127.1/`, was also offered for opening. It can now only be copied.
+- When Trash, Move, or Rename failed while a picture was still loading, the picture before it stayed on screen, and an animated picture stopped moving.
 - Animated images (GIF, WebP, and others) inside a `.zip` or `.cbz` showed only their first frame for a moment and then disappeared with an error (`021`). They now keep playing, also in an encrypted archive, and text recognition and QR code reading use the frame that is shown.
 - When a later frame of an animated image was damaged, the whole picture disappeared (`021`). The last frame that could be read now stays, playback stops, and a message gives the error.
 - The start of a WebP file is checked more strictly (`021`). A file that has only the WebP label and no image data is refused before it is decoded.

@@ -27,7 +27,8 @@ public enum LocationState: Equatable, Sendable {
         defer { close(descriptor) }
         var info = stat()
         guard fstat(descriptor, &info) == 0 else { return .unreadable }
-        return ((info.st_mode & S_IFMT) == S_IFDIR) == isFolder ? .available : .notFound
+        // A pipe or a device is no file: reading it could wait without an end.
+        return (info.st_mode & S_IFMT) == (isFolder ? S_IFDIR : S_IFREG) ? .available : .notFound
     }
 
     /// Whether the volume that the path names is there. macOS takes the folder in `/Volumes` away with the volume.

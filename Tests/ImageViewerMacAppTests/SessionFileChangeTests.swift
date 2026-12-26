@@ -1490,12 +1490,15 @@ struct SessionFileChangeTests {
         let (gate, pictures) = (ArchiveGate(), ArchiveGate())
         pictures.close()
         let model = await gated(f, gate, pictures: pictures)
+        var low: [String] = []
+        model.gallery.announce = { if $1 == .low { low.append($0) } }
         let start = ContinuousClock.now
         model.openSelectedURL(end == .failure ? damaged : f.archive)
         #expect(model.archiveOpeningNotice == nil)
         #expect(await waitUntil { model.archiveOpeningNotice != nil })
         #expect(start.duration(to: .now) >= .seconds(1))
         #expect(model.archiveOpeningNotice?.contains(end == .failure ? "damaged.zip" : "book.cbz") == true)
+        #expect(low == [try #require(model.archiveOpeningNotice)])
         try await model.receivePictureMessage(from: pictures)
         model.diagnosticMessage = nil
         switch end {

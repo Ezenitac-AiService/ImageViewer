@@ -9,6 +9,15 @@ enum AccessibilityTree {
         let object: NSObject
         let label: String
         let role: NSAccessibility.Role?
+        /// What a text shows.
+        @MainActor var text: String? { AccessibilityTree.value(of: #selector(NSAccessibilityProtocol.accessibilityValue), in: object) as? String }
+        /// Presses it as VoiceOver does.
+        @MainActor func press() -> Bool {
+            let message = #selector(NSAccessibilityProtocol.accessibilityPerformPress)
+            guard object.responds(to: message) else { return false }
+            typealias Press = @convention(c) (NSObject, Selector) -> Bool
+            return unsafeBitCast(object.method(for: message), to: Press.self)(object, message)
+        }
     }
 
     /// The attribute counts for the whole process, so it is taken back afterwards.

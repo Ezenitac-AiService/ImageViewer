@@ -92,6 +92,8 @@ struct RecognitionFlowTests {
         #expect(model.recognitionDelays == .init(progress: .milliseconds(500), preparing: .seconds(3)))
         // Far enough apart for a slow machine to see each of them.
         model.recognitionDelays = .init(progress: .seconds(1), preparing: .seconds(3))
+        var low: [String] = []
+        model.gallery.announce = { if $1 == .low { low.append($0) } }
         await start(model)
         #expect(model.recognition == .running(.quiet) && model.recognitionNotice == nil)
         #expect(await waitUntil { model.recognition == .running(.visible) })
@@ -103,6 +105,7 @@ struct RecognitionFlowTests {
         #expect(model.recognitionNotice == nil)
         try await Task.sleep(for: .milliseconds(250))
         #expect(model.recognizedText != nil, "an old timer changes nothing")
+        #expect(low == [model.localized("recognition.running"), model.localized("recognition.preparing")])
     }
 
     @Test("The time of an earlier recognition does not count for the next one, also when its connection closes slowly")
@@ -218,6 +221,8 @@ struct RecognitionFlowTests {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
         let model = await showing(f)
+        // On a busy Mac the progress would appear meanwhile, which is another state.
+        model.recognitionDelays = .init(progress: .seconds(60), preparing: .seconds(90))
         if running { await start(model) } else { await result(model, "text") }
         let (before, picture) = (model.recognition, model.currentSurface?.metadata.generationID)
         #expect(!model.openFolder(url: f.root.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: false))
@@ -325,6 +330,41 @@ struct RecognitionFlowTests {
         #expect(await waitUntil { model.currentSurface?.frameIndex != index })
     }
 
+    @Test("An animated image goes on after a file action on it that failed, and stays turned (T149)", arguments: ["trash", "move", "rename"])
+    func animationAfterFailure(action: String) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        f.context.settings.update { $0.confirmBeforeTrash = false }
+        let url = try movingImage(f)
+        f.trash.failOn(url.lastPathComponent)
+        let model = model(f)
+        model.openSingleFile(url: url)
+        #expect(await waitUntil { (model.currentSurface?.frameIndex ?? 0) > 0 })
+        model.rotateClockwise()
+        let transform = model.session.transform
+        switch action {
+        case "trash": model.requestMoveToTrash()
+        case "move":
+            try Data("in the way".utf8).write(to: f.a.appendingPathComponent(url.lastPathComponent))
+            model.moveCurrentToFolder(destinationFolderURL: f.a)
+        default:
+            let folder = url.deletingLastPathComponent().path
+            model.requestRename()
+            model.renameBaseNameInput = "new"
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+            model.confirmRename()
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
+            #expect(model.renameError != nil)
+        }
+        #expect(action == "rename" || model.diagnosticMessage != nil)
+        var shown: Set<Int> = []
+        #expect(await waitUntil(timeout: .seconds(10)) {
+            if let index = model.currentSurface?.frameIndex { shown.insert(index) }
+            return shown.count > 1
+        })
+        #expect(model.session.transform == transform)
+    }
+
     @Test("A recognition that starts while the next frame is about to be shown keeps the frame it reads")
     func recognitionBetweenFrames() async throws {
         let f = try SessionFixture.build()
@@ -387,6 +427,63 @@ struct RecognitionFlowTests {
         #expect(entry.id == "img001.png" && data == password.map { Data($0.utf8) })
         desk.questions[0].answer(.success(.sample("in the archive")))
         #expect(await waitUntil { model.recognizedText?.fullText == "in the archive" })
+    }
+
+    @Test("Nothing is read while the picture on screen is not that of the current item (T172)", arguments: [true, false])
+    func delayedPicture(inArchive: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = model(f)
+        if inArchive { model.openArchive(url: try f.zip(["img001.png", "img002.png"])) } else { model.openFolder(url: f.a, persistBookmark: false) }
+        #expect(await waitUntil { model.currentSurface != nil && model.canRecognize })
+        let gate = ArchiveGate()
+        gate.close()
+        desk.afterDecoding = { _ in await gate.pass() }
+        model.selectEntry(at: 1)
+        #expect(await waitUntil { gate.waitingCount == 1 })
+        #expect(model.session.currentIndex == 1 && model.currentSurface != nil && !model.canRecognize)
+        model.recognizeText()
+        model.readQRCodes()
+        #expect(model.recognition == .idle && model.recognitionTask == nil && model.gallery.notice == nil)
+        gate.open()
+        #expect(await waitUntil { model.canRecognize })
+        await start(model)
+        #expect(desk.questions.count == 1)
+        if inArchive, case .archiveEntry(let entry, _, _) = desk.questions[0].source { #expect(entry.id == "img002.png") }
+    }
+
+    @Test("Two pages side by side offer no recognition, and a result of one page goes when the second one comes (T172)")
+    func twoPages() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        await result(model, "one page")
+        model.setPageLayoutMode(.twoPage)
+        try #require(model.activeSpread?.isPaired == true)
+        #expect(model.recognition == .idle && !model.canRecognize)
+        model.recognizeText()
+        #expect(desk.questions.count == 1 && model.recognitionTask == nil)
+        model.setPageLayoutMode(.single)
+        #expect(model.canRecognize)
+    }
+
+    @Test("A result of one page goes when turning it brings the second page back (T149)", arguments: [true, false])
+    func turnedPages(clockwise: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f)
+        for entry in model.session.entries {
+            model.knownSpreadMetadata[entry.id] = ImageMetadata(format: .png, pixelWidth: 600, pixelHeight: 900, frameCount: 1, fileSizeBytes: 1, exifOrientation: .up)
+        }
+        model.setPageLayoutMode(.twoPage)
+        try #require(model.activeSpread?.isPaired == true)
+        func turn() { if clockwise { model.rotateClockwise() } else { model.rotateCounterClockwise() } }
+        turn()
+        try #require(model.activeSpread?.isPaired == false)
+        #expect(model.secondaryEntryID == nil && model.canRecognize)
+        await result(model, "one page")
+        turn()
+        #expect(model.activeSpread?.isPaired == true && model.recognition == .idle && !model.canRecognize)
     }
 
     @Test("An animated image in an archive stands still while it is read and the result is seen, and goes on afterwards (021 T014)",

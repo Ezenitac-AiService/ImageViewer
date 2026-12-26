@@ -440,7 +440,7 @@ extension MacViewerModel {
             // The ID of its card. With subfolders listed there are no folder cards (`018` C8, `019` T104).
             browserSelectedID = isRecursiveEffective ? nil : folderURL.lastPathComponent
             diagnostic = nil
-            if let next = session.currentEntry { scheduleDecode(url: next.url, isSlideshowAdvance: false) }
+            if let next = session.currentEntry { scheduleDecode(url: next.url, isSlideshowAdvance: false) } else { showNoPicture() }
             return folderURL
         case .rolledBack(let name, let error):
             if let name {
@@ -598,6 +598,7 @@ extension MacViewerModel {
     /// The location has no item to show, or none yet. Nothing of the item before stays, also not one that is still
     /// being decoded (`019` FR-015, contract C8).
     func showNoPicture() {
+        pictureWillLoad(nil, opensByUser: false)
         endRecognition()
         decodeTask?.cancel()
         whileHidden.forgetItem()

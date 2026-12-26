@@ -44,7 +44,9 @@ extension MacViewerModel {
         return true
     }
 
+    /// The user opens it. A tab that only comes back takes the way below and keeps its bookmark.
     public func openArchive(url: URL, acquireSecurityScope: Bool = false) {
+        context.locations.forgetBookmark(of: url)
         openArchive(url: url, acquireSecurityScope: acquireSecurityScope, authorizedRoot: nil, selectedItemID: nil)
     }
 
@@ -91,7 +93,7 @@ extension MacViewerModel {
             try? await Task.sleep(for: Self.openingNoticeDelay)
             guard let self, archiveOpening?.id == opening.id else { return }
             archiveOpening?.isNoticeVisible = true
-            if let archiveOpeningNotice { AccessibilityAnnouncer.announce(archiveOpeningNotice) }
+            if let archiveOpeningNotice { gallery.announce(archiveOpeningNotice, .low) }
         }
         return opening.id
     }

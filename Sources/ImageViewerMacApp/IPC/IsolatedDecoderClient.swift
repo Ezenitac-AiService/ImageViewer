@@ -4,7 +4,7 @@ import ImageViewerCore
 
 /// Narrow transport abstraction enabling deterministic fault-injection testing of
 /// `IsolatedDecoderClient` without mocking owned domain logic (`Constitution IV`).
-public protocol DecoderXPCTransport: Sendable {
+public protocol DecoderXPCTransport: AnyObject, Sendable {
     func inspectMetadata(
         generationID: UInt64,
         fileHandle: FileHandle,
@@ -64,10 +64,16 @@ public protocol DecoderXPCTransport: Sendable {
         limits: ResourceLimits
     ) async throws -> RecognizedCodesReply
 
+    /// Closes the connection. The next request opens a new one.
     func invalidate() async
+
+    /// Closes the connection for good: a request that has not started yet opens none (`019` T172).
+    func end() async
 }
 
 extension DecoderXPCTransport {
+    public func end() async { await invalidate() }
+
     /// A transport that only decodes.
     public func recognizeText(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognitionReply {
         throw ViewerError.helperUnavailable
@@ -98,12 +104,17 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
 
     private let lock = NSLock()
     private var connection: NSXPCConnection?
+    private var hasEnded = false
 
     public init() {}
 
-    fileprivate func activeConnection(onInvalidate: @escaping @Sendable () -> Void) -> NSXPCConnection {
+    var isConnected: Bool { lock.withLock { connection != nil } }
+
+    /// `nil` once the transport has ended.
+    fileprivate func activeConnection(onInvalidate: @escaping @Sendable () -> Void) -> NSXPCConnection? {
         lock.lock()
         defer { lock.unlock() }
+        guard !hasEnded else { return nil }
         if let existing = connection {
             return existing
         }
@@ -140,6 +151,11 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
         takeConnection()?.invalidate()
     }
 
+    public func end() async {
+        lock.withLock { hasEnded = true }
+        takeConnection()?.invalidate()
+    }
+
     public func inspectMetadata(
         generationID: UInt64,
         fileHandle: FileHandle,
@@ -148,7 +164,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
         try await withCheckedThrowingContinuation { continuation in
             let conn = activeConnection {}
             let guardBox = ReplyGuard()
-            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
+            guard let proxy = conn?.remoteObjectProxyWithErrorHandler({ _ in
                 guard guardBox.tryFinish() else { return }
                 continuation.resume(throwing: ViewerError.helperCrashed)
             }) as? ImageViewerDecoderXPCProtocol else {
@@ -188,7 +204,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
         try await withCheckedThrowingContinuation { continuation in
             let conn = activeConnection {}
             let guardBox = ReplyGuard()
-            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
+            guard let proxy = conn?.remoteObjectProxyWithErrorHandler({ _ in
                 guard guardBox.tryFinish() else { return }
                 continuation.resume(throwing: ViewerError.helperCrashed)
             }) as? ImageViewerDecoderXPCProtocol else {
@@ -245,7 +261,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
         try await withCheckedThrowingContinuation { continuation in
             let conn = activeConnection {}
             let guardBox = ReplyGuard()
-            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
+            guard let proxy = conn?.remoteObjectProxyWithErrorHandler({ _ in
                 guard guardBox.tryFinish() else { return }
                 continuation.resume(throwing: ViewerError.helperCrashed)
             }) as? ImageViewerDecoderXPCProtocol else {
@@ -301,7 +317,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
         try await withCheckedThrowingContinuation { continuation in
             let conn = activeConnection {}
             let guardBox = ReplyGuard()
-            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
+            guard let proxy = conn?.remoteObjectProxyWithErrorHandler({ _ in
                 guard guardBox.tryFinish() else { return }
                 continuation.resume(throwing: ViewerError.helperCrashed)
             }) as? ImageViewerDecoderXPCProtocol else {
@@ -343,7 +359,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
         return try await withCheckedThrowingContinuation { continuation in
             let conn = activeConnection {}
             let guardBox = ReplyGuard()
-            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
+            guard let proxy = conn?.remoteObjectProxyWithErrorHandler({ _ in
                 guard guardBox.tryFinish() else { return }
                 continuation.resume(throwing: ViewerError.helperCrashed)
             }) as? ImageViewerDecoderXPCProtocol else {
@@ -404,7 +420,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
         return try await withCheckedThrowingContinuation { continuation in
             let conn = activeConnection {}
             let guardBox = ReplyGuard()
-            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
+            guard let proxy = conn?.remoteObjectProxyWithErrorHandler({ _ in
                 guard guardBox.tryFinish() else { return }
                 continuation.resume(throwing: ViewerError.helperCrashed)
             }) as? ImageViewerDecoderXPCProtocol else {
@@ -485,7 +501,7 @@ extension LiveNSXPCTransport {
         return try await withCheckedThrowingContinuation { continuation in
             let conn = activeConnection {}
             let guardBox = ReplyGuard()
-            guard let proxy = conn.remoteObjectProxyWithErrorHandler({ _ in
+            guard let proxy = conn?.remoteObjectProxyWithErrorHandler({ _ in
                 guard guardBox.tryFinish() else { return }
                 continuation.resume(throwing: ViewerError.helperCrashed)
             }) as? ImageViewerDecoderXPCProtocol else {
@@ -559,12 +575,7 @@ public actor IsolatedDecoderClient {
             throw previousError
         }
 
-        let handle: FileHandle
-        do {
-            handle = try FileHandle(forReadingFrom: url)
-        } catch {
-            throw ViewerError.sandboxAccessDenied
-        }
+        let handle = try OrdinaryFile.open(url)
         defer { try? handle.close() }
         let read = FileSnapshot(of: handle)
 
@@ -617,12 +628,7 @@ public actor IsolatedDecoderClient {
 
     /// Metadata only (no pixels): used for the EXIF capture date sort (`017`, R7, contract C6).
     public func inspectMetadata(url: URL, generationID: UInt64, limits: ResourceLimits = .default) async throws -> DecodedFrameMetadata {
-        let handle: FileHandle
-        do {
-            handle = try FileHandle(forReadingFrom: url)
-        } catch {
-            throw ViewerError.sandboxAccessDenied
-        }
+        let handle = try OrdinaryFile.open(url)
         defer { try? handle.close() }
 
         let transport = getOrSpawnTransport()
@@ -632,16 +638,14 @@ public actor IsolatedDecoderClient {
             }
         } catch let err as ViewerError {
             if err == .helperCrashed || err == .helperTimedOut {
-                activeTransport = nil
-                await transport.invalidate()
+                await drop(transport)
             }
             throw err
         } catch is CancellationError {
             // The caller gave up; the helper is healthy and other requests still share it.
             throw CancellationError()
         } catch {
-            activeTransport = nil
-            await transport.invalidate()
+            await drop(transport)
             throw ViewerError.helperCrashed
         }
     }
@@ -652,12 +656,7 @@ public actor IsolatedDecoderClient {
         maxPixelSize: Int = ThumbnailCacheKey.defaultPixelSize,
         limits: ResourceLimits = .default
     ) async throws -> IsolatedDecodedFrame {
-        let handle: FileHandle
-        do {
-            handle = try FileHandle(forReadingFrom: url)
-        } catch {
-            throw ViewerError.sandboxAccessDenied
-        }
+        let handle = try OrdinaryFile.open(url)
         defer { try? handle.close() }
 
         let transport = getOrSpawnTransport()
@@ -672,16 +671,14 @@ public actor IsolatedDecoderClient {
             }
         } catch let err as ViewerError {
             if err == .helperCrashed || err == .helperTimedOut {
-                activeTransport = nil
-                await transport.invalidate()
+                await drop(transport)
             }
             throw err
         } catch is CancellationError {
             // The caller gave up; the helper is healthy and other requests still share it.
             throw CancellationError()
         } catch {
-            activeTransport = nil
-            await transport.invalidate()
+            await drop(transport)
             throw ViewerError.helperCrashed
         }
     }
@@ -692,12 +689,7 @@ public actor IsolatedDecoderClient {
         maxEntries: Int = ZipArchiveReader.maxAllowedEntries,
         sortMode: NaturalSortMode = .windowsCompatible
     ) async throws -> ArchiveIndexResult {
-        let handle: FileHandle
-        do {
-            handle = try FileHandle(forReadingFrom: url)
-        } catch {
-            throw ViewerError.sandboxAccessDenied
-        }
+        let handle = try OrdinaryFile.open(url)
         defer { try? handle.close() }
 
         let transport = getOrSpawnTransport()
@@ -712,16 +704,14 @@ public actor IsolatedDecoderClient {
             }
         } catch let err as ViewerError {
             if err == .helperCrashed || err == .helperTimedOut {
-                activeTransport = nil
-                await transport.invalidate()
+                await drop(transport)
             }
             throw err
         } catch is CancellationError {
             // The caller gave up; the helper is healthy and other requests still share it.
             throw CancellationError()
         } catch {
-            activeTransport = nil
-            await transport.invalidate()
+            await drop(transport)
             throw ViewerError.helperCrashed
         }
     }
@@ -734,12 +724,7 @@ public actor IsolatedDecoderClient {
         frameIndex: Int = 0,
         limits: ResourceLimits = .default
     ) async throws -> IsolatedDecodedFrame {
-        let handle: FileHandle
-        do {
-            handle = try FileHandle(forReadingFrom: url)
-        } catch {
-            throw ViewerError.sandboxAccessDenied
-        }
+        let handle = try OrdinaryFile.open(url)
         defer { try? handle.close() }
         let read = FileSnapshot(of: handle)
 
@@ -771,16 +756,14 @@ public actor IsolatedDecoderClient {
             return frame
         } catch let err as ViewerError {
             if err == .helperCrashed || err == .helperTimedOut {
-                activeTransport = nil
-                await transport.invalidate()
+                await drop(transport)
             }
             throw err
         } catch is CancellationError {
             // The caller gave up; the helper is healthy and other requests still share it.
             throw CancellationError()
         } catch {
-            activeTransport = nil
-            await transport.invalidate()
+            await drop(transport)
             throw ViewerError.helperCrashed
         }
     }
@@ -793,12 +776,7 @@ public actor IsolatedDecoderClient {
         maxPixelSize: Int = ThumbnailCacheKey.defaultPixelSize,
         limits: ResourceLimits = .default
     ) async throws -> IsolatedDecodedFrame {
-        let handle: FileHandle
-        do {
-            handle = try FileHandle(forReadingFrom: url)
-        } catch {
-            throw ViewerError.sandboxAccessDenied
-        }
+        let handle = try OrdinaryFile.open(url)
         defer { try? handle.close() }
 
         let transport = getOrSpawnTransport()
@@ -815,16 +793,14 @@ public actor IsolatedDecoderClient {
             }
         } catch let err as ViewerError {
             if err == .helperCrashed || err == .helperTimedOut {
-                activeTransport = nil
-                await transport.invalidate()
+                await drop(transport)
             }
             throw err
         } catch is CancellationError {
             // The caller gave up; the helper is healthy and other requests still share it.
             throw CancellationError()
         } catch {
-            activeTransport = nil
-            await transport.invalidate()
+            await drop(transport)
             throw ViewerError.helperCrashed
         }
     }
@@ -848,7 +824,7 @@ public actor IsolatedDecoderClient {
     }
 
     private func recognize<Reply: Sendable>(_ url: URL, _ shown: FileSnapshot, _ read: @escaping @Sendable (any DecoderXPCTransport, FileHandle) async throws -> Reply) async throws -> Reply {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { throw RecognitionError.imageChanged }
+        guard let handle = try? OrdinaryFile.open(url) else { throw RecognitionError.imageChanged }
         defer { try? handle.close() }
         guard FileSnapshot(of: handle) == shown else { throw RecognitionError.imageChanged }
 
@@ -861,12 +837,12 @@ public actor IsolatedDecoderClient {
                 }
             } onCancel: {
                 // A live call does not react to cancellation. It ends when its connection is closed.
-                Task { await transport.invalidate() }
+                Task { await transport.end() }
             })
         } catch {
             result = .failure(error)
         }
-        await transport.invalidate()
+        await transport.end()
         try Task.checkCancellation()
         switch result {
         case .success(let reply):
@@ -895,6 +871,12 @@ public actor IsolatedDecoderClient {
         return spawned
     }
 
+    /// Ends a transport that failed. A request that fails late must not give up a newer one that has taken its place (`019` T172).
+    private func drop(_ transport: DecoderXPCTransport) async {
+        if activeTransport === transport { activeTransport = nil }
+        await transport.invalidate()
+    }
+
     private func handleFault(
         error: ViewerError,
         file: URL,
@@ -905,8 +887,7 @@ public actor IsolatedDecoderClient {
         }
         if error == .helperCrashed || error == .helperTimedOut {
             metrics.crashRecoveryCount += 1
-            activeTransport = nil
-            await transport.invalidate()
+            await drop(transport)
         }
         lastFailedFile = file
         healthState = .failed(error: error, failedFileKey: LogRedactor.sanitize(file.lastPathComponent))
