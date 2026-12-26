@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "extensions": {
+    "two-agents": {
+      "version": "1.0.0",
+      "source": "local",
+      "manifest_hash": "sha256:5c454b21721f17cf659a46a24018cf4e6eaf0f92ca6cc9c9d7b2103a82a31635",
+      "enabled": true,
+      "priority": 10,
+      "registered_commands": {
+        "agy": [
+          "speckit.two-agents.run"
+        ],
+        "claude": [
+          "speckit.two-agents.run"
+        ]
+      },
+      "registered_skills": [],
+      "installed_at": "2026-12-26T02:14:18.600196+00:00"
+    }
+  }
+}
