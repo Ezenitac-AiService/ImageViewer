@@ -515,6 +515,84 @@ class DivisionOfChecksTests(unittest.TestCase):
             self.assert_error(self.errors_after("  push:\n    branches: [ main ]\n", new), self.AUDIT, "twice")
 
 
+class PrivateFoldersTests(unittest.TestCase):
+    """The specifications and the settings of the agents have a history of their own and are not published."""
+
+    def setUp(self) -> None:
+        self.verifier = load_verifier()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name)
+        _write(self.root, ".gitignore", "".join(f"{name}/\n" for name in self.verifier.PRIVATE_FOLDERS))
+        _write(self.root, "README.md", "a\n")
+
+    def git(self, *arguments: str) -> None:
+        subprocess.run(["git", *arguments], cwd=self.root, check=True, capture_output=True)
+
+    def test_ignored_folders_on_the_disk_pass(self) -> None:
+        self.git("init", "-q")
+        _write(self.root, "specs/019-a/spec.md", "a\n")
+        self.git("add", ".")
+        self.assertEqual(self.verifier.check_private_folders(self.root), [])
+
+    def test_a_tracked_file_is_an_error_in_every_folder(self) -> None:
+        self.git("init", "-q")
+        for name in self.verifier.PRIVATE_FOLDERS:
+            _write(self.root, f"{name}/한 글.md", "a\n")
+            self.git("add", "-f", f"{name}/한 글.md")
+        errors = self.verifier.check_private_folders(self.root)
+        self.assertEqual(len(errors), len(self.verifier.PRIVATE_FOLDERS), errors)
+        for name, error in zip(self.verifier.PRIVATE_FOLDERS, errors):
+            self.assertIn(f"{name}/", error)
+
+    def test_a_copy_without_git_has_only_what_was_committed(self) -> None:
+        self.assertEqual(self.verifier.check_private_folders(self.root), [])
+        _write(self.root, ".specify/memory/constitution.md", "a\n")
+        self.assertEqual(len(self.verifier.check_private_folders(self.root)), 1)
+
+    def test_every_folder_has_to_be_ignored(self) -> None:
+        self.git("init", "-q")
+        _write(self.root, ".gitignore", ".agents/\n.claude/\n.specify/\n# specs/\n")
+        errors = self.verifier.check_private_folders(self.root)
+        self.assertTrue(any("specs/" in e for e in errors), errors)
+        self.assertTrue(any(".meta.git/" in e for e in errors), errors)
+
+    def test_gitignore_negation_is_rejected(self) -> None:
+        self.git("init", "-q")
+        base = "".join(f"{name}/\n" for name in self.verifier.PRIVATE_FOLDERS)
+        _write(self.root, ".gitignore", base + "!.agents/\n!specs/foo.md\n")
+        errors = self.verifier.check_private_folders(self.root)
+        self.assertTrue(any("!.agents/" in e for e in errors), errors)
+        self.assertTrue(any("!specs/foo.md" in e for e in errors), errors)
+
+    def test_missing_gitignore_fails(self) -> None:
+        self.git("init", "-q")
+        (self.root / ".gitignore").unlink()
+        errors = self.verifier.check_private_folders(self.root)
+        for name in self.verifier.PRIVATE_FOLDERS:
+            self.assertTrue(any(f"{name}/" in e for e in errors), errors)
+
+    def test_case_variant_and_nested_tracked_paths_are_rejected(self) -> None:
+        self.git("init", "-q")
+        _write(self.root, "Specs/leak.md", "a\n")
+        _write(self.root, "sub/.agents/secret.md", "a\n")
+        self.git("add", "-f", "Specs/leak.md", "sub/.agents/secret.md")
+        errors = self.verifier.check_private_folders(self.root)
+        self.assertTrue(any("Specs/" in e for e in errors), errors)
+        self.assertTrue(any(".agents/" in e for e in errors), errors)
+
+    def test_dangling_symlink_without_git_fails(self) -> None:
+        (self.root / ".agents").symlink_to(self.root / "nonexistent-target")
+        errors = self.verifier.check_private_folders(self.root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(".agents/", errors[0])
+
+    def test_git_ls_files_failure_fails_closed(self) -> None:
+        (self.root / ".git").mkdir()
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.verifier.check_private_folders(self.root)
+
+
 class TestsOfTheChecksTests(unittest.TestCase):
     """019 T146: `test_*.py` runs on Linux too, so what needs macOS or Xcode belongs in `mac_test_*.py`."""
 

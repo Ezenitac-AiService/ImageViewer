@@ -8,7 +8,7 @@
 Makes a new copy of the commit, lints it, builds and tests it there in three variants (normal, TSan, ASan), and runs the
 governance, packaging, and launch checks. It ends with a record for the pull request, and a passed run leaves its app in dist/.
 Recognition and timing tests run alone, because other work on the Mac changes their result
-(specs/019-tabs-and-vision-tools/research.md R16). A failed test is never repeated.
+(`019` research R16). A failed test is never repeated.
 """
 
 from __future__ import annotations
@@ -479,8 +479,6 @@ def is_document(name: str) -> bool:
     path = pathlib.PurePosixPath(name)
     if path.parts[:2] == (".github", "ISSUE_TEMPLATE"):
         return path.suffix in (".yml", ".md")
-    if path.parts[:2] == (".specify", "memory"):
-        return path.suffix == ".md"
     # A Mac does not distinguish upper and lower case in the name of a folder.
     return (path.suffix == ".md" and path.parts[0].lower() not in ("sources", "tests", "packaging")
             and (len(path.parts) == 1 or not path.parts[0].startswith(".")) and path.stem.upper() not in ("CLAUDE", "AGENTS", "GEMINI"))

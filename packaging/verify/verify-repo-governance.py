@@ -4,7 +4,7 @@
 Checks:
 - SC-001: Zero retired Rust/Linux/Android/Intel paths on main.
 - SC-002: Zero stale claims of active Linux/Android/Intel/Rust support in current root docs
-  (excluding historical CHANGELOG*, NOTICE*, and archived specs/001-*..006-*).
+  (excluding historical CHANGELOG* and NOTICE*).
 - SC-006: Synchronized Korean/English root doc pairs with bidirectional links and ko/en string parity.
 - SC-007: Zero external Swift package dependencies in Package.swift / Package.resolved.
 - 018 US1, 019 T160: macOS 27.3+ platform baseline. `LSMinimumSystemVersion` 27.3 in both plist templates, `.macOS("27.3")` in Package.swift, no
@@ -12,6 +12,7 @@ Checks:
 - 019 FR-019, FR-021: no network entitlement for the app or the helper, and `Vision` only in the isolated helper.
 - 019 T146 (Constitution v7.0.0): GitHub runs these checks on Linux and no macOS job, and the tests of the checks that need
   macOS or Xcode are kept apart. See `check_division_of_checks` and `check_tests_of_the_checks`.
+- No specification and no setting of an agent is published. See `check_private_folders`.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import ast
 import pathlib
 import plistlib
 import re
+import subprocess
 import sys
 from xml.parsers.expat import ExpatError
 
@@ -31,6 +33,9 @@ RETIRED_PATHS = (
     "packaging/linux",
     "packaging/verify/component-count.sh",
 )
+
+# Specifications, plans, and the settings of the agents. They have a history of their own (.meta.git) on the Mac of the maintainer.
+PRIVATE_FOLDERS = (".agents", ".claude", ".specify", "specs", ".meta.git")
 
 BILINGUAL_DOC_PAIRS = (
     ("README.md", "README.en.md"),
@@ -100,6 +105,60 @@ def check_retired_paths(root: pathlib.Path) -> list[str]:
     for rel in RETIRED_PATHS:
         if (root / rel).exists():
             errors.append(f"Retired path still exists: {rel}")
+    return errors
+
+
+def _is_private_negation(line: str, private_lower: set[str]) -> bool:
+    stripped = line.strip()
+    if not stripped.startswith("!"):
+        return False
+    target = stripped[1:].lstrip("/")
+    return any(part.lower() in private_lower for part in pathlib.PurePosixPath(target).parts)
+
+
+def check_private_folders(root: pathlib.Path) -> list[str]:
+    """No file of these folders is in the public history, and `.gitignore` keeps them out of the next commit."""
+    gitignore_path = root / ".gitignore"
+    ignored = gitignore_path.read_text(encoding="utf-8").splitlines() if gitignore_path.is_file() else []
+    private_lower = {name.lower() for name in PRIVATE_FOLDERS}
+    has_git = (root / ".git").exists()
+    errors: list[str] = []
+
+    if has_git:
+        raw = subprocess.run(["git", "ls-files", "-z"], cwd=root, check=True, capture_output=True).stdout
+        tracked = [entry for entry in raw.decode("utf-8", errors="surrogateescape").split("\0") if entry]
+        flagged: dict[str, str] = {}
+        for entry in tracked:
+            for part in pathlib.PurePosixPath(entry).parts:
+                low = part.lower()
+                if low in private_lower and low not in flagged:
+                    flagged[low] = part
+        for name in PRIVATE_FOLDERS:
+            if name.lower() in flagged:
+                errors.append(f"{flagged[name.lower()]}/ is private and must not be committed here")
+    else:
+        for name in PRIVATE_FOLDERS:
+            candidate = root / name
+            if candidate.exists() or candidate.is_symlink():  # a copy of a commit has nothing else
+                errors.append(f"{name}/ is private and must not be committed here")
+
+    for name in PRIVATE_FOLDERS:
+        if f"{name}/" not in ignored:
+            errors.append(f".gitignore does not name the private folder {name}/")
+    for line in ignored:
+        if _is_private_negation(line, private_lower):
+            errors.append(f".gitignore must not negate a private folder: {line.strip()}")
+    if has_git:
+        for name in PRIVATE_FOLDERS:
+            probe = subprocess.run(
+                ["git", "check-ignore", "--no-index", "-q", f"{name}/_probe"],
+                cwd=root,
+                capture_output=True,
+            )
+            if probe.returncode not in (0, 1):
+                raise subprocess.CalledProcessError(probe.returncode, probe.args, probe.stdout, probe.stderr)
+            if probe.returncode == 1:
+                errors.append(f".gitignore does not effectively ignore {name}/")
     return errors
 
 
@@ -496,6 +555,7 @@ def check_tests_of_the_checks(root: pathlib.Path) -> list[str]:
 def run_all(root: pathlib.Path) -> list[str]:
     errors: list[str] = []
     errors.extend(check_retired_paths(root))
+    errors.extend(check_private_folders(root))
     errors.extend(check_zero_external_swift_deps(root))
     errors.extend(check_localization_parity(root))
     errors.extend(check_bilingual_doc_links(root))
