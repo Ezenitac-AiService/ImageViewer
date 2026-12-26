@@ -56,8 +56,9 @@ FULL, DOCUMENTS = "Full run", "Documents only"
 LONGEST_TEXT = 140
 # Between two tries to reach GitHub, in seconds.
 PAUSE = 5
-# How often a passed run is reported while GitHub does not answer: about five minutes, because the run took longer.
-REPORTS = 8
+# How long a passed run is reported again while GitHub does not answer, in seconds, because the run took longer. The last try starts
+# before that and can itself take a few minutes.
+WAIT = 300
 
 
 @dataclasses.dataclass
@@ -440,12 +441,6 @@ def stop_below(folder: pathlib.Path) -> None:
                 os.kill(int(pid), signal.SIGKILL)
 
 
-def ignore_hang_up() -> None:
-    """In a program before it starts. A closed terminal can tell all programs at once. When a step ended by itself then, nobody
-    would find what it started in process groups of their own. This command ends the steps, with everything below them."""
-    signal.signal(signal.SIGHUP, signal.SIG_IGN)
-
-
 def run_together(steps: Sequence[Step], root: pathlib.Path) -> List[Result]:
     started = time.monotonic()
     running = []
@@ -453,7 +448,9 @@ def run_together(steps: Sequence[Step], root: pathlib.Path) -> List[Result]:
     try:
         for step in steps:
             with step.log.open("wb") as log:
-                process = subprocess.Popen(step.command, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log, preexec_fn=ignore_hang_up)
+                # In a session of its own, so that Ctrl-C, a closed terminal, or a signal to the group ends only this command. When a
+                # step ended by itself then, nobody would find what it started. This command ends the steps with everything below.
+                process = subprocess.Popen(step.command, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
                 running.append((step, process))
         while len(results) < len(running):
             for step, process in running:
@@ -653,6 +650,7 @@ def full_run(root: pathlib.Path, mac: Dict[str, str], sign_off: bool = False) ->
         print("These are links, and the run would write and delete behind them:", *links(root), sep="\n  ", file=sys.stderr)
         return 2
     state, text = "failure", f"{FULL} failed: it did not end"
+    begun = text
     if sign_off:
         # Before the run, which takes minutes. An earlier `success` ends here: after a crash or without a network nothing could
         # take it back.
@@ -686,23 +684,37 @@ def full_run(root: pathlib.Path, mac: Dict[str, str], sign_off: bool = False) ->
             remove_app(root)
             if not sign_off:
                 print("GitHub was not told. An earlier sign-off of this commit stays there.", file=sys.stderr)
-        signed = not sign_off or sign(root, project, commit, state, text)
+        signed = not sign_off or sign(root, project, commit, state, text, begun)
     return 0 if passed and signed else 1
 
 
-def sign(root: pathlib.Path, project: str, commit: str, state: str, text: str) -> bool:
-    """The result at the end. GitHub has a `failure` since the start, so only a `success` is worth the wait."""
-    for left in reversed(range(REPORTS if state == "success" else 1)):
-        try:
-            set_status(root, project, commit, state, text)
-            return True
-        except GitHubError as error:
-            if left:
+def sign(root: pathlib.Path, project: str, commit: str, state: str, text: str, begun: str) -> bool:
+    """The result at the end. GitHub has the `failure` of `begun` since the start, so only a `success` is worth the wait."""
+    started = time.monotonic()
+    try:
+        while True:
+            try:
+                if state == "success":
+                    newest = latest_status(root, project, commit) or {}
+                    if (newest.get("state"), newest.get("description")) == (state, text):
+                        # Stored by the try before, whose answer was lost, or by another run with the same result.
+                        return True
+                    if (newest.get("state"), newest.get("description")) != ("failure", begun):
+                        print(f"The commit is NOT signed off: GitHub has another result since this run began: {ascii(newest.get('description'))}. "
+                              "Run it again, one at a time", file=sys.stderr)
+                        return False
+                set_status(root, project, commit, state, text)
+                return True
+            except GitHubError as error:
+                if state != "success" or time.monotonic() - started + PAUSE * 6 >= WAIT:
+                    print(f"The commit is NOT signed off: {error}", file=sys.stderr)
+                    return False
                 print(f"{error}. The result is not on GitHub yet; trying again", file=sys.stderr, flush=True)
                 time.sleep(PAUSE * 6)
-            else:
-                print(f"The commit is NOT signed off: {error}", file=sys.stderr)
-    return False
+    except BaseException:
+        # Ctrl-C, or an end from outside.
+        print("Take the commit as NOT signed off: this ended, and GitHub did not confirm the result", file=sys.stderr)
+        raise
 
 
 def sign_documents(root: pathlib.Path) -> int:
@@ -717,8 +729,9 @@ def sign_documents(root: pathlib.Path) -> int:
         print("Looking on GitHub for the last full run; this can take a minute or two", flush=True)
         before, checked = full_run_before(root, project, commit)
         others = [ascii(name)[1:-1] for name in no_documents(root, before, commit)]
+        begun = f"{DOCUMENTS}, but the checks did not end"
         if not others:
-            set_status(root, project, commit, "failure", f"{DOCUMENTS}, but the checks did not end")
+            set_status(root, project, commit, "failure", begun)
     except (GitHubError, subprocess.CalledProcessError) as error:
         print(f"Cannot sign off: {error}", file=sys.stderr)
         return 2
@@ -735,7 +748,7 @@ def sign_documents(root: pathlib.Path) -> int:
             passed = all(result.ok for result in run.results)
     finally:
         text = f"{DOCUMENTS} since the full run of {checked}" if passed else f"{DOCUMENTS}, but the governance checks failed"
-        signed = sign(root, project, commit, "success" if passed else "failure", text)
+        signed = sign(root, project, commit, "success" if passed else "failure", text, begun)
     return 0 if passed and signed else 1
 
 

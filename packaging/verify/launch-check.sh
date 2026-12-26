@@ -22,14 +22,29 @@ if grep -q "Developer ID Application" <<< "${SIGN_INFO}"; then
 fi
 
 APP_PID=""
-# The app is no child of this script, so whoever stops the script does not stop the app.
-trap '[[ -z "${APP_PID}" ]] || kill -TERM "${APP_PID}" 2>/dev/null || true' EXIT
+STARTED=""
+programs() { pgrep -f "${APP_ABS}/Contents/MacOS/ImageViewerMacApp" || true; }
+# One that runs already belongs to somebody else.
+BEFORE="$(programs)"
+new_program() { programs | grep -vxF -e "${BEFORE:-none}" | tail -n 1 || true; }
+
+# The app is no child of this script, so whoever stops the script does not stop the app. It can also appear a moment after `open`.
+leave() {
+  for _ in 1 2 3 4; do
+    [[ -n "${STARTED}" && -z "${APP_PID}" ]] || break
+    APP_PID="$(new_program)"
+    [[ -n "${APP_PID}" ]] || sleep 0.5
+  done
+  [[ -z "${APP_PID}" ]] || kill -TERM "${APP_PID}" 2>/dev/null || true
+}
+trap leave EXIT
 trap 'exit 1' HUP INT TERM
 
+STARTED="true"
 open -n -a "${APP_ABS}" "${FIXTURE_ABS}" || true
 
 for _ in $(seq 1 15); do
-  APP_PID="$(pgrep -nf "${APP_ABS}/Contents/MacOS/ImageViewerMacApp" || true)"
+  APP_PID="$(new_program)"
   if [[ -n "${APP_PID}" ]]; then
     break
   fi
@@ -55,6 +70,7 @@ done
 
 kill -TERM "${APP_PID}" 2>/dev/null || true
 APP_PID=""
+STARTED=""
 sleep 1
 
 cat > "${OUT_JSON}" <<EOF

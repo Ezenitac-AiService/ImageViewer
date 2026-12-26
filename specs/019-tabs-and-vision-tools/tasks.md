@@ -916,6 +916,24 @@ The 240,000 random changes above contained none of the characters of E1, so that
 
 Not checked: a real full run, the build and the app, a real status, and the tests on Linux.
 
+### Corrections after the third reviews of PR ⑧ (2026-12-26, development Mac, T153)
+
+Test first; each new test failed before its correction, except those of E8, which only had to exist. E1 to E10 are corrected.
+
+- **E1** In a workflow every line with a character that is not printable is refused, also in a comment and in an otherwise empty line. This covers the other line ends, a no-break space, and characters that turn the direction of the text. The bypass
+  was tried again with six such characters and two runners, and the command refuses all of them.
+- **E2** Before a passed run reports `success` it reads the newest status, and it signs only when that is still the `failure` it set itself at the start. A short moment between this question and the report stays open.
+- **E3** The time counts now, not the number of tries: no new try starts later than five minutes after the first. The last one can itself take a few minutes when no request is answered. An error that stays, such as 404, still waits.
+- **E4** An end during the wait says that the commit counts as not signed off.
+- **E5** Each step runs in a session of its own, so a signal to the group reaches only the command, which ends the steps with everything below them. This replaces the ignored SIGHUP of D8 and holds for SIGTERM and Ctrl-C too.
+- **E6** `launch-check.sh` looks for the app also when it is ended while `open` runs, and leaves an app alone that ran before from the same place.
+- **E7** The guide checks out the pushed commit, in both languages. **E8** Both commands have a test. **E9** The message names quotes in a list and invisible characters. **E10** The test does not remove the file before the end of the script.
+- 15 changes that take one of these protections away were tried, and each makes a test fail. 120,000 random changes of two workflows, now also with such characters, were compared with Ruby: of 2,255 accepted ones 1,088 are no valid YAML and
+  1,167 mean nothing that is forbidden. The check before these corrections accepted, in one of these sets of 30,000, two files whose keys Ruby reads differently.
+- 169 tests of the checks (163 also for Linux, 6 for a Mac) and the governance checks passed, also when started with `nohup`.
+
+Not checked: a real full run, the build, the launch check with the real app, a real status on GitHub, and the tests on Linux. These corrections have not been read by another agent.
+
 ## Phase 9: Convergence
 
 **Purpose**: Gaps found in pull request ①. Complete this phase before pull request ① merges and before T036.

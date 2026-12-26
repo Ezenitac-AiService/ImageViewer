@@ -268,7 +268,7 @@ class ProjectTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.checker = load_checker()
-        self.checker.PAUSE = 0
+        self.checker.PAUSE = self.checker.WAIT = 0
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = pathlib.Path(folder.name).resolve()
@@ -595,6 +595,7 @@ class ProjectTests(unittest.TestCase):
 
     def test_a_passed_run_waits_for_the_network(self) -> None:
         """Three tries take 10 seconds, and the run took 13 minutes. A failure is stored already and waits for nothing."""
+        self.checker.WAIT = 60
         self.project.push()
         real = self.checker.Run.all
 
@@ -608,6 +609,69 @@ class ProjectTests(unittest.TestCase):
             self.stand_in("FAILS", stand_ins.TESTS[2])
             self.assertEqual(self.full_run(sign_off=True), 1)
         self.assertEqual(self.project.known()["refuses"], 4)
+
+    BEGUN = {"state": "failure", "description": "Full run failed: it did not end"}
+
+    def sign(self, github, state: str = "success", seconds: float = 0) -> tuple:
+        """The end of a run, with `github` in place of the answers. Returns the result, what was said, and how long it took."""
+        self.checker.PAUSE, self.checker.WAIT = 5, 300
+        clock = [0.0]
+
+        def wait(more: float) -> None:
+            clock[0] += more
+
+        def answer(root, *arguments):
+            wait(seconds)
+            return github(*arguments)
+
+        with mock.patch.object(self.checker, "github", answer), mock.patch.object(self.checker, "time") as time_there, mock.patch("builtins.print") as said:
+            time_there.sleep, time_there.monotonic = wait, lambda: clock[0]
+            try:
+                result = self.checker.sign(self.root, stand_ins.SLUG, "a" * 40, state, "Full run: 3 tests", self.BEGUN["description"])
+            except KeyboardInterrupt:
+                result = KeyboardInterrupt
+        return result, " ".join(str(word) for call in said.call_args_list for word in call.args), clock[0]
+
+    def test_a_passed_run_waits_only_a_limited_time(self) -> None:
+        """Also when no request ends before its own limit."""
+        def no_answer(*_):
+            raise self.checker.GitHubError("no answer")
+
+        for seconds, least, most in ((0, 200, 300), (190, 300, 490)):
+            with self.subTest(seconds):
+                result, said, took = self.sign(no_answer, seconds=seconds)
+                self.assertFalse(result)
+                self.assertIn("NOT signed off", said)
+                self.assertTrue(least <= took <= most, took)
+        self.assertEqual(self.sign(no_answer, state="failure")[2], 0)
+
+    def test_a_late_report_does_not_cover_that_of_another_run(self) -> None:
+        for newest, expected in ((self.BEGUN, True), ({"state": "failure", "description": "Full run failed: 1 of 9 parts"}, False),
+                                 ({"state": "success", "description": "Full run: 3 tests"}, True)):
+            with self.subTest(newest):
+                told, tries = [], []
+
+                def github(*arguments):
+                    tries.append(arguments)
+                    if len(tries) < 3:
+                        raise self.checker.GitHubError("no answer")
+                    if "-f" not in arguments:
+                        return [{"context": "Local Full Run", **newest}]
+                    told.append(arguments)
+                    return dict(word.split("=", 1) for word in arguments if "=" in word)
+
+                result, said, _ = self.sign(github)
+                self.assertEqual(result, expected)
+                self.assertEqual(len(told), 1 if newest is self.BEGUN else 0)
+                self.assertEqual("NOT signed off" in said, not expected)
+
+    def test_an_end_from_outside_during_the_wait_says_that_nothing_is_signed(self) -> None:
+        def ended(*_):
+            raise KeyboardInterrupt
+
+        result, said, _ = self.sign(ended)
+        self.assertIs(result, KeyboardInterrupt)
+        self.assertIn("GitHub did not confirm", said)
 
     def test_a_failed_run_without_the_option_says_that_a_sign_off_stays(self) -> None:
         self.stand_in("FAILS", stand_ins.TESTS[2])
@@ -633,12 +697,12 @@ class ProjectTests(unittest.TestCase):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, preexec_fn=default_signals)
 
     def test_an_end_from_outside_leaves_no_sign_off_no_copy_and_no_program(self) -> None:
-        """SIGHUP comes when the window of the terminal is closed, to the command alone or to all programs that it started."""
+        """SIGHUP comes when the window of the terminal is closed. A signal can go to the command alone or to its whole group."""
         # `nohup` ignores it for everything below, so also for the tests of a full run that was started this way.
         self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))
         waits = self.folder / "waits"
         self.stand_in("WAITS", str(waits))
-        for number, send in ((signal.SIGTERM, os.kill), (signal.SIGHUP, os.kill), (signal.SIGHUP, os.killpg)):
+        for number, send in ((signal.SIGTERM, os.kill), (signal.SIGHUP, os.kill), (signal.SIGHUP, os.killpg), (signal.SIGTERM, os.killpg), (signal.SIGINT, os.killpg)):
             with self.subTest(number=number, send=send.__name__):
                 waits.write_text("", encoding="utf-8")
                 process = self.command("--sign-off")
@@ -648,7 +712,7 @@ class ProjectTests(unittest.TestCase):
                     time.sleep(0.05)
                 send(process.pid, number)
                 process.communicate(timeout=30)
-                self.assertEqual(process.returncode, 1)
+                self.assertNotEqual(process.returncode, 0)
                 self.assertEqual(self.project.statuses(self.head())[0]["state"], "failure")
                 self.assertEqual(list(self.temporary.iterdir()), [])
                 children = [int(line) for line in waits.read_text(encoding="utf-8").splitlines()]
@@ -674,23 +738,27 @@ class ProjectTests(unittest.TestCase):
     def test_the_launch_check_leaves_no_app_when_it_is_ended(self) -> None:
         """With the real script. The app is no child of it, as Launch Services starts it."""
         app = self.folder / "Some.app"
+        older = subprocess.Popen([f"{app}/Contents/MacOS/ImageViewerMacApp", "60"], executable=shutil.which("sleep"))
+        self.addCleanup(older.wait)
+        self.addCleanup(older.kill)
         (app / "Contents/MacOS").mkdir(parents=True)
         note, looked = self.folder / "started", self.folder / "looked"
         for name, code in (("sw_vers", "echo 27"), ("codesign", "true"), ("swift", f'touch "{looked}"; echo onscreen=0'),
-                           ("open", f'(exec -a "{app}/Contents/MacOS/ImageViewerMacApp" sleep 60) >/dev/null 2>&1 &\necho $! > "{note}"')):
+                           ("open", f'(exec -a "{app}/Contents/MacOS/ImageViewerMacApp" sleep 60) >/dev/null 2>&1 &\necho $! > "{note}"\n[ -z "$SLOW" ] || sleep 1')):
             (self.project.programs / name).write_text(f"#!/bin/bash\n{code}\n", encoding="utf-8")
             (self.project.programs / name).chmod(0o755)
         script = pathlib.Path(__file__).with_name("launch-check.sh")
-        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            with self.subTest(number):
+        # It looks for a window when it knows the app, and before that `open` can still run.
+        for number, slow, sign in ((signal.SIGTERM, "", looked), (signal.SIGHUP, "", looked), (signal.SIGINT, "", looked), (signal.SIGTERM, "1", note)):
+            with self.subTest(number=number, slow=slow):
+                for file in (looked, note):
+                    file.unlink(missing_ok=True)
                 process = subprocess.Popen(["bash", str(script), str(app), str(self.root / "source"), str(self.folder / "out")],
-                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=default_signals)
-                # It looks for a window when it knows the app.
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=default_signals, env={**os.environ, "SLOW": slow})
                 for _ in range(600):
-                    if looked.exists():
+                    if sign.exists() and note.read_text(encoding="utf-8").endswith("\n"):
                         break
                     time.sleep(0.05)
-                looked.unlink()
                 started = int(note.read_text(encoding="utf-8"))
                 os.kill(started, 0)
                 process.send_signal(number)
@@ -700,6 +768,7 @@ class ProjectTests(unittest.TestCase):
                         os.kill(started, 0)
                         time.sleep(0.05)
                 self.assertFalse((self.folder / "out").exists())
+                self.assertIsNone(older.poll())
 
     def test_nothing_of_the_shell_changes_the_app_without_a_word(self) -> None:
         names = {"GIT_DIR": "a", "GIT_NO_REPLACE_OBJECTS": "1", "IMAGEVIEWER_VERSION": "9.9.9", "MACOS_SIGNING_IDENTITY": "a"}
@@ -869,6 +938,20 @@ class ProjectTests(unittest.TestCase):
         self.project.git("replace", real, f"{real}~1")
         self.assertEqual(self.documents(), 2)
         self.project.git("replace", "-d", real)
+        self.assertEqual(self.documents(), 2)
+
+    def test_a_replaced_full_run_does_not_hide_a_change(self) -> None:
+        full = self.signed()
+        self.project.git("replace", full, self.change({"source": "two\n"}))
+        self.assertEqual(self.documents(), 2)
+
+    def test_a_replaced_commit_does_not_hide_a_failed_full_run(self) -> None:
+        full = self.signed()
+        failed = self.change({"README.md": "two\n"})
+        self.project.answer(f"commits/{failed}/statuses?per_page=100",
+                            [{"state": "failure", "context": "Local Full Run", "description": "Full run failed: 1 of 9 parts"}])
+        last = self.change({"README.md": "three\n"})
+        self.project.git("replace", last, self.project.git("commit-tree", f"{last}^{{tree}}", "-p", full, "-m", "c"))
         self.assertEqual(self.documents(), 2)
 
     def test_a_replaced_object_does_not_hide_who_reads_a_document(self) -> None:

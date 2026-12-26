@@ -254,7 +254,6 @@ KEY_RE = re.compile(r"\s*([\w-]+):")
 # An entry of a list, a key, or both, with a value in one line: plain, in quotes without an escape or a `#`, a simple list, or `{}`.
 VALUE = r"""(?:[^\s"'\[\]{}&*!|>%@`?#,:-](?:[^#:]|(?<=\S)#|:(?=\S))*|'[^'#]*'|"[^"\\#]*"|\[[\w ./*,-]*\]|\{\})"""
 LINE_RE = re.compile(rf" *(?:- )?(?:[A-Za-z][\w-]*:(?: +{VALUE})?|(?<=- ){VALUE})(?: +#.*)? *")
-OTHER_LINE_ENDS = "\r\t\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 ACTION_RE = re.compile(r"[\w-]+/[\w./-]+@[0-9a-f]{40}")
 
 
@@ -331,6 +330,10 @@ def _unknown_lines(text: str) -> list[str]:
     # The next line may start this deep. In YAML a value goes on in every deeper line, also when that looks like a key or an entry.
     deepest = 0
     for line in text.split("\n"):
+        # Also in a comment: some invisible characters end it in YAML, and what follows is read as keys.
+        if not line.isprintable():
+            found.append(line)
+            continue
         if not line.strip() or line.lstrip(" ").startswith("#"):
             continue
         entry = re.match(r"( *)(- )?([\w-]*)", line)
@@ -343,7 +346,7 @@ def _unknown_lines(text: str) -> list[str]:
             deepest = len(line) if re.fullmatch(r"[\w-]+:(?: +#.*)? *", line[depth:]) else depth
         else:
             deepest = len(entry.group(1))
-        if goes_on or depth % 2 or key in keys.get(depth, ()) or any(end in line for end in OTHER_LINE_ENDS) or not LINE_RE.fullmatch(line):
+        if goes_on or depth % 2 or key in keys.get(depth, ()) or not LINE_RE.fullmatch(line):
             found.append(line)
         elif key:
             keys.setdefault(depth, set()).add(key)
@@ -384,7 +387,8 @@ def check_division_of_checks(root: pathlib.Path) -> list[str]:
     texts = {name: "\n".join(re.sub(r"(^|\s)#.*", "", line) for line in text.splitlines()) for name, text in written.items()}
     for name, text in texts.items():
         errors.extend(f"{name} has a line that cannot be read here: {ascii(line.strip())}. Write one key or entry in each line, with a value in the same "
-                      "line, and one command for each 'run'; several commands belong in a script in packaging/" for line in _unknown_lines(written[name]))
+                      "line, one command for each 'run', no quotes in a list, and no invisible character; several commands belong in a script in "
+                      "packaging/" for line in _unknown_lines(written[name]))
         errors.extend(_check_workflow(name, text))
     names = [(file, (_value(job, "name") or "").strip("'\"")) for file, text in texts.items() for job in _blocks(_blocks(text, 0).get("jobs", ""), 2).values()]
     errors.extend(f"{file}: the name of a job is '{name}'; write it out, because the ruleset of main knows only the name" for file, name in names if "${{" in name)

@@ -377,7 +377,26 @@ class DivisionOfChecksTests(unittest.TestCase):
     def test_detects_a_list_with_an_open_apostrophe(self) -> None:
         """YAML then takes the next lines for a part of the text, and this check reads them as keys."""
         text = "name: Other\non:\n  push:\n    branches: ['x]\npermissions: {}\nname: b']\njobs:\n  one:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n"
-        self.assert_error(self.errors_with(text), "other.yml", "['x]")
+        self.assert_error(self.errors_with(text), "other.yml", "['x]", "no quotes in a list")
+
+    def test_detects_an_invisible_character(self) -> None:
+        """Some of them end a comment in YAML, and what follows is read as keys."""
+        for sign in "\r\t\v\f\0\x1c\x1d\x1e\x7f\x85\xa0\xad\u200b\u2028\u2029\u202e\ufeff":
+            for line in (f"  # a{sign}    permissions: write-all\n", f"{sign}\n", f"# {sign}\n"):
+                with self.subTest(line=ascii(line)):
+                    self.assert_error(self.errors_after("jobs:\n", f"jobs:\n{line}"), self.AUDIT, "cannot be read")
+        self.assertEqual(self.errors_after("jobs:\n", "jobs:\n  # \ud55c\uad6d\uc5b4, \u201cquotes\u201d \u2014 and more\n"), [])
+
+    def test_detects_a_required_job_in_a_comment(self) -> None:
+        """The whole job stands in one comment, and YAML reads another one that checks nothing."""
+        path = self.workflows / self.AUDIT
+        head, job = path.read_text(encoding="utf-8").split("jobs:\n")
+        for sign in "\r\x85\u2028\u2029":
+            with self.subTest(sign=ascii(sign)):
+                hidden = job.replace('"', "'").replace("\n", sign)
+                path.write_text(f"{head}jobs:\n  audit:\n    name: Governance Audit\n    runs-on: ubuntu-24.04\n    # {sign}    permissions: write-all\n"
+                                f'    steps:\n      - run: echo\n        # {sign}        "name": "x{sign}{hidden}{sign}    timeout-minutes: 5"\n', encoding="utf-8")
+                self.assert_error(self.errors(), self.AUDIT, "cannot be read")
 
     def test_detects_a_workflow_with_another_ending(self) -> None:
         for name in ("other.YML", "other.Yaml"):

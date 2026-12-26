@@ -42,11 +42,12 @@ As soon as its commit is on a branch of this repository, its workflows run with 
 
 1. When the PR started from an old commit, ask the author to bring in the new `main` first. Otherwise it brings the workflows of that time, and the change shown in the PR does not contain them. Then read all of the change on GitHub, before you check it out.
 2. When it changes `.github/`, `.claude/`, `.agents/`, `.specify/`, `.vscode/`, or `.mcp.json`, or adds instructions for agents such as `CLAUDE.md` or `AGENTS.md`, do not push it here. Make that part yourself.
-3. Note the full number (SHA) of the commit you have read, and fetch and push exactly this one. The author can add another commit at any time, and that one has to be read again. Run the third command only when the second one shows the number that you noted.
+3. Note the full number (SHA) of the commit you have read, and fetch and push exactly this one. The author can add another commit at any time, and that one has to be read again. Run the third and fourth command only when the second one shows the number that you noted. The fourth one checks this commit out, so that the full checks and the sign-off are for it and not for your own commit.
    ```bash
    git fetch origin pull/<number of the PR>/head
    git rev-parse FETCH_HEAD
    git push origin <SHA of the commit you read>:refs/heads/<name of a new branch>
+   git switch --detach <SHA of the commit you read>
    ```
 
 ## What GitHub does
