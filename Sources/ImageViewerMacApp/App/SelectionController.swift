@@ -133,6 +133,7 @@ extension MacViewerModel {
     }
 
     private func askBeforeTrashing(_ items: [BrowserItem]) {
+        makeWayForPrompt()
         promptFiles = WatchedFiles(items.map(\.url))
         batchTrashConfirmation = BatchTrashConfirmation(
             itemIDs: items.map(\.id),
@@ -369,6 +370,7 @@ extension MacViewerModel {
     public func requestNewFolderFromSelection(_ items: [BrowserItem]) {
         guard !isBrowserInputBlocked, !refuseWhileOthersWork(), groupValidation(for: items) == .ok, let parent = currentFolderURL else { return }
         let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [])
+        makeWayForPrompt()
         promptFiles = WatchedFiles(items.map(\.url))
         newFolderPrompt = NewFolderPromptState(
             name: GroupIntoFolderPlan.uniqueFolderName(base: localized("group.defaultName"), existing: existing),

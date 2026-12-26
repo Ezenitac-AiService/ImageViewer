@@ -63,7 +63,7 @@ extension MacViewerModel {
         // Actual size counts pixels, and the small picture has fewer.
         if session.transform.fitMode != .actualSize { currentImage = state.preview }
         scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true, isNewImage: false)
-        if let video = state.video { videoController.resume(at: video.position, playing: video.isPlaying) }
+        if let video = state.video { videoController.resume(at: video.position, playing: video.isPlaying && !hasOpenPrompt) }
         if state.hadSlideshow, !session.isSlideshowActive { toggleSlideshow() }
         if state.wasReadingCaptureDates { startCaptureDateLoadingIfNeeded() }
     }

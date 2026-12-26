@@ -289,17 +289,22 @@ struct SessionFileChangeTests {
         if opening == .archiveInReading { #expect(await waitUntil { model.isArchiveSession }) }
     }
 
-    @Test("A prompt opened while an archive is read closes when the archive appears (T092)", arguments: FilePrompt.allCases)
+    @Test("A prompt opened while an archive is read ends the reading, says so, and works (T170)", arguments: FilePrompt.allCases)
     func promptDuringReading(prompt: FilePrompt) async throws {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
-        let model = await f.session(showing: f.a)
+        let gate = ArchiveGate()
+        let model = await gated(f, gate)
         let reading = Task { await model.loadArchive(url: f.archive, acquireSecurityScope: false, authorizedRoot: nil) }
-        await Task.yield()
-        if !model.isArchiveSession { try await ask(prompt, in: model) }
-        await reading.value
-        #expect(model.isArchiveSession && !hasPrompt(model))
-        #expect(try onDisk(f.a) == SessionFixture.names)
+        #expect(await waitUntil { gate.waitingCount == 1 && model.isOpeningArchive })
+        await model.decodeTask?.value
+        try await ask(prompt, in: model)
+        #expect(!model.isOpeningArchive && model.diagnosticMessage == String(format: model.localized("archive.opening.givenUp"), "book.cbz"))
+        gate.open()
+        #expect(await reading.value == .givenUp)
+        #expect(!model.isArchiveSession && hasPrompt(model) && model.currentFolderURL?.path == f.a.path)
+        await confirm(prompt, in: model)
+        #expect(try !hasPrompt(model) && !onDisk(f.a).contains("img001.png"))
     }
 
     @Test("Opening a video discards the Undo step, as opening anything else does (T093)")
@@ -1299,16 +1304,9 @@ struct SessionFileChangeTests {
 
         let wait = model.localized("archive.opening.wait")
         #expect(wait != "archive.opening.wait" && wait != model.localized("batch.busy"))
-        // The message of the shown picture can come at any time, so its answer comes first (T154).
-        for prompt in FilePrompt.allCases {
-            try await ask(prompt, in: model)
-            await model.decodeTask?.value
-            model.diagnosticMessage = nil
-            await confirm(prompt, in: model)
-            #expect(!hasPrompt(model) && model.diagnosticMessage == wait, "\(prompt)")
-        }
         let several = model.items("img001.png", "img002.png")
         func isRefused(_ operation: @MainActor () async -> Void) async -> Bool {
+            // The message of the shown picture can come at any time, so its answer comes first (T154).
             await model.decodeTask?.value
             model.diagnosticMessage = nil
             await operation()

@@ -27,6 +27,17 @@ struct BoundaryAdvanceArbiterTests {
         #expect(a.handlePress(.next, isAtBoundary: true, target: target, behavior: .confirmThenAdvance) == .armed(target, .next))
     }
 
+    @Test("Only a press in the same direction within 2 s would confirm the hint (`019` T170)")
+    func waitsForConfirmation() {
+        let clock = SteppingClock()
+        var a = BoundaryAdvanceArbiter(clock: clock)
+        #expect(!a.isWaitingForConfirmation(.next))
+        _ = a.handlePress(.next, isAtBoundary: true, target: target, behavior: .confirmThenAdvance)
+        #expect(a.isWaitingForConfirmation(.next) && !a.isWaitingForConfirmation(.previous))
+        clock.advance(by: .milliseconds(2_100))
+        #expect(!a.isWaitingForConfirmation(.next) && a.isArmed)
+    }
+
     @Test("Opposite direction, other input, modal or text focus disarm the pending press")
     func disarming() {
         let clock = SteppingClock()
