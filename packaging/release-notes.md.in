@@ -1,8 +1,8 @@
 # ImageViewer @VERSION@
 
-Apple Silicon Mac용 이미지·만화 압축 파일·동영상 뷰어입니다. **macOS 27 이상**이 필요합니다. 네이티브 Swift로 새로 만든 앱의 시험판이므로, 중요한 파일은 백업해 두고 사용해 주세요.
+Apple Silicon Mac용 이미지·만화 압축 파일·동영상 뷰어입니다. **macOS 27.3 이상**이 필요합니다. 네이티브 Swift로 새로 만든 앱의 시험판이므로, 중요한 파일은 백업해 두고 사용해 주세요.
 
-An image, comic archive, and video viewer for Apple Silicon Macs. It needs **macOS 27 or later**. This is a test version of the app rewritten in native Swift, so keep a backup of files that matter to you.
+An image, comic archive, and video viewer for Apple Silicon Macs. It needs **macOS 27.3 or later**. This is a test version of the app rewritten in native Swift, so keep a backup of files that matter to you.
 
 ## 처음 여는 방법 / Opening it the first time
 
@@ -21,7 +21,9 @@ This app is not notarized by Apple, so macOS blocks it at first. Try to open it 
 
 ## 확인한 것과 확인하지 않은 것 / Checked and not checked
 
-- **macOS 27 (`arm64`)**: `@MACOS_27_STATUS@`
+- **자동 실행 확인 / Automated launch check, MacBook Pro 14-inch (M5), macOS @MACOS_VERSION@**: `@LAUNCH_STATUS@`
+- **대상 Mac**: MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo를 위해 만들었고, MacBook Pro와 MacBook Neo에서 개발하고 확인합니다. MacBook Air에서는 확인하지 않았습니다. 다른 Apple Silicon Mac에도 설치할 수 있지만 확인하지 않습니다.
+- **Target Macs**: made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), and the MacBook Neo, and developed and checked on the MacBook Pro and the MacBook Neo. It was not checked on a MacBook Air. It can be installed on other Macs with Apple Silicon, but is not checked there.
 - **사람이 확인하지 않은 것**: 이 앱을 연 적이 없는 깨끗한 Mac에서의 첫 실행, VoiceOver, 실제 HDR 화면의 밝기, 실제 네트워크 볼륨.
 - **Not checked by a person**: the first launch on a clean Mac that never ran this app, VoiceOver, the brightness on a real HDR display, and a real network volume.
 
@@ -34,6 +36,7 @@ This app is not notarized by Apple, so macOS blocks it at first. Try to open it 
 
 ## 지원하지 않는 시스템 / Systems not supported
 
+- **macOS 27.0–27.2**: macOS를 업데이트하거나, 이 버전을 지원한 마지막 릴리스 `2.0.0-alpha.1`을 계속 쓸 수 있습니다. 이전 버전에는 Apple이 27.2와 27.3에서 고친 이미지 해석 취약점이 있으므로 업데이트를 권합니다. / Update macOS, or keep `2.0.0-alpha.1`, the last release that supported them. Older versions have vulnerabilities in reading images that Apple corrected in 27.2 and 27.3, so an update is recommended.
 - **macOS 26 Tahoe 이하 / macOS 26 Tahoe and earlier**: 이 네이티브 앱은 이 버전용으로 배포된 적이 없습니다. 마지막 공개 릴리스는 이전 Rust 앱의 사전 릴리스 `v1.1.0-alpha.1`이며 더 이상 업데이트하지 않습니다. / This native app was never released for them. Their last published release is the pre-release `v1.1.0-alpha.1` of the former Rust app, which gets no updates.
 - `iOS`, `Linux`, `Android`, Intel `x86_64` Mac, `Windows`
 

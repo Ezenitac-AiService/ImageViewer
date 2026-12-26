@@ -4,7 +4,7 @@
 
 ## Opening the downloaded app the first time
 
-You need an Apple Silicon Mac with `macOS 27` or later. The released app is not notarized by Apple, so macOS blocks it at first. Follow these steps only for a file from the releases of this repository.
+You need an Apple Silicon Mac with `macOS 27.3` or later. On `macOS 27.0`–`27.2`, update `macOS` or keep `2.0.0-alpha.1`. The app is checked on the MacBook Pro 14-inch (M5) and the MacBook Neo, and not on a MacBook Air or any other Mac. The released app is not notarized by Apple, so macOS blocks it at first. Follow these steps only for a file from the releases of this repository.
 
 1. Open the DMG and move `ImageViewer` to the **Applications** folder.
 2. Open the app. When a warning says that the app cannot be checked, click **Done**. Do not click **Move to Trash**.

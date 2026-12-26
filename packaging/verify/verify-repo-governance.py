@@ -7,7 +7,7 @@ Checks:
   (excluding historical CHANGELOG*, NOTICE*, and archived specs/001-*..006-*).
 - SC-006: Synchronized Korean/English root doc pairs with bidirectional links and ko/en string parity.
 - SC-007: Zero external Swift package dependencies in Package.swift / Package.resolved.
-- 018 US1, 019 T131: macOS 27+ platform baseline. `LSMinimumSystemVersion` 27.0 in both plist templates, `.macOS(.v27)` in Package.swift, no
+- 018 US1, 019 T160: macOS 27.3+ platform baseline. `LSMinimumSystemVersion` 27.3 in both plist templates, `.macOS("27.3")` in Package.swift, no
   support claims for macOS 15 or 26 in current docs, and no `#available` guard at or below the baseline.
 - 019 FR-019, FR-021: no network entitlement for the app or the helper, and `Vision` only in the isolated helper.
 - 019 T146 (Constitution v7.0.0): GitHub runs these checks on Linux and no macOS job, and the tests of the checks that need
@@ -68,21 +68,25 @@ STALE_ACTIVE_PATTERNS = (
 )
 
 # 018 US1: platform baseline (data-model.md §8 `PlatformBaseline`).
-BASELINE_MAJOR = 27
-BASELINE_MIN_OS = "27.0"
+BASELINE_MIN_OS = "27.3"
+BASELINE = tuple(map(int, BASELINE_MIN_OS.split(".")))
 BASELINE_PLIST_TEMPLATES = (
     "packaging/macos/Info.plist.in",
     "packaging/macos/DecoderService.Info.plist.in",
 )
 PLIST_MIN_OS_RE = re.compile(r"<key>LSMinimumSystemVersion</key>\s*<string>([^<]*)</string>")
-PACKAGE_MACOS_PLATFORM_RE = re.compile(r"\.macOS\(\s*\.v(\d+)")
-# Claims that an older version is *supported*. Statements that it is excluded ("macOS 26 ... 이하",
+PACKAGE_PLATFORMS_RE = re.compile(r"\bplatforms:\s*\[(.*?)\]", re.DOTALL)
+# Claims that an older version is *supported*, also an older 27. Statements that it is excluded ("macOS 27.2 이하",
 # "and earlier") do not match.
 OLD_SUPPORT_CLAIM_RE = re.compile(
-    r"macOS (?:15|26)\s*(?:\(?(?:Sequoia|Tahoe)\)?)?`?\s*(?:\(`?arm64`?\)\s*)?(?:\+|이상|or later|를 최소|을 최소|is the minimum)"
+    r"macOS (?:15|26|27(?:\.[0-2](?:\.\d+)?)?)(?![.\d])\s*(?:\(?(?:Sequoia|Tahoe)\)?)?`?\s*(?:\(`?arm64`?\)\s*)?(?:\+|이상|or later|를 최소|을 최소|is the minimum)"
 )
 PLATFORM_CLAIM_DOCS = (*ACTIVE_CLAIM_DOCS, "packaging/release-notes.md.in")
-AVAILABLE_MACOS_RE = re.compile(r"#available\(\s*macOS\s+(\d+)")
+AVAILABLE_MACOS_RE = re.compile(r"#available\(\s*macOS\s+(\d+(?:\.\d+)*)")
+
+# 019 T163, Constitution "Target Devices": the public texts name the Macs that are checked and the one that is not.
+BUG_REPORT, RELEASE_NOTES = ".github/ISSUE_TEMPLATE/bug_report.yml", "packaging/release-notes.md.in"
+NAMED_MACS = ("MacBook Pro 14-inch (M5)", "MacBook Air (M5)", "MacBook Neo")
 
 STRINGS_KEY_RE = re.compile(r'^\s*"([^"]+)"\s*=\s*"((?:\\.|[^"\\])*)"\s*;')
 
@@ -171,7 +175,7 @@ def check_stale_active_claims(root: pathlib.Path) -> list[str]:
 
 
 def check_platform_baseline(root: pathlib.Path) -> list[str]:
-    """018 US1 / FR-001–FR-004: enforce the macOS 27+ baseline (contract C10, 019 T131)."""
+    """018 US1 / FR-001–FR-004: enforce the macOS 27.3+ baseline (contract C10, 019 T160)."""
     errors: list[str] = []
 
     for rel in BASELINE_PLIST_TEMPLATES:
@@ -186,25 +190,46 @@ def check_platform_baseline(root: pathlib.Path) -> list[str]:
 
     package_swift = root / "Package.swift"
     if package_swift.exists():
-        versions = PACKAGE_MACOS_PLATFORM_RE.findall(package_swift.read_text(encoding="utf-8"))
-        if versions != [str(BASELINE_MAJOR)]:
-            errors.append(f"Package.swift must declare platforms [.macOS(.v{BASELINE_MAJOR})], found {versions or 'none'}")
+        found = PACKAGE_PLATFORMS_RE.findall(package_swift.read_text(encoding="utf-8"))
+        platforms = [part.strip() for text in found for part in text.split(",") if part.strip()]
+        if platforms != [f'.macOS("{BASELINE_MIN_OS}")']:
+            errors.append(f'Package.swift must declare platforms [.macOS("{BASELINE_MIN_OS}")], found {platforms or "none"}')
 
     for rel in PLATFORM_CLAIM_DOCS:
         path = root / rel
         if not path.exists():
             continue
         for match in OLD_SUPPORT_CLAIM_RE.finditer(path.read_text(encoding="utf-8")):
-            errors.append(f"Stale support claim in {rel}: '{match.group(0)}' (baseline is macOS {BASELINE_MAJOR})")
+            errors.append(f"Stale support claim in {rel}: '{match.group(0)}' (baseline is macOS {BASELINE_MIN_OS})")
 
     sources = root / "Sources"
     if sources.is_dir():
         for path in sorted(sources.rglob("*.swift")):
             for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 for version in AVAILABLE_MACOS_RE.findall(line):
-                    if int(version) <= BASELINE_MAJOR:
+                    if tuple(map(int, version.split("."))) <= BASELINE:
                         rel = path.relative_to(root)
-                        errors.append(f"{rel}:{lineno} has #available(macOS {version}) at or below the macOS {BASELINE_MAJOR} baseline (FR-003)")
+                        errors.append(f"{rel}:{lineno} has #available(macOS {version}) at or below the macOS {BASELINE_MIN_OS} baseline (FR-003)")
+    return errors
+
+
+def check_target_devices(root: pathlib.Path) -> list[str]:
+    """019 T163: a report of a fault names the Mac and its macOS, and the release notes name the Macs."""
+    errors: list[str] = []
+    texts = {rel: (root / rel).read_text(encoding="utf-8") if (root / rel).exists() else "" for rel in (BUG_REPORT, RELEASE_NOTES)}
+    if not texts[BUG_REPORT]:
+        errors.append(f"Missing {BUG_REPORT}")
+    else:
+        fields = re.split(r"^  - ", texts[BUG_REPORT], flags=re.MULTILINE)
+        for name, meaning in (("mac", "the model of the Mac"), ("macos", "the version of macOS")):
+            if not any(re.search(rf"^    id: {name}$", field, re.MULTILINE) and re.search(r"^      required: true$", field, re.MULTILINE) for field in fields):
+                errors.append(f"{BUG_REPORT} must ask for {meaning} in a required field `{name}`")
+        if re.search(r"\biOS\b", texts[BUG_REPORT]):
+            errors.append(f"{BUG_REPORT} offers iOS, which is not supported")
+    if not texts[RELEASE_NOTES]:
+        errors.append(f"Missing {RELEASE_NOTES}")
+    else:
+        errors.extend(f"{RELEASE_NOTES} does not name the {mac}" for mac in NAMED_MACS if mac not in texts[RELEASE_NOTES])
     return errors
 
 
@@ -448,6 +473,7 @@ def run_all(root: pathlib.Path) -> list[str]:
     errors.extend(check_bilingual_doc_links(root))
     errors.extend(check_stale_active_claims(root))
     errors.extend(check_platform_baseline(root))
+    errors.extend(check_target_devices(root))
     errors.extend(check_recognition_boundary(root))
     errors.extend(check_division_of_checks(root))
     errors.extend(check_tests_of_the_checks(root))
@@ -461,7 +487,7 @@ def main() -> int:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
-    print("OK: Repository governance checks passed (SC-001, SC-002, SC-006, SC-007, macOS 27 baseline, 019 recognition boundary and division of checks).")
+    print("OK: Repository governance checks passed (SC-001, SC-002, SC-006, SC-007, macOS 27.3 baseline, target devices, 019 recognition boundary and division of checks).")
     return 0
 
 

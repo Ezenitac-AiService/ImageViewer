@@ -4,7 +4,7 @@
 Usage: render-release-notes.py <version> <records-dir> <output.md>
 
 Reads `status` from `launch-verification-macos-27-arm64.json` produced by `launch-check.sh`
-(macOS 27 is the only verified target since Constitution v6.0.0).
+(the launch check of the development Mac).
 """
 
 import json
@@ -48,7 +48,8 @@ def main() -> int:
         return 1
     fills = {
         "@VERSION@": version,
-        "@MACOS_27_STATUS@": status_label(records, "macos-27-arm64"),
+        "@MACOS_VERSION@": str((records.get("macos-27-arm64") or {}).get("os_version") or "unknown"),
+        "@LAUNCH_STATUS@": status_label(records, "macos-27-arm64"),
     }
     text = (ROOT / "packaging" / "release-notes.md.in").read_text(encoding="utf-8")
     for key, value in fills.items():
