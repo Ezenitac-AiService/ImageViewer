@@ -325,6 +325,26 @@ struct QRCodeFlowTests {
         #expect(model.session.currentIndex == 3)
     }
 
+    @Test("Two pages do not turn behind a prompt either (T170, `020`)", arguments: Prompt.allCases)
+    func pagesWait(prompt: Prompt) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com", "two")
+        model.spreadViewportSize = CGSize(width: 1600, height: 1000)
+        model.setReadingDirection(.leftToRight)
+        model.setSpreadPairingOffset(.oddEven)
+        model.setPageLayoutMode(.twoPage)
+        try #require(model.activeSpread == .pair(leftIndex: 0, rightIndex: 1, anchorIndex: 0))
+        await prompt.open(in: model)
+        await model.navigateHorizontal(.right)
+        await model.navigateVertical(.down)
+        await model.runEdgeClick(.next)
+        #expect(model.session.currentIndex == 0 && model.hasOpenPrompt)
+        prompt.cancel(in: model)
+        await model.navigateHorizontal(.right)
+        #expect(model.session.currentIndex == 2)
+    }
+
     @Test("A slideshow stops when a picture of an archive asks for the password again (T170)")
     func passwordDuringSlideshow() async throws {
         let f = try SessionFixture.build()
