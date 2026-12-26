@@ -22,6 +22,8 @@ import MetalPerformanceShaders
 public final class MetalImageRenderer: NSObject, MTKViewDelegate {
     public let device: MTLDevice
     public let commandQueue: MTLCommandQueue
+    /// Called after the GPU has drawn a picture, not for an empty canvas (`019` T164).
+    var pictureWasDrawn: @Sendable () -> Void = { FirstPictureLog.shared.pictureWasDrawn() }
     public let samplerState: MTLSamplerState?
     public let textureLoader: MTKTextureLoader
     public let maxTextureBytes: Int64
@@ -433,6 +435,9 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
                     sourceTexture: activeSource,
                     destinationTexture: dstTexture
                 )
+            }
+            commandBuffer.addCompletedHandler { [pictureWasDrawn] buffer in
+                if buffer.status == .completed { pictureWasDrawn() }
             }
         }
 

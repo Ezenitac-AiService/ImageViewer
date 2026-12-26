@@ -706,13 +706,16 @@ class Run:
         self.finish(results)
 
     def tests_of_the_checks(self) -> None:
-        """019 T146: `test_*.py` also runs on GitHub, on Linux. `mac_test_*.py` needs tools of macOS or Xcode."""
+        """019 T146: `test_*.py` also runs on GitHub, on Linux. `mac_test_*.py` needs tools of macOS or Xcode. Both side by side, because
+        they wait most of the time and measure nothing."""
+        steps, finished = [], {}
         for name, pattern in [("Tests of the checks", "test_*.py"), ("Tests of the checks that need a Mac", "mac_test_*.py")]:
             if pattern.startswith("mac_") and not list((self.root / "packaging/verify").glob(pattern)):
-                self.finish([Result(name, True, 0, tests=0, empty=True)])
+                finished[name] = Result(name, True, 0, tests=0, empty=True)
                 continue
-            step = self.step(name, [sys.executable, "-m", "unittest", "discover", "-s", "packaging/verify", "-p", pattern])
-            result = run_together([step], self.root)[0]
+            finished[name] = None
+            steps.append((pattern, self.step(name, [sys.executable, "-m", "unittest", "discover", "-s", "packaging/verify", "-p", pattern])))
+        for (pattern, step), result in zip(steps, run_together([step for _, step in steps], self.root)):
             ran = re.findall(r"^Ran (\d+) tests?", step.log.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
             result.tests = int(ran[-1]) if ran else 0
             left_out = re.findall(r"^(?:OK|FAILED) \((.*(?:skipped|expected failures|unexpected successes)=.*)\)$",
@@ -723,9 +726,10 @@ class Run:
             if not result.tests:
                 result.problems.insert(0, f"found no test in {pattern}")
                 result.ok = False
-            self.finish([result])
+            finished[result.name] = result
+        self.finish(list(finished.values()))
 
-    def packaging(self) -> None:
+    def packaging(self, governance: bool = True) -> None:
         """One after another: the later checks look at what the earlier ones made, and do not start without it. A copy whose
         signature failed can still have the identifier of the app in daily use, and its start would empty the saved tabs."""
         failed = set()
@@ -737,6 +741,8 @@ class Run:
             ("Launch", "Copy for the launch", ["bash", "packaging/verify/launch-check.sh", CHECK_COPY, "packaging/verify/reference.png", LAUNCH]),
             ("Launch record", "Launch", [sys.executable, "packaging/verify/e2e-acceptance-check.py", LAUNCH]),
         ]:
+            if name == "Governance" and not governance:
+                continue
             if needs in failed:
                 passed = self.finish([Result(name, False, 0, problems=[f"not started, because this failed: {needs}"])])
             else:

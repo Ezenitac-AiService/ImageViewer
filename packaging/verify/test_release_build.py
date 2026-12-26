@@ -1,0 +1,408 @@
+"""Tests for packaging/verify/release-build.py (019 T148). GitHub, the packaging, and the Mac are stand-ins, so they also pass on Linux."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+import pathlib
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import release_parts as parts
+import stand_ins
+
+HERE = pathlib.Path(__file__).resolve().parent
+release = parts.load("release-build")
+TAG, VERSION, SLUG = "v2.0.0-alpha.2", "2.0.0-alpha.2", stand_ins.SLUG
+MAC = {"Mac": "Mac17,2, stand-in", "Memory": "32 GB", "macOS": "27.3.1 (27D1)", "Xcode": "27.3 Build version 27C47", "Swift": "Apple Swift version 6.4.4 (a)"}
+PASSED = "Full run: 3 tests in 3 variants, macOS 27.3, Xcode 27.3, Swift 6.4.4"
+LIST = f"repos/{SLUG}/releases?per_page=100&page=1"
+
+# As the one of stand_ins.py, and it also keeps releases. `faults` names what GitHub or the network does wrong.
+GH = r'''
+import hashlib, json, os, pathlib, sys
+store = pathlib.Path(os.environ["STAND_IN_GITHUB"])
+known = json.loads(store.read_text())
+words = sys.argv[1:]
+known["asked"].append(words)
+answers, faults = known["answers"], known.get("faults", [])
+slug = "owner/project"
+listed = answers.setdefault(f"repos/{slug}/releases?per_page=100&page=1", [])
+files = known.setdefault("files", {})
+
+def end(answer=None, problem=None):
+    store.write_text(json.dumps(known))
+    if problem:
+        print("gh: " + problem, file=sys.stderr)
+        sys.exit(1)
+    if answer is not None:
+        print(answer if isinstance(answer, str) else json.dumps(answer))
+    sys.exit(0)
+
+def add(release, names):
+    for name in names:
+        path = pathlib.Path(name)
+        if any(asset["name"] == path.name for asset in release["assets"]):
+            end(problem="asset exists")
+        content = path.read_bytes()
+        if "damaged upload" in faults:
+            content += b"x"
+        number = 100 + len(files)
+        files[str(number)] = content.decode("utf-8", "replace")
+        release["assets"].append({"id": number, "name": path.name, "size": len(content), "state": "uploaded", "digest": "sha256:" + hashlib.sha256(content).hexdigest()})
+        if "ends halfway" in faults:
+            end(problem="connection lost")
+
+if words[:2] == ["release", "create"]:
+    assert words[words.index("--repo") + 1] == slug and "--draft" in words and "--verify-tag" in words
+    release = {"id": 7, "tag_name": words[2], "draft": "publishes" not in faults, "prerelease": "--prerelease" in words, "assets": [],
+               "name": words[words.index("--title") + 1], "body": pathlib.Path(words[words.index("--notes-file") + 1]).read_text()}
+    listed.insert(0, release)
+    add(release, [word for word in words[3:words.index("--repo")]])
+    end()
+if words[:2] == ["release", "upload"]:
+    assert "--clobber" not in words
+    release = next(release for release in listed if release["tag_name"] == words[2])
+    add(release, words[3:words.index("--repo")])
+    if "published meanwhile" in faults:
+        release["draft"] = False
+    end()
+assert words[0] == "api", words
+path = next(word for word in words if word.startswith("repos/"))
+if "PATCH" in words:
+    field = words[words.index("-F") + 1]
+    assert field.startswith("body=@") and words.count("-F") == 1
+    release = next(release for release in listed if path == f"repos/{slug}/releases/{release['id']}")
+    release["body"] = pathlib.Path(field[6:]).read_text()
+    end(release)
+assert not {"-X", "-f", "-F"} & set(words), words
+if "/releases/assets/" in path:
+    end(files[path.rsplit("/", 1)[1]])
+end(answers[path]) if answers.get(path) is not None else end(problem="no answer")
+'''
+PACKAGE = """#!/usr/bin/env bash
+set -e
+[[ -z "${DURING_BUILD:-}" ]] || bash -c "$DURING_BUILD"
+mkdir -p dist/ImageViewer.app
+echo "$IMAGEVIEWER_VERSION" > dist/ImageViewer-macos-arm64.dmg
+"""
+
+
+def launch(model: str, build: dict, **values: object) -> dict:
+    return {"os_version": "27.3.1", "mac_model": model, "arch": "arm64", "signing_mode": "ad-hoc", "launch_method": "launch_services_open_a",
+            "window_onscreen": True, "picture_shown": True, "clean_end": True, "bookmark_persists_across_updates": False, "status": "pass",
+            **{name: build[name] for name in ("tag", "commit", "image_sha256")}, **values}
+
+
+class ReleaseBuildTests(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = pathlib.Path(folder.name).resolve()
+        self.project = stand_ins.Project(self.folder)
+        (self.project.programs / "gh.py").write_text(GH, encoding="utf-8")
+        self.root = self.project.root
+        real = {f"packaging/verify/{name}": (HERE / name).read_text(encoding="utf-8") for name in ("render-release-notes.py", "release_parts.py")}
+        real["packaging/release-notes.md.in"] = (HERE.parent / "release-notes.md.in").read_text(encoding="utf-8")
+        self.commit = self.project.commit({**real, "packaging/macos/package-macos.sh": PACKAGE})
+        self.project.git("tag", TAG)
+        self.answer(f"git/ref/tags/{TAG}", {"object": {"type": "commit", "sha": self.commit}})
+        self.answer(f"compare/{self.commit}...main", {"status": "identical", "behind_by": 0})
+        self.status()
+        self.checks({})
+        self.project.change(answers={**self.project.known()["answers"], f"repos/{SLUG}": {"permissions": {"push": True}}, LIST: []})
+        self.answer("immutable-releases", {"enabled": True})
+        self.environment = {**self.project.environment, "TMPDIR": str(self.folder)}
+
+    def answer(self, path: str, answer: object) -> None:
+        self.project.answer(path, answer)
+
+    def status(self, state: str = "success", text: str = PASSED) -> None:
+        self.answer(f"commits/{self.commit}/statuses?per_page=100", [{"context": "Local Full Run", "state": state, "description": text}])
+
+    def checks(self, *changes: dict, total: int = None) -> None:
+        run = {"name": "Governance Audit", "app": {"id": 15368}, "status": "completed", "conclusion": "success"}
+        runs = [{**run, **change} for change in changes]
+        self.answer(f"commits/{self.commit}/check-runs?per_page=100", {"total_count": len(runs) if total is None else total, "check_runs": runs})
+
+    def run_command(self, *arguments: str, mac: dict = MAC, system: str = "Darwin", **environment: str) -> tuple:
+        out = io.StringIO()
+        local = release.local
+        commit = self.project.git("rev-parse", "HEAD")
+        with contextlib.ExitStack() as stack:
+            for patch in (mock.patch.object(release, "__file__", str(self.root / "packaging/verify/release-build.py")), mock.patch.object(local, "PAUSE", 0),
+                          mock.patch.object(local, "end_cleanly"), mock.patch.object(local, "machine", lambda _: {"Commit": commit, **mac}),
+                          mock.patch.object(release.platform, "system", lambda: system), mock.patch.object(release.platform, "machine", lambda: "arm64"),
+                          mock.patch.object(sys, "argv", ["release-build.py", *arguments]), mock.patch.dict(os.environ, {**self.environment, **environment}),
+                          mock.patch.object(tempfile, "tempdir", str(self.folder)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
+                stack.enter_context(patch)
+            code = release.main()
+        # Its own copy is always gone.
+        self.assertEqual(list(self.folder.glob("imageviewer-local-check-*")), [])
+        return code, out.getvalue()
+
+    def releases(self) -> list:
+        return self.project.known()["answers"][LIST]
+
+    def sent(self) -> list:
+        """What changed something on GitHub."""
+        return [words for words in self.project.known()["asked"] if words[0] == "release" or "PATCH" in words]
+
+    def refuses(self, reason: str, *arguments: str, **values: object) -> None:
+        code, text = self.run_command(*(arguments or (TAG,)), **values)
+        self.assertEqual(code, 1, text)
+        self.assertIn(reason, text)
+        self.assertEqual(self.sent(), [], text)
+
+    def draft(self) -> dict:
+        code, text = self.run_command(TAG)
+        self.assertEqual(code, 0, text)
+        return json.loads(self.project.known()["files"]["102"])
+
+    # MARK: The draft
+
+    def test_makes_a_draft_of_the_commit_of_the_tag(self) -> None:
+        later = self.project.commit({"source": "two\n"})
+        self.assertNotEqual(later, self.commit)
+        code, text = self.run_command(TAG)
+        self.assertEqual(code, 0, text)
+        (draft,) = self.releases()
+        self.assertEqual((draft["tag_name"], draft["draft"], draft["prerelease"], draft["name"]), (TAG, True, True, f"ImageViewer {TAG}"))
+        self.assertEqual([asset["name"] for asset in draft["assets"]], [parts.IMAGE, parts.SUMS, parts.BUILD])
+        files = self.project.known()["files"]
+        self.assertEqual(files["100"], f"{VERSION}\n")
+        checksum = hashlib.sha256(files["100"].encode()).hexdigest()
+        self.assertEqual(json.loads(files["102"]), {"tag": TAG, "version": VERSION, "commit": self.commit, "macos": "27.3.1", "xcode": "27.3 (27C47)", "swift": "6.4.4",
+                                                    "mac_model": "Mac17,2", "image_sha256": checksum})
+        self.assertIn(f"{checksum}  {parts.IMAGE}\n", files["101"])
+        self.assertEqual(draft["body"].count("not checked yet"), 2)
+        self.assertEqual(len(self.sent()), 1)
+        self.assertNotIn("NOTE", text)
+
+    def test_a_version_without_a_suffix_is_no_prerelease(self) -> None:
+        self.project.git("tag", "v2.0.0")
+        self.answer("git/ref/tags/v2.0.0", {"object": {"type": "commit", "sha": self.commit}})
+        code, text = self.run_command("v2.0.0")
+        self.assertEqual((code, self.releases()[0]["prerelease"]), (0, False), text)
+
+    def test_takes_a_tag_with_a_text(self) -> None:
+        self.project.git("tag", "--force", "-a", "-m", "text", TAG)
+        name = self.project.git("rev-parse", TAG)
+        self.answer(f"git/ref/tags/{TAG}", {"object": {"type": "tag", "sha": name}})
+        self.answer(f"git/tags/{name}", {"object": {"type": "commit", "sha": self.commit}})
+        code, text = self.run_command(TAG)
+        self.assertEqual(code, 0, text)
+
+    def test_says_when_a_published_release_could_be_changed(self) -> None:
+        for answer in ({"enabled": False}, None):
+            self.answer("immutable-releases", answer)
+            self.project.change(answers={**self.project.known()["answers"], LIST: []}, files={})
+            code, text = self.run_command(TAG)
+            self.assertEqual(code, 0, text)
+            self.assertIn("NOTE: \"Enable release immutability\"", text)
+
+    # MARK: What it refuses
+
+    def test_refuses_a_wrong_name(self) -> None:
+        for tag in ("2.0.0", "v2.0", "v2.0.0-dev.1", "v2.0.0;a", "v٢.0.0", "v2.0.0\n"):
+            self.refuses("a tag looks like", tag)
+
+    def test_refuses_another_mac_or_system(self) -> None:
+        self.refuses("only on the development Mac", mac={**MAC, "Mac": "Mac17,5, stand-in"})
+        self.refuses("needs the development Mac", system="Linux")
+
+    def test_refuses_a_tag_that_is_missing_or_names_another_commit(self) -> None:
+        self.refuses("there is no tag", "v3.0.0")
+        for answer in (None, {}, [], {"object": {"type": "commit", "sha": "a" * 40}}, {"object": {"type": "tree", "sha": self.commit}}, {"object": {"type": "commit", "sha": "x"}}):
+            self.answer(f"git/ref/tags/{TAG}", answer)
+            self.refuses("REFUSED")
+
+    def test_refuses_a_commit_that_is_not_on_main(self) -> None:
+        for answer in ({"status": "behind", "behind_by": 1}, {"status": "diverged", "behind_by": 1}, {"status": "ahead"}, {}, None):
+            self.answer(f"compare/{self.commit}...main", answer)
+            self.refuses("REFUSED")
+
+    def test_refuses_without_a_full_run_of_this_commit(self) -> None:
+        for state, text in (("failure", PASSED), ("pending", PASSED), ("success", "Documents only: as in abc"), ("success", ""), ("success", None),
+                            ("success", f"no {PASSED}")):
+            self.status(state, text)
+            self.refuses("no passed full run")
+        for answer in ([], None, {}):
+            self.answer(f"commits/{self.commit}/statuses?per_page=100", answer)
+            self.refuses("REFUSED")
+
+    def test_the_newest_status_counts(self) -> None:
+        old = {"context": "Local Full Run", "state": "success", "description": PASSED}
+        self.answer(f"commits/{self.commit}/statuses?per_page=100", [{**old, "state": "failure"}, old])
+        self.refuses("no passed full run")
+
+    def test_refuses_other_tools_than_those_of_the_full_run(self) -> None:
+        for tool, text in (("Xcode", PASSED.replace("Xcode 27.3", "Xcode 27.2")), ("Xcode", PASSED.replace("Xcode 27.3", "Xcode 27.3.1")),
+                           ("Swift", PASSED.replace("6.4.4", "6.4")), ("Swift", PASSED.replace("6.4.4", "unknown"))):
+            self.status(text=text)
+            self.refuses(f"did not use the {tool}")
+
+    def test_refuses_without_a_passed_governance_audit(self) -> None:
+        for changes in ([], [{"conclusion": "failure"}], [{"conclusion": "skipped"}], [{"conclusion": None, "status": "in_progress"}], [{"app": {"id": 1}}], [{"app": None}],
+                        [{"name": "Another"}], [{}, {"conclusion": "cancelled"}]):
+            self.checks(*changes)
+            self.refuses("Governance Audit has not passed")
+        self.checks({}, total=2)
+        self.refuses("no full list of the checks")
+        self.answer(f"commits/{self.commit}/check-runs?per_page=100", None)
+        self.refuses("REFUSED")
+
+    def test_refuses_a_second_release(self) -> None:
+        for draft in (True, False):
+            for name in (TAG, TAG.upper()):
+                self.project.change(answers={**self.project.known()["answers"], LIST: [{"tag_name": name, "draft": draft}]})
+                self.refuses("exists already")
+        # Also on a later page.
+        others = [{"tag_name": f"v0.0.{number}", "draft": False} for number in range(100)]
+        self.project.change(answers={**self.project.known()["answers"], LIST: others, LIST[:-1] + "2": [{"tag_name": TAG, "draft": True}]})
+        self.refuses("exists already")
+
+    def test_refuses_a_login_that_does_not_see_drafts(self) -> None:
+        for answer in ({"permissions": {"push": False}}, {}, None):
+            self.project.change(answers={**self.project.known()["answers"], f"repos/{SLUG}": answer})
+            self.refuses("REFUSED")
+
+    def test_refuses_what_changed_during_the_build(self) -> None:
+        code = "import json,os;p=os.environ['STAND_IN_GITHUB'];k=json.load(open(p));k['answers']['repos/{}/{}']={};json.dump(k,open(p,'w'))"
+        for path, answer, reason in ((f"git/ref/tags/{TAG}", {"object": {"type": "commit", "sha": "a" * 40}}, "different commits"),
+                                     (f"commits/{self.commit}/statuses?per_page=100", [], "no passed full run"),
+                                     (LIST[len(f"repos/{SLUG}/"):], [{"tag_name": TAG}], "exists already")):
+            before = self.project.known()
+            script = self.folder / "during.py"
+            script.write_text(code.format(SLUG, path, answer), encoding="utf-8")
+            self.refuses(reason, DURING_BUILD=f'"{sys.executable}" "{script}"')
+            self.project.change(**before)
+
+    def test_refuses_a_failed_step_and_a_changed_copy(self) -> None:
+        self.refuses("Packaging failed", DURING_BUILD="exit 1")
+        self.refuses("changed during the build", DURING_BUILD="echo changed > source")
+
+    def test_refuses_a_link_in_place_of_its_folders(self) -> None:
+        (self.root / "dist").symlink_to(self.folder)
+        self.refuses("holds a link")
+
+    def test_what_github_did_wrong_is_no_success(self) -> None:
+        for fault, reason in (("damaged upload", "as it was sent"), ("ends halfway", "connection lost"), ("publishes", "not exactly one draft")):
+            self.project.change(answers={**self.project.known()["answers"], LIST: []}, files={}, faults=[fault])
+            code, text = self.run_command(TAG)
+            self.assertEqual(code, 1, text)
+            self.assertIn(reason, text)
+            self.assertIn("An unfinished draft", text)
+
+    # MARK: The trial
+
+    def test_the_trial_asks_nobody_and_uploads_nothing(self) -> None:
+        code, text = self.run_command("--try", VERSION)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.project.known()["asked"], [])
+        folder = self.root / "dist/release-try"
+        build = parts.files_of_release(folder)
+        self.assertEqual((build["tag"], build["commit"]), ("", self.commit))
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), sorted([parts.IMAGE, parts.SUMS, parts.BUILD, "notes.md"]))
+        # Again, over the first one.
+        self.assertEqual(self.run_command("--try", VERSION)[0], 0)
+        (self.root / "source").write_text("changed", encoding="utf-8")
+        self.refuses("commit or remove the changes", "--try", VERSION)
+
+    def test_a_trial_or_a_tag_and_not_both(self) -> None:
+        for arguments in ([], [TAG, "--try", VERSION], ["--try", VERSION, "--add-records", "."], ["--add-records", "."]):
+            with self.assertRaises(SystemExit) as end:
+                self.run_command(*arguments)
+            self.assertEqual(end.exception.code, 2)
+
+    # MARK: The records
+
+    def records(self, build: dict, **changes: dict) -> str:
+        folder = self.folder / "records"
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir()
+        for model, (_, name) in parts.CHECKED_MACS.items():
+            record = launch(model, build, **changes.get(model.replace(",", "_"), {}))
+            (folder / name).write_text(json.dumps(record), encoding="utf-8")
+        return str(folder)
+
+    def test_adds_the_records_of_both_macs(self) -> None:
+        folder = self.records(self.draft())
+        code, text = self.run_command(TAG, "--add-records", folder)
+        self.assertEqual(code, 0, text)
+        (draft,) = self.releases()
+        self.assertTrue(draft["draft"])
+        self.assertEqual(len(draft["assets"]), 5)
+        self.assertEqual(draft["body"].count("/ pass, macOS 27.3.1"), 2)
+        # The same again changes no file.
+        self.assertEqual(self.run_command(TAG, "--add-records", folder)[0], 0)
+        self.assertEqual(self.releases(), [draft])
+        self.assertEqual([words[1] for words in self.sent() if words[0] == "release"], ["create", "upload"])
+
+    def test_finishes_an_upload_that_ended_halfway(self) -> None:
+        folder = self.records(self.draft())
+        self.project.change(faults=["ends halfway"])
+        self.assertEqual(self.run_command(TAG, "--add-records", folder)[0], 1)
+        self.project.change(faults=[])
+        self.assertEqual(self.run_command(TAG, "--add-records", folder)[0], 0)
+        self.assertEqual(len(self.releases()[0]["assets"]), 5)
+
+    def add_refused(self, reason: str, folder: str) -> None:
+        before = len(self.sent())
+        code, text = self.run_command(TAG, "--add-records", folder)
+        self.assertEqual(code, 1, text)
+        self.assertIn(reason, text)
+        self.assertEqual(len(self.sent()), before)
+
+    def test_refuses_records_that_do_not_prove_this_release(self) -> None:
+        build = self.draft()
+        for change in ({"status": "fail"}, {"picture_shown": False}, {"clean_end": None}, {"window_onscreen": 1}, {"commit": "a" * 40}, {"image_sha256": "a" * 64},
+                       {"tag": "v1.0.0"}, {"tag": ""}, {"mac_model": "Mac17,3"}, {"mac_model": "Mac17,2"}, {"note": "/Users/someone"}, {"os_version": "a"}):
+            with self.subTest(change):
+                self.add_refused("REFUSED: launch-verification-macbook-neo.json", self.records(build, Mac17_5=change))
+        folder = self.records(build)
+        neo = pathlib.Path(folder) / "launch-verification-macbook-neo.json"
+        shutil.copy(neo, neo.with_name("launch-verification-second.json"))
+        self.add_refused("second record", folder)
+        neo.with_name("launch-verification-second.json").unlink()
+        neo.unlink()
+        self.add_refused("no record of: MacBook Neo", folder)
+        neo.write_text("damaged", encoding="utf-8")
+        self.add_refused("cannot be read", folder)
+
+    def test_never_changes_a_published_or_another_release(self) -> None:
+        folder = self.records(self.draft())
+        good = self.releases()
+        for changed in ([{**good[0], "draft": False}], [], [good[0], {**good[0], "id": 8}], [{**good[0], "assets": good[0]["assets"][:2]}],
+                        [{**good[0], "assets": [{**good[0]["assets"][0], "digest": "sha256:" + "a" * 64}, *good[0]["assets"][1:]]}],
+                        [{**good[0], "assets": [*good[0]["assets"], {"id": 9, "name": "another", "state": "uploaded", "digest": ""}]}],
+                        [{**good[0], "assets": [*good[0]["assets"], {"id": 9, "name": "launch-verification-macbook-neo.json", "state": "uploaded", "digest": "sha256:0"}]}]):
+            self.project.change(answers={**self.project.known()["answers"], LIST: changed})
+            self.add_refused("REFUSED", folder)
+
+    def test_leaves_the_text_when_somebody_published_meanwhile(self) -> None:
+        folder = self.records(self.draft())
+        body = self.releases()[0]["body"]
+        self.project.change(faults=["published meanwhile"])
+        code, text = self.run_command(TAG, "--add-records", folder)
+        self.assertEqual((code, self.releases()[0]["body"]), (1, body), text)
+
+    def test_the_text_comes_from_the_commit_of_the_tag(self) -> None:
+        folder = self.records(self.draft())
+        self.project.commit({"packaging/release-notes.md.in": "another\n"})
+        self.add_refused("check out", folder)
+
+    def test_takes_no_other_project_and_no_trace_from_the_shell(self) -> None:
+        with mock.patch.dict(os.environ, {"GH_REPO": "a/b", "GH_HOST": "example.com", "GH_DEBUG": "api", "DEBUG": "1", "GIT_DIR": "a", "MACOS_SIGNING_IDENTITY": "a"}):
+            release.clean_environment()
+            self.assertFalse({"GH_REPO", "GH_HOST", "GH_DEBUG", "DEBUG", "GIT_DIR", "MACOS_SIGNING_IDENTITY"} & set(os.environ))
+
+
+if __name__ == "__main__":
+    unittest.main()

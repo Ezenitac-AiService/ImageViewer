@@ -21,7 +21,8 @@ This app is not notarized by Apple, so macOS blocks it at first. Try to open it 
 
 ## 확인한 것과 확인하지 않은 것 / Checked and not checked
 
-- **자동 실행 확인 / Automated launch check, @MAC@, macOS @MACOS_VERSION@**: `@LAUNCH_STATUS@`
+- **이 파일의 자동 실행 확인 / Automated launch check of this file**:
+@LAUNCH_CHECKS@
 - **대상 Mac**: MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo를 위해 만들었고, MacBook Pro와 MacBook Neo에서 개발하고 확인합니다. MacBook Air에서는 확인하지 않았습니다. 다른 Apple Silicon Mac에도 설치할 수 있지만 확인하지 않습니다.
 - **Target Macs**: made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), and the MacBook Neo, and developed and checked on the MacBook Pro and the MacBook Neo. It was not checked on a MacBook Air. It can be installed on other Macs with Apple Silicon, but is not checked there.
 - **사람이 확인하지 않은 것**: 이 앱을 연 적이 없는 깨끗한 Mac에서의 첫 실행, VoiceOver, 실제 HDR 화면의 밝기, 실제 네트워크 볼륨.
@@ -33,6 +34,7 @@ This app is not notarized by Apple, so macOS blocks it at first. Try to open it 
 - **권한**: App Sandbox와 Hardened Runtime을 사용합니다. 앱은 사용자가 고른 파일만 읽고, 사용자가 요청한 파일 작업에서만 씁니다. 네트워크 권한은 없습니다. / **Permissions**: the app uses App Sandbox and Hardened Runtime. It reads only the files you choose and writes only for the file operations you ask for. It has no network permission.
 - **격리**: 이미지와 압축 파일은 쓰기 권한이 없는 별도 프로세스(`DecoderService.xpc`)에서 해석합니다. / **Isolation**: images and archives are decoded in a separate process without write permission (`DecoderService.xpc`).
 - **외부 라이브러리**: 없습니다. / **External libraries**: none.
+- **빌드**: 이 파일은 관리자의 Mac에서 만들었습니다. 어느 커밋에서 만들었는지 독립적으로 증명하는 곳은 없습니다. `build-record.json`은 관리자가 적은 기록입니다. / **Build**: this file was built on the Mac of the maintainer. No independent party proves from which commit it was built. `build-record.json` is what the maintainer states.
 
 ## 지원하지 않는 시스템 / Systems not supported
 
@@ -44,7 +46,8 @@ This app is not notarized by Apple, so macOS blocks it at first. Try to open it 
 
 - `ImageViewer-macos-arm64.dmg`: 앱 / the app
 - `SHA256SUMS.txt`: 내려받은 파일을 확인하는 체크섬 / checksums for the downloads
-- `launch-verification-*.json`: 자동 실행 확인 기록 / the record of the automated launch check
+- `build-record.json`: 태그, 커밋, 빌드 도구의 버전과 앱의 체크섬 / the tag, the commit, the versions of the build tools, and the checksum of the app
+- `launch-verification-*.json`: Mac마다 하나씩 있는 자동 실행 확인 기록 / the records of the automated launch check, one for each Mac
 
 ## 라이선스 / License
 
