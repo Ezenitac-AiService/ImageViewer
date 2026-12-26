@@ -198,6 +198,19 @@ struct QRCodeFlowTests {
         #expect(launched.count == 1)
     }
 
+    @Test("The default browser opener rejects non-http(s) schemes without looking up or launching any browser", arguments: [
+        "file:///etc/passwd", "javascript:alert(1)", "mailto:a@example.com",
+    ])
+    func defaultBrowserRejectsDisallowedSchemes(rawURL: String) async throws {
+        let address = try #require(URL(string: rawURL))
+        let browser = URL(fileURLWithPath: "/Applications/Browser.app")
+        var asked: [URL] = []
+        var launched: [[URL]] = []
+        let system = SystemWebAddressOpener(application: { asked.append($0); return browser }, launch: { launched.append([$0, $1]) })
+        #expect(await !system.open(address))
+        #expect(asked.isEmpty && launched.isEmpty)
+    }
+
     @Test("Hostile contents never offer to open anything, also when asked for it", arguments: [
         "javascript:alert(1)", "file:///etc/passwd", "https://user:pw@example.com", "https:///path", "x-apple.systempreferences:", "https://example.com\nhttps://evil.com", "plain",
     ])

@@ -20,7 +20,7 @@ extension MacViewerModel {
         case .filter:
             return isFilterBarVisible || ShortcutGate.allows(.openFilter, context: shortcutContext)
         case .slideshow:
-            return !isMessageButtonFocused && (session.canNavigateSiblings || session.currentEntry?.mediaKind == .video)
+            return !isMessageButtonFocused && !isTextInputFocused && (session.canNavigateSiblings || session.currentEntry?.mediaKind == .video)
         case .filterUntagged, .sidebar, .infoHUD, .zoomIn, .zoomOut, .fitToWindow, .actualSize,
              .rotateClockwise, .rotateCounterClockwise, .thumbnailStrip, .hdrDisplay, .browserMode:
             return true

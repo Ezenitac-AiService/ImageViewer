@@ -132,6 +132,7 @@ struct SystemWebAddressOpener: WebAddressOpening {
     /// The browser is named, because otherwise the installed app of a site opens instead (R13). It is looked up with a
     /// neutral address, for which no other app stands in. Nothing connects to that address.
     func open(_ url: URL) async -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
         guard let neutral = URL(string: "https://example.com"), let browser = application(neutral) else { return false }
         do { try await launch(url, browser) } catch { return false }
         return true
