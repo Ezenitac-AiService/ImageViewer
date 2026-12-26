@@ -2,7 +2,7 @@
 
 # ImageViewer Roadmap, Analysis & Research Record
 
-> Last updated: `2026-12-26` (`main` @ `d309ddd`, Constitution `v7.0.0`)
+> Last updated: `2026-12-26` (`main` @ `1a8a95c`, Constitution `v8.0.0`)
 > Durable reference restoring project status, verified research findings, and deferred milestones across sessions.
 
 ---

@@ -2,7 +2,7 @@
 
 # 지원 기능 및 등급
 
-**Core** 등급은 `macOS 27.3` 이상의 MacBook Pro 14형(M5)과 MacBook Neo에서 확인합니다. MacBook Air(M5)도 대상이지만 확인하지 않았습니다. 다른 Apple Silicon Mac에도 설치할 수 있지만 확인하지 않습니다.
+**Core** 등급은 다음 릴리스부터 `macOS 27.3` 이상의 MacBook Pro 14형(M5)과 Mac mini(M1)에서 확인합니다. MacBook Neo도 대상이지만 가능할 때만 확인하고, MacBook Air(M5)도 대상이지만 확인하지 않습니다. 다른 Apple Silicon Mac에도 설치할 수 있지만 확인하지 않습니다.
 
 | 기능 / 포맷 | 등급 | 비고 |
 |-------------|------|------|

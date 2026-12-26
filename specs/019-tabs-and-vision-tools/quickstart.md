@@ -6,7 +6,7 @@ Data: [data-model.md](./data-model.md).
 ## Prerequisites
 
 - Apple Silicon Mac with `macOS 27.3` or later and full Xcode 27.3. The full run happens on the development Mac, the MacBook Pro 14-inch (M5).
-- For time and memory limits also the daily-use Mac, the MacBook Neo (section "Daily-use Mac"). The Swift toolchain of the Command Line Tools is enough there.
+- For time and memory limits also the Mac mini (M1), and the MacBook Neo when it is available (section "Limits check"). The Swift toolchain of the Command Line Tools is enough there.
 - Use disposable copies of files only. The app checks move files to the Trash.
 
 ## Automated checks (every pull request)
@@ -68,36 +68,37 @@ python3 packaging/verify/release-check.py dist/release-try
 Expected: `PASS`, and `launch-verification-macbook-pro-m5.json` in that folder with `window_onscreen`, `picture_shown`, and `clean_end` all `true`. The check starts a private copy without the mark of a download, so it does not show the warning at the first opening.
 A record that exists already is not replaced. The steps for a real release belong to T158. `--add-records` needs `.build/release-build-records` of the folder in which the release was built, so do not delete `.build` there between the draft and the publication.
 
-## Daily-use Mac (time and memory limits)
+## Limits check (Mac mini, and the MacBook Neo when it is available)
 
-The checks run on the MacBook Neo and are started from the development Mac over SSH (`neo` is the name of the connection in the SSH settings of the development Mac). Ask the user first whether the MacBook Neo is free: other apps closed, the power
-adapter connected, somebody logged in, and the screen unlocked. Use the same pushed commit as the full run, never a branch of its own. First see that no earlier run is left there, because a command goes on
-after its connection was cut, and that the repository of the MacBook Neo (`<repository>`) has no changes. The first command must print `none` and nothing else:
+The checks run on the Mac mini and are started from the development Mac over SSH (`m1` and `neo` are the names of the connections in the SSH settings of the development Mac; for the MacBook Neo write `neo` in every command). Only the Mac mini decides about the limits. Ask the user first whether that Mac is free: other apps closed, a laptop
+on its power adapter, somebody logged in, and the screen unlocked. Use the same pushed commit as the full run, never a branch of its own. First see that no earlier run is left there, because a command goes on
+after its connection was cut, and that the clone for this check has no changes. It is a clone of its own, so that no other work on that Mac is touched; make it once with `git clone https://github.com/Ezenitac-AiService/ImageViewer.git ~/work/ImageViewer-check`.
+The first command must print `none` and nothing else:
 
 ```bash
-ssh neo 'pgrep -fl "[n]eo-check.py|[s]wift-(build|test)" || echo none; cd <repository> && git status --short'
-ssh neo 'cd <repository> && git fetch origin && git switch --detach <commit> && caffeinate -di python3 packaging/verify/neo-check.py'
+ssh m1 'pgrep -fl "[l]imits-check.py|[s]wift-(build|test)" || echo none; cd ~/work/ImageViewer-check && git status --short'
+ssh m1 'cd ~/work/ImageViewer-check && git fetch origin && git switch --detach <commit> && caffeinate -di python3 packaging/verify/limits-check.py'
 ```
 
 Copy only the new record back with `scp` and compare both files. It goes into the text of the pull request, or for a release into the pull request that prepared it, and into `measurements/` with the next pull request; a further commit would have
-no sign-off. Then remove the copy on the MacBook Neo, so that it does not stand in the way of the next checkout, and switch the repository there back to where it was. Never copy or synchronize anything into that repository. When the
+no sign-off. Then remove the record in that clone, so that it does not stand in the way of the next checkout. Never copy or synchronize anything into a repository on another Mac. When the
 connection was cut, wait until nothing is left there. Without a complete record the run is no result and starts again.
 
-At its end `neo-check.py` packages the app and starts a copy with an identifier of its own, so a window appears there for a moment (T164). The saved windows and tabs of the app in daily use stay.
+At its end `limits-check.py` packages the app and starts a copy with an identifier of its own, so a window appears there for a moment (T164). The saved windows and tabs of the app in daily use stay.
 
 Uncommitted work can only be tried, in a folder of its own. It gives no record, and its result is called a trial. In the folder of the change on the development Mac:
 
 ```bash
-ssh neo 'mkdir -p ~/work/ImageViewer'
-rsync -a --delete --exclude .git --exclude '.build*' --exclude dist --exclude .claude/worktrees ./ neo:work/ImageViewer/
-ssh neo 'cd ~/work/ImageViewer && caffeinate -di swift test --no-parallel --filter <tests> -Xswiftc -swift-version -Xswiftc 6'
+ssh m1 'mkdir -p ~/work/ImageViewer'
+rsync -a --delete --exclude .git --exclude '.build*' --exclude dist --exclude .claude/worktrees ./ m1:work/ImageViewer/
+ssh m1 'cd ~/work/ImageViewer && caffeinate -di swift test --no-parallel --filter <tests> -Xswiftc -swift-version -Xswiftc 6'
 ```
 
-`neo-check.py` runs the recognition tests and the timing tests alone, then all other tests, and packages the app. The record is in `measurements/`, one file for each run, also for a
-failed one. Its second part is filled in by hand; `python3 packaging/verify/neo-check.py memory` shows the memory of the app and the helper.
+`limits-check.py` runs the recognition tests and the timing tests alone, then all other tests, and packages the app. The record is in `measurements/`, one file for each run with the name of the Mac, also for a
+failed one. Its second part is filled in by hand; `python3 packaging/verify/limits-check.py memory` shows the memory of the app and the helper.
 
-Then by hand in the packaged app on the MacBook Neo: PR ② step 9 (memory, SC-003), PR ③ step 1 (first recognition), and the highest memory of the helper while it reads a 12 MP page
-(`footprint` on its process, R12). Record the Mac (MacBook Neo, 8 GB), its
+Then by hand in the packaged app on the same Mac: PR ② step 9 (memory, SC-003), PR ③ step 1 (first recognition), and the highest memory of the helper while it reads a 12 MP page
+(`footprint` on its process, R12). Record the Mac (for example Mac mini, M1, 8 GB), its
 `macOS`, Swift, the commit, every `PERF` value with its limit and attempt, and the memory. Expected: every original limit is met, without a wider limit. Look at the
 delay of restoring 20 tabs in particular (SC-004a, limit `500 ms`), because it has little reserve.
 

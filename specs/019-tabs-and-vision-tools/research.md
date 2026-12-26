@@ -6,7 +6,7 @@ Evidence marks: **[MEASURED]** = run on this host, **[CODE]** = read in this rep
 **[SDK]** = Apple header documentation in the installed SDK, **[INFERRED]** = not directly
 observed. Probe programs were throwaway and are not part of the repository. All measurements come
 from `macOS 27.3`; `macOS 26` was verified by CI only, until the minimum became `macOS 27` (R17). The host of R1–R15 is the MacBook Neo, the development Mac until 2026-12-24 and
-the daily-use Mac since then, so its numbers stay valid for the limits. R16 was measured on 2026-12-24 on `macOS 27.3.1` (26C91)
+the daily-use Mac since then. Its numbers show that the limits hold there; since 2026-12-26 the Mac mini decides about them (R20). R16 was measured on 2026-12-24 on `macOS 27.3.1` (26C91)
 with Xcode 27.3, on the MacBook Pro named there, the development Mac since then. T119 repeats on the MacBook Neo what the last changes affect.
 
 ## R1. Why every window shows the same content
@@ -623,3 +623,13 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
 - **Picture and end with the real app [MEASURED]**, development Mac, 2026-12-26, packaged app with its sandbox: the entry was readable within a second after the picture, `NSRunningApplication.terminate()` ended the app, and nothing waited for a permission. A file that is no picture gave
   no entry (T164). A disk image with the mark of a download is mounted with `quarantine`, and every copy of its app carries the mark, also with `cp -X` or `shutil.copyfile` of Python; only a file written from the content alone does not.
 - **Not verified**: Whether the tests of the governance checks pass on Linux (T146), the draft made by the release command (T148), and a status as a required check in this repository (T153).
+
+## R20. The Mac mini (M1) decides about the limits
+
+- **Why [REPORTED by the user]**, 2026-12-26: the MacBook Neo is a laptop that is often taken along, so it may not be there when a check is due. It could not be reached for the check of PR ⑩ either (T167). The user decided that the Mac mini takes its place in the checks and becomes a target.
+- **The Mac [MEASURED]**, read over SSH on 2026-12-26: `Macmini9,1`, Apple M1, 8 cores, 8 GB, `macOS 27.3.1`, Swift 6.4.4, Xcode installed. Apple names an 8-core CPU, an 8-core GPU, and a 16-core Neural Engine ([specifications](https://support.apple.com/en-us/111894)).
+- **System**: Apple lists the Mac mini (M1, 2020) for `macOS 27` ([Apple](https://support.apple.com/en-us/127255)). Whether the next major still runs on it is not known. If it does not, an amendment names another Mac first (constitution, "New major").
+- **Compared with the MacBook Neo**: Geekbench 6 gives the MacBook Neo about `3,490` for one core and `8,690` for all ([EveryMac](https://everymac.com/mac-benchmarks/all-macbook-neo-benchmarks.html)), and single runs of the Mac mini show about `2,380–2,420` and `8,470–8,920` ([example](https://browser.geekbench.com/v6/cpu/18708844)). So it is slower with one core, about equal with all, and has as much memory.
+- **What follows [INFERRED]**: Where the time depends on one core or on memory, a limit that holds on the Mac mini should hold on the MacBook Neo too. That is not measured. The GPU and the Neural Engine were not compared, and the MacBook Neo has no fan. So a release that was not checked there says so.
+- **What does not follow**: The limits held on the MacBook Neo (T119, T127), but restoring 20 tabs left little reserve there (`412 ms` of `500 ms`), and the Mac mini is slower with one core. It can miss a limit. Nothing was measured there as a record yet (T177).
+- **Alternatives**: Waiting for the MacBook Neo stops releases for an unknown time. Judging the limits on the development Mac proves nothing about 8 GB of memory. Wider limits contradict Principle IV.
