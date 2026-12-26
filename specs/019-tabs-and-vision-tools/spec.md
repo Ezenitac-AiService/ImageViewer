@@ -127,8 +127,8 @@ As a user viewing an image with a QR code, I want to see what the code contains 
 **Acceptance Scenarios**:
 
 1. **Given** an image with a QR code, **When** the user runs "Read QR Code", **Then** the code is marked on the image and its complete content is shown as text with a Copy button.
-2. **Given** a code with an `http` or `https` address, **When** its content is shown, **Then** an "Open in Browser" button is offered. Pressing it shows a confirmation with the complete address and its host name, and Cancel is the default choice.
-3. **Given** a code with any other text or address type, **When** its content is shown, **Then** only Copy is offered.
+2. **Given** a code with an `http` or `https` address whose host is not a number in disguise (such as `http://2130706433/`), **When** its content is shown, **Then** an "Open in Browser" button is offered. Pressing it shows a confirmation with the complete address and its host name, and Cancel is the default choice.
+3. **Given** a code with any other text, address, or address type, **When** its content is shown, **Then** only Copy is offered.
 4. **Given** an image with several codes, **When** recognition finishes, **Then** each code is marked and can be chosen separately.
 5. **Given** any code, **When** it is read, **Then** nothing is opened, copied, or sent until the user chooses an action.
 6. **Given** an image without a QR code, **When** recognition finishes, **Then** a short localized notice says that no code was found.
@@ -211,7 +211,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 - **FR-012**: "Recognize Text" MUST be available for the current image in single view, from the menu, a shortcut, and the context menu. It MUST run only when the user asks.
 - **FR-013**: Recognition MUST support at least Korean and English, including both in one image, without a language choice by the user.
 - **FR-014**: Results MUST be shown on the image, follow zoom, pan, and rotation, allow selecting part or all of the text, and support copying as plain text.
-- **FR-015**: Recognition MUST be cancellable, MUST keep controls responding, and MUST be discarded when the current item changes.
+- **FR-015**: Recognition MUST be cancellable, MUST keep controls responding, and MUST be discarded when the current item changes. It MUST NOT be offered while two pages are shown side by side.
 
 **QR codes**
 

@@ -137,6 +137,10 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
 - The start resolves with [`withoutMounting`](https://developer.apple.com/documentation/foundation/nsurl/bookmarkresolutionoptions/withoutmounting) and
   `withoutUI`. Today it passes neither. Other developers report that resolving waits while a network volume is connected
   ([forum](https://developer.apple.com/forums/thread/831384)).
+- **Quitting** (T173). **Evidence [MEASURED]**, development Mac, 2026-12-26: with a stand-in for a location that answers after `4 s`, saving the windows took more than `3 s`, because it made the
+  bookmark and the path without symlinks on the main actor, one tab after the other. **Decision**: the app asks each folder on a thread of its own, all side by side, and waits at most `2 s` for all of
+  them together. The bookmark of the last run is the fallback. Making the bookmark already when access is given was rejected: it costs time at every opening and only helps a tab that was opened in
+  this run on a volume that is gone at its end; such a tab is counted. Not checked: a real network volume.
 
 ## R10. Text recognition (FR-012–FR-015, SC-005, SC-006)
 
@@ -514,7 +518,7 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   protection and no known leak. An error message with a full path is an example of a known weakness ([CWE-209](https://cwe.mitre.org/data/definitions/209.html)), and Constitution VII asks for its removal.
 - **Decision**: `sanitize` also replaces everything from a `/` that begins a path to the last `/` after it (T144). A `/` begins a path at the start of the text or after a
   space, a line break, a tab or another control or invisible formatting character, a quotation mark, an opening bracket, a dash other than `-`, or one of `, ; : = < > |`, when no space and no end of the text follows. This happens before control characters
-  are removed. A small program outside the app removed the paths of 8 messages completely, left `3 / 10`, `1/2`, `사진/여름 휴가/a.png`, a relative path with an emoji, and the message about forbidden characters
+  are removed. An ANSI code counts as such a character as well (tried on 2026-12-26: when the codes are removed first, a path directly after a letter and a code stays whole). A small program outside the app removed the paths of 8 messages completely, left `3 / 10`, `1/2`, `사진/여름 휴가/a.png`, a relative path with an emoji, and the message about forbidden characters
   in a name as they are, and took less than `10 ms` for `100 KB`. What is removed today is still removed.
 - **Corrected on 2026-12-25 [MEASURED]**: the first form of this rule knew only the space, quotation marks, opening brackets, `<`, `:`, and `=`. It left `/Users/홍길동/사진/a.png` whole after a line break, a tab, a comma, and a dash (`—`).
 - **Evidence [MEASURED]**, same Mac, 2026-12-25: In a test process SwiftUI builds its accessibility tree only after
@@ -535,6 +539,18 @@ with Xcode 27.3, on the MacBook Pro named there, the development Mac since then.
   message of a failed tag was gone after the next picture, in 2 of 2 runs; by default that is `3 s`. **Decision**: the app knows for each message whether it is the error of a picture. Such an error goes with its picture, and every other message goes only with a picture that the user opens, a later command, or its button (T169). This rule was tried in the same copy: its new tests passed (a picture deleted in another window, in
   another tab while hidden, and as the last one; the slideshow; a late answer with a good and a damaged picture), and so did the 429 other tests of the app, without those of time limits and of the real text recognition. Not tried: a failed copy during a slideshow, and the packaged app.
 - **Evidence [MEASURED]**, same copy: a PNG file cut to `1000` bytes is still shown in part, one cut to `100` bytes cannot be decoded. A check by hand of a damaged picture uses the shorter one.
+- **The button and the keyboard focus [MEASURED]**, development Mac, 2026-12-26, a small program and the tests of the app: `Tab` reaches a button with `.focusable()` also when the system setting for keyboard navigation is off, and not
+  one without it. A window that opens with such a button gives it the focus at once, so `Space` would have closed the message instead of starting the slideshow. **Decision**: the button takes the focus only after it has appeared (T142).
+  AppKit moves the focus by `Tab` only in the key window, which a test process never has; the tests call `selectNextKeyView` instead.
+- **Paths directly after a sign** (review T149, 2026-12-26) **[MEASURED]**: `/Users/홍길동/비밀/a.png` stayed whole after `.`, `!`, `)`, `→`, a letter of another script, and some others. Taking each of these as the
+  beginning of a path was rejected: folders are called `여행 (2024)` and `부산!`, and `여행 (2024)/a.png` would lose its name. **Decision**: there `/Users/`, `/Volumes/`, `/var/`, `/tmp/`, and `/Network/`
+  decide. `/Home/`, `/Library/`, and others were tried and left out: they are also names of folders of pictures, and the names of the user do not stand directly below them.
+- **A test process and text fields** (review T149) **[MEASURED]**, development Mac, 2026-12-26: a text field that gets the focus makes password AutoFill of `macOS` ask for a view of another process. Twice on that day a reply of
+  such a view ended a whole test run with an exception on a background thread (`NSRemoteView`); that AutoFill caused both is likely and not proven, because the exception could not be repeated. **Decision**: the test target
+  turns this one step off, which Apple does not document; then no view is asked for, and typing still works. A test fails when `macOS` renames the method. The app keeps AutoFill. The key
+  `NSAutoFillHeuristicControllerEnabled` did not help.
+- **`Esc` with two windows on screen in a test process** (review T149) **[MEASURED]**: `NSApplication.sendEvent` did not bring the key to the window that the event names, because no window of a test is the key window. Given to
+  the window itself in the same state, it closed the prompt. So this was a fault of the test and not of the app.
 - **Not verified**: No announcement was ever heard with VoiceOver (M1).
 
 ## R19. The development Mac checks, GitHub keeps the least, `macOS 27.3`, and three target Macs

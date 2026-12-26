@@ -54,6 +54,14 @@ final class SilentVolume: Sendable {
             look(at: url.lastPathComponent)
             return .of(url, isFolder: kind == .folder)
         }
+        access.bookmark = { [self] url in
+            look(at: url.lastPathComponent)
+            return try MacBookmarkStore().createBookmark(for: url)
+        }
+        access.canonicalize = { [self] url in
+            look(at: url.lastPathComponent)
+            return ContainerLocation.canonicalize(url)
+        }
         return access
     }
 }

@@ -10,6 +10,9 @@ struct LocationAccess: Sendable {
     var item: @Sendable (SavedWindowList.Tab, URL) -> (url: URL?, state: LocationState) = { SavedWindowList.resolve($0, root: $1) }
     /// A location that the app knows already.
     var state: @Sendable (URL, SavedWindowList.Tab.Kind) -> LocationState = { .of($0, isFolder: $1 == .folder) }
+    /// A new bookmark for a folder, and a path without symlinks. Both ask the volume.
+    var bookmark: @Sendable (URL) throws -> Data = { try MacBookmarkStore().createBookmark(for: $0) }
+    var canonicalize: @Sendable (URL) -> URL = { ContainerLocation.canonicalize($0) }
 }
 
 /// The folder of one bookmark for all tabs that share it: the first check resolves it, the others wait for that
@@ -36,6 +39,10 @@ final class LocationChecks {
     static let startLimit = Duration.milliseconds(200)
     /// A tab that is shown, and `⌘⇧T`.
     static let shownLimit = Duration.seconds(2)
+    /// The end of the app, for all tabs together (`019` T173).
+    static let quitLimit = Duration.seconds(2)
+    /// Most waits have ended by then (research R18).
+    static let announcedAfter = Duration.seconds(1)
 
     enum Answer: Sendable {
         case available(ClosedTabRecord)
@@ -57,10 +64,12 @@ final class LocationChecks {
         let answer: @MainActor (Answer) -> Void
     }
 
-    private let access: LocationAccess
+    let access: LocationAccess
     private let grants: FolderAccessRegistry
     private var running: [Key: (connectsVolume: Bool, askers: [Asker])] = [:]
     var runningCount: Int { running.count }
+    /// The bookmarks of the last run by the path of the folder that they led to.
+    private var lastBookmarks: [String: Data] = [:]
 
     init(access: LocationAccess = LocationAccess(), grants: FolderAccessRegistry) {
         self.access = access
@@ -122,9 +131,70 @@ final class LocationChecks {
 
     /// A saved tab with the access of its bookmark.
     private func record(_ place: ClosedTabRecord, at found: StoredFind) -> ClosedTabRecord {
+        if let bookmark = (place.grant as? TabAccess)?.stored?.bookmark {
+            for url in [found.root, found.allowed] { lastBookmarks[url.path] = bookmark }
+        }
         let isAlone = found.url == found.root && place.kind != .folder
         let access = TabAccess(grant: grants.grant(for: found.allowed), root: isAlone ? nil : found.root)
         return ClosedTabRecord(url: found.url, kind: place.kind, currentItemID: place.currentItemID, viewMode: place.viewMode, grant: access)
+    }
+
+    /// The user gave access to `url` in this run. Another folder can have had its path when the app started, and its bookmark would
+    /// lead there (`019` T149).
+    func forgetBookmark(of url: URL) {
+        guard !lastBookmarks.isEmpty else { return }
+        for url in [url, ContainerLocation.canonicalize(url)] { lastBookmarks[url.path] = nil }
+    }
+
+    // MARK: Quitting (T173)
+
+    /// A folder with a bookmark, as it is saved, and the paths below it without symlinks.
+    struct SavedFolder: Sendable {
+        let bookmark: Data?
+        let path: String
+        /// By the path that the tab shows.
+        let items: [String: String]
+    }
+
+    /// Makes the bookmarks for the folders of `tabs`, all side by side and within `quitLimit`, because the app ends after it. The
+    /// caller waits meanwhile. A folder that has given none by then keeps its bookmark of the last run, if it has one.
+    func savedFolders(of tabs: [(folder: URL, place: ClosedTabRecord)]) -> [String: SavedFolder] {
+        let shared = Answers()
+        let group = DispatchGroup()
+        let access = access
+        let folders = Dictionary(grouping: tabs, by: \.folder.path)
+        for (path, tabs) in folders {
+            guard let folder = tabs.first?.folder else { continue }
+            let places = tabs.map(\.place)  // they hold the access to the folder
+            group.enter()
+            let thread = Thread {
+                let root = access.canonicalize(folder).path
+                let bookmark = try? access.bookmark(folder)
+                let items = places.map { ($0.url.path, access.canonicalize($0.url).path) }
+                shared.add(SavedFolder(bookmark: bookmark, path: root, items: Dictionary(items) { first, _ in first }), for: path)
+                group.leave()
+            }
+            thread.name = "Saving a folder"
+            thread.qualityOfService = .userInteractive
+            thread.start()
+        }
+        _ = group.wait(timeout: .now() + .milliseconds(Int(Self.quitLimit / .milliseconds(1))))
+        var found = shared.all
+        for (path, folder) in found where folder.bookmark == nil {
+            // It answered with an error, as a volume does that has just gone.
+            found[path] = SavedFolder(bookmark: lastBookmarks[path], path: folder.path, items: folder.items)
+        }
+        for (path, tabs) in folders where found[path] == nil {
+            found[path] = SavedFolder(bookmark: lastBookmarks[path], path: path, items: Dictionary(tabs.map { ($0.place.url.path, $0.place.url.path) }) { first, _ in first })
+        }
+        return found
+    }
+
+    /// What the threads have found so far. One that answers too late changes nothing any more.
+    private final class Answers: Sendable {
+        private let found = Mutex<[String: SavedFolder]>([:])
+        var all: [String: SavedFolder] { found.withLock { $0 } }
+        func add(_ folder: SavedFolder, for path: String) { found.withLock { $0[path] = folder } }
     }
 
     // MARK: On the thread of the check

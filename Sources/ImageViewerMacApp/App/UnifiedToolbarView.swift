@@ -94,6 +94,7 @@ public struct UnifiedToolbarView: View {
             ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
                 if index > 0 {
                     Image(systemName: "chevron.compact.right").font(.caption2).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
                 if segment.isLocked {
                     Label(LogRedactor.sanitize(segment.name), systemImage: "lock.fill")

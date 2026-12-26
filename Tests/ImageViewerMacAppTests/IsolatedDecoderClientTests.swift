@@ -2,6 +2,7 @@ import CoreVideo
 import Foundation
 import IOSurface
 import Testing
+import os
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
 
@@ -9,24 +10,36 @@ private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sen
     enum Mode {
         case success(width: Int, height: Int)
         case crash
+        /// Fails after 300 ms.
+        case crashSlowly
         case hang
         case wrongGeneration(UInt64)
     }
 
-    private let lock = NSLock()
-    var mode: Mode
-    private(set) var callCount = 0
-    private(set) var invalidateCount = 0
+    /// The test reads and changes these while a request runs on another thread.
+    private struct State {
+        var mode: Mode
+        var callCount = 0
+        var invalidateCount = 0
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+    var mode: Mode {
+        get { state.withLock { $0.mode } }
+        set { state.withLock { $0.mode = newValue } }
+    }
+    var callCount: Int { state.withLock { $0.callCount } }
+    var invalidateCount: Int { state.withLock { $0.invalidateCount } }
 
     init(mode: Mode) {
-        self.mode = mode
+        state = OSAllocatedUnfairLock(initialState: State(mode: mode))
     }
 
     private func nextMode() -> Mode {
-        lock.lock()
-        defer { lock.unlock() }
-        callCount += 1
-        return mode
+        state.withLock {
+            $0.callCount += 1
+            return $0.mode
+        }
     }
 
     func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata {
@@ -37,6 +50,9 @@ private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sen
         let current = nextMode()
         switch current {
         case .crash:
+            throw ViewerError.helperCrashed
+        case .crashSlowly:
+            try await Task.sleep(for: .milliseconds(300))
             throw ViewerError.helperCrashed
         case .hang:
             try await Task.sleep(for: .seconds(5))
@@ -65,9 +81,7 @@ private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sen
     }
 
     private func recordInvalidate() {
-        lock.lock()
-        invalidateCount += 1
-        lock.unlock()
+        state.withLock { $0.invalidateCount += 1 }
     }
 
     func invalidate() async {
@@ -101,16 +115,13 @@ private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sen
 }
 
 private final class SpawnCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    var count = 0
-    var lastTransport: FaultInjectingTransport?
+    private let state = OSAllocatedUnfairLock(initialState: (count: 0, lastTransport: FaultInjectingTransport?.none))
+    var count: Int { state.withLock { $0.count } }
+    var lastTransport: FaultInjectingTransport? { state.withLock { $0.lastTransport } }
 
     func next(_ mode: FaultInjectingTransport.Mode) -> FaultInjectingTransport {
-        lock.lock()
-        defer { lock.unlock() }
-        count += 1
         let t = FaultInjectingTransport(mode: mode)
-        lastTransport = t
+        state.withLock { $0 = ($0.count + 1, t) }
         return t
     }
 }
@@ -153,6 +164,69 @@ struct IsolatedDecoderClientTests {
         let file = dir.appendingPathComponent(name)
         try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: file)
         return (dir, file)
+    }
+
+    @Test("A pipe is no picture: every request refuses it at once, and the next picture is decoded (T171)", .timeLimit(.minutes(1)))
+    func pipe() async throws {
+        let (dir, file) = try makeTempFile(name: "a.png")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pipe = dir.appendingPathComponent("b.png")
+        try #require(mkfifo(pipe.path, 0o600) == 0)
+        let counter = SpawnCounter()
+        let client = IsolatedDecoderClient { counter.next(.success(width: 8, height: 8)) }
+        let entry = ArchiveEntryDescriptor(id: "a.png", displayName: "a.png", localHeaderOffset: 0, compressedSize: 1, uncompressedSize: 1,
+                                           compressionMethod: 0, generalPurposeFlags: 0, crc32: 0)
+        let requests: [@Sendable () async throws -> Void] = [
+            { _ = try await client.decodeFrame(url: pipe, generationID: 1) },
+            { _ = try await client.inspectMetadata(url: pipe, generationID: 1) },
+            { _ = try await client.decodeThumbnail(url: pipe, generationID: 1) },
+            { _ = try await client.indexArchive(url: pipe, generationID: 1) },
+            { _ = try await client.decodeArchiveEntry(url: pipe, generationID: 1, descriptor: entry, passwordData: nil) },
+            { _ = try await client.decodeArchiveThumbnail(url: pipe, generationID: 1, descriptor: entry, passwordData: nil) },
+        ]
+        for request in requests { await #expect(throws: ViewerError.unsupportedFormat) { try await request() } }
+        let shown = try #require(FileSnapshot(of: pipe))
+        await #expect(throws: RecognitionError.imageChanged) { try await client.recognizeText(url: pipe, shown: shown, generationID: 1, source: .frame(0)) }
+        #expect(throws: ViewerError.unsupportedFormat) { try MagicByteSniffer.detect(url: pipe) }
+        #expect(throws: ViewerError.unsupportedFormat) { try VideoMagicByteSniffer.detect(url: pipe) }
+        #expect(counter.count == 0)
+        #expect(try await client.decodeFrame(url: file, generationID: 2).metadata.pixelWidth == 8)
+    }
+
+    @Test("A request that fails late does not give up the connection that has taken the place of its own (T172)")
+    func lateFailure() async throws {
+        let (dir, file) = try makeTempFile(name: "a.png")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let counter = SpawnCounter()
+        // The first connection fails its first request at once and its second one after a while.
+        let client = IsolatedDecoderClient(timeoutDuration: .seconds(5)) { counter.next(counter.count == 0 ? .crashSlowly : .success(width: 8, height: 8)) }
+        let late = Task { _ = try await client.decodeThumbnail(url: file, generationID: 1) }
+        while (counter.lastTransport?.callCount ?? 0) < 1 { try await Task.sleep(for: .milliseconds(2)) }
+        let first = try #require(counter.lastTransport)
+        first.mode = .crash
+        await #expect(throws: ViewerError.helperCrashed) { try await client.decodeThumbnail(url: file, generationID: 2) }
+        _ = try await client.decodeThumbnail(url: file, generationID: 3)
+        #expect(counter.count == 2)
+        await #expect(throws: ViewerError.helperCrashed) { try await late.value }
+        _ = try await client.decodeThumbnail(url: file, generationID: 4)
+        #expect(counter.count == 2 && counter.lastTransport?.invalidateCount == 0)
+    }
+
+    @Test("The connection of a recognition that was ended before it was opened stays closed; the one for decoding opens again (T172)")
+    func endedTransport() async throws {
+        let (dir, file) = try makeTempFile(name: "a.png")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let handle = try OrdinaryFile.open(file)
+        let ended = LiveNSXPCTransport()
+        await ended.end()
+        await #expect(throws: ViewerError.helperUnavailable) {
+            try await ended.recognizeText(generationID: 1, fileHandle: handle, source: .frame(0), limits: .default)
+        }
+        #expect(!ended.isConnected)
+        // Without a helper in the test process this one fails too, but it does try.
+        let closed = LiveNSXPCTransport()
+        await closed.invalidate()
+        await #expect(throws: ViewerError.helperCrashed) { try await closed.decodeFrame(generationID: 1, fileHandle: handle, frameIndex: 0, limits: .default) }
     }
 
     @Test("Zero automatic retries on crashing file, then respawns fresh helper on next file (FR-004)")
@@ -302,6 +376,9 @@ private final class RecognitionTransport: DecoderXPCTransport, @unchecked Sendab
     private let lock = NSLock()
     private var _invalidateCount = 0
     var invalidateCount: Int { lock.withLock { _invalidateCount } }
+    private var _endCount = 0
+    /// How often it was closed for good.
+    var endCount: Int { lock.withLock { _endCount } }
     private let onInvalidate = AsyncStream<Void>.makeStream()
     let answer: @Sendable (UInt64) async throws -> RecognitionReply
 
@@ -315,6 +392,10 @@ private final class RecognitionTransport: DecoderXPCTransport, @unchecked Sendab
     func invalidate() async {
         lock.withLock { _invalidateCount += 1 }
         onInvalidate.continuation.finish()
+    }
+    func end() async {
+        lock.withLock { _endCount += 1 }
+        await invalidate()
     }
 
     func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata { throw ViewerError.decodeFailed }
@@ -359,7 +440,7 @@ struct RecognitionClientTests {
                 #expect(text == Self.hello)
             }
             #expect(made.all.count == 3 && made.all[0].invalidateCount == 0, "the connection for decoding is not touched")
-            #expect(made.all.dropFirst().allSatisfy { $0.invalidateCount > 0 })
+            #expect(made.all[0].endCount == 0 && made.all.dropFirst().allSatisfy { $0.endCount > 0 }, "for good (T172)")
         }
     }
 
@@ -427,6 +508,7 @@ struct RecognitionClientTests {
             let start = ContinuousClock.now
             work.cancel()
             await #expect(throws: CancellationError.self) { try await work.value }
+            #expect(await waitUntil { made.all[0].endCount > 0 }, "for good (T172)")
             #expect(start.duration(to: .now) < .seconds(5) && made.all[0].invalidateCount > 0)
             #expect(await client.healthState == .idle)
         }

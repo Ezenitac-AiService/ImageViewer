@@ -130,6 +130,8 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
   locations answer within it, as on a local disk, all windows open together and in their usual order. A window that comes later lies behind those before it and behind what the user has opened.
   Items from Finder wait for this first step as well, and for nothing else.
 - A quit before the end of these checks saves the tabs that are still unknown as they were.
+- A quit makes the bookmarks of the other tabs on threads of their own, side by side, with one common limit of `2 s`. A location that has not answered by then, or that gives no new bookmark, keeps the
+  bookmark that it had at the start of the app, unless the user has opened it anew since. Without one its tab is not saved and counts in `omittedCount`.
 - A tab that is shown, also the front tab of a window at the start, checks an unknown location again with a limit of `2 s`, and the volume may then
   be connected. Without an answer, or when the volume is still not connected, it shows `noAnswer`, and checks again whenever it is shown
   again. A check that has not answered goes on, and when it answers later, the tab opens the location or shows the real reason, unless the user has opened something else in it.
@@ -142,7 +144,7 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 | Field | Rule |
 |-------|------|
 | `version: Int` | must be `1`, otherwise ignored |
-| `omittedCount: Int` | `>= 0`, otherwise `0`; tabs not saved because of the limit |
+| `omittedCount: Int` | `0…1,000,000`, otherwise `0`; tabs not saved because of a limit, or because their location gave no bookmark at the end. A sum with it stops at `1,000,000`, also when it is written |
 | `grants: [Data]` | each `<= 4 KB` |
 | `windows[].frontTab: Int` | clamped to a valid tab |
 | `windows[].tabs[]` | `grantIndex`, `relativePath`, `kind` (`folder`, `archive`, `file`), `currentItemID?`, `viewMode` |
@@ -151,7 +153,7 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
   others in order, and counts the rest in `omittedCount`. If more than `40` windows are open, the front `40`
   windows keep their front tab. If the file would exceed its size, the writer drops tabs from the end of the
   same order and counts them too. Larger or malformed files are ignored as a whole.
-- `relativePath` passes the existing root-boundary and symlink checks. An entry that fails is skipped
+- `relativePath` has at most `1,024` bytes of UTF-8 (`PATH_MAX`), which is looked at before its parts are joined, and passes the existing root-boundary and symlink checks. An entry that fails is skipped
   and counted.
 
 ## 4. Recognition (PR ③)
@@ -175,7 +177,7 @@ Types are `Sendable` value types in `ImageViewerCore` unless noted. References: 
 - `RecognizedCodesReply.unreadableCount: Int`: codes that were found but whose content is not text. `0…100`, and at most `100` together
   with the readable ones; otherwise the reply is refused as a whole. It carries no content and no guess.
 - `CodeAction.classify(content)` returns `.web(url, host)` only for `http`/`https` with a non-empty
-  host and no user name or password. Everything else is `.textOnly`.
+  host that is not a number in disguise (contract C9) and no user name or password. Everything else is `.textOnly`.
 
 ### `RecognitionState`
 

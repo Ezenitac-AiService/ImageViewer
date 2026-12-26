@@ -92,12 +92,12 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   updated. It can be read in fullscreen too, also while the toolbar is hidden.
 - The text of the message bar has a contrast of at least `4.5:1` in both appearances, in the window and over any picture in fullscreen. A message stays
   until it is closed with its button or replaced, or until a picture that the user opens or a later command takes it away, as before. A picture whose decoding began before the message, and one that
-  comes by itself (slideshow, changed list, tab that is shown again), do not take it away. If such a picture cannot be shown, its error waits and appears when the message is gone, as long as the picture is still the current one.
+  comes by itself (slideshow, changed list, tab that is shown again), do not take it away, and neither does the missing-folder state. The same holds for videos. If such a picture cannot be shown, its error waits and appears when the message is gone, as long as the picture is still the current one. The error of a picture that was already shown comes back in the same way and is not announced again, also not when another window renames the file.
   The error of a picture goes as soon as that picture is no longer the current one, also when no picture follows. In fullscreen it lies below the `12 pt` at the top edge that show the
-  toolbar, covers neither the lock indicator nor the Info HUD, and lets the pointer through beside it.
+  toolbar, covers neither the lock indicator nor the Info HUD, and lets the pointer through beside it. It is at most `120 pt` high and scrolls beyond that, so that every name in it can be read. Its button gets the keyboard focus only by `Tab`, never because a window opens; while it has it, `Space` and `Return` close the message.
 - Every message of the message bar is announced by VoiceOver once each time an action causes it, also when the text is the same as before.
-  Drawing it again or changing the language announces nothing, and neither does a picture that the slideshow shows by itself. A message of a hidden tab is announced when the tab is shown, if it is still there.
-- A message that is shown or announced contains no full path of this Mac, whatever letters and spaces the path has: everything up to its last `/` is replaced. If a
+  Drawing it again or changing the language announces nothing, and neither does a picture that the slideshow shows by itself. A message of a hidden tab is announced when the tab is shown, if it is still there and was not announced before. Of many names the announcement says the first `5` and the number of the others.
+- A message that is shown or announced contains no full path of this Mac, whatever letters and spaces the path has: everything up to its last `/` is replaced. Directly after a letter, a closing bracket, or another sign that a folder name can end with, a path is known by `/Users/`, `/Volumes/`, `/var/`, `/tmp/`, or `/Network/`, below which names of the user stand; what stands before that and other paths stay there. If a
   message has several paths, the text between them may go too. A counter such as `3 / 10` stays.
 - A name from the disk, an archive, or a saved file that is shown or announced contains no control character (U+0000–U+001F, U+007F–U+009F), no line or paragraph
   separator (U+2028, U+2029), and no explicit directional formatting character (U+202A–U+202E, U+2066–U+2069), so it can neither break a message nor
@@ -121,6 +121,7 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 - A `FolderChange` for up to `10,000` items reaches other visible sessions within `1 s` and never blocks controls
   for more than `100 ms`, however many tabs show the folder. The result of a batch with more than `500` files reaches one session after
   the other, visible ones first, and the main actor is free in between. The operation holds the lock until all of them have it.
+- A Trash, Move, Rename, or Undo that fails while the current picture is still being decoded lets the decoding go on, and an animated picture too. The picture before it never stays on screen for the current item.
 - An injected failure at any item leaves no file lost or displaced, and every tab shows the real folder
   (SC-010).
 
@@ -149,9 +150,11 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   priority like every announcement of work that is still running (an archive being opened, a recognition), so that it never holds back the result. When the missing-folder state is
   already shown and the location is checked again, that state stays, without the text and its announcement.
 - Items opened from Finder during restoring open in addition and come to the front.
+- A quit waits at most `2 s` for all locations together. A tab whose location has not answered by then, or gives no new bookmark, is saved with the bookmark of the last run, unless the user has opened that location anew since, because another folder can have had its path; without one it is not saved and is counted.
 - After start the stored list is empty until the next normal quit, so a crash restores nothing.
+- Only an ordinary file is opened as a file. A named pipe, a device, or a socket is refused at once, from the saved list, by dropping, and from Finder, and the tab goes on showing other pictures.
 - Hostile files (over `256 KB`, wrong version, bad JSON, symlink, `..` paths, absolute paths, index out of
-  range, `10,000` tabs) never crash, never open anything outside a granted root, and never block start.
+  range, `10,000` tabs, an `omittedCount` of any size, a `relativePath` of 40,000 parts) never crash, never open anything outside a granted root, and never block start.
 
 ## C7. Helper interface (FR-019–FR-021)
 
@@ -185,6 +188,9 @@ Rules:
   chosen code while QR codes are shown. A focused text field keeps `⌘C`.
 - Opening another location puts a recognition, its result, and the old picture away, also for a folder without images, for a video, and
   for an archive that asks for its password. An opening that fails or is cancelled keeps them. An archive without images cannot be opened, so it fails.
+- A recognition starts only when the picture on screen belongs to the current entry. A result is never shown over another picture, also not between two entries of one archive.
+- While two pages are shown side by side, no recognition is offered, and a result that is shown ends when the second page appears.
+- A recognition that is cancelled before its connection exists opens none.
 - An animated image shows the frame that was read until the result is closed.
 - Recognized content never appears in logs, error messages, settings, or `windows.json`.
 
@@ -198,6 +204,8 @@ Rules:
 | `https:///path`, `https://` | yes | no |
 | `javascript:`, `file:`, `data:`, `tel:`, `mailto:`, custom schemes | yes | no |
 | An address with a space, a control or invisible character, a backslash, or an encoded host (`https://%65vil.com`) | yes, unchanged | no |
+| A host that ends in a number, also before a final dot, and is no ordinary IPv4 address: `http://2130706433/`, `http://0x7f000001`, `http://0177.0.0.1/`, `http://127.1/`, `http://127.1./`, `http://127.0.0.1./` | yes, unchanged | no |
+| `http://127.0.0.1/`, `http://[::1]/`, `http://example.com./` | yes | yes, after confirmation |
 | Text with line breaks or direction marks, also around an address | yes, unchanged | no: the whole content has to be one valid address |
 | Bytes that are no text | no; a notice says so | no |
 

@@ -179,7 +179,7 @@ struct ArchiveContainerFlowTests {
             try #require(model.gallery.arbiter.isArmed)
         }
         var spoken: [String] = []
-        model.gallery.announce = { spoken.append($0) }
+        model.gallery.announce = { text, _ in spoken.append(text) }
         model.gallery.clearNotice()
         try await model.receivePictureMessage(from: pictures)
         model.diagnosticMessage = nil
@@ -199,7 +199,6 @@ struct ArchiveContainerFlowTests {
         }
         await opening.value
 
-        #expect(model.gallery.notice == nil && spoken.isEmpty, "\(spoken)")
         let other = try #require(ContainerLocation.folder(tree.folderF, authorizedRoot: tree.parent))
         let expected: ContainerLocation = reason == .overtaken ? other : start
         #expect(model.currentContainer == expected)
@@ -210,6 +209,9 @@ struct ArchiveContainerFlowTests {
         case .operationEnding: model.localized("batch.busy")
         }
         #expect(model.diagnosticMessage == message)
+        // Only messages are said (T139): the one of this case, and that this transport cannot decode the pictures.
+        let messages = [message, LocalizedStrings.message(for: .helperUnavailable, locale: model.settings.locale)]
+        #expect(model.gallery.notice == nil && spoken.allSatisfy(messages.contains), "\(spoken)")
     }
 
     // MARK: A prompt while the next folder or archive is looked for (`019` T170)

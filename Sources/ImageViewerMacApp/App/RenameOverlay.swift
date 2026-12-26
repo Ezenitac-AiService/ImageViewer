@@ -34,7 +34,7 @@ public struct RenameOverlay: View {
                             model.confirmRename()
                         }
                     if !originalExtension.isEmpty {
-                        Text(".\(originalExtension)")
+                        Text(LogRedactor.sanitize(".\(originalExtension)"))
                             .font(.body.monospaced())
                             .foregroundColor(.secondary)
                     }

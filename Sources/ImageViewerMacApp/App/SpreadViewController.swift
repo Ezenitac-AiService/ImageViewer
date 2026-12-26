@@ -130,8 +130,7 @@ extension MacViewerModel {
         persistSpreadDefaults()
         syncSpreadPartnerDecode()
         let noticeKey = next == .oddEven ? "spread.notice.shiftedOddEven" : "spread.notice.shiftedEvenOdd"
-        diagnostic = .key(noticeKey)
-        announceActiveSpread()
+        gallery.post(.pagePairing, .key(noticeKey), after: spreadVoiceOverLabel.isEmpty ? nil : spreadVoiceOverLabel)
     }
 
     private func persistSpreadDefaults() {
@@ -199,6 +198,7 @@ extension MacViewerModel {
     /// Ensures the partner page of an active paired spread is decoded using the same generation token.
     func syncSpreadPartnerDecode(generationToken: UInt64? = nil) {
         spreadPartnerDecodeTask?.cancel()
+        if activeSpread?.isPaired == true { endRecognition() }  // its marks are those of one picture
         guard viewMode == .singleImage,
               !isTabHidden,
               let anchor = session.currentIndex,
@@ -275,6 +275,6 @@ extension MacViewerModel {
     func announceActiveSpread() {
         let label = spreadVoiceOverLabel
         guard !label.isEmpty else { return }
-        AccessibilityAnnouncer.announce(label)
+        gallery.announce(label, .high)
     }
 }

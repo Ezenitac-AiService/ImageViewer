@@ -214,7 +214,14 @@ Disposable files only.
 | 7 | Step 6 again with a picture that was damaged before it was locked (`truncate -s 100 <file>`; with `1000` bytes a part of the picture still appears), but close the message instead of going to another picture | The message about the tags stays. When it is closed, the error of the picture appears |
 | 8 | Open one folder in two tabs, show the damaged picture of step 7 in the first (unlock it before), and Trash it in the second. Return to the first tab | The next picture appears without the error of the deleted one |
 | 9 | Lock every picture of the folder, because the slideshow can go on while the menu is open. Start the slideshow and choose a tag in the menu. Wait for two more pictures, then stop the slideshow and go to another picture. Unlock them again | The message stays while the slideshow goes on, and goes with the picture that you open yourself |
-| 10 | Read a code with the content `http://127.1/` with `⇧⌘K` (T174) | It can be copied, and Open in Browser is not offered |
+| 10 | Read a code with the content `http://127.1/` with `⇧⌘K` (T174), then one with `http://127.1./` | Both can be copied, and Open in Browser is not offered |
+| 11 | With a copy of the app that has an identifier of its own, turn restoring on, open two folders, and quit. Set `omittedCount` in its `windows.json` to `9223372036854775807` and start (T171) | The app starts, and both windows return |
+| 12 | Make a named pipe (`mkfifo pipe.png`) and drop it into a window. Then open a normal picture in the same tab (T171) | A message says that the format is not supported, and the picture appears |
+| 13 | Open an archive with two pictures that hold different codes. Hold the helper still as in step 6, go to the second picture, and press `⇧⌘K`. Then let the helper go on and press `⇧⌘K` again (T172) | Nothing is read while the first picture is still shown. Afterwards the code of the second picture is shown over the second one |
+| 14 | Press `⇧⌘K` and `Esc` at once, three times, then once without `Esc` (T172) | No result appears after a cancel, and the last one gives its result |
+| 15 | With restoring on and a tab on a network volume, cut the connection and quit (T173) | The app ends within `3 s`, and the other tabs return at the next start |
+| 16 | Cause a message as in step 6, press `Tab` until its button is marked, then `Space` (T142). Cause it again, press `Space` without `Tab` | First the message closes and no slideshow starts; then the slideshow starts and the message stays |
+| 17 | Lock the next picture and hold the helper as in step 6, go to that picture, and Trash it at once. Then let the helper go on, and unlock the file (T149) | A message says that it was not moved to the Trash. The picture on screen and its name in the Info HUD are those of the locked file, not of the one before |
 
 ## Checks that need a person
 

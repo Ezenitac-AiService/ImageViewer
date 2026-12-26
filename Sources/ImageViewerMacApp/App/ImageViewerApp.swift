@@ -54,8 +54,13 @@ public final class MacViewerModel: ObservableObject {
     var recognitionDelays = RecognitionDelays()
     @Published public var currentInfo: ImageInfoSnapshot?
     @Published var diagnostic: LocalizedMessage? {
-        didSet { saysGivenUp = false }  // `makeWayForPrompt` sets it after its message
+        didSet { messageDidChange(from: oldValue) }
     }
+    var messageBar = MessageBarState()
+    /// `currentSurface` shows the current item, not the one before, which stays until the next one is decoded (`019` T172).
+    var isPictureOfCurrentItem = false
+    /// `Space` then presses the button of the message bar, not the menu item Slideshow.
+    @Published var isMessageButtonFocused = false
     /// `diagnostic` in the current language. The app itself sets `diagnostic`.
     public var diagnosticMessage: String? {
         get { diagnostic?.text(in: settings.locale) }
@@ -217,9 +222,6 @@ public final class MacViewerModel: ObservableObject {
     @Published var archivePasswordFailure: LocalizedMessage?
     /// The archive whose password was wrong for the current item, until the prompt opens.
     var waitingPasswordURL: URL?
-    /// The shown message says that a prompt has given up a move or an opening, and came after the picture began to be
-    /// decoded. The picture keeps it.
-    var saysGivenUp = false
     public var archivePasswordError: String? { archivePasswordFailure?.text(in: settings.locale) }
     @Published public var archivePasswordInput: String = ""
     var activeArchivePassword: Data?
@@ -341,6 +343,10 @@ public final class MacViewerModel: ObservableObject {
         if let err = context.settings.loadError {
             self.diagnostic = .error(err)
         }
+        if diagnostic != nil {
+            messageDidChange()  // an initializer does not observe its own changes
+            messageBar.settingsError = messageBar.id
+        }
         context.settings.register(self)
         // Menus and overlays read `batchRunner.isRunning` through this model (FR-015b, FR-019).
         batchStateForwarder = batchRunner.$state
@@ -405,16 +411,14 @@ public final class MacViewerModel: ObservableObject {
         clearActiveArchivePassword()
         showNoPicture()
         setUndoableAction(nil)
-        if !videoController.load(
+        pictureWillLoad(session.currentEntry, opensByUser: true)
+        let isPlayable = videoController.load(
             url: url,
             autoplay: settings.videoAutoplayEnabled,
             muted: settings.videoMutedByDefault,
             loop: settings.videoLoopEnabled
-        ) {
-            diagnostic = .key("error.videoUnsupported")
-        } else {
-            diagnostic = nil
-        }
+        )
+        pictureDidLoad(error: isPlayable ? nil : .key("error.videoUnsupported"), opensByUser: true)
     }
 
     public func toggleSpaceAction() {
@@ -482,7 +486,10 @@ public final class MacViewerModel: ObservableObject {
             }
             stopSlideshow()
             videoController.teardown()
-            if authorizedParentRoot == nil { replaceAccess(with: access) }
+            if authorizedParentRoot == nil {
+                replaceAccess(with: access)
+                context.locations.forgetBookmark(of: url)
+            }
             authorizedParentRootURL = authorizedParentRoot ?? url
             gallery.pendingRestore = nil
             gallery.pendingPush = nil
@@ -605,12 +612,14 @@ public final class MacViewerModel: ObservableObject {
         guard !isTrashConfirmationPresented else { return }
         session.rotateClockwise()
         recordUserTransformForLocks()
+        syncSpreadPartnerDecode()  // a page that is wide now stands alone
     }
 
     public func rotateCounterClockwise() {
         guard !isTrashConfirmationPresented else { return }
         session.rotateCounterClockwise()
         recordUserTransformForLocks()
+        syncSpreadPartnerDecode()
     }
 
     public func toggleInfoHUD() {
@@ -956,7 +965,10 @@ public final class MacViewerModel: ObservableObject {
             let newEntryID = listed?.id ?? renamedURL.lastPathComponent
             let isCurrent = listed != nil && listed?.id == session.currentEntry?.id
             if isCurrent { decodeTask?.cancel() }
-            try fileOrganizer.renameItem(at: renamedURL, to: originalURL)
+            do { try fileOrganizer.renameItem(at: renamedURL, to: originalURL) } catch {
+                resumePicture()
+                throw error
+            }
             publishChange(renamed: [renamedURL: originalURL], undoes: undoOperation)
             guard let restoredEntry = listed?.relocated(to: originalURL) else { return }
             thumbnailCoordinator.purgeThumbnail(for: newEntryID)
@@ -1075,8 +1087,10 @@ public final class MacViewerModel: ObservableObject {
             if isCurrent { scheduleDecode(url: renamedURL, isSlideshowAdvance: false) }
         } catch let err as FileOrganizationError {
             renameFailure = .organize(err)
+            resumePicture()
         } catch {
             renameFailure = .key("error.organizeFailed")
+            resumePicture()
         }
     }
 
@@ -1118,8 +1132,10 @@ public final class MacViewerModel: ObservableObject {
             }
         } catch let err as FileOrganizationError {
             diagnostic = .organize(err)
+            resumePicture()
         } catch {
             diagnostic = .key("error.organizeFailed")
+            resumePicture()
         }
     }
 
@@ -1264,8 +1280,10 @@ public final class MacViewerModel: ObservableObject {
             }
         } catch let err as TrashDeletionError {
             diagnostic = .trash(err)
+            resumePicture()
         } catch {
             diagnostic = .key("error.trashFailed")
+            resumePicture()
         }
     }
 
@@ -1385,6 +1403,12 @@ public final class MacViewerModel: ObservableObject {
         return true
     }
 
+    /// Nothing is shown and nothing is waited for: the canvas says how to open something.
+    var showsEmptyPrompt: Bool {
+        missingLocation == nil && madeFor == nil && viewMode == .singleImage && session.currentEntry?.mediaKind != .video
+            && currentImage == nil && currentSurface == nil
+    }
+
     public func localized(_ key: String) -> String { AppLanguage.text(key, in: settings.locale) }
 
     /// Texts already on screen follow a change of the language setting too.
@@ -1409,31 +1433,28 @@ public final class MacViewerModel: ObservableObject {
         )
     }
 
-    /// `keepsMessage`: a file action just posted its result (for example a rollback), so decoding the
-    /// current image must not clear or replace that message (`018` T097).
+    /// `keepsMessage`: the user has not opened this picture. It comes after a change of the list or when the tab is shown again,
+    /// so it neither clears nor replaces the message of a file action (`018` T097, `019` T169).
     func scheduleDecode(url: URL, isSlideshowAdvance: Bool, keepsMessage: Bool = false, isNewImage: Bool = true) {
-        let keepsMessage = keepsMessage && diagnostic != nil
+        let opensByUser = !keepsMessage && !isSlideshowAdvance
+        pictureWillLoad(session.currentEntry, opensByUser: opensByUser)
+        isPictureOfCurrentItem = false
         endRecognition()
         decodeTask?.cancel()
         waitingPasswordURL = nil
-        saysGivenUp = false
         if isNewImage { applyViewLocksForNewImage() }
         guard !isTabHidden else { return whileHidden.forgetItem() }  // decoded when the tab is shown
         if session.currentEntry?.mediaKind == .video {
             currentImage = nil
             currentSurface = nil
             currentInfo = nil
-            if !videoController.load(
+            let isPlayable = videoController.load(
                 url: url,
                 autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
                 muted: settings.videoMutedByDefault,
                 loop: settings.videoLoopEnabled
-            ) {
-                if !keepsMessage { diagnostic = .key("error.videoUnsupported") }
-            } else if !keepsMessage {
-                diagnostic = nil
-            }
-            return
+            )
+            return pictureDidLoad(error: isPlayable ? nil : .key("error.videoUnsupported"), opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
         }
         videoController.teardown()
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
@@ -1486,8 +1507,9 @@ public final class MacViewerModel: ObservableObject {
                     self?.activeTransitionEffect = .none
                 }
 
-                if !keepsMessage, self?.saysGivenUp != true { self?.diagnostic = nil }
+                self?.pictureDidLoad()
                 self?.currentImage = nil
+                self?.isPictureOfCurrentItem = true
                 self?.currentSurface = frame
                 if let entryID = self?.session.currentEntry?.id {
                     self?.knownSpreadMetadata[entryID] = meta
@@ -1535,15 +1557,15 @@ public final class MacViewerModel: ObservableObject {
                 if let desc = activeEntryDescriptor, desc.isEncrypted, err == .decodeFailed {
                     self?.waitingPasswordURL = url
                     self?.askForWaitingPassword()
-                } else if !keepsMessage, self?.saysGivenUp != true {
-                    self?.diagnostic = .error(err)
+                } else {
+                    self?.pictureDidLoad(error: .error(err), opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
                 }
             } catch {
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 self?.currentImage = nil
                 self?.currentSurface = nil
                 self?.currentInfo = nil
-                if !keepsMessage, self?.saysGivenUp != true { self?.diagnostic = .error(.helperCrashed) }
+                self?.pictureDidLoad(error: .error(.helperCrashed), opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
             }
         }
     }
@@ -1577,7 +1599,10 @@ public final class MacViewerModel: ObservableObject {
 
     /// Replaces this window's folder access. The new one starts first, so opening the same folder
     /// again never loses access in between.
-    private func takeAccess(to url: URL?) { replaceAccess(with: url.flatMap(context.access.grant(for:))) }
+    private func takeAccess(to url: URL?) {
+        if let url { context.locations.forgetBookmark(of: url) }
+        replaceAccess(with: url.flatMap(context.access.grant(for:)))
+    }
 
     func replaceAccess(with access: FolderAccessGrant?) {
         releaseActiveSecurityScope()
@@ -1639,19 +1664,15 @@ public struct MainViewerView: View {
                         .background(Color.accentColor.opacity(0.12))
                     }
                     if let diagnostic = model.diagnosticMessage {
-                        Text(LogRedactor.sanitize(diagnostic))
-                            .foregroundColor(.red)
-                            .padding(6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.red.opacity(0.08))
+                        MessageBarView(model: model, text: diagnostic, floats: false)
                     }
                 }
 
                 ZStack(alignment: .topTrailing) {
                     if let missing = model.missingLocation {
                         MissingLocationView(model: model, location: missing)
-                    } else if model.isWaitingForPlace {
-                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let waiting = model.waitingText {
+                        WaitingPlaceView(text: waiting)
                     } else if model.viewMode == .browser {
                         ThumbnailBrowserView(model: model, coordinator: model.thumbnailCoordinator)
                     } else if model.isTabHidden {
@@ -1728,11 +1749,11 @@ public struct MainViewerView: View {
                             .accessibilityAddTraits(.updatesFrequently)
                     }
 
-                    if model.missingLocation == nil && model.viewMode == .singleImage && model.session.currentEntry?.mediaKind != .video && model.currentImage == nil && model.currentSurface == nil {
+                    if model.showsEmptyPrompt {
                         EmptyCanvasMessage(text: model.localized("empty.prompt"))
                     }
 
-                    CanvasStatusColumn(model: model)
+                    CanvasOverlayColumn(model: model, showsMessage: !showTopChrome)
 
                     GeometryReader { proxy in
                         Color.clear
