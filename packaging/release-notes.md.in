@@ -21,7 +21,7 @@ This app is not notarized by Apple, so macOS blocks it at first. Try to open it 
 
 ## 확인한 것과 확인하지 않은 것 / Checked and not checked
 
-- **자동 실행 확인 / Automated launch check, MacBook Pro 14-inch (M5), macOS @MACOS_VERSION@**: `@LAUNCH_STATUS@`
+- **자동 실행 확인 / Automated launch check, @MAC@, macOS @MACOS_VERSION@**: `@LAUNCH_STATUS@`
 - **대상 Mac**: MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo를 위해 만들었고, MacBook Pro와 MacBook Neo에서 개발하고 확인합니다. MacBook Air에서는 확인하지 않았습니다. 다른 Apple Silicon Mac에도 설치할 수 있지만 확인하지 않습니다.
 - **Target Macs**: made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), and the MacBook Neo, and developed and checked on the MacBook Pro and the MacBook Neo. It was not checked on a MacBook Air. It can be installed on other Macs with Apple Silicon, but is not checked there.
 - **사람이 확인하지 않은 것**: 이 앱을 연 적이 없는 깨끗한 Mac에서의 첫 실행, VoiceOver, 실제 HDR 화면의 밝기, 실제 네트워크 볼륨.

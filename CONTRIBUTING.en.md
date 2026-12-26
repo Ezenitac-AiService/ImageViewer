@@ -11,7 +11,7 @@
 ## What contributors do
 
 - You need no sign-off. The maintainer runs the full checks and signs.
-- Run the repository checks before you open a PR. With an Apple Silicon Mac and full Xcode you can also try the full run yourself. Both commands send nothing to GitHub.
+- Run the repository checks before you open a PR. With an Apple Silicon Mac and full Xcode you can also try the full run yourself. Both commands send nothing to GitHub. The full run begins with the lint of the Swift code (`.swift-format`) and ends before the builds when it finds something. Layout, such as indentation and line breaks, is only counted, so please do not format the whole code.
   ```bash
   python3 packaging/verify/verify-repo-governance.py # the repository checks
   python3 packaging/verify/local-check.py            # the full run (does not start with uncommitted changes)

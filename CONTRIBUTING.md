@@ -11,7 +11,7 @@
 ## 기여자가 할 일
 
 - 서명은 필요 없습니다. 전체 검사와 서명은 관리자가 합니다.
-- PR을 올리기 전에 저장소 검사를 실행해 주세요. 전체 Xcode가 설치된 Apple Silicon Mac이 있다면 전체 검사도 직접 해 볼 수 있습니다. 두 명령은 GitHub에 아무것도 보내지 않습니다.
+- PR을 올리기 전에 저장소 검사를 실행해 주세요. 전체 Xcode가 설치된 Apple Silicon Mac이 있다면 전체 검사도 직접 해 볼 수 있습니다. 두 명령은 GitHub에 아무것도 보내지 않습니다. 전체 검사는 Swift 코드의 Lint(`.swift-format`)부터 하며, 지적이 있으면 빌드하지 않고 끝납니다. 들여쓰기와 줄바꿈 같은 배치는 세기만 하므로, 코드 전체를 자동으로 정렬하지 마세요.
   ```bash
   python3 packaging/verify/verify-repo-governance.py # 저장소 검사
   python3 packaging/verify/local-check.py            # 전체 검사 (커밋하지 않은 변경이 있으면 시작하지 않음)

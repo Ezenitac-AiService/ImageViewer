@@ -110,9 +110,9 @@ class PlatformBaselineTests(unittest.TestCase):
             root = pathlib.Path(tmp)
             _write_compliant_baseline(root)
             for version in ("26.0", "27.0", "27.3.1"):
-                _write(root, "packaging/macos/DecoderService.Info.plist.in", f"<key>LSMinimumSystemVersion</key>\n<string>{version}</string>\n")
+                _write(root, "packaging/macos/DecoderService.Info.plist.in", f"<dict><key>LSMinimumSystemVersion</key>\n<string>{version}</string></dict>\n")
                 errors = self.verifier.check_platform_baseline(root)
-                self.assertTrue(any("DecoderService.Info.plist.in" in e for e in errors), errors)
+                self.assertTrue(any("DecoderService.Info.plist.in" in e and repr(version) in e for e in errors), errors)
 
     def test_detects_a_package_with_another_minimum(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -123,10 +123,40 @@ class PlatformBaselineTests(unittest.TestCase):
                 errors = self.verifier.check_platform_baseline(root)
                 self.assertTrue(any("Package.swift" in e for e in errors), (platforms, errors))
 
+    def test_a_minimum_that_only_a_comment_names_does_not_count(self) -> None:
+        right = 'platforms: [.macOS("27.3")]'
+        for text in (f"// {right}\nlet package = Package(name: \"App\", platforms : [.macOS(.v26)])\n", f"// {right}\nlet package = Package(name: \"App\")\n",
+                     f"/* {right} */\nlet package = Package(name: \"App\")\n", f"let package = Package(name: \"App\", {right})\npackage.platforms = [.macOS(.v26)]\n"):
+            with self.subTest(text), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                _write_compliant_baseline(root)
+                _write(root, "Package.swift", text)
+                self.assertEqual(len(self.verifier.check_platform_baseline(root)), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_compliant_baseline(root)
+            key = "<key>LSMinimumSystemVersion</key>"
+            _write(root, "packaging/macos/Info.plist.in", f"<dict><!-- {key}<string>27.3</string> -->{key}<string>26.0</string></dict>")
+            self.assertEqual(len(self.verifier.check_platform_baseline(root)), 1)
+
+    def test_detects_every_form_of_an_availability_guard(self) -> None:
+        old = ("#unavailable(macOS 27.1)", "@available(macOS 27.1, *)", "#available(iOS 27, macOS 26, *)", "#available(\n    macOS 27.0, *)", "#available(macOS 27.3.0, *)",
+               "@available(macOS, introduced: 26.0)", "@available(macOSApplicationExtension 27, *)")
+        new = ("#unavailable(macOS 27.4)", "@available(macOS 28, *)", "@available(*, unavailable)", "case .available(let place)", "@available(macOS 27.3.1, *)")
+        for text in (*old, *new):
+            with self.subTest(text), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                _write_compliant_baseline(root)
+                _write(root, "Sources/App/Old.swift", f"\n{text}\n")
+                errors = self.verifier.check_platform_baseline(root)
+                self.assertEqual(len(errors), text in old, errors)
+                self.assertTrue(all("Old.swift:2 " in error for error in errors), errors)
+
     def test_detects_old_support_claims_in_docs(self) -> None:
         for claim in ("`macOS 15+ arm64`", "**macOS 15 Sequoia 이상**", "Native Swift release for **macOS 15 (Sequoia)+**",
                       "`macOS 26+`", "**macOS 26 이상**", "**macOS 26 or later**", "macOS 26 Tahoe 이상", "`macOS 26` or later", "`macOS 26` (`arm64`)를 최소",
-                      "`macOS 27+ arm64`", "**macOS 27 이상**", "`macOS 27` or later", "macOS 27.0+", "macOS 27.2.1 이상"):
+                      "`macOS 27+ arm64`", "**macOS 27 이상**", "`macOS 27` or later", "macOS 27.0+", "macOS 27.2.1 이상",
+                      "macOS 27 and later", "macOS 27 or newer", "`macOS 27`부터", "최소 `macOS 27`", "macOS 26부터"):
             for doc in ("README.md", "docs/CAPABILITIES.en.md", ".github/ISSUE_TEMPLATE/bug_report.yml", "packaging/release-notes.md.in"):
                 with self.subTest(claim=claim, doc=doc), tempfile.TemporaryDirectory() as tmp:
                     root = pathlib.Path(tmp)

@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import shutil
 import signal
 import subprocess
@@ -150,6 +151,66 @@ class LocalCheckTests(unittest.TestCase):
             rules = {rule: on for rule, on in {**own, **change}.items() if on is not None}
             problems = self.lint(self.LAYOUT, own=rules)[0]
             self.assertTrue(len(problems) == 1 and words in problems[0], problems)
+
+    def test_a_configuration_in_another_form_is_a_failure_and_no_crash(self) -> None:
+        rules = json.dumps({"rules": {"OrderedImports": True}})
+        for own in ('{"rules": ["OrderedImports"]}', '{"rules": null}', "[]", "[" * 100_000, '{"rules": {"OrderedImports": 0}}',
+                    '{"rules": {"OrderedImports": false, "OrderedImports": true}}'):
+            problems = self.checker.lint_problems(self.LAYOUT, own, rules, pathlib.Path("/copy"))[0]
+            self.assertEqual(len(problems), 1, own[:80])
+
+    def test_a_name_that_looks_like_a_finding_hides_nothing(self) -> None:
+        for name in ("a:1:1: note: x.swift", "a:1:1: warning: [Indentation] x.swift"):
+            self.assertEqual(len(self.lint(f"{self.LAYOUT}/copy/Sources/{name}:2:1: warning: [OrderedImports] sort\n")[0]), 1, name)
+
+    def test_finds_what_the_linter_does_not_look_at(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for name in ("Sources", "Tests", "packaging/verify", ".build/checkouts"):
+                (root / name).mkdir(parents=True)
+            for name in ("Package.swift", "Sources/a.swift", "packaging/verify/window-probe.swift", ".build/checkouts/a.swift"):
+                (root / name).write_text("let a = 1\n", encoding="utf-8")
+            self.assertEqual(self.checker.not_linted(root), [])
+            (root / "Sources/off.swift").write_text("// swift-format-ignore-file\n", encoding="utf-8")
+            (root / "Sources/link.swift").symlink_to(root / "Package.swift")
+            (root / "Tests/folder").symlink_to(root / "Sources")
+            (root / "Sources/a:1:1: note: x.swift").write_text("", encoding="utf-8")
+            (root / "other.swift").write_text("", encoding="utf-8")
+            (root / "packaging/verify/window-probe.swift").unlink()
+            problems = self.checker.not_linted(root)
+            self.assertEqual(len(problems), 6, problems)
+            for name in ("off.swift", "link.swift", "Tests/folder", "note: x.swift", "other.swift", "window-probe.swift"):
+                self.assertTrue(any(name in problem for problem in problems), name)
+
+    def test_foreign_text_in_the_record_is_only_text(self) -> None:
+        bad = "x` </code></details> @someone | \x1b[2J \u202e /Users/someone/b " + "y" * 1_000
+        row = self.checker.Row(bad, 1, 2, "ms", [1], 1)
+        text = self.checker.record({}, [self.checker.Result("Lint", False, 1, problems=[bad])], {"normal": [row]}, [bad])
+        for part in ("\x1b", "\u202e", "/Users/", "y" * 500):
+            self.assertNotIn(part, text)
+        # What is left stands in a pair of backticks of its own, where GitHub shows no link, no picture, and no name.
+        lines = [line for line in text.splitlines() if "@someone" in line]
+        self.assertEqual(len(lines), 3)
+        for line in lines:
+            self.assertEqual(line.count("`"), 2, line)
+            self.assertNotIn("@someone", re.sub(r"`[^`]*`", "", line))
+        self.assertEqual([line.count("|") for line in lines if line.startswith("| ")], [6])
+
+    def test_a_long_list_in_the_record_is_cut(self) -> None:
+        many = [f"place {index}" for index in range(100_000)]
+        text = self.checker.record({}, [self.checker.Result("Lint", False, 1, problems=many)], {}, many)
+        self.assertLess(len(text), 10_000)
+        self.assertEqual(text.count("and 99950 more"), 2)
+        self.assertIn("Warnings of the compiler: 100000<", text)
+
+    def test_a_line_full_of_unfinished_links_takes_no_time(self) -> None:
+        started = time.monotonic()
+        self.checker.compiler_warnings("\x1b]8;;" * 40_000, pathlib.Path("/copy"))
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_a_warning_names_no_folder_of_this_mac(self) -> None:
+        log = "/copy/a.swift:7:3: warning: also in /copy/Sources/b.swift\n"
+        self.assertEqual(self.checker.compiler_warnings(log, pathlib.Path("/copy")), ["a.swift:7: also in Sources/b.swift"])
 
     def test_lists_the_warnings_of_the_compiler_once_and_without_the_folder(self) -> None:
         log = ("/copy/Sources/a.swift:7:3: \x1b[1;33mwarning: \x1b[1;39mold\x1b[0;0m [#\x1b]8;;https://x\x1b\\Old\x1b]8;;\x1b\\]\n"
@@ -378,7 +439,7 @@ class ProjectTests(unittest.TestCase):
             for part, selection in parts.items():
                 report = next(step.log for step in steps if step.name == f"{part}, {name}").with_suffix(".xml")
                 self.assertEqual(commands[f"{part}, {name}"], f"swift test --skip-build --no-parallel {selection} --xunit-output {report} {option}{swift_6}")
-        self.assertEqual(commands["Lint"], "swift format lint --recursive --parallel --no-color-diagnostics --configuration .swift-format Sources Tests Package.swift")
+        self.assertEqual(commands["Lint"], "swift format lint --recursive --parallel --no-color-diagnostics --configuration .swift-format Sources Tests Package.swift packaging/verify/window-probe.swift")
         self.assertTrue(commands["Governance"].endswith(" packaging/verify/verify-repo-governance.py"))
         self.assertTrue(commands["Launch record"].endswith(f" packaging/verify/e2e-acceptance-check.py {self.checker.LAUNCH}"))
 
@@ -388,6 +449,17 @@ class ProjectTests(unittest.TestCase):
         self.assertIn("Sources/a.swift:1:1: warning: [OrderedImports]", self.record())
         self.assertNotIn(str(self.temporary), self.record())
         self.assertFalse(any("build" in call.split()[1:] for call in self.calls()))
+
+    def test_a_linter_that_crashes_after_a_line_fails_the_run(self) -> None:
+        self.stand_in("CRASHES", "yes")
+        self.assertEqual(self.full_run(), 1)
+        self.assertIn("exit code", self.record())
+
+    def test_the_record_lists_the_warnings_of_the_compiler(self) -> None:
+        self.stand_in("WARNS", "old")
+        self.assertEqual(self.full_run(), 0)
+        self.assertIn("Warnings of the compiler: 1<", self.record())
+        self.assertIn("- `Sources/a.swift:7: old`", self.record())
 
     def test_a_missing_configuration_of_the_linter_fails_the_run(self) -> None:
         self.project.git("rm", "--quiet", ".swift-format")

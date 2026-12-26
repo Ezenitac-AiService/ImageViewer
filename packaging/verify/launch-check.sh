@@ -14,11 +14,17 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROBE_SWIFT="${SCRIPT_DIR}/window-probe.swift"
 
 OS_VERSION="$(sw_vers -productVersion)"
+MAC_MODEL="$(sysctl -n hw.model 2>/dev/null || echo unknown)"
 ARCH="$(uname -m)"
 SIGN_INFO="$(codesign -dvvv "${APP_ABS}" 2>&1 || true)"
 SIGN_MODE="ad-hoc"
 if grep -q "Developer ID Application" <<< "${SIGN_INFO}"; then
   SIGN_MODE="developer-id"
+fi
+
+if [[ "${APP_ABS}" == *$'\n'* ]]; then
+  echo "FAIL: the path of the app has a line break" >&2
+  exit 2
 fi
 
 APP_PID=""
@@ -27,7 +33,8 @@ PROGRAM="${APP_ABS}/Contents/MacOS/ImageViewerMacApp"
 # Only one whose command begins with this path. Another can have the path among its arguments.
 programs() {
   local pid command
-  ps -axww -o pid=,command= | while read -r pid command; do
+  # In the locale C, `ps` would write a path that is not ASCII in another way.
+  env LC_ALL=en_US.UTF-8 ps -axww -o pid=,command= | while read -r pid command; do
     [[ "${command}" != "${PROGRAM}" && "${command}" != "${PROGRAM} "* ]] || echo "${pid}"
   done
 }
@@ -83,6 +90,7 @@ sleep 1
 cat > "${OUT_JSON}" <<EOF
 {
   "os_version": "${OS_VERSION}",
+  "mac_model": "${MAC_MODEL}",
   "arch": "${ARCH}",
   "signing_mode": "${SIGN_MODE}",
   "launch_method": "launch_services_open_a",

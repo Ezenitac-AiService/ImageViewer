@@ -44,7 +44,7 @@ LOGS = pathlib.Path(".build/local-check")
 # Apart, so that the record of the full run stays.
 DOCUMENT_LOGS = pathlib.Path(".build/local-check-documents")
 STEP_LIMIT = 30 * 60
-LINT_RULES, LINTED = ".swift-format", ["Sources", "Tests", "Package.swift"]
+LINT_RULES, LINTED = ".swift-format", ["Sources", "Tests", "Package.swift", "packaging/verify/window-probe.swift"]
 # No rule of the linter turns these off. They are only counted, because the code is not formatted as a whole (019 T157).
 LAYOUT = {"Indentation", "AddLines", "RemoveLine", "Spacing", "SpacingCharacter", "TrailingComma", "TrailingWhitespace", "EndOfLineComment", "LineLength"}
 # The only rules that the toolchain turns on and this project does not, each with its reason.
@@ -59,6 +59,8 @@ STATUS = "Local Full Run"
 FULL, DOCUMENTS = "Full run", "Documents only"
 # GitHub names no limit for the text of a status. A longer one would not be read there anyway.
 LONGEST_TEXT = 140
+# Of each list in the record and on the terminal, and of each line in it. The logs have everything.
+MOST_LINES, LONGEST_LINE = 50, 300
 # Between two tries to reach GitHub, in seconds.
 PAUSE = 5
 # How long a passed run is reported again while GitHub does not answer, in seconds, because the run took longer. The last try starts
@@ -157,17 +159,24 @@ def compare(expected: Sequence[str], report: pathlib.Path) -> List[str]:
 def lint_problems(text: str, own: str, defaults: str, root: pathlib.Path) -> Tuple[List[str], int]:
     """What the linter found and a merge does not allow, and how many places differ only in the layout. The linter ends with 0 also
     with findings, and a rule that its configuration does not name is off without a word."""
+    def once(pairs: List[Tuple[str, object]]) -> Dict[str, object]:
+        # Python would take the last one, and the linter the first.
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("a name stands there twice")
+        return dict(pairs)
+
     problems = []
     try:
-        rules, known = json.loads(own)["rules"], json.loads(defaults)["rules"]
-    except (ValueError, KeyError, TypeError) as error:
+        rules, known = (dict(json.loads(text_of_rules, object_pairs_hook=once)["rules"].items()) for text_of_rules in (own, defaults))
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
         return [f"the rules cannot be read: {type(error).__name__}"], 0
     problems += [f"{LINT_RULES} does not name the rule {rule}" for rule in sorted(set(known) - set(rules))]
     problems += [f"{LINT_RULES} names a rule that the linter does not know: {rule}" for rule in sorted(set(rules) - set(known))]
-    problems += [f"{LINT_RULES} turns {rule} off without a reason in LINT_OFF" for rule in sorted(known) if known[rule] and rules.get(rule) is False and rule not in LINT_OFF]
+    problems += [f"{LINT_RULES} turns {rule} off without a reason in LINT_OFF" for rule in sorted(known) if known[rule] and rules.get(rule, True) is not True and rule not in LINT_OFF]
     layout, found = 0, []
     for line in filter(str.strip, text.splitlines()):
-        match = re.fullmatch(r"(.+?:\d+:\d+): (warning|error|note): (?:\[(\w+)\] )?(.*)", line)
+        # `not_linted` refuses a name with a colon, so the first number is the place and not a part of the name.
+        match = re.fullmatch(r"([^:]+\.swift:\d+:\d+): (warning|error|note): (?:\[(\w+)\] )?(.*)", line)
         if match and match.group(2) == "note":
             continue
         if match and match.group(2) == "warning" and match.group(3) in LAYOUT:
@@ -181,9 +190,37 @@ def lint_problems(text: str, own: str, defaults: str, root: pathlib.Path) -> Tup
     return problems, layout
 
 
+def not_linted(root: pathlib.Path) -> List[str]:
+    """What the linter passes over without a word: links, code that turns it off for itself, and Swift files at another place."""
+    problems = [f"{name} is missing" for name in LINTED if not (root / name).exists()]
+
+    def unreadable(error: OSError) -> None:
+        problems.append(f"a folder cannot be read: {os.path.relpath(error.filename, root)}")
+
+    for folder, folders, files in os.walk(root, onerror=unreadable):
+        if folder == str(root):
+            # `.git` and `.build`.
+            folders[:] = [name for name in folders if not name.startswith(".")]
+        for name in sorted(folders + files):
+            path = pathlib.Path(folder, name)
+            place = path.relative_to(root)
+            inside = str(place) in LINTED or place.parts[0] in LINTED
+            if path.is_symlink():
+                if inside or path.suffix == ".swift":
+                    problems.append(f"{place} is a link, which the linter passes over")
+            elif path.suffix == ".swift" and path.is_file():
+                if not inside:
+                    problems.append(f"{place} is not linted; add it to LINTED")
+                if ":" in str(place) or not str(place).isprintable():
+                    problems.append(f"{place} has a character in its name that can hide a finding")
+                if b"swift-format-ignore" in path.read_bytes():
+                    problems.append(f"{place} turns the linter off with swift-format-ignore")
+    return problems
+
+
 def compiler_warnings(text: str, root: pathlib.Path) -> List[str]:
-    plain = re.sub(r"\x1b(?:\[[0-9;]*m|\]8;;.*?(?:\x1b\\|\x07))", "", text)
-    return [f"{place.replace(f'{root}/', '')}: {warning}" for place, warning in re.findall(r"^(\S.*?\.swift:\d+):\d+: warning: (.*)$", plain, re.MULTILINE)]
+    plain = re.sub(r"\x1b(?:\[[0-9;]*m|\]8;;[^\x1b\x07\n]*(?:\x1b\\|\x07))", "", text)
+    return [f"{place}: {warning}".replace(f"{root}/", "") for place, warning in re.findall(r"^(\S.*?\.swift:\d+):\d+: warning: (.*)$", plain, re.MULTILINE)]
 
 
 # MARK: Measured values
@@ -531,8 +568,21 @@ def table(rows: Sequence[Row]) -> List[str]:
     lines = ["| Value | Best | Limit | All attempts | Limit met at attempt |", "|-------|------|-------|--------------|----------------------|"]
     for row in rows:
         attempts = ", ".join(number(value) for value in row.attempts)
-        lines.append(f"| {row.name} | {number(row.best)} {row.unit} | {number(row.limit)} {row.unit} | {attempts} | {row.met_at or 'never'} |")
+        lines.append(f"| `{harmless(row.name)}` | {number(row.best)} {row.unit} | {number(row.limit)} {row.unit} | {attempts} | {row.met_at or 'never'} |")
     return lines
+
+
+def harmless(text: str) -> str:
+    """One short line of a text that comes from the commit under test. The record goes into a public pull request and to the terminal, so
+    it holds no control or invisible character, no name of a home folder, and nothing that ends a code span or a column."""
+    text = re.sub(r"/(?:Users|home)/[^/\s'\"`]+", "~", text[:10_000])
+    text = "".join(letter if letter.isprintable() else "?" for letter in text).replace("`", "'").replace("|", "¦")
+    return text if len(text) <= LONGEST_LINE else f"{text[:LONGEST_LINE]}…"
+
+
+def shortened(lines: Sequence[str]) -> List[str]:
+    """The logs have the rest."""
+    return [*lines[:MOST_LINES], f"and {len(lines) - MOST_LINES} more"] if len(lines) > MOST_LINES else list(lines)
 
 
 def record(mac: Dict[str, str], results: Sequence[Result], values: Dict[str, List[Row]], warnings: Sequence[str] = ()) -> str:
@@ -544,11 +594,11 @@ def record(mac: Dict[str, str], results: Sequence[Result], values: Dict[str, Lis
         outcome = "no tests in this tree" if result.empty else "pass" if result.ok else "**FAIL**"
         outcome += f", {result.note}" if result.note else ""
         lines.append(f"| {result.name} | {outcome} | {'' if result.tests is None else result.tests} | {result.seconds:.0f} s |")
-    problems = [f"- {result.name}: {problem}" for result in results for problem in result.problems]
+    problems = [f"- {result.name}: `{harmless(problem)}`" for result in results for problem in shortened(result.problems)]
     if problems:
         lines += ["", "Problems:", "", *problems]
     if warnings:
-        lines += ["", f"<details><summary>Warnings of the compiler: {len(warnings)}</summary>", "", *(f"- `{warning}`" for warning in warnings), "", "</details>"]
+        lines += ["", f"<details><summary>Warnings of the compiler: {len(warnings)}</summary>", "", *(f"- `{harmless(warning)}`" for warning in shortened(warnings)), "", "</details>"]
     if values.get("normal"):
         lines += ["", "Measured values (normal build):", "", *table(values["normal"])]
     for variant in values:
@@ -578,8 +628,8 @@ class Run:
             self.results.append(result)
             count = ("" if result.tests is None else f", {result.tests} tests") + (f", {result.note}" if result.note else "")
             print(f"  {'ok  ' if result.ok else 'FAIL'} {result.name}{count}, {result.seconds:.0f} s", flush=True)
-            for problem in result.problems:
-                print(f"       {problem}", flush=True)
+            for problem in shortened(result.problems):
+                print(f"       {harmless(problem)}", flush=True)
         return all(result.ok for result in results)
 
     def lint(self) -> bool:
@@ -588,11 +638,12 @@ class Run:
         try:
             own = (self.root / LINT_RULES).read_text(encoding="utf-8")
             defaults = output(["swift", "format", "dump-configuration"], self.root)
-        except (OSError, subprocess.CalledProcessError) as error:
+            passed_over = not_linted(self.root)
+        except (OSError, UnicodeDecodeError, subprocess.CalledProcessError) as error:
             return self.finish([Result("Lint", False, 0, problems=[f"the linter or its rules are missing: {type(error).__name__}"])])
         result = run_together([step], self.root)[0]
         problems, layout = lint_problems(step.log.read_text(encoding="utf-8", errors="replace"), own, defaults, self.root)
-        result.problems += problems
+        result.problems += passed_over + problems
         result.ok = not result.problems
         result.note = f"{layout} places differ only in layout"
         return self.finish([result])

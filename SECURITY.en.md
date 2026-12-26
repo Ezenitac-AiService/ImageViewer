@@ -13,4 +13,4 @@
 - **Settings persistence**: Atomic bounded JSON at `Application Support/ImageViewer/settings.json` (`<= 64 KB`, symlink-rejected).
 - **Newest OS policy**: Only the newest major version of `macOS` is supported, from `macOS 27.3` on (`arm64`, as of December 2026), because Apple corrected vulnerabilities in reading images in 27.2 and 27.3. An OS without security updates is never a target. Reviewed when a new major version ships. `macOS 27.2` and earlier are not supported.
 - **Checked Macs**: The app is checked on the MacBook Pro 14-inch (M5) and the MacBook Neo. The MacBook Air (M5) is a target too but was not checked, and neither is any other Mac with Apple Silicon. A security report is nevertheless judged by the code, **whatever Mac it comes from**, and is never closed because that Mac is not checked.
-- Please report vulnerabilities privately rather than opening public issues.
+- Please report vulnerabilities with the [private form](https://github.com/Ezenitac-AiService/ImageViewer/security/advisories/new) rather than opening public issues. It needs a GitHub account, and only the reporter and the maintainers of the repository can read it.

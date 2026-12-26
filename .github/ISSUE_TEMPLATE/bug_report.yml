@@ -25,7 +25,7 @@ body:
     id: mac
     attributes:
       label: Mac 모델 / Mac model
-      description: Apple 메뉴 > 이 Mac에 관하여 / Apple menu > About This Mac
+      description: Apple 메뉴 > 이 Mac에 관하여. 같은 창에 나오는 일련번호는 적지 마세요. / Apple menu > About This Mac. Leave out the serial number that the same window shows.
       placeholder: "예: MacBook Neo, A18 Pro, 8 GB"
     validations:
       required: true
@@ -48,6 +48,6 @@ body:
     id: description
     attributes:
       label: 증상 및 재현 방법 / What happened?
-      description: 발생한 현상과 재현 절차를 적어 주세요. / Clear description of the bug and steps to reproduce.
+      description: 발생한 현상과 재현 절차를 적어 주세요. 이 글은 누구나 볼 수 있으니 개인적인 파일 이름, 경로, 사진은 빼 주세요. / Clear description of the bug and steps to reproduce. Everybody can read it, so leave out private file names, paths, and pictures.
     validations:
       required: true

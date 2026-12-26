@@ -13,4 +13,4 @@
 - **설정 저장소**: 컨테이너 내 `Application Support/ImageViewer/settings.json` (원자적 저장, `64 KB` 상한, 심볼릭 링크 거부).
 - **최신 OS 지원 정책**: 최신 `macOS` 메이저 버전만, `macOS 27.3`부터 지원합니다(2026년 12월 기준, `arm64`). Apple이 27.2와 27.3에서 이미지 해석 취약점을 고쳤기 때문입니다. 보안 업데이트가 끝난 OS는 지원하지 않습니다. 새 메이저 버전이 나오면 다시 평가합니다. `macOS 27.2` 이하는 지원하지 않습니다.
 - **확인하는 Mac**: MacBook Pro 14형(M5)과 MacBook Neo에서 확인합니다. MacBook Air(M5)도 대상이지만 확인하지 않았고, 다른 Apple Silicon Mac에서도 확인하지 않습니다. 그래도 보안 제보는 **어느 Mac에서 왔든** 코드를 기준으로 판단하며, 확인하지 않는 Mac이라는 이유로 닫지 않습니다.
-- 보안 취약점은 공개 이슈 대신 저장소 비공개 보안 채널을 통해 제보해 주세요.
+- 보안 취약점은 공개 이슈 대신 [비공개 제보 양식](https://github.com/Ezenitac-AiService/ImageViewer/security/advisories/new)으로 알려 주세요. GitHub 계정이 필요하며, 내용은 제보한 사람과 저장소 관리자만 볼 수 있습니다.

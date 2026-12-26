@@ -25,7 +25,12 @@ if arguments[:2] == ["format", "dump-configuration"]:
     sys.exit(0)
 if arguments[:2] == ["format", "lint"]:
     print(f"{os.getcwd()}/Sources/a.swift:1:1: warning: [" + os.environ.get("STAND_IN_FINDS", "Indentation") + "] a", file=sys.stderr)
+    if os.environ.get("STAND_IN_CRASHES"):
+        sys.stderr.flush()
+        os.kill(os.getpid(), 9)
     sys.exit(0)
+if os.environ.get("STAND_IN_WARNS") and arguments[0] == "build":
+    print(f"{os.getcwd()}/Sources/a.swift:7:3: warning: " + os.environ["STAND_IN_WARNS"])
 if os.environ.get("STAND_IN_WAITS") and arguments[0] == "build":
     # A child in a process group of its own, as the test tool starts them.
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
@@ -93,6 +98,10 @@ echo image > dist/ImageViewer-macos-arm64.dmg
 NOTE_ARGUMENTS = '#!/usr/bin/env bash\necho "$(basename "$0")" "$@" >> "$STAND_IN_CALLS"\n'
 FILES = {
     ".swift-format": '{"rules": {"DoNotUseSemicolons": false, "OrderedImports": true}}\n',
+    "Package.swift": "a\n",
+    "Sources/a.swift": "a\n",
+    "Tests/one.swift": "a\n",
+    "packaging/verify/window-probe.swift": "a\n",
     "source": "one\n",
     "README.md": "one\n",
     ".gitignore": ".build/\ndist/\n*.log\n__pycache__/\n",

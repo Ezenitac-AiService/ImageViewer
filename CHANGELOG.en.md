@@ -9,7 +9,7 @@ All notable changes to this project are documented in this file.
 Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-26 under Constitution `v6.1.0`–`v7.0.0`.
 
 ### Changed
-- **Needs `macOS 27.3` or later**: `macOS 27.0`–`27.2` are no longer supported, because the app opens images from strangers and Apple corrected vulnerabilities in reading images in 27.2 and 27.3. Update `macOS`, or keep `2.0.0-alpha.1`.
+- **Needs `macOS 27.3` or later**: `macOS 27.0`–`27.2` are no longer supported, because the app opens images from strangers and Apple corrected vulnerabilities in reading images in 27.2 and 27.3. An update of `macOS` is recommended; without it you can keep `2.0.0-alpha.1`.
 - **Named target Macs**: The app is made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), and the MacBook Neo, and is checked on the MacBook Pro and the MacBook Neo. It is not checked on a MacBook Air or any other Mac with Apple Silicon.
 
 ### Fixed
