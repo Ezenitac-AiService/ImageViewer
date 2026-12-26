@@ -5,13 +5,14 @@ Data: [data-model.md](./data-model.md).
 
 ## Prerequisites
 
-- Apple Silicon Mac with `macOS 27` or later and full Xcode (Swift 6.4 or later). The full run happens on the development Mac.
+- Apple Silicon Mac with `macOS 27.3` or later and full Xcode 27.3 (until T160 `macOS 27` and Swift 6.4 are enough). The full run happens on the development Mac, the MacBook Pro 14-inch (M5).
 - For time and memory limits also the daily-use Mac, the MacBook Neo (section "Daily-use Mac"). The Swift toolchain of the Command Line Tools is enough there.
 - Use disposable copies of files only. The app checks move files to the Trash.
 
 ## Automated checks (every pull request)
 
-One command does everything below, in about 9 minutes, and prints the record for the pull request. It needs a tree without uncommitted changes:
+One command does everything below, in about 11 minutes on the development Mac, and prints the record for the pull request. It needs a tree without uncommitted changes. Since T159 (PR ⑧) it builds from a new copy of the commit, which
+takes less than a minute longer, and signs off the pushed commit with `--sign-off`; `--documents` signs a later commit that changed only documents. Its launch check starts a copy with an identifier of its own. On a branch without T159, such as that of T170, it can still empty the list of saved windows and tabs of the app on this Mac when restoring is on, so ask the user before each run there. The checks by hand below use the app in `dist/` that this run leaves, and its commit number stands beside it. That app shares its settings and saved tabs with the one in daily use. The merge requires the sign-off:
 
 ```bash
 python3 packaging/verify/local-check.py
@@ -22,7 +23,7 @@ It works in this order. The separation matters: recognition can fail when severa
 | Part | How |
 |------|-----|
 | 1. Build: normal, TSan, ASan | side by side, each with its own scratch path |
-| 2. `ImageRecognizerTests` and `AccurateImageRecognizerTests` in all three variants | one after another. GitHub leaves out the second one (R17), so only this run proves it |
+| 2. `ImageRecognizerTests` and `AccurateImageRecognizerTests` in all three variants | one after another. Only this run proves the second one, because GitHub cannot run it (R17) |
 | 3. Timing suites (`*PerfTests`, every test with a limit) in all three variants | one after another, nothing else running |
 | 4. All other tests in all three variants | side by side |
 | 5. Governance tests and checks, packaging, bundle and launch check | one after another |
@@ -55,16 +56,31 @@ Expected: all pass, every test ran once in every variant, no skipped test, and u
 
 ## Daily-use Mac (time and memory limits)
 
-On the MacBook Neo, with the same commit as the full run, other apps closed, and the power adapter connected:
+The checks run on the MacBook Neo and are started from the development Mac over SSH (`neo` is the name of the connection in the SSH settings of the development Mac). Ask the user first whether the MacBook Neo is free: other apps closed, the power
+adapter connected, somebody logged in, and the screen unlocked. Use the same pushed commit as the full run, never a branch of its own. First see that no earlier run is left there, because a command goes on
+after its connection was cut, and that the repository of the MacBook Neo (`<repository>`) has no changes. The first command must print `none` and nothing else:
 
 ```bash
-python3 packaging/verify/neo-check.py
+ssh neo 'pgrep -fl "[n]eo-check.py|[s]wift-(build|test)" || echo none; cd <repository> && git status --short'
+ssh neo 'cd <repository> && git fetch origin && git switch --detach <commit> && caffeinate -di python3 packaging/verify/neo-check.py'
 ```
 
-It runs the recognition tests and the timing tests alone, then all other tests, and packages the app. The record is in `measurements/`, one file for each run, also for a
+Copy only the new record back with `scp` and compare both files. It goes into the text of the pull request, or for a release into the pull request that prepared it, and into `measurements/` with the next pull request; a further commit would have
+no sign-off. Then remove the copy on the MacBook Neo, so that it does not stand in the way of the next checkout, and switch the repository there back to where it was. Never copy or synchronize anything into that repository. When the
+connection was cut, wait until nothing is left there. Without a complete record the run is no result and starts again.
+
+Uncommitted work can only be tried, in a folder of its own. It gives no record, and its result is called a trial. In the folder of the change on the development Mac:
+
+```bash
+ssh neo 'mkdir -p ~/work/ImageViewer'
+rsync -a --delete --exclude .git --exclude '.build*' --exclude dist --exclude .claude/worktrees ./ neo:work/ImageViewer/
+ssh neo 'cd ~/work/ImageViewer && caffeinate -di swift test --no-parallel --filter <tests> -Xswiftc -swift-version -Xswiftc 6'
+```
+
+`neo-check.py` runs the recognition tests and the timing tests alone, then all other tests, and packages the app. The record is in `measurements/`, one file for each run, also for a
 failed one. Its second part is filled in by hand; `python3 packaging/verify/neo-check.py memory` shows the memory of the app and the helper.
 
-Then in the packaged app: PR ② step 9 (memory, SC-003), PR ③ step 1 (first recognition), and the highest memory of the helper while it reads a 12 MP page
+Then by hand in the packaged app on the MacBook Neo: PR ② step 9 (memory, SC-003), PR ③ step 1 (first recognition), and the highest memory of the helper while it reads a 12 MP page
 (`footprint` on its process, R12). Record the Mac (MacBook Neo, 8 GB), its
 `macOS`, Swift, the commit, every `PERF` value with its limit and attempt, and the memory. Expected: every original limit is met, without a wider limit. Look at the
 delay of restoring 20 tabs in particular (SC-004a, limit `500 ms`), because it has little reserve.
@@ -156,15 +172,33 @@ Disposable files only. A case that cannot be produced by hand is recorded as unv
 | 6 | `⌥→` into the `.zip` to damage, go back, cut it short (`truncate -s 1000`), and `⌥→` again | A message says that it cannot be opened, and no "Opened" appears |
 | 7 | Open a Trash confirmation in a tab on `Many`, switch to another tab on `Many`, Trash one image there and undo it, return, and confirm at once (the app does not watch what Finder changes; with some 40,000 files the update takes about `2 s`) | If it is refused, the reason is that the list is being updated |
 
-## PR ⑦ Corrections of messages after `2.0.0-alpha.1` (packaged app)
+## PR for open prompts (packaged app, T170)
+
+Disposable files only.
+
+| # | Do | Expect |
+|---|----|--------|
+| 1 | Start the slideshow, select files in the browser or show the codes of `qr-web.png`, and open New Folder from Selection, then the question for the address. Wait for two intervals each time | The slideshow has stopped, the picture stays, and the prompt stays |
+| 2 | Turn the confirmation before the Trash off in Settings. Hold the helper still (`kill -STOP`), press `⌥→` toward the large `.zip`, open Rename, let the helper go on (`kill -CONT`), and press Backspace. Turn the confirmation on again | The folder does not change, a message says that moving was cancelled, the prompt stays, and Backspace removes a letter of the name. Nothing is in the Trash |
+| 3 | While the question for an address is shown, drop a damaged `.zip` into the window | The question closes, and a message says that the archive cannot be opened |
+| 4 | Step 2 again, but open the large `.zip` with a click on its card, and type `w` before Backspace. Let the helper go on within `10 s` | The message names the archive, the prompt stays, both keys go to the name, and the archive does not appear. Nothing is in the Trash |
+| 5 | Show a video, open Rename, go to another tab and back | The prompt is there and the video does not play |
+| 6 | By hand, because the password field accepts no automation: open an encrypted `.zip`, hold the helper still, type a wrong password and press Return, drop the large `.zip` into the window, and let the helper go on | The large archive opens, and no password prompt appears. No message says that something was cancelled |
+
+## PR ⑦ Corrections after `2.0.0-alpha.1` (packaged app)
 
 | # | Do | Expect |
 |---|----|--------|
 | 1 | In fullscreen with the toolbar hidden, step 6 of "PR ⑥" again, with the Info HUD shown | The message can be read without moving the pointer to the top, over a bright and a dark picture. The toolbar stays hidden, the picture does not move, and the Info HUD is not covered |
-| 2 | Move the pointer to the top edge and away, then close the message with its button | The toolbar appears and goes, and the message is gone |
+| 2 | Move the pointer to the top edge and away, then close the message with its button. Cause it again and close it with the keyboard alone. Then press the arrow keys | The toolbar appears and goes, and the message is gone both times. The arrow keys change the picture as before |
 | 3 | The same message in a normal window, in the light and the dark appearance | It can be read and closed |
 | 4 | Step 17 of "PR ②" with the location on a disk image or a network volume that answers slowly | While the tab waits, a text names the location and can be read in the light and the dark appearance |
 | 5 | Show the image whose name turns the text around: its card, the window title, and its Trash confirmation, then cancel | The name reads `xgnp.png` everywhere. The file on the disk keeps its name |
+| 6 | Lock the file of the next picture (`chflags uchg <file>`) and hold the helper of the app still (`kill -STOP` with the number from `pgrep -x ImageViewerDecoderService`). Go to that picture, choose a tag in the menu, and let the helper go on (`kill -CONT`) within `10 s`, because the app gives up after `15 s`. Then go to another picture, and unlock the file (`chflags nouchg <file>`) | The message that the tags could not be updated comes at once. The picture appears and the message stays. It goes with the other picture |
+| 7 | Step 6 again with a picture that was damaged before it was locked (`truncate -s 100 <file>`; with `1000` bytes a part of the picture still appears), but close the message instead of going to another picture | The message about the tags stays. When it is closed, the error of the picture appears |
+| 8 | Open one folder in two tabs, show the damaged picture of step 7 in the first (unlock it before), and Trash it in the second. Return to the first tab | The next picture appears without the error of the deleted one |
+| 9 | Lock every picture of the folder, because the slideshow can go on while the menu is open. Start the slideshow and choose a tag in the menu. Wait for two more pictures, then stop the slideshow and go to another picture. Unlock them again | The message stays while the slideshow goes on, and goes with the picture that you open yourself |
+| 10 | Read a code with the content `http://127.1/` with `⇧⌘K` (T174) | It can be copied, and Open in Browser is not offered |
 
 ## Checks that need a person
 

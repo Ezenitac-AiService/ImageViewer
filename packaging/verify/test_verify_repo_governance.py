@@ -1,12 +1,16 @@
-"""Tests for packaging/verify/verify-repo-governance.py (US1 / SC-001, SC-002, SC-006, SC-007)."""
+"""Tests for packaging/verify/verify-repo-governance.py (US1 / SC-001, SC-002, SC-006, SC-007, 019 T146)."""
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import pathlib
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 def load_verifier():
@@ -84,7 +88,6 @@ def _write_compliant_baseline(root: pathlib.Path) -> None:
     plist = "<dict>\n    <key>LSMinimumSystemVersion</key>\n    <string>27.0</string>\n</dict>\n"
     _write(root, "packaging/macos/Info.plist.in", plist)
     _write(root, "packaging/macos/DecoderService.Info.plist.in", plist)
-    _write(root, ".github/workflows/ci.yml", "jobs:\n  build:\n    name: Build\n    runs-on: xcode-27\n")
     _write(root, "README.md", "- **지원**: Apple Silicon(`arm64`), **macOS 27 이상**. `macOS 26 Tahoe` 이하는 지원하지 않습니다.\n")
     _write(root, "README.en.md", "- **Supported**: Apple Silicon (`arm64`), **macOS 27+**. `macOS 26 Tahoe` and earlier are excluded.\n")
     _write(root, "Sources/App/Feature.swift", "if #available(macOS 28, *) { newerAPI() }\n")
@@ -101,17 +104,6 @@ class PlatformBaselineTests(unittest.TestCase):
             root = pathlib.Path(tmp)
             _write_compliant_baseline(root)
             self.assertEqual(self.verifier.check_platform_baseline(root), [])
-
-    def test_detects_other_runners_in_workflows(self) -> None:
-        """Only `xcode-27` runs on macOS 27; GitHub has no runner named `macos-27` (019 R17)."""
-        for job in ("runs-on: macos-15", "runs-on: macos-26", "runs-on: macos-latest", "runs-on: macos-27", "runs-on: [self-hosted, macOS]",
-                    "strategy:\n      matrix:\n        os: [macos-26]\n    runs-on: ${{ matrix.os }}"):
-            with self.subTest(job), tempfile.TemporaryDirectory() as tmp:
-                root = pathlib.Path(tmp)
-                _write_compliant_baseline(root)
-                _write(root, ".github/workflows/release.yml", f"jobs:\n  build:\n    {job}\n")
-                errors = self.verifier.check_platform_baseline(root)
-                self.assertTrue(any("release.yml" in e and "xcode-27" in e for e in errors), errors)
 
     def test_detects_plist_minimum_not_27(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,21 +131,6 @@ class PlatformBaselineTests(unittest.TestCase):
                     _write(root, doc, claim + "\n")
                     errors = self.verifier.check_platform_baseline(root)
                     self.assertTrue(any(doc in e for e in errors), errors)
-
-    def test_detects_release_workflow_without_tag_version(self) -> None:
-        """research R5: the bundle version must come from the tag, not the script default."""
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            _write_compliant_baseline(root)
-            _write(root, ".github/workflows/release.yml", "jobs:\n  build-macos:\n    runs-on: xcode-27\n    steps:\n      - run: packaging/macos/package-macos.sh\n")
-            errors = self.verifier.check_release_version(root)
-            self.assertTrue(any("IMAGEVIEWER_VERSION" in e for e in errors), errors)
-
-    def test_accepts_release_workflow_with_tag_version(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            _write(root, ".github/workflows/release.yml", '      - run: IMAGEVIEWER_VERSION="${TAG#v}" packaging/macos/package-macos.sh\n')
-            self.assertEqual(self.verifier.check_release_version(root), [])
 
     def test_detects_availability_guards_at_or_below_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -216,9 +193,11 @@ class PlatformBaselineTests(unittest.TestCase):
 
 
 class DivisionOfChecksTests(unittest.TestCase):
-    """019 T124: which checks GitHub runs, and when. Each test breaks one rule in a copy of the real workflows."""
+    """019 T146 (Constitution v7.0.0): GitHub runs the governance checks on Linux and no macOS job. Each test breaks one
+    rule in a copy of the real workflow."""
 
-    CI, AUDIT, RELEASE = "ci.yml", "dependency-audit.yml", "release.yml"
+    AUDIT = "dependency-audit.yml"
+    JOB = "    name: Governance Audit\n"
 
     def setUp(self) -> None:
         self.verifier = load_verifier()
@@ -228,111 +207,293 @@ class DivisionOfChecksTests(unittest.TestCase):
         self.workflows = self.root / ".github/workflows"
         shutil.copytree(pathlib.Path(__file__).resolve().parents[2] / ".github/workflows", self.workflows)
 
-    def errors_after(self, name: str, old: str, new: str) -> list[str]:
-        path = self.workflows / name
+    def errors(self) -> list[str]:
+        return self.verifier.check_division_of_checks(self.root)
+
+    def errors_after(self, old: str, new: str) -> list[str]:
+        path = self.workflows / self.AUDIT
         text = path.read_text(encoding="utf-8")
         self.assertIn(old, text)
         path.write_text(text.replace(old, new), encoding="utf-8")
-        return self.verifier.check_division_of_checks(self.root)
+        found = self.errors()
+        path.write_text(text, encoding="utf-8")
+        return found
+
+    def errors_with(self, workflow: str, name: str = "other.yml") -> list[str]:
+        """Another workflow beside the real one."""
+        path = self.workflows / name
+        path.write_text(workflow, encoding="utf-8")
+        found = self.errors()
+        path.unlink()
+        return found
 
     def assert_error(self, errors: list[str], *words: str) -> None:
-        self.assertTrue(any(all(word in error for word in words) for error in errors), errors)
+        self.assertTrue(any(all(word in error for word in words) for error in errors), (words, errors))
+
+    def other(self, job: str = "    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n", top: str = "permissions:\n  contents: read\n") -> str:
+        return f"name: Other\non:\n  pull_request:\n{top}jobs:\n  one:\n{job}"
 
     def test_accepts_the_workflows(self) -> None:
-        self.assertEqual(self.verifier.check_division_of_checks(self.root), [])
+        self.assertEqual(self.errors(), [])
+
+    def test_accepts_another_workflow_on_linux(self) -> None:
+        self.assertEqual(self.errors_with(self.other()), [])
+
+    def test_detects_every_other_runner(self) -> None:
+        for runner in ("xcode-27", "macos-latest", "ubuntu-latest", "[self-hosted, macOS]", "${{ matrix.os }}", "\n      group: macs", "\n      - macos-15"):
+            with self.subTest(runner):
+                self.assert_error(self.errors_with(self.other(f"    runs-on: {runner}\n    steps:\n      - run: echo\n")), "other.yml", "ubuntu-24.04")
+        self.assert_error(self.errors_after("runs-on: ubuntu-24.04", "runs-on: ubuntu-latest"), self.AUDIT, "ubuntu-24.04")
+
+    def test_detects_a_job_of_another_file(self) -> None:
+        """Such a job names no runner here, so nobody sees where it runs."""
+        self.assert_error(self.errors_with(self.other("    uses: someone/else/.github/workflows/build.yml@v1\n")), "other.yml", "ubuntu-24.04")
+
+    def test_detects_jobs_that_it_cannot_read(self) -> None:
+        head = "on:\n  push:\npermissions:\n  contents: read\n"
+        for jobs in ("jobs: {a: {runs-on: macos-15}}\n", 'jobs:\n  "a":\n    runs-on: macos-15\n', "jobs:\n    a:\n        runs-on: macos-15\n",
+                     '"jobs":\n  a:\n    runs-on: macos-15\n', "jobs:\n  a: {runs-on: macos-15}\n"):
+            with self.subTest(jobs):
+                self.assert_error(self.errors_with(head + jobs), "other.yml")
+                self.assert_error(self.errors_with(head + jobs, "other.yaml"), "other.yaml")
+
+    def test_detects_swift_and_xcode(self) -> None:
+        for command in ("swift build", "swift test --filter A", "xcodebuild test", "xcrun swift-format lint"):
+            with self.subTest(command):
+                self.assert_error(self.errors_with(self.other(f"    runs-on: ubuntu-24.04\n    steps:\n      - run: {command}\n")), "other.yml", "development Mac")
+
+    def test_detects_every_form_that_it_does_not_know(self) -> None:
+        """YAML has many spellings for the same thing. What is not written plainly is refused, so that nothing hides in it."""
+        steps = "    steps:\n      - run: echo\n"
+        for line in ('    "permissions": write-all\n', "    permissions : write-all\n", "    'permissions':\n      statuses: write\n", "    ? permissions\n    : write-all\n",
+                     "    permissions: *all\n", "    permissions: &all\n      contents: read\n", "    <<: *all\n", '    permissions:\n      contents: "wr\\x69te"\n',
+                     "    permissions: !!str write-all\n", "    name: a\u2028    permissions: write-all\n", "    name: |\n      a\n", '    name: "a\n      b"\n',
+                     "    container: evil\n", "    env:\n      BASH_ENV: a\n", "    defaults:\n      run:\n        shell: true {0}\n"):
+            with self.subTest(line):
+                self.assert_error(self.errors_with(self.other(f"    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n{line}{steps}")), "other.yml")
+        for top in ("env:\n  A: b\n", "defaults:\n  run:\n    shell: true {0}\n", '"defaults":\n  run:\n    shell: true {0}\n'):
+            with self.subTest(top):
+                self.assert_error(self.errors_with(self.other(top=f"permissions:\n  contents: read\n{top}")), "other.yml")
+        two = "    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    timeout-minutes: 6\n    steps:\n      - run: echo\n"
+        self.assert_error(self.errors_with(self.other(two)), "other.yml", "timeout-minutes")
+        self.assert_error(self.errors_with(self.other("    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n        run: ls\n")), "other.yml", "run: ls")
+        self.assert_error(self.errors_with(self.other(f"   needs:\n    runs-on: ubuntu-24.04\n{steps}")), "other.yml", "needs")
+        for step in ('      - run: "echo # "; swift build\n', "      - run: |\n          echo\n", "      - {run: echo}\n"):
+            with self.subTest(step):
+                self.assert_error(self.errors_with(self.other(f"    runs-on: ubuntu-24.04\n    steps:\n{step}")), "other.yml")
+
+    def test_detects_an_action_that_is_not_pinned(self) -> None:
+        self.assert_error(self.errors_with(self.other("    runs-on: ubuntu-24.04\n    steps:\n      - Uses: evil/x@main\n")), "other.yml", "full commit")
+        for action in ("evil/x@main", "actions/checkout@v7", "./.github/actions/a", "docker://alpine", "actions/checkout@3d3c42e"):
+            with self.subTest(action):
+                self.assert_error(self.errors_with(self.other(f"    runs-on: ubuntu-24.04\n    steps:\n      - uses: {action}\n")), "other.yml", "full commit")
+
+    def test_a_comment_does_not_count(self) -> None:
+        self.assertEqual(self.errors_with("# swift build ran here, with contents: write\n" + self.other()), [])
+
+    def test_detects_write_access(self) -> None:
+        for top in ("permissions: write-all\n", "permissions:\n  contents: write\n", "permissions:\n  contents: read\n  statuses: write\n",
+                    "permissions: {contents: write}\n", "permissions:\n  contents: 'write'\n", "permissions: read-all\n", "permissions:\n  actions: read\n"):
+            with self.subTest(top):
+                self.assert_error(self.errors_with(self.other(top=top)), "other.yml", "write access")
+        in_job = "    runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n    steps:\n      - run: echo\n"
+        self.assert_error(self.errors_with(self.other(in_job)), "other.yml", "write access")
+
+    def test_detects_missing_permissions(self) -> None:
+        """Without them the setting of the repository decides, and it can allow writing."""
+        self.assert_error(self.errors_with(self.other(top="")), "other.yml", "permissions")
+
+    def test_detects_a_trigger_that_gives_a_foreign_change_the_rights_of_the_project(self) -> None:
+        for trigger in ("pull_request_target", "workflow_run", "issue_comment", "issues", "discussion_comment", "repository_dispatch"):
+            self.assert_error(self.errors_with(self.other().replace("pull_request", trigger)), "other.yml", trigger)
+        for form in ("on: issue_comment\n", "on: [push, issue_comment]\n", "on:\n  - issue_comment\n", 'on:\n  "pull_request\\x5ftarget":\n'):
+            with self.subTest(form):
+                self.assert_error(self.errors_with(self.other().replace("on:\n  pull_request:\n", form)), "other.yml")
 
     def test_detects_a_missing_workflow(self) -> None:
-        (self.workflows / self.CI).unlink()
-        self.assert_error(self.verifier.check_division_of_checks(self.root), self.CI, "missing")
+        (self.workflows / self.AUDIT).unlink()
+        self.assert_error(self.errors(), self.AUDIT, "missing")
 
     def test_detects_a_required_name_that_is_gone(self) -> None:
         """The ruleset of `main` waits forever for a check that nothing reports."""
-        self.assert_error(self.errors_after(self.CI, "name: Build, Test & Package", "name: Build & Test"), self.CI, "Build, Test & Package")
-        self.assert_error(self.errors_after(self.AUDIT, "name: Governance Audit", "name: Audit"), self.AUDIT, "Governance Audit")
-
-    def test_a_name_in_a_comment_does_not_count(self) -> None:
-        self.assert_error(self.errors_after(self.CI, "name: Build, Test & Package", "# name: Build, Test & Package"), "Build, Test & Package")
+        for new in ("    name: Audit\n", "    # name: Governance Audit\n"):
+            self.assert_error(self.errors_after(self.JOB, new), self.AUDIT, "Governance Audit")
 
     def test_detects_a_required_job_that_can_be_skipped(self) -> None:
-        """GitHub counts a skipped job as passed."""
-        errors = self.errors_after(self.AUDIT, "    runs-on: xcode-27", "    if: github.event_name == 'push'\n    runs-on: xcode-27")
-        self.assert_error(errors, self.AUDIT, "skipped")
+        """GitHub counts a skipped job as passed, and a failure that is ignored as well."""
+        for line in ("    if: github.event_name == 'push'\n", "    needs: other\n", "    continue-on-error: true\n", '    "if": false\n', "    if : false\n",
+                     '    timeout-minutes: 5\n    "continue-on-error": true\n', "    defaults:\n      run:\n        shell: true {0}\n"):
+            with self.subTest(line):
+                self.assert_error(self.errors_after(self.JOB, self.JOB + line), self.AUDIT)
+        for line in ("        if: false\n", "        continue-on-error: true\n", "        shell: true {0}\n", "        env:\n          BASH_ENV: a\n", "        working-directory: a\n"):
+            with self.subTest(line):
+                step = "      - name: Verify repository governance\n"
+                self.assert_error(self.errors_after(step, step + line), self.AUDIT, "Governance Audit")
 
-    def test_detects_a_missing_sanitizer_on_main(self) -> None:
-        self.assert_error(self.errors_after(self.CI, "[thread, address]", "[thread]"), self.CI, "address")
+    def test_an_empty_line_or_a_comment_ends_nothing(self) -> None:
+        step = "      - name: Verify repository governance\n"
+        for line in ("\n", "# c\n", "  # c\n", "    # c\n"):
+            with self.subTest(line):
+                self.assertEqual(self.errors_after(step, line + step), [])
+                self.assert_error(self.errors_after(step, line + step + "        if: false\n"), self.AUDIT, "'if'")
+                self.assert_error(self.errors_with(self.other(f"    runs-on: ubuntu-24.04\n{line}    permissions: write-all\n    steps:\n      - run: echo\n")),
+                                  "other.yml", "write access")
 
-    def test_detects_sanitizers_that_do_not_run_on_main(self) -> None:
-        self.assert_error(self.errors_after(self.CI, "if: github.event_name == 'push'", "if: github.event_name == 'schedule'"), self.CI, "thread")
+    def test_detects_a_command_that_is_gone(self) -> None:
+        for command in ("python3 -m unittest discover -s packaging/verify -p 'test_*.py' -v", "python3 packaging/verify/verify-repo-governance.py"):
+            with self.subTest(command):
+                self.assert_error(self.errors_after(command, "echo"), self.AUDIT, "does not run")
+                self.assert_error(self.errors_after(command, command + " || true"), self.AUDIT, "does not run")
 
-    def test_detects_a_missing_sanitizer_before_a_release(self) -> None:
-        self.assert_error(self.errors_after(self.RELEASE, "[thread, address]", "[address]"), self.RELEASE, "thread")
+    def test_detects_a_command_that_goes_on_in_the_next_line(self) -> None:
+        """In YAML a plain value goes on in every deeper line, also when that looks like an entry of a list."""
+        for command in self.verifier.AUDIT_COMMANDS:
+            for more in ("          - ok || true\n", "          - ok || true # c\n", "\n          - ok || true\n", "          ok: true\n"):
+                with self.subTest(command=command, more=more):
+                    self.assert_error(self.errors_after(f"run: {command}\n", f"run: {command}\n{more}"), self.AUDIT, "only")
+        for job in ("    name: One\n      - two\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n",
+                    "    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n          - a\n",
+                    "    runs-on: ubuntu-24.04\n    needs:\n      - one\n        - two\n    steps:\n      - run: echo\n"):
+            with self.subTest(job):
+                self.assert_error(self.errors_with(self.other(job)), "other.yml", "cannot be read")
 
-    def test_detects_a_release_that_does_not_wait_for_the_sanitizers(self) -> None:
-        self.assert_error(self.errors_after(self.RELEASE, "needs: [verify-macos, governance, sanitizers]", "needs: [verify-macos, governance]"), self.RELEASE, "thread")
+    def test_the_steps_of_the_required_job_are_exactly_these(self) -> None:
+        for old, new in (("actions/checkout@", "actions/checkout/sub@"), ("      - name: Run the tests of the checks\n        run", "      - run"),
+                         ("        run: python3 -m", "        run: exec python3 -m")):
+            with self.subTest(new):
+                self.assert_error(self.errors_after(old, new), self.AUDIT, "only")
+        self.assertEqual(self.errors_after("@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1", f"@{'a' * 40} # v8.0.0"), [])
 
-    def test_detects_a_release_that_ignores_a_failure(self) -> None:
-        errors = self.errors_after(self.RELEASE, "    needs: [verify-macos, governance, sanitizers]", "    needs: [verify-macos, governance, sanitizers]\n    if: always()")
-        self.assert_error(errors, self.RELEASE, "publish-draft")
+    def test_detects_a_second_job_with_the_required_name(self) -> None:
+        """The ruleset knows only the name, and one of the two could do nothing."""
+        for name in ("Governance Audit", "'Governance Audit'", '"Governance Audit"', "governance audit", "${{ 'Governance Audit' }}"):
+            with self.subTest(name):
+                job = f"    name: {name}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n"
+                self.assert_error(self.errors_with(self.other(job)), "other.yml", "name")
+                self.assert_error(self.errors_after("jobs:\n", f"jobs:\n  one:\n{job}"), self.AUDIT, "name")
+                self.assert_error(self.errors_after("        run: python3 packaging/verify/verify-repo-governance.py\n",
+                                                    f"        run: python3 packaging/verify/verify-repo-governance.py\n  one:\n{job}"), self.AUDIT, "name")
 
-    def test_detects_a_trigger_that_checks_a_commit_twice(self) -> None:
-        for name in (self.CI, self.AUDIT):
-            errors = self.errors_after(name, "  push:\n    branches: [ main ]", "  push:\n    branches: [ main, '[0-9][0-9][0-9]-*' ]")
-            self.assert_error(errors, name, "twice")
+    def test_detects_a_list_with_an_open_apostrophe(self) -> None:
+        """YAML then takes the next lines for a part of the text, and this check reads them as keys."""
+        text = "name: Other\non:\n  push:\n    branches: ['x]\npermissions: {}\nname: b']\njobs:\n  one:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n"
+        self.assert_error(self.errors_with(text), "other.yml", "['x]", "no quotes in a list")
 
-    def test_detects_a_push_trigger_for_every_branch(self) -> None:
-        self.assert_error(self.errors_after(self.CI, "  push:\n    branches: [ main ]", "  push:"), self.CI, "twice")
+    def test_detects_an_invisible_character(self) -> None:
+        """Some of them end a comment in YAML, and what follows is read as keys."""
+        for sign in "\r\t\v\f\0\x1c\x1d\x1e\x7f\x85\xa0\xad\u200b\u2028\u2029\u202e\ufeff":
+            for line in (f"  # a{sign}    permissions: write-all\n", f"{sign}\n", f"# {sign}\n"):
+                with self.subTest(line=ascii(line)):
+                    self.assert_error(self.errors_after("jobs:\n", f"jobs:\n{line}"), self.AUDIT, "cannot be read")
+        self.assertEqual(self.errors_after("jobs:\n", "jobs:\n  # \ud55c\uad6d\uc5b4, \u201cquotes\u201d \u2014 and more\n"), [])
 
-    def test_detects_a_check_on_main_that_a_later_push_cancels(self) -> None:
-        errors = self.errors_after(self.CI, "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "cancel-in-progress: true")
-        self.assert_error(errors, self.CI, "cancel")
+    def test_detects_a_required_job_in_a_comment(self) -> None:
+        """The whole job stands in one comment, and YAML reads another one that checks nothing."""
+        path = self.workflows / self.AUDIT
+        head, job = path.read_text(encoding="utf-8").split("jobs:\n")
+        for sign in "\r\x85\u2028\u2029":
+            with self.subTest(sign=ascii(sign)):
+                hidden = job.replace('"', "'").replace("\n", sign)
+                path.write_text(f"{head}jobs:\n  audit:\n    name: Governance Audit\n    runs-on: ubuntu-24.04\n    # {sign}    permissions: write-all\n"
+                                f'    steps:\n      - run: echo\n        # {sign}        "name": "x{sign}{hidden}{sign}    timeout-minutes: 5"\n', encoding="utf-8")
+                self.assert_error(self.errors(), self.AUDIT, "cannot be read")
 
-    def test_detects_commits_on_main_that_share_a_group(self) -> None:
-        """GitHub keeps one waiting run in a group and cancels the others, also without `cancel-in-progress`."""
-        self.assert_error(self.errors_after(self.CI, "github.event.pull_request.number || github.sha", "github.ref"), self.CI, "group")
+    def test_detects_a_workflow_with_another_ending(self) -> None:
+        for name in ("other.YML", "other.Yaml"):
+            with self.subTest(name):
+                self.assert_error(self.errors_with(self.other(), name), name, ".yml")
 
-    def test_detects_a_release_job_without_the_commit_of_the_tag(self) -> None:
-        path = self.workflows / self.RELEASE
-        ref = "ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}"
-        parts = path.read_text(encoding="utf-8").split(ref)
-        self.assertEqual(len(parts), 6)  # Five jobs check out the project.
-        for gone in range(1, len(parts)):
-            path.write_text(ref.join(parts[:gone]) + "fetch-depth: 1" + ref.join(parts[gone:]), encoding="utf-8")
-            self.assertEqual(sum("tag" in error for error in self.verifier.check_division_of_checks(self.root)), 1)
+    def test_says_what_to_write_in_place_of_several_lines(self) -> None:
+        self.assert_error(self.errors_with(self.other("    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo\n")), "other.yml", "one command", "script")
 
-    def test_detects_timing_tests_on_github(self) -> None:
-        for name in (self.CI, self.RELEASE):
-            self.assert_error(self.errors_after(name, " --skip PerfTests", ""), name, "timing")
+    def test_detects_a_step_that_could_change_the_checks(self) -> None:
+        step = "      - name: Verify repository governance\n"
+        for more in ("      - run: echo > packaging/verify/verify-repo-governance.py\n", f"      - uses: someone/else@{'a' * 40}\n"):
+            with self.subTest(more):
+                self.assert_error(self.errors_after(step, more + step), self.AUDIT, "only")
 
-    def test_detects_a_test_step_that_leaves_out_other_tests(self) -> None:
-        """019 T135 (Constitution v6.1.0): timing and the real text recognition, and nothing else."""
-        skips = "--skip PerfTests --skip AccurateImageRecognizerTests"
-        for name in (self.CI, self.RELEASE):
-            for other in ("--skip PerfTests", skips + " --skip SorterTests", "--skip PerfTests --skip ImageRecognizerTests",
-                          skips + " --filter CoreTests", skips + " --skip=SorterTests"):
-                with self.subTest(name=name, other=other):
-                    self.setUp()
-                    self.assert_error(self.errors_after(name, skips, other), name, "leave out")
+    def test_detects_a_trigger_that_is_gone_or_limited(self) -> None:
+        pull, push = "  pull_request:\n    branches: [ main ]\n", "  push:\n    branches: [ main ]\n"
+        for old, new in ((pull, ""), (push, ""), (pull, pull + "    paths: [ Sources/** ]\n"), (push, push + "    paths-ignore: [ docs/** ]\n"),
+                         (pull, pull + "    types: [ labeled ]\n"), (pull, "  pull_request:\n    branches: [ release ]\n")):
+            with self.subTest(old=old, new=new):
+                self.assert_error(self.errors_after(old, new), self.AUDIT)
 
-    def suite_errors(self, old: str, new: str) -> list[str]:
+    def test_detects_a_push_that_checks_a_commit_twice(self) -> None:
+        for new in ("  push:\n", "  push:\n    branches: [ main, '[0-9][0-9][0-9]-*' ]\n"):
+            self.assert_error(self.errors_after("  push:\n    branches: [ main ]\n", new), self.AUDIT, "twice")
+
+
+class TestsOfTheChecksTests(unittest.TestCase):
+    """019 T146: `test_*.py` runs on Linux too, so what needs macOS or Xcode belongs in `mac_test_*.py`."""
+
+    def errors(self, text: str, name: str = "test_a.py") -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            relative = "Tests/ImageViewerMacAppTests/AccurateImageRecognizerTests.swift"
-            text = (pathlib.Path(__file__).resolve().parents[2] / relative).read_text(encoding="utf-8")
-            self.assertIn(old, text)
-            _write(root, relative, text.replace(old, new, 1))
-            return self.verifier.check_tests_left_out(root)
+            _write(root, f"packaging/verify/{name}", text)
+            return load_verifier().check_tests_of_the_checks(root)
 
-    def test_accepts_the_eight_tests_of_the_real_recognition(self) -> None:
-        self.assertEqual(self.suite_errors("func headline()", "func headline()"), [])
+    def test_the_repository_itself_passes(self) -> None:
+        self.assertEqual(load_verifier().check_tests_of_the_checks(pathlib.Path(__file__).resolve().parents[2]), [])
 
-    def test_detects_another_test_in_the_suite_that_github_leaves_out(self) -> None:
-        self.assert_error(self.suite_errors("func headline()", "func another() {}\n\n    @Test func headline()"), "another")
+    def test_detects_a_tool_of_macos(self) -> None:
+        for call in ("subprocess.run(['codesign', '-v'])", "subprocess.check_output(['/usr/libexec/PlistBuddy', '-c'])", "subprocess.Popen(['lipo'])",
+                     "subprocess.run('launchctl list', shell=True)", "os.system('swift --version')", "run(['xcrun', 'swift-format'])",
+                     "subprocess.run(args=['sw_vers'])", "self.call('hdiutil', 'attach')"):
+            with self.subTest(call):
+                errors = self.errors(f"import os, subprocess\n{call}\n")
+                self.assertTrue(len(errors) == 1 and "test_a.py:2" in errors[0] and "mac_test_" in errors[0], errors)
 
-    def test_detects_a_test_that_is_gone_from_the_suite(self) -> None:
-        self.assert_error(self.suite_errors("func headline()", "func title()"), "headline")
+    def test_accepts_the_name_of_a_tool_elsewhere(self) -> None:
+        """A stand-in for `swift` that a test writes itself runs everywhere."""
+        text = "(folder / 'swift').write_text('#!/bin/sh')\nself.assertIn('codesign', text)\nsubprocess.run(['git', 'log', 'swift'])\n"
+        self.assertEqual(self.errors(text), [])
 
-    def test_detects_another_suite_with_the_name_that_github_leaves_out(self) -> None:
-        self.assert_error(self.suite_errors("struct AccurateImageRecognizerTests", "struct MoreAccurateImageRecognizerTests {}\nstruct AccurateImageRecognizerTests"), "suite")
+    def test_accepts_the_tools_in_a_test_for_the_mac(self) -> None:
+        self.assertEqual(self.errors("subprocess.run(['codesign'])\n", "mac_test_a.py"), [])
+
+    def test_detects_a_test_that_skips_itself(self) -> None:
+        for name in ("test_a.py", "mac_test_a.py"):
+            for text in ("from unittest import skip as later\n@later('x')\ndef a(): pass\n", "@unittest.expectedFailure\ndef a(): pass\n",
+                         "@unittest.skipUnless(sys.platform == 'darwin', '')\ndef a(): pass\n", "def a(self):\n    self.skipTest('x')\n", "raise unittest.SkipTest('x')\n"):
+                with self.subTest(name=name, text=text):
+                    errors = self.errors(text, name)
+                    self.assertTrue(errors and "skip" in errors[0], errors)
+
+
+class CommandTests(unittest.TestCase):
+    """019 T153: the ruleset of `main` requires this command, so it has to end with an error."""
+
+    def test_every_check_counts(self) -> None:
+        verifier = load_verifier()
+        names = [name for name in dir(verifier) if name.startswith("check_")]
+        self.assertGreater(len(names), 8)
+        with contextlib.ExitStack() as stack:
+            for name in names:
+                stack.enter_context(mock.patch.object(verifier, name, return_value=[name]))
+            self.assertEqual(sorted(verifier.run_all(pathlib.Path())), names)
+
+    def test_the_command_ends_with_an_error_when_a_rule_is_broken(self) -> None:
+        repository = pathlib.Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for name in subprocess.run(["git", "ls-files", "-z"], cwd=repository, check=True, capture_output=True, text=True).stdout.split("\0"):
+                if name and (repository / name).is_file():
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(repository / name, root / name)
+
+            def command() -> subprocess.CompletedProcess:
+                return subprocess.run([sys.executable, str(root / "packaging/verify/verify-repo-governance.py")], capture_output=True, text=True)
+
+            whole = command()
+            self.assertEqual(whole.returncode, 0, whole.stderr)
+            workflow = root / ".github/workflows/dependency-audit.yml"
+            workflow.write_text(workflow.read_text(encoding="utf-8").replace("ubuntu-24.04", "macos-latest"), encoding="utf-8")
+            _write(root, "packaging/verify/test_b.py", "import unittest\n@unittest.skip('x')\ndef a(): pass\n")
+            broken = command()
+            self.assertEqual(broken.returncode, 1)
+            self.assertIn("macos-latest", broken.stderr)
+            self.assertIn("test_b.py:2 can skip itself", broken.stderr)
 
 
 if __name__ == "__main__":

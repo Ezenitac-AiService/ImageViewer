@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repository governance verifier for macOS-native ImageViewer (Constitution v6.1.0).
+"""Repository governance verifier for macOS-native ImageViewer (Constitution v7.0.0).
 
 Checks:
 - SC-001: Zero retired Rust/Linux/Android/Intel paths on main.
@@ -7,16 +7,16 @@ Checks:
   (excluding historical CHANGELOG*, NOTICE*, and archived specs/001-*..006-*).
 - SC-006: Synchronized Korean/English root doc pairs with bidirectional links and ko/en string parity.
 - SC-007: Zero external Swift package dependencies in Package.swift / Package.resolved.
-- 018 US1, 019 T131 (Constitution v6.0.0): macOS 27+ platform baseline. Only `xcode-27` runners in workflows,
-  `LSMinimumSystemVersion` 27.0 in both plist templates, `.macOS(.v27)` in Package.swift, no
+- 018 US1, 019 T131: macOS 27+ platform baseline. `LSMinimumSystemVersion` 27.0 in both plist templates, `.macOS(.v27)` in Package.swift, no
   support claims for macOS 15 or 26 in current docs, and no `#available` guard at or below the baseline.
 - 019 FR-019, FR-021: no network entitlement for the app or the helper, and `Vision` only in the isolated helper.
-- 019 T124, T135 (Constitution v6.1.0): which checks GitHub runs, and when, and which tests it leaves out.
-  See `check_division_of_checks` and `check_tests_left_out`.
+- 019 T146 (Constitution v7.0.0): GitHub runs these checks on Linux and no macOS job, and the tests of the checks that need
+  macOS or Xcode are kept apart. See `check_division_of_checks` and `check_tests_of_the_checks`.
 """
 
 from __future__ import annotations
 
+import ast
 import pathlib
 import plistlib
 import re
@@ -74,9 +74,6 @@ BASELINE_PLIST_TEMPLATES = (
     "packaging/macos/Info.plist.in",
     "packaging/macos/DecoderService.Info.plist.in",
 )
-# The image of GitHub that runs on macOS 27. A label such as `macos-27` does not exist there, so a job with it would wait forever.
-BASELINE_RUNNER = "xcode-27"
-RUNS_ON_RE = re.compile(r"^\s*runs-on:\s*([^#]*?)\s*(?:#.*)?$")
 PLIST_MIN_OS_RE = re.compile(r"<key>LSMinimumSystemVersion</key>\s*<string>([^<]*)</string>")
 PACKAGE_MACOS_PLATFORM_RE = re.compile(r"\.macOS\(\s*\.v(\d+)")
 # Claims that an older version is *supported*. Statements that it is excluded ("macOS 26 ... 이하",
@@ -177,15 +174,6 @@ def check_platform_baseline(root: pathlib.Path) -> list[str]:
     """018 US1 / FR-001–FR-004: enforce the macOS 27+ baseline (contract C10, 019 T131)."""
     errors: list[str] = []
 
-    workflows = root / ".github/workflows"
-    if workflows.is_dir():
-        for path in sorted(workflows.glob("*.y*ml")):
-            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                match = RUNS_ON_RE.match(line)
-                if match and match.group(1) != BASELINE_RUNNER:
-                    rel = path.relative_to(root)
-                    errors.append(f"{rel}:{lineno} runs on '{match.group(1)}'; only {BASELINE_RUNNER} runs on macOS {BASELINE_MAJOR}")
-
     for rel in BASELINE_PLIST_TEMPLATES:
         path = root / rel
         if not path.exists():
@@ -220,20 +208,6 @@ def check_platform_baseline(root: pathlib.Path) -> list[str]:
     return errors
 
 
-RELEASE_TAG_VERSION_RE = re.compile(r'IMAGEVIEWER_VERSION="\$\{TAG#v\}"\s+packaging/macos/package-macos\.sh')
-
-
-def check_release_version(root: pathlib.Path) -> list[str]:
-    """research R5: release.yml passes the tag (minus the leading `v`) as the bundle version."""
-    release = root / ".github/workflows/release.yml"
-    if not release.exists():
-        return []
-    text = release.read_text(encoding="utf-8")
-    if "packaging/macos/package-macos.sh" in text and not RELEASE_TAG_VERSION_RE.search(text):
-        return ["release.yml must run package-macos.sh with IMAGEVIEWER_VERSION=\"${TAG#v}\" (bundle version from the tag)"]
-    return []
-
-
 ENTITLEMENTS = ("packaging/macos/ImageViewer.entitlements", "packaging/macos/DecoderService.entitlements")
 VISION_IMPORT_RE = re.compile(r"(?:^|;)\s*(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:\w+\s+)?Vision(?:Kit)?\b")
 
@@ -259,21 +233,28 @@ def check_recognition_boundary(root: pathlib.Path) -> list[str]:
     return errors
 
 
-# 019 T124: the ruleset of `main` requires these names.
-REQUIRED_JOBS = {
-    "ci.yml": "Build, Test & Package",
-    "dependency-audit.yml": "Governance Audit",
-}
-SANITIZERS = ("thread", "address")
-
-# What GitHub leaves out (Constitution v6.1.0): timing tests, and the tests that need an answer of the accurate text
-# recognition, because macOS cannot prepare it on the image `xcode-27` (019 T135, R17). All of them run in local-check.py.
-# Try them again there when GitHub changes the image, and take the suite out of this list when they pass.
-LEFT_OUT = ("PerfTests", "AccurateImageRecognizerTests")
-RECOGNITION_SUITE = pathlib.PurePosixPath("Tests/ImageViewerMacAppTests/AccurateImageRecognizerTests.swift")
-RECOGNITION_TESTS = ("archives", "headline", "languages", "nothingToRead", "places", "reducedCopy", "smallText", "turnedPhoto")
-RELEASE_TAG_REF = "ref: refs/tags/${{ github.event.inputs.tag || github.ref_name }}"
-ONLY_PULL_REQUESTS = "${{ github.event_name == 'pull_request' }}"
+# The ruleset of `main` requires the job of this name.
+AUDIT_WORKFLOW, AUDIT_JOB = "dependency-audit.yml", "Governance Audit"
+AUDIT_COMMANDS = ("python3 -m unittest discover -s packaging/verify -p 'test_*.py' -v", "python3 packaging/verify/verify-repo-governance.py")
+# All that this job does. Every other line could change the checks, or let the job pass without them.
+AUDIT_STEPS = re.compile("\n".join(["    steps:", r"      - uses: actions/checkout@[0-9a-f]{40}",
+                                    *(line for name, command in zip(("Run the tests of the checks", "Verify repository governance"), AUDIT_COMMANDS)
+                                      for line in (re.escape(f"      - name: {name}"), re.escape(f"        run: {command}")))]))
+# A fixed version, because GitHub moves `ubuntu-latest` to another system without a change here.
+RUNNER = "ubuntu-24.04"
+APPLE_COMMAND_RE = re.compile(r"\b(?:swift|swiftc|xcodebuild|xcrun)\b")
+# YAML has many spellings for one thing, so only these are known, and everything else is refused (019 T153). `pull_request_target`,
+# `workflow_run`, `issue_comment`, and others would give a change or a word from outside the rights of the project.
+TRIGGERS = {"push", "pull_request", "schedule", "workflow_dispatch"}
+WORKFLOW_KEYS = {"name", "on", "permissions", "jobs"}
+JOB_KEYS = {"name", "runs-on", "needs", "if", "permissions", "timeout-minutes", "steps"}
+# In the required job, whose failure has to count and whose commands have to run as they are written.
+AUDIT_JOB_KEYS, AUDIT_STEP_KEYS = {"name", "runs-on", "timeout-minutes", "steps"}, {"name", "uses", "run"}
+KEY_RE = re.compile(r"\s*([\w-]+):")
+# An entry of a list, a key, or both, with a value in one line: plain, in quotes without an escape or a `#`, a simple list, or `{}`.
+VALUE = r"""(?:[^\s"'\[\]{}&*!|>%@`?#,:-](?:[^#:]|(?<=\S)#|:(?=\S))*|'[^'#]*'|"[^"\\#]*"|\[[\w ./*,-]*\]|\{\})"""
+LINE_RE = re.compile(rf" *(?:- )?(?:[A-Za-z][\w-]*:(?: +{VALUE})?|(?<=- ){VALUE})(?: +#.*)? *")
+ACTION_RE = re.compile(r"[\w-]+/[\w./-]+@[0-9a-f]{40}")
 
 
 def _blocks(text: str, indent: int) -> dict[str, str]:
@@ -281,8 +262,11 @@ def _blocks(text: str, indent: int) -> dict[str, str]:
     blocks: dict[str, str] = {}
     key = None
     for line in text.splitlines():
+        # An empty line, or one that held only a comment, ends nothing.
+        if not line.strip():
+            continue
         depth = len(line) - len(line.lstrip())
-        match = re.match(r"\s*([\w-]+):", line)
+        match = KEY_RE.match(line)
         if depth == indent and match:
             key = match.group(1)
             blocks[key] = line + "\n"
@@ -293,94 +277,166 @@ def _blocks(text: str, indent: int) -> dict[str, str]:
     return blocks
 
 
-def _value(job: str, key: str) -> str | None:
+def _value(job: str, key: str, indent: int = 4) -> str | None:
     """A one-line value of a job, such as its `name`."""
-    text = _blocks(job, 4).get(key)
+    text = _blocks(job, indent).get(key)
     return None if text is None else text.split(":", 1)[1].strip()
 
 
-def _sanitizers(job: str) -> set[str]:
-    found = set(re.findall(r"--sanitize=(\w+)", job))
-    matrix = re.search(r"^ +sanitizer: \[([^\]]*)\]", job, re.MULTILINE)
-    if matrix and "--sanitize=${{ matrix.sanitizer }}" in job:
-        found |= {name.strip() for name in matrix.group(1).split(",")}
-    return found
+def _unread(text: str, indent: int) -> list[str]:
+    """Lines at one depth, or above it, that are no plain key. What they start would be missed."""
+    lines = [line for line in text.splitlines()[1:] if line.strip()]
+    return [line.strip() for line in lines if len(line) - len(line.lstrip()) <= indent and not KEY_RE.match(line)]
 
 
-def check_division_of_checks(root: pathlib.Path) -> list[str]:
-    """019 T124 (Constitution v6.0.0, research R16): GitHub checks each commit of a pull request once and without timing
-    tests, runs the sanitizers on `main` and before a release, and releases only the commit of the tag."""
+def _check_workflow(name: str, text: str) -> list[str]:
+    """What holds for every workflow: Linux only, nothing of Xcode, no right to write, and only what this check knows."""
     errors: list[str] = []
-    workflows: dict[str, dict[str, str]] = {}
-    for name in (*REQUIRED_JOBS, "release.yml"):
-        path = root / ".github/workflows" / name
-        if not path.exists():
-            errors.append(f"{name} is missing")
-            continue
-        text = "\n".join(re.sub(r"(^|\s)#.*", "", line) for line in path.read_text(encoding="utf-8").splitlines())
-        workflows[name] = _blocks(text, 0)
-        for line in text.splitlines():
-            if "swift test" in line and "--skip PerfTests" not in line:
-                errors.append(f"{name} runs timing tests; they belong to packaging/verify/local-check.py")
-            if "swift test" in line and (sorted(re.findall(r"--skip[ =](\S+)", line)) != sorted(LEFT_OUT) or "--filter" in line):
-                errors.append(f"{name}: a test step must leave out {' and '.join(LEFT_OUT)}, and nothing else")
-
-    for name, required in REQUIRED_JOBS.items():
-        if name not in workflows:
-            continue
-        jobs = _blocks(workflows[name].get("jobs", ""), 2)
-        job = next((job for job in jobs.values() if _value(job, "name") == required), None)
-        if job is None:
-            errors.append(f"{name} has no job named '{required}', which the ruleset of main requires")
-        elif _value(job, "if") is not None:
-            errors.append(f"{name}: '{required}' can be skipped, and GitHub counts a skipped job as passed")
-        push = _blocks(workflows[name].get("on", ""), 2).get("push", "")
-        if _value(push, "branches") not in ("[ main ]", "[main]"):
-            errors.append(f"{name}: a push must start it only on main, otherwise a commit of a pull request is checked twice")
-
-    if "ci.yml" in workflows:
-        ci = workflows["ci.yml"]
-        jobs = _blocks(ci.get("jobs", ""), 2).values()
-        on_main = [job for job in jobs if _value(job, "if") in (None, "github.event_name == 'push'")]
-        for sanitizer in SANITIZERS:
-            if not any(sanitizer in _sanitizers(job) for job in on_main):
-                errors.append(f"ci.yml does not run the {sanitizer} sanitizer on main")
-        concurrency = _blocks(ci.get("concurrency", ""), 2)
-        if concurrency:
-            if "github.sha" not in concurrency.get("group", ""):
-                errors.append("ci.yml: every commit on main needs a concurrency group of its own (github.sha)")
-            cancel = concurrency.get("cancel-in-progress", ": false").split(":", 1)[1].strip()
-            if cancel not in ("false", ONLY_PULL_REQUESTS):
-                errors.append("ci.yml: a later push can cancel a check on main")
-
-    if "release.yml" in workflows:
-        jobs = _blocks(workflows["release.yml"].get("jobs", ""), 2)
-        for key, job in jobs.items():
-            if job.count("actions/checkout@") != job.count(RELEASE_TAG_REF):
-                errors.append(f"release.yml: job '{key}' must check out the commit of the tag ({RELEASE_TAG_REF})")
-        publish = jobs.get("publish-draft", "")
-        if not publish or _value(publish, "if") is not None:
-            errors.append("release.yml: 'publish-draft' must exist and have no `if`, so that it runs only when all it needs has passed")
-        needs = re.findall(r"[\w-]+", _value(publish, "needs") or "")
-        for sanitizer in SANITIZERS:
-            if not any(sanitizer in _sanitizers(jobs.get(key, "")) and _value(jobs[key], "if") is None for key in needs):
-                errors.append(f"release.yml publishes without waiting for the {sanitizer} sanitizer")
+    top = _blocks(text, 0)
+    jobs = _blocks(top.get("jobs", ""), 2)
+    if not jobs or _unread("\n" + text, 0) or _unread(top.get("jobs", ""), 2):
+        errors.append(f"{name}: its jobs cannot be read here; write them as plain keys, two spaces deep")
+    for key, job in jobs.items():
+        runner = _value(job, "runs-on")
+        if runner != RUNNER:
+            errors.append(f"{name}: job '{key}' runs on {runner!r}; every job of GitHub runs on {RUNNER}, and none on macOS")
+    if APPLE_COMMAND_RE.search(text):
+        errors.append(f"{name} calls Swift or Xcode; that belongs on the development Mac (packaging/verify/local-check.py)")
+    unknown = [*sorted(set(top) - WORKFLOW_KEYS), *(f"{key}: {word}" for key, job in jobs.items() for word in sorted(set(_blocks(job, 4)) - JOB_KEYS))]
+    errors += [f"{name} uses '{word}', which this check does not know" for word in unknown]
+    errors += [f"{name}: the job '{key}' cannot be read here; write its keys four spaces deep" for key, job in jobs.items() if _unread(job, 4)]
+    if "permissions" not in top:
+        errors.append(f"{name} names no permissions, so the setting of the repository decides whether it can write")
+    for text_of_rights in [top.get("permissions", ""), *(_blocks(job, 4).get("permissions", "") for job in jobs.values())]:
+        rights = [line.strip() for line in text_of_rights.splitlines() if line.strip()]
+        if rights not in ([], ["permissions: {}"], ["permissions:", "contents: read"]):
+            errors.append(f"{name} asks for more than 'contents: read'; no workflow needs write access or anything else")
+    triggers = _blocks(top.get("on", ""), 2)
+    if not triggers or _unread(top["on"], 2):
+        errors.append(f"{name}: its triggers cannot be read here; write them as plain keys below 'on:', two spaces deep")
+    for trigger in sorted(set(triggers) - TRIGGERS):
+        errors.append(f"{name}: {trigger} is not allowed; it can give a change or a word from outside the rights of the project")
+    for action in re.findall(r"^\s*(?:- )?uses:\s*(.*?)\s*$", text, re.MULTILINE | re.IGNORECASE):
+        if not ACTION_RE.fullmatch(action):
+            errors.append(f"{name}: '{action}' is not pinned to a full commit")
     return errors
 
 
-def check_tests_left_out(root: pathlib.Path) -> list[str]:
-    """019 T135 (Constitution v6.1.0 "Tests of the real text recognition"): GitHub leaves out exactly the named tests."""
+def _unknown_lines(text: str) -> list[str]:
+    """Lines that are not written as plainly as `LINE_RE` says, two spaces deep each, with every key once, and none that is a part
+    of the value before it. A reader, or this check, could miss what they mean."""
+    found = []
+    keys: dict[int, set[str]] = {}
+    # The next line may start this deep. In YAML a value goes on in every deeper line, also when that looks like a key or an entry.
+    deepest = 0
+    for line in text.split("\n"):
+        # Also in a comment: some invisible characters end it in YAML, and what follows is read as keys.
+        if not line.isprintable():
+            found.append(line)
+            continue
+        if not line.strip() or line.lstrip(" ").startswith("#"):
+            continue
+        entry = re.match(r"( *)(- )?([\w-]*)", line)
+        depth = len(entry.group(1)) + len(entry.group(2) or "")
+        # What is deeper belongs to an earlier key, and so does what is as deep as a new entry of a list.
+        keys = {at: known for at, known in keys.items() if at < depth or (at == depth and not entry.group(2))}
+        key = entry.group(3) if KEY_RE.match(line[depth:]) else ""
+        goes_on = len(entry.group(1)) > deepest
+        if key:
+            deepest = len(line) if re.fullmatch(r"[\w-]+:(?: +#.*)? *", line[depth:]) else depth
+        else:
+            deepest = len(entry.group(1))
+        if goes_on or depth % 2 or key in keys.get(depth, ()) or not LINE_RE.fullmatch(line):
+            found.append(line)
+        elif key:
+            keys.setdefault(depth, set()).add(key)
+    return found
+
+
+def _check_audit(text: str) -> list[str]:
+    """The one check that the ruleset requires runs for every pull request and on `main`, and cannot pass without its work."""
     errors: list[str] = []
-    path = root / RECOGNITION_SUITE
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
-    found = re.findall(r"@Test\b.*?\bfunc (\w+)", text, re.DOTALL)
-    for name in sorted(set(found) ^ set(RECOGNITION_TESTS)):
-        where = "is not one of the tests that GitHub may leave out" if name in found else "is missing"
-        errors.append(f"{RECOGNITION_SUITE}: test '{name}' {where}")
-    suites = [name for file in sorted((root / "Tests").rglob("*.swift"))
-              for name in re.findall(r"\b(?:struct|class|enum|actor|extension) (\w*AccurateImageRecognizerTests\w*)", file.read_text(encoding="utf-8"))]
-    if suites != ["AccurateImageRecognizerTests"]:
-        errors.append(f"GitHub would leave out more or less than one suite: {suites}")
+    top = _blocks(text, 0)
+    job = next((job for job in _blocks(top.get("jobs", ""), 2).values() if _value(job, "name") == AUDIT_JOB), None)
+    if job is None:
+        return [f"{AUDIT_WORKFLOW} has no job named '{AUDIT_JOB}', which the ruleset of main requires"]
+    keys = _blocks(job, 4)
+    steps = re.findall(r"^\s*(?:- )?([\w-]+):", keys.get("steps", "").partition("\n")[2], re.MULTILINE)
+    for key in sorted((set(keys) - AUDIT_JOB_KEYS) | (set(steps) - AUDIT_STEP_KEYS)):
+        errors.append(f"{AUDIT_WORKFLOW}: '{AUDIT_JOB}' has '{key}'; GitHub counts a skipped job or an ignored failure as passed, and another shell runs nothing")
+    runs = re.findall(r"^\s*(?:- )?run: (.*?)\s*$", job, re.MULTILINE)
+    errors += [f"{AUDIT_WORKFLOW}: '{AUDIT_JOB}' does not run exactly `{command}`" for command in AUDIT_COMMANDS if command not in runs]
+    if not AUDIT_STEPS.fullmatch("\n".join(line.rstrip() for line in keys.get("steps", "").splitlines())):
+        errors.append(f"{AUDIT_WORKFLOW}: '{AUDIT_JOB}' may only check out the commit and run its two commands, in exactly the lines of AUDIT_STEPS "
+                      "(packaging/verify/verify-repo-governance.py); another line could change the checks")
+    triggers = _blocks(top.get("on", ""), 2)
+    for trigger, reason in (("pull_request", "every pull request to main needs it"),
+                            ("push", "only main, otherwise a commit of a pull request is checked twice")):
+        filters = _blocks(triggers.get(trigger, ""), 4)
+        if trigger not in triggers or set(filters) != {"branches"} or _value(triggers[trigger], "branches") not in ("[ main ]", "[main]"):
+            errors.append(f"{AUDIT_WORKFLOW}: '{trigger}' must have 'branches: [ main ]' and no other filter ({reason})")
+    return errors
+
+
+def check_division_of_checks(root: pathlib.Path) -> list[str]:
+    """019 T146 (Constitution v7.0.0 "GitHub checks (merge gate)", "No macOS job on GitHub")."""
+    errors: list[str] = []
+    files = [path for path in sorted((root / ".github/workflows").glob("*")) if path.suffix.lower() in (".yml", ".yaml")]
+    errors.extend(f"{path.name} must end in .yml or .yaml, in small letters" for path in files if path.suffix not in (".yml", ".yaml"))
+    written = {path.name: path.read_bytes().decode("utf-8") for path in files}
+    texts = {name: "\n".join(re.sub(r"(^|\s)#.*", "", line) for line in text.splitlines()) for name, text in written.items()}
+    for name, text in texts.items():
+        errors.extend(f"{name} has a line that cannot be read here: {ascii(line.strip())}. Write one key or entry in each line, with a value in the same "
+                      "line, one command for each 'run', no quotes in a list, and no invisible character; several commands belong in a script in "
+                      "packaging/" for line in _unknown_lines(written[name]))
+        errors.extend(_check_workflow(name, text))
+    names = [(file, (_value(job, "name") or "").strip("'\"")) for file, text in texts.items() for job in _blocks(_blocks(text, 0).get("jobs", ""), 2).values()]
+    errors.extend(f"{file}: the name of a job is '{name}'; write it out, because the ruleset of main knows only the name" for file, name in names if "${{" in name)
+    # GitHub does not distinguish upper and lower case in the name of a status.
+    if len(same := [file for file, name in names if name.lower() == AUDIT_JOB.lower()]) > 1:
+        errors.append(f"{', '.join(same)}: more than one job has the name '{AUDIT_JOB}', and one that does nothing could pass for the other")
+    if AUDIT_WORKFLOW in texts:
+        errors.extend(_check_audit(texts[AUDIT_WORKFLOW]))
+    else:
+        errors.append(f"{AUDIT_WORKFLOW} is missing")
+    return errors
+
+
+# Tools that Linux does not have, and `swift`, whose version on GitHub is not that of the development Mac.
+MAC_TOOLS = {"codesign", "ditto", "footprint", "hdiutil", "launchctl", "lipo", "open", "osascript", "otool", "PlistBuddy", "plutil", "pmset", "security",
+             "spctl", "sw_vers", "swift", "swiftc", "sysctl", "xcodebuild", "xcrun"}
+SKIPPING = {"skip", "skipIf", "skipUnless", "skipTest", "SkipTest", "expectedFailure"}
+RUNNING_CALLS = {"Popen", "call", "check_call", "check_output", "output", "run", "system"}
+
+
+def _first_word(node: ast.expr | None) -> str:
+    """The program of a command that is written out, as a list or as one text."""
+    if isinstance(node, (ast.List, ast.Tuple)):
+        node = node.elts[0] if node.elts else None
+    text = node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+    return pathlib.PurePosixPath(text.split()[0]).name if text.split() else ""
+
+
+def check_tests_of_the_checks(root: pathlib.Path) -> list[str]:
+    """019 T146: `test_*.py` needs only Python, Git, and a shell, and runs on GitHub too. `mac_test_*.py` runs in the local full
+    run. Neither skips itself, because a skipped test looks like one that has passed. Finds commands that a test writes out."""
+    errors: list[str] = []
+    folder = root / "packaging/verify"
+    for path in sorted([*folder.glob("test_*.py"), *folder.glob("mac_test_*.py")]):
+        rel = path.relative_to(root)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            name = node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
+            line = getattr(node, "lineno", 0)
+            if isinstance(node, ast.ImportFrom):
+                name = next((alias.name for alias in node.names if alias.name in SKIPPING), "")
+            if name in SKIPPING:
+                errors.append(f"{rel}:{line} can skip itself ({name}); a test that needs macOS belongs in mac_test_*.py")
+            if not isinstance(node, ast.Call) or path.name.startswith("mac_"):
+                continue
+            called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            command = node.args[0] if node.args else next((word.value for word in node.keywords if word.arg == "args"), None)
+            if called in RUNNING_CALLS and _first_word(command) in MAC_TOOLS:
+                errors.append(f"{rel}:{node.lineno} runs {_first_word(command)}, which Linux does not have; it belongs in mac_test_*.py")
     return errors
 
 
@@ -392,10 +448,9 @@ def run_all(root: pathlib.Path) -> list[str]:
     errors.extend(check_bilingual_doc_links(root))
     errors.extend(check_stale_active_claims(root))
     errors.extend(check_platform_baseline(root))
-    errors.extend(check_release_version(root))
     errors.extend(check_recognition_boundary(root))
     errors.extend(check_division_of_checks(root))
-    errors.extend(check_tests_left_out(root))
+    errors.extend(check_tests_of_the_checks(root))
     return errors
 
 
