@@ -166,9 +166,9 @@ class LocalCheckTests(unittest.TestCase):
     def test_finds_what_the_linter_does_not_look_at(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = pathlib.Path(folder)
-            for name in ("Sources", "Tests", "packaging/verify", ".build/checkouts"):
+            for name in ("Sources", "Tests", "packaging/verify", ".git"):
                 (root / name).mkdir(parents=True)
-            for name in ("Package.swift", "Sources/a.swift", "packaging/verify/window-probe.swift", ".build/checkouts/a.swift"):
+            for name in ("Package.swift", "Sources/a.swift", "packaging/verify/window-probe.swift", ".git/a.swift"):
                 (root / name).write_text("let a = 1\n", encoding="utf-8")
             self.assertEqual(self.checker.not_linted(root), [])
             (root / "Sources/off.swift").write_text("// swift-format-ignore-file\n", encoding="utf-8")
@@ -177,12 +177,14 @@ class LocalCheckTests(unittest.TestCase):
             (root / "Sources/a:1:1: note: x.swift").write_text("", encoding="utf-8")
             (root / "other.swift").write_text("", encoding="utf-8")
             (root / "Sources/upper.SWIFT").write_text("", encoding="utf-8")
-            (root / ".hidden").mkdir()
-            (root / ".hidden/b.swift").write_text("", encoding="utf-8")
+            # The lint comes before the first build in a new copy, so only a commit can have put something there.
+            for name in (".hidden", ".build"):
+                (root / name).mkdir()
+                (root / name / "b.swift").write_text("", encoding="utf-8")
             (root / "packaging/verify/window-probe.swift").unlink()
             problems = self.checker.not_linted(root)
-            self.assertEqual(len(problems), 8, problems)
-            for name in ("upper.SWIFT", ".hidden/b.swift", "off.swift", "link.swift", "Tests/folder", "note: x.swift", "other.swift", "window-probe.swift"):
+            self.assertEqual(len(problems), 9, problems)
+            for name in ("upper.SWIFT", ".build/b.swift", ".hidden/b.swift", "off.swift", "link.swift", "Tests/folder", "note: x.swift", "other.swift", "window-probe.swift"):
                 self.assertTrue(any(name in problem for problem in problems), name)
 
     def test_foreign_text_in_the_record_is_only_text(self) -> None:
@@ -307,6 +309,15 @@ class LocalCheckTests(unittest.TestCase):
             for _ in range(100):
                 os.kill(child, 0)
                 __import__("time").sleep(0.05)
+
+    def test_without_a_list_of_the_programs_every_step_is_ended_itself(self) -> None:
+        steps = [self.step(name, "import os, time; print(os.getpid(), flush=True); time.sleep(60)", seconds=1.5) for name in ("one", "two")]
+        with mock.patch.object(self.checker, "programs", side_effect=subprocess.CalledProcessError(1, "ps")), mock.patch("builtins.print"):
+            results = self.checker.run_together(steps, self.root)
+        for result in results:
+            self.assertTrue(any("did not end" in problem for problem in result.problems), result.problems)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int((self.root / f"{result.name}.log").read_text(encoding="utf-8")), 0)
 
     # MARK: The tests of the checks
 

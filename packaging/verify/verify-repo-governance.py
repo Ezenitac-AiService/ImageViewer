@@ -79,11 +79,13 @@ PACKAGE_PLATFORMS_RE = re.compile(r"\bplatforms:\s*\[(.*?)\]", re.DOTALL)
 # Claims that an older version is *supported*, also an older 27. Statements that it is excluded ("macOS 27.2 이하",
 # "and earlier", "27.0부터 27.2까지") do not match. In doubt it refuses, because a text can say the same in other words.
 OLD_SUPPORT_CLAIM_RE = re.compile(
-    r"(?:최소 `?macOS (?:15|26|27(?:\.[0-2](?:\.\d+)?)?)(?![.\d]))|macOS (?:15|26|27(?:\.[0-2](?:\.\d+)?)?)(?![.\d])\s*(?:\(?(?:Sequoia|Tahoe)\)?)?`?\s*(?:\(`?arm64`?\)\s*)?(?:\+|이상|부터(?![^\n]{0,20}까지)|(?:or|and) (?:later|newer|above)|를 최소|을 최소|is the minimum)"
+    r"(?:최소 `?macOS (?:15|26|27(?:\.[0-2](?:\.\d+)?)?)(?![.\d]))|macOS (?:15|26|27(?:\.[0-2](?:\.\d+)?)?)(?![.\d])\s*(?:\(?(?:Sequoia|Tahoe)\)?)?`?\s*(?:\(`?arm64`?\)\s*)?(?:\+|이상|부터(?!\s*`?(?:macOS )?27\.[0-2](?:\.\d+)?`?까지)|(?:or|and) (?:later|newer|above)|를 최소|을 최소|is the minimum)"
 )
 PLATFORM_CLAIM_DOCS = (*ACTIVE_CLAIM_DOCS, "packaging/release-notes.md.in")
 AVAILABLE_RE = re.compile(r"[#@](?:un)?available\s*\(([^)]{0,500})\)")
-AVAILABLE_MACOS_RE = re.compile(r"\b(?:(?:macOS|OSX)(?:ApplicationExtension)?|anyAppleOS)(?:\s+|\s*,\s*introduced\s*:\s*)(\d+(?:\.\d+)*)")
+# One that this check does not read, because nothing closes it soon.
+AVAILABLE_OPEN_RE = re.compile(r"[#@](?:un)?available\s*\((?![^)]{0,500}\))")
+AVAILABLE_MACOS_RE = re.compile(r"\b(?:(?:macOS|OSX)(?:ApplicationExtension)?|anyAppleOS)(?:\s+|\s*,[^)]*?\bintroduced\s*:\s*)(\d+(?:\.\d+)*)")
 
 # 019 T163, Constitution "Target Devices": the public texts name the Macs that are checked and the one that is not.
 BUG_REPORT, RELEASE_NOTES = ".github/ISSUE_TEMPLATE/bug_report.yml", "packaging/release-notes.md.in"
@@ -185,7 +187,11 @@ def check_platform_baseline(root: pathlib.Path) -> list[str]:
             errors.append(f"Missing plist template: {rel}")
             continue
         try:
-            if len(re.findall(r"<key>\s*LSMinimumSystemVersion\s*</key>", re.sub(r"<!--.*?-->", "", path.read_text(encoding="utf-8"), flags=re.DOTALL))) != 1:
+            text = path.read_text(encoding="utf-8")
+            if "<![CDATA[" in text or "&#" in text:
+                raise ValueError("another way to write a key")
+            first, *others = text.split("<!--")
+            if len(re.findall(r"<key>\s*LSMinimumSystemVersion\s*</key>", first + "".join(part.partition("-->")[2] for part in others))) != 1:
                 raise ValueError("not exactly one")
             found = plistlib.loads(path.read_bytes(), fmt=plistlib.FMT_XML).get("LSMinimumSystemVersion")
         except (ValueError, AttributeError, IndexError, ExpatError) as error:
@@ -194,7 +200,7 @@ def check_platform_baseline(root: pathlib.Path) -> list[str]:
             errors.append(f"{rel}: LSMinimumSystemVersion must be {BASELINE_MIN_OS}, found {found!r}")
 
     bundle_check = root / "packaging/verify/assert-macos-bundle.sh"
-    if bundle_check.exists() and re.findall(r"^\s*EXPECTED_MIN_OS=(.*)$", bundle_check.read_text(encoding="utf-8"), re.MULTILINE) != [f'"{BASELINE_MIN_OS}"']:
+    if bundle_check.exists() and re.findall(r"EXPECTED_MIN_OS=(.*)", bundle_check.read_text(encoding="utf-8")) != [f'"{BASELINE_MIN_OS}"']:
         errors.append(f'packaging/verify/assert-macos-bundle.sh must set EXPECTED_MIN_OS="{BASELINE_MIN_OS}" once')
 
     package_swift = root / "Package.swift"
@@ -218,6 +224,9 @@ def check_platform_baseline(root: pathlib.Path) -> list[str]:
     if sources.is_dir():
         for path in sorted(sources.rglob("*.swift")):
             text = path.read_text(encoding="utf-8")
+            for guard in AVAILABLE_OPEN_RE.finditer(text):
+                errors.append(f"{path.relative_to(root)}:{text.count(chr(10), 0, guard.start()) + 1} has an availability check that is too long to read (FR-003)")
+                break
             for guard in AVAILABLE_RE.finditer(text):
                 for version in AVAILABLE_MACOS_RE.findall(guard.group(1)):
                     # `27.3.0` is `27.3`.

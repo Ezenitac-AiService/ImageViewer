@@ -200,7 +200,7 @@ def not_linted(root: pathlib.Path) -> List[str]:
 
     for folder, folders, files in os.walk(root, onerror=unreadable):
         if folder == str(root):
-            folders[:] = [name for name in folders if name not in (".git", ".build")]
+            folders[:] = [name for name in folders if name != ".git"]
         for name in sorted(folders + files):
             path = pathlib.Path(folder, name)
             place = path.relative_to(root)
@@ -508,9 +508,13 @@ def stop(process: subprocess.Popen) -> None:
     """Ends a process that this command started, with everything below it. The test tool puts its children into
     process groups of their own, so ending one group is not enough."""
     children = collections.defaultdict(list)
-    for line in programs("pid=,ppid=").splitlines():
-        pid, parent = map(int, line.split())
-        children[parent].append(pid)
+    try:
+        for line in programs("pid=,ppid=").splitlines():
+            pid, parent = map(int, line.split())
+            children[parent].append(pid)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        # Then at least the process itself, and the caller goes on with the others.
+        print(f"Could not look for what {process.pid} started; it may still run: {error}", file=sys.stderr)
     below = [process.pid]
     for pid in below:
         below.extend(children[pid])
