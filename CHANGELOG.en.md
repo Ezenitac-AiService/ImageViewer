@@ -33,6 +33,9 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2
 - Reading a QR code or text while moving to the next picture of an archive could show the result of the next picture over the one before. While two pages are shown side by side, recognition is not offered.
 - An address of a QR code whose site is written as a number that hides the real target, such as `http://127.1/`, was also offered for opening. It can now only be copied.
 - When Trash, Move, or Rename failed while a picture was still loading, the picture before it stayed on screen, and an animated picture stopped moving.
+- Animated images (GIF, WebP, and others) inside a `.zip` or `.cbz` showed only their first frame for a moment and then disappeared with an error (`021`). They now keep playing, also in an encrypted archive, and text recognition and QR code reading use the frame that is shown.
+- When a later frame of an animated image was damaged, the whole picture disappeared (`021`). The last frame that could be read now stays, playback stops, and a message gives the error.
+- The start of a WebP file is checked more strictly (`021`). A file that has only the WebP label and no image data is refused before it is decoded.
 
 ## [2.0.0-alpha.1] - 2026-12-25 (Apple Silicon macOS-native Swift 6 cutover & features `008`–`019`)
 

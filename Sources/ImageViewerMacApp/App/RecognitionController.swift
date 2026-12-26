@@ -108,7 +108,8 @@ extension MacViewerModel {
         stopSlideshow()  // the next image would end it
         recognitionKind = kind
         guard let shown = frame.file else { return gallery.post(.recognition, .key(kind.key(for: .failed))) }
-        let source: RecognitionSource = entry.archiveDescriptor.map { .archiveEntry($0, password: activeArchivePassword) } ?? .frame(frame.frameIndex)
+        let source: RecognitionSource = entry.archiveDescriptor.map { .archiveEntry($0, password: activeArchivePassword, frameIndex: frame.frameIndex) }
+            ?? .frame(frame.frameIndex)
         let call = Call(url: entry.url, shown: shown, generationID: frame.metadata.generationID, source: source,
                         limits: ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000))
         let (client, delays) = (isolatedDecoderClient, recognitionDelays)

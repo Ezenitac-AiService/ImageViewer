@@ -27,12 +27,12 @@ private final class RealDecoderTransport: DecoderXPCTransport, @unchecked Sendab
     func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
         throw ViewerError.helperUnavailable
     }
-    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
         let encoded = try JSONEncoder().encode(descriptor)
         return try await withCheckedThrowingContinuation { continuation in
             decoder.decodeArchiveEntry(
                 generationID: generationID, fileHandle: fileHandle, descriptorData: encoded, passwordData: passwordData,
-                maxPixelCount: limits.maxPixelCount, maxOutputBytes: limits.maxAnimationStreamBytes
+                frameIndex: frameIndex, maxPixelCount: limits.maxPixelCount, maxOutputBytes: limits.maxAnimationStreamBytes
             ) { surface, data, _ in
                 guard let surface, let data, let metadata = try? JSONDecoder().decode(DecodedFrameMetadata.self, from: data) else {
                     continuation.resume(throwing: ViewerError.decodeFailed)

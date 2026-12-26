@@ -423,7 +423,7 @@ struct RecognitionFlowTests {
         }
         #expect(await waitUntil { model.currentSurface != nil && model.canRecognize })
         await start(model)
-        guard case .archiveEntry(let entry, let data) = desk.questions[0].source else { return #expect(Bool(false), "not read from the archive") }
+        guard case .archiveEntry(let entry, let data, 0) = desk.questions[0].source else { return #expect(Bool(false), "not read from the archive") }
         #expect(entry.id == "img001.png" && data == password.map { Data($0.utf8) })
         desk.questions[0].answer(.success(.sample("in the archive")))
         #expect(await waitUntil { model.recognizedText?.fullText == "in the archive" })
@@ -449,7 +449,7 @@ struct RecognitionFlowTests {
         #expect(await waitUntil { model.canRecognize })
         await start(model)
         #expect(desk.questions.count == 1)
-        if inArchive, case .archiveEntry(let entry, _) = desk.questions[0].source { #expect(entry.id == "img002.png") }
+        if inArchive, case .archiveEntry(let entry, _, _) = desk.questions[0].source { #expect(entry.id == "img002.png") }
     }
 
     @Test("Two pages side by side offer no recognition, and a result of one page goes when the second one comes (T172)")
@@ -484,6 +484,62 @@ struct RecognitionFlowTests {
         await result(model, "one page")
         turn()
         #expect(model.activeSpread?.isPaired == true && model.recognition == .idle && !model.canRecognize)
+    }
+
+    @Test("An animated image in an archive stands still while it is read and the result is seen, and goes on afterwards (021 T014)",
+          arguments: [nil, "pass 1"] as [String?])
+    func animationInArchive(password: String?) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        try FileManager.default.moveItem(at: try movingImage(f), to: f.a.appendingPathComponent("moving.gif"))
+        let archive = try f.zip(["moving.gif"], password: password)
+        let model = model(f)
+        model.openArchive(url: archive)
+        if let password {
+            #expect(await waitUntil { model.isArchivePasswordPresented })
+            model.submitArchivePassword(password)
+        }
+        #expect(await waitUntil { (model.currentSurface?.frameIndex ?? 0) > 0 })
+        await start(model)
+        let index = try #require(model.currentSurface?.frameIndex)
+        guard case .archiveEntry(_, let data, let read) = desk.questions[0].source else { return #expect(Bool(false), "not read from the archive") }
+        #expect(data == password.map { Data($0.utf8) } && read == index)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(model.currentSurface?.frameIndex == index && model.recognition != .idle)
+        desk.questions[0].answer(.success(.sample("Frame")))
+        #expect(await waitUntil { model.recognizedText != nil })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.currentSurface?.frameIndex == index && model.recognizedText != nil)
+        model.endRecognition()
+        #expect(await waitUntil { model.currentSurface?.frameIndex != index })
+        #expect(model.diagnostic == nil && !model.isArchivePasswordPresented)
+        // QR codes are looked for in the frame that is seen as well.
+        #expect(await waitUntil { (model.currentSurface?.frameIndex ?? 0) > 0 })
+        model.readQRCodes()
+        #expect(await waitUntil { desk.questions.count == 2 })
+        guard case .archiveEntry(_, _, let looked) = desk.questions[1].source else { return #expect(Bool(false), "not read from the archive") }
+        #expect(desk.questions[1].wantsCodes && looked > 0 && looked == model.currentSurface?.frameIndex)
+        model.endRecognition()
+    }
+
+    @Test("The text of an animated image in an archive is that of the frame that is seen (021)", arguments: [nil, "pass 1"] as [String?])
+    func textOfTheFrameInAnArchive(password: String?) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        try FileManager.default.moveItem(at: try movingImage(f), to: f.a.appendingPathComponent("moving.gif"))
+        let model = MacViewerModel(context: f.context, isolatedDecoderClient: RecognitionFlowTransport.Desk(reads: true).client(), trashOperator: f.trash,
+                                   clipboardPresenter: clipboard)
+        defer { model.endSession() }
+        model.openArchive(url: try f.zip(["moving.gif"], password: password))
+        if let password {
+            #expect(await waitUntil { model.isArchivePasswordPresented })
+            model.submitArchivePassword(password)
+        }
+        #expect(await waitUntil { (model.currentSurface?.frameIndex ?? 0) > 0 })
+        let index = try #require(model.currentSurface?.frameIndex)
+        model.recognizeText()
+        #expect(await waitUntil { model.recognizedText != nil || model.recognition == .idle })
+        #expect(model.currentSurface?.frameIndex == index && model.recognizedText?.fullText == "Frame \(index)")
     }
 
     // MARK: Keys

@@ -34,7 +34,7 @@ final class InProcessArchiveTransport: DecoderXPCTransport, @unchecked Sendable 
         }
     }
 
-    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
         throw ViewerError.helperUnavailable
     }
 
@@ -84,7 +84,7 @@ final class InProcessRecognitionTransport: DecoderXPCTransport, @unchecked Senda
         var (frameIndex, descriptor, password): (Int, Data?, Data?) = (0, nil, nil)
         switch source {
         case .frame(let index): frameIndex = index
-        case .archiveEntry(let entry, let data): (descriptor, password) = (try JSONEncoder().encode(entry), data)
+        case .archiveEntry(let entry, let data, let index): (frameIndex, descriptor, password) = (index, try JSONEncoder().encode(entry), data)
         }
         return try await withCheckedThrowingContinuation { continuation in
             call(frameIndex, descriptor, password) { data, code in
@@ -104,6 +104,6 @@ final class InProcessRecognitionTransport: DecoderXPCTransport, @unchecked Senda
     func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult {
         try await base.indexArchive(generationID: generationID, fileHandle: fileHandle, maxEntries: maxEntries, sortMode: sortMode)
     }
-    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.helperUnavailable }
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.helperUnavailable }
     func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.helperUnavailable }
 }

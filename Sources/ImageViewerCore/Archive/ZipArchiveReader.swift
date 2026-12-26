@@ -207,8 +207,10 @@ public enum ZipArchiveReader {
 
         let capOutput = max(1, min(maxOutputBytes, maxEntryUncompressedBytes))
         guard dataOffset <= fileSize,
-              descriptor.compressedSize <= fileSize - dataOffset,
-              descriptor.compressedSize <= UInt64(capOutput + 1024 * 1024) else {
+              descriptor.compressedSize <= fileSize - dataOffset else {
+            throw ArchiveError.corruptArchive
+        }
+        guard descriptor.compressedSize <= UInt64(capOutput + 1024 * 1024) else {
             throw ArchiveError.zipBombExceeded
         }
 
