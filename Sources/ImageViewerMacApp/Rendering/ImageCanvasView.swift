@@ -113,6 +113,7 @@ public struct ImageCanvasView: NSViewRepresentable {
         nsView.onWheelZoom = onWheelZoom
         nsView.onEdgeClick = onEdgeClick
         nsView.contextMenuProvider = contextMenuProvider
+        nsView.reportsPicture = context.environment.wasOpenedByMacOS
         nsView.display(
             image: image,
             surfaceFrame: surfaceFrame,
@@ -212,6 +213,14 @@ public final class CanvasHostNSView: NSView {
         NSMenu.popUpContextMenu(menu, with: event, for: view)
     }
     private var lastContentSize: CGSize = .zero
+    /// `019` T164: a picture drawn from now on gets the entry in the log of the system.
+    var reportsPicture = false {
+        didSet {
+            guard reportsPicture != oldValue else { return }
+            metalRenderer?.pictureWasDrawn = nil
+            if reportsPicture { metalRenderer?.pictureWasDrawn = { FirstPictureLog.shared.pictureWasDrawn() } }
+        }
+    }
 
     public override init(frame frameRect: NSRect) {
         self.metalRenderer = MetalImageRenderer.makeSystemDefault()

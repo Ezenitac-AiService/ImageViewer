@@ -200,7 +200,7 @@ def not_linted(root: pathlib.Path) -> List[str]:
 
     for folder, folders, files in os.walk(root, onerror=unreadable):
         if folder == str(root):
-            folders[:] = [name for name in folders if name not in (".git", ".build")]
+            folders[:] = [name for name in folders if name != ".git"]
         for name in sorted(folders + files):
             path = pathlib.Path(folder, name)
             place = path.relative_to(root)
@@ -271,11 +271,22 @@ def output(command: Sequence[str], root: Optional[pathlib.Path] = None) -> str:
     return subprocess.run(command, cwd=root, check=True, capture_output=True, text=True).stdout.strip("\n")
 
 
+# DEVELOPER_DIR stays, because the record names the Xcode that it chooses.
+FOREIGN = {"IMAGEVIEWER_VERSION", "MACOS_SIGNING_IDENTITY", "SDKROOT", "TOOLCHAINS", "SWIFT_EXEC", "BASH_ENV", "ENV", "CDPATH", "GREP_OPTIONS", "PYTHONPATH",
+           "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "LIBRARY_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX", "CCC_OVERRIDE_OPTIONS",
+           "MACOSX_DEPLOYMENT_TARGET", "SHELLOPTS", "BASHOPTS"}
+
+
 def clean_environment() -> None:
-    """Takes away what the shell or a hook of Git may have set, and what would change the run without a word in the record."""
+    """Takes away what the shell or a hook of Git may have set, and what would change the run without a word in the record. It names what is
+    known to do that. PATH and HOME stay, so this does not stop somebody who controls the shell of the user."""
     for name in list(os.environ):
-        if name.startswith("GIT_") or name in ("IMAGEVIEWER_VERSION", "MACOS_SIGNING_IDENTITY"):
+        if name.startswith(("GIT_", "DYLD_", "BASH_FUNC_")) or name in FOREIGN:
             del os.environ[name]
+    # A hook, a filter, or an attribute in the settings of the user could change the files of the new copy, and Git would not show it. Git
+    # reads the attributes of the user also without the settings, so they need one of their own.
+    os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1",
+                      GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.attributesFile", GIT_CONFIG_VALUE_0=os.devnull)
 
 
 def end_cleanly() -> None:
@@ -508,9 +519,13 @@ def stop(process: subprocess.Popen) -> None:
     """Ends a process that this command started, with everything below it. The test tool puts its children into
     process groups of their own, so ending one group is not enough."""
     children = collections.defaultdict(list)
-    for line in programs("pid=,ppid=").splitlines():
-        pid, parent = map(int, line.split())
-        children[parent].append(pid)
+    try:
+        for line in programs("pid=,ppid=").splitlines():
+            pid, parent = map(int, line.split())
+            children[parent].append(pid)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        # Then at least the process itself, and the caller goes on with the others.
+        print(f"Could not look for what {process.pid} started; it may still run: {error}", file=sys.stderr)
     below = [process.pid]
     for pid in below:
         below.extend(children[pid])
@@ -702,13 +717,16 @@ class Run:
         self.finish(results)
 
     def tests_of_the_checks(self) -> None:
-        """019 T146: `test_*.py` also runs on GitHub, on Linux. `mac_test_*.py` needs tools of macOS or Xcode."""
+        """019 T146: `test_*.py` also runs on GitHub, on Linux. `mac_test_*.py` needs tools of macOS or Xcode. Both side by side, because
+        they wait most of the time and measure nothing."""
+        steps, finished = [], {}
         for name, pattern in [("Tests of the checks", "test_*.py"), ("Tests of the checks that need a Mac", "mac_test_*.py")]:
             if pattern.startswith("mac_") and not list((self.root / "packaging/verify").glob(pattern)):
-                self.finish([Result(name, True, 0, tests=0, empty=True)])
+                finished[name] = Result(name, True, 0, tests=0, empty=True)
                 continue
-            step = self.step(name, [sys.executable, "-m", "unittest", "discover", "-s", "packaging/verify", "-p", pattern])
-            result = run_together([step], self.root)[0]
+            finished[name] = None
+            steps.append((pattern, self.step(name, [sys.executable, "-m", "unittest", "discover", "-s", "packaging/verify", "-p", pattern])))
+        for (pattern, step), result in zip(steps, run_together([step for _, step in steps], self.root)):
             ran = re.findall(r"^Ran (\d+) tests?", step.log.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
             result.tests = int(ran[-1]) if ran else 0
             left_out = re.findall(r"^(?:OK|FAILED) \((.*(?:skipped|expected failures|unexpected successes)=.*)\)$",
@@ -719,9 +737,10 @@ class Run:
             if not result.tests:
                 result.problems.insert(0, f"found no test in {pattern}")
                 result.ok = False
-            self.finish([result])
+            finished[result.name] = result
+        self.finish(list(finished.values()))
 
-    def packaging(self) -> None:
+    def packaging(self, governance: bool = True) -> None:
         """One after another: the later checks look at what the earlier ones made, and do not start without it. A copy whose
         signature failed can still have the identifier of the app in daily use, and its start would empty the saved tabs."""
         failed = set()
@@ -733,6 +752,8 @@ class Run:
             ("Launch", "Copy for the launch", ["bash", "packaging/verify/launch-check.sh", CHECK_COPY, "packaging/verify/reference.png", LAUNCH]),
             ("Launch record", "Launch", [sys.executable, "packaging/verify/e2e-acceptance-check.py", LAUNCH]),
         ]:
+            if name == "Governance" and not governance:
+                continue
             if needs in failed:
                 passed = self.finish([Result(name, False, 0, problems=[f"not started, because this failed: {needs}"])])
             else:

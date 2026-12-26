@@ -278,6 +278,8 @@ public final class MacViewerModel: ObservableObject {
     /// The location that a new tab is going to show when it is first seen, or that could not be opened yet
     /// (`019` T048, T114).
     @Published var madeFor: ClosedTabRecord?
+    /// `macOS` asked the app to open what this window or tab was made for, for example from Finder (`019` T164).
+    @Published var wasOpenedByMacOS = false
     /// The check of that location that this tab waits for.
     var placeCheck: UUID?
     /// That check takes long enough to say so.

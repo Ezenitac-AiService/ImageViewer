@@ -27,7 +27,7 @@ It works in this order. The separation matters: recognition can fail when severa
 | 2. `ImageRecognizerTests` and `AccurateImageRecognizerTests` in all three variants | one after another. Only this run proves the second one, because GitHub cannot run it (R17) |
 | 3. Timing suites (`*PerfTests`, every test with a limit) in all three variants | one after another, nothing else running |
 | 4. All other tests in all three variants | side by side |
-| 5. Governance tests and checks, packaging, bundle and launch check | one after another |
+| 5. Tests of the checks; then the governance check, packaging, bundle and launch check | the two groups of tests side by side, the rest one after another |
 
 The logs and the record are in `.build/local-check`. The command never repeats a failed test. Without it, or to look at a single variant, the same tests run one after another:
 
@@ -55,6 +55,19 @@ Expected: all pass, every test ran once in every variant, no skipped test, and u
 - A large `.zip` that takes more than `1 s` to open, and a small `.zip` with images to damage, both in one folder with other folders (PR ⑥).
 - An image whose name turns the order of the text around: `cp a.png "$(printf 'x\xe2\x80\xaegnp.png')"` in `zsh` (PR ⑦).
 
+## Release file (T148, T164)
+
+The trial builds the present commit as a release, without a tag, and asks GitHub nothing. Run both commands in a terminal on the development Mac, with ImageViewer closed. The second one asks a question that only a person answers, because its start of the
+app can replace the saved windows and tabs of the app in daily use:
+
+```bash
+python3 packaging/verify/release-build.py --try 2.0.0-alpha.2
+python3 packaging/verify/release-check.py dist/release-try
+```
+
+Expected: `PASS`, and `launch-verification-macbook-pro-m5.json` in that folder with `window_onscreen`, `picture_shown`, and `clean_end` all `true`. The check starts a private copy without the mark of a download, so it does not show the warning at the first opening.
+A record that exists already is not replaced. The steps for a real release belong to T158. `--add-records` needs `.build/release-build-records` of the folder in which the release was built, so do not delete `.build` there between the draft and the publication.
+
 ## Daily-use Mac (time and memory limits)
 
 The checks run on the MacBook Neo and are started from the development Mac over SSH (`neo` is the name of the connection in the SSH settings of the development Mac). Ask the user first whether the MacBook Neo is free: other apps closed, the power
@@ -69,6 +82,8 @@ ssh neo 'cd <repository> && git fetch origin && git switch --detach <commit> && 
 Copy only the new record back with `scp` and compare both files. It goes into the text of the pull request, or for a release into the pull request that prepared it, and into `measurements/` with the next pull request; a further commit would have
 no sign-off. Then remove the copy on the MacBook Neo, so that it does not stand in the way of the next checkout, and switch the repository there back to where it was. Never copy or synchronize anything into that repository. When the
 connection was cut, wait until nothing is left there. Without a complete record the run is no result and starts again.
+
+At its end `neo-check.py` packages the app and starts a copy with an identifier of its own, so a window appears there for a moment (T164). The saved windows and tabs of the app in daily use stay.
 
 Uncommitted work can only be tried, in a folder of its own. It gives no record, and its result is called a trial. In the folder of the change on the development Mac:
 

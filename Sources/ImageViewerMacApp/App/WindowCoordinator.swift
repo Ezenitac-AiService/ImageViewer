@@ -74,6 +74,7 @@ final class WindowCoordinator {
         for url in targets.prefix(Self.maxItemsPerRequest) {
             let opensTab = context.settings.settings.finderOpenTarget == .newTab
             let model = opensTab ? openTab(nil)?.model : openWindow()
+            model?.wasOpenedByMacOS = true
             model?.openSelectedURL(url, acquireSecurityScope: true)
         }
         let left = targets.count - Self.maxItemsPerRequest

@@ -3,13 +3,11 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import pathlib
 import plistlib
 import shutil
-import signal
 import subprocess
 import tempfile
 import unittest
@@ -194,38 +192,6 @@ class LintTests(unittest.TestCase):
     def test_a_missing_tool_fails(self) -> None:
         with mock.patch.dict(os.environ, {"PATH": str(self.root)}):
             self.assertFalse(self.lint().ok)
-
-
-class LaunchTests(unittest.TestCase):
-    """The real script with an app that starts, in a folder that a link names and that is not ASCII. Linux shows such a path in another way."""
-
-    def test_finds_and_ends_the_app_in_every_language(self) -> None:
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        root = pathlib.Path(folder.name).resolve()
-        app = root / "한글 é/Some.app"
-        (app / "Contents/MacOS").mkdir(parents=True)
-        (root / "link").symlink_to(app.parent)
-        (root / "programs").mkdir()
-        start = 'program="$(cd "$3" && pwd -P)/Contents/MacOS/ImageViewerMacApp"\nbash -c \'exec -a "$0" /bin/sleep 30\' "$program" >/dev/null 2>&1 &\necho $! > "$NOTE"'
-        for name, code in (("swift", "echo onscreen=1"), ("open", start)):
-            (root / "programs" / name).write_text(f"#!/bin/bash\n{code}\n", encoding="utf-8")
-            (root / "programs" / name).chmod(0o755)
-        for language in ("C", "ko_KR.UTF-8"):
-            with self.subTest(language):
-                environment = {**os.environ, "PATH": f"{root}/programs:{os.environ['PATH']}", "NOTE": str(root / "note"), "LC_ALL": language}
-                result = subprocess.run(["bash", str(FOLDER / "launch-check.sh"), str(root / "link/Some.app"), str(RULES), str(root / "out")],
-                                        capture_output=True, text=True, timeout=60, env=environment)
-                started = int((root / "note").read_text(encoding="utf-8"))
-                try:
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    with self.assertRaises(ProcessLookupError):
-                        os.kill(started, 0)
-                    record = json.loads((root / "out").read_text(encoding="utf-8"))
-                    self.assertRegex(record["mac_model"], r"^Mac\d+,\d+$")
-                finally:
-                    with contextlib.suppress(ProcessLookupError):
-                        os.kill(started, signal.SIGKILL)
 
 
 if __name__ == "__main__":

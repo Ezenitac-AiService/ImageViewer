@@ -1,4 +1,4 @@
-"""The release notes must find the launch record of the release (019 T133)."""
+"""The release notes say only what the records of the checked Macs prove (019 T133, T148)."""
 
 from __future__ import annotations
 
@@ -9,77 +9,95 @@ import sys
 import tempfile
 import unittest
 
+import release_parts as parts
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+PRO, NEO = "Mac17,2", "Mac17,5"
+
+
+def launch(model: str = PRO, **values: object) -> dict:
+    return {"os_version": "27.3.1", "mac_model": model, "arch": "arm64", "signing_mode": "ad-hoc", "launch_method": "launch_services_open_a", "window_onscreen": True,
+            "picture_shown": True, "clean_end": True, "bookmark_persists_across_updates": False, "status": "pass", **values}
 
 
 class ReleaseNotesTests(unittest.TestCase):
-    RECORD = "launch-verification-macos-27-arm64.json"
-
-    def render(self, record: str | None, **values: object) -> str:
+    def run_script(self, records: dict, version: str = "9.9.9") -> tuple:
         with tempfile.TemporaryDirectory() as tmp:
             folder = pathlib.Path(tmp)
-            if record:
-                (folder / record).write_text(json.dumps({"status": "pass", "os_version": "27.3.1", "mac_model": "Mac17,2", **values}), encoding="utf-8")
-            out = folder / "notes.md"
-            subprocess.run([sys.executable, str(ROOT / "packaging/verify/render-release-notes.py"), "9.9.9", tmp, str(out)],
-                           check=True, capture_output=True)
-            return out.read_text(encoding="utf-8")
+            for model, record in records.items():
+                (folder / parts.CHECKED_MACS[model][1]).write_text(record if isinstance(record, str) else json.dumps(record), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(ROOT / "packaging/verify/render-release-notes.py"), version, tmp, str(folder / "notes.md")],
+                                    capture_output=True, text=True, encoding="utf-8")
+            notes = folder / "notes.md"
+            return result, notes.read_text(encoding="utf-8") if notes.exists() else None
 
-    def test_shows_the_result_of_the_record_that_the_release_writes(self) -> None:
-        notes = self.render("launch-verification-macos-27-arm64.json")
-        self.assertRegex(notes, r"MacBook Pro 14-inch \(M5\), macOS 27\.3\.1\*\*: `pass ")
+    def render(self, records: dict) -> str:
+        result, notes = self.run_script(records)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return notes
+
+    def test_shows_the_result_of_both_macs(self) -> None:
+        notes = self.render({PRO: launch(), NEO: launch(NEO, os_version="27.4")})
+        self.assertRegex(notes, r"  - MacBook Pro 14-inch \(M5\): `통과 / pass, macOS 27\.3\.1 ")
+        self.assertRegex(notes, r"  - MacBook Neo: `통과 / pass, macOS 27\.4 ")
         self.assertNotIn("@", notes)
 
-    def test_says_so_when_the_record_is_missing(self) -> None:
-        self.assertRegex(self.render(None), r"unknown Mac, macOS unknown\*\*: `not run \(unverified\)`")
+    def test_a_draft_without_records_says_so(self) -> None:
+        notes = self.render({})
+        self.assertEqual(notes.count("아직 확인하지 않음 / not checked yet"), 2)
+        self.assertNotIn("/ pass", notes)
+        self.assertEqual(self.render({PRO: launch()}).count("not checked yet"), 1)
 
-    def test_names_the_mac_of_the_record(self) -> None:
-        for model, name in (("Mac17,5", "MacBook Neo"), ("Mac99,1", "unknown Mac"), (None, "unknown Mac")):
-            self.assertIn(f"launch check, {name}, macOS 27.3.1**: `pass ", self.render(self.RECORD, mac_model=model))
-
-    def test_takes_no_other_text_from_the_record(self) -> None:
-        bad = "27.3\n# Fake [a](https://example.com) @LAUNCH_STATUS@"
-        for values in ({"os_version": bad}, {"status": bad}, {"mac_model": bad}, {"os_version": ["27.3"]}, {"os_version": "٢٧.٣"}):
-            notes = self.render(self.RECORD, **values)
-            for part in ("Fake", "example.com", "@LAUNCH", "٢", "['"):
+    def test_nothing_else_reads_as_passed(self) -> None:
+        bad = "27.3\n# Fake [a](https://example.com) @VERSION@"
+        cases = [launch(**{name: value}) for name in parts.PROVEN for value in (False, None, "true", 1)]
+        cases += [launch(status="fail"), launch(os_version=bad), launch(os_version=["27.3"]), launch(os_version="٢٧.٣"), launch(status=bad), launch(mac_model=bad),
+                  launch(NEO), launch(note=bad), {"status": "pass"}, [], "damaged", "[" * 100_000, json.dumps(launch()).replace('"status"', '"status": "fail", "status"')]
+        for record in cases:
+            notes = self.render({PRO: record})
+            self.assertIn("MacBook Pro 14-inch (M5): `NOT VERIFIED", notes, str(record)[:200])
+            for part in ("Fake", "example.com", "@VERSION", "٢"):
                 self.assertNotIn(part, notes)
-            self.assertIn("unknown", notes)
-        self.assertIn("NOT VERIFIED (fail)", self.render(self.RECORD, status="fail"))
+
+    def test_refuses_another_signature_than_the_one_the_text_describes(self) -> None:
+        for model in (PRO, NEO):
+            for mode in ("developer-id", ["ad-hoc"], {}):
+                result, notes = self.run_script({model: launch(model, signing_mode=mode)})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("FAIL: release-notes.md.in", result.stderr)
+                self.assertIsNone(notes)
+
+    def test_refuses_a_version_that_is_none(self) -> None:
+        self.assertNotEqual(self.run_script({}, "1.0.0) [a](https://example.com")[0].returncode, 0)
+
+    def test_says_who_built_the_file_and_what_nobody_proves(self) -> None:
+        notes = self.render({})
+        for text in ("관리자의 Mac에서 만들었습니다", "독립적으로 증명하는 곳은 없습니다", "built on the Mac of the maintainer", "No independent party proves"):
+            self.assertIn(text, notes)
 
     def test_names_the_minimum_and_the_macs(self) -> None:
-        notes = self.render(None)
+        notes = self.render({})
         for text in ("macOS 27.3 이상", "macOS 27.3 or later", "MacBook Neo", "MacBook Air (M5)", "not checked on a MacBook Air", "2.0.0-alpha.1", "macOS 27.0–27.2"):
             self.assertIn(text, notes)
 
     def test_names_what_is_no_longer_supported_and_what_users_can_keep(self) -> None:
-        notes = self.render(None)
+        notes = self.render({})
         self.assertIn("macOS 26 Tahoe and earlier", notes)
         self.assertIn("last published release", notes)
 
     def test_says_how_to_open_an_app_that_is_not_notarized(self) -> None:
-        notes = self.render(None)
+        notes = self.render({})
         for text in ("공증하지 않았습니다", "not notarized", "그래도 열기", "Open Anyway",
                      "/blob/v9.9.9/docs/FIRST_LAUNCH.md", "/blob/v9.9.9/docs/FIRST_LAUNCH.en.md", "/blob/v9.9.9/CHANGELOG.md"):
             self.assertIn(text, notes)
 
-    def test_refuses_another_signature_than_the_one_the_text_describes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            folder = pathlib.Path(tmp)
-            record = {"status": "pass", "signing_mode": "developer-id"}
-            (folder / "launch-verification-macos-27-arm64.json").write_text(json.dumps(record), encoding="utf-8")
-            result = subprocess.run([sys.executable, str(ROOT / "packaging/verify/render-release-notes.py"), "9.9.9", tmp, str(folder / "notes.md")],
-                                    capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("developer-id", result.stderr)
-            self.assertFalse((folder / "notes.md").exists())
-
     def test_names_what_no_person_has_checked(self) -> None:
-        notes = self.render(None)
+        notes = self.render({})
         for text in ("Not checked by a person", "VoiceOver", "HDR", "network volume", "clean Mac"):
             self.assertIn(text, notes)
 
     def test_does_not_announce_the_isolated_decoder_as_future_work(self) -> None:
-        notes = self.render(None)
+        notes = self.render({})
         self.assertIn("DecoderService.xpc", notes)
         self.assertNotIn("예정", notes)
 

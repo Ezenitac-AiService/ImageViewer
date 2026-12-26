@@ -50,7 +50,7 @@ class NeoCheckTests(unittest.TestCase):
             texts = [(folder / f"macbook-neo-{commit[:7]}{end}.md").read_text(encoding="utf-8") for end in ("", "-2")]
             self.assertIn("PASS", texts[0].splitlines()[0])
             self.assertIn("FAIL", texts[1].splitlines()[0])
-            for part in ("Build, normal", "Text recognition, normal", "Timing tests, normal", "All other tests, normal", "Packaging", "switch", "In the packaged app"):
+            for part in ("Build, normal", "Text recognition, normal", "Timing tests, normal", "All other tests, normal", "Packaging", "Bundle and entitlements", "Copy for the launch", "Launch", "Launch record", "switch", "In the packaged app"):
                 self.assertIn(part, texts[0])
             calls = project.calls.read_text(encoding="utf-8")
             self.assertEqual(calls.count(" build "), 2)
