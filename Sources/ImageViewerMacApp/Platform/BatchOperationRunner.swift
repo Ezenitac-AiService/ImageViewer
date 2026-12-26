@@ -68,7 +68,7 @@ public final class BatchOperationRunner: ObservableObject {
             guard !isRunning, !idleWaiters.isEmpty else { return }
             let waiters = idleWaiters
             idleWaiters = []
-            waiters.forEach { $0.resume() }
+            for waiter in waiters { waiter.resume() }
         }
     }
     /// Items put back so far while a cancelled or failed batch rolls back (T101).

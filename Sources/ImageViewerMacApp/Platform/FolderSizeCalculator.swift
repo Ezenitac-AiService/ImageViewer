@@ -72,9 +72,9 @@ public enum FolderSizeCalculator {
     }
 }
 
-private extension Task where Failure == Error {
+extension Task where Failure == Error {
     /// Awaits the value and forwards the caller's cancellation into the detached task.
-    func valueWithCancellation() async throws -> Success {
+    fileprivate func valueWithCancellation() async throws -> Success {
         try await withTaskCancellationHandler {
             try await value
         } onCancel: {

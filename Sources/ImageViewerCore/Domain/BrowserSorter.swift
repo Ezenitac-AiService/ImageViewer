@@ -65,7 +65,7 @@ public enum BrowserSorter {
             case (nil, nil): return nameTie
             case (nil, _): return false        // untagged always last
             case (_, nil): return true
-            case let (lr?, rr?):
+            case (let lr?, let rr?):
                 if lr != rr { return ascending ? lr < rr : lr > rr }
                 if lhs.tags.count != rhs.tags.count { return lhs.tags.count > rhs.tags.count }
                 return nameTie
@@ -79,7 +79,7 @@ public enum BrowserSorter {
         case (nil, nil): return nil
         case (nil, _): return false
         case (_, nil): return true
-        case let (l?, r?):
+        case (let l?, let r?):
             if l == r { return nil }
             return ascending ? l < r : l > r
         }

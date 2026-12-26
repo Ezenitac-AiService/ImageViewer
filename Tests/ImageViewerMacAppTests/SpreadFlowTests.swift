@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 import ImageViewerCore
-@testable import ImageViewerMacApp
 import Testing
+@testable import ImageViewerMacApp
 
 @Suite("Two-Page Spread Flow & Tab Isolation")
 @MainActor

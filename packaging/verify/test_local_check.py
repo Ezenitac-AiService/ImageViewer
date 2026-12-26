@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import json
 import os
 import pathlib
+import re
 import shutil
 import signal
 import subprocess
@@ -119,6 +122,107 @@ class LocalCheckTests(unittest.TestCase):
     def test_a_run_without_a_report_is_a_failure(self) -> None:
         self.assertTrue(self.checker.compare([OTHER], self.root / "none.xml"))
 
+    # MARK: The lint and the warnings of the compiler
+
+    def lint(self, text: str, own=None, defaults=None) -> tuple:
+        rules = {"OrderedImports": True, "DoNotUseSemicolons": True, "NeverForceUnwrap": False}
+        own = {**rules, "DoNotUseSemicolons": False} if own is None else own
+        return self.checker.lint_problems(text, json.dumps({"rules": own}), json.dumps({"rules": rules if defaults is None else defaults}), pathlib.Path("/copy"))
+
+    LAYOUT = "/copy/Sources/a.swift:1:1: warning: [Indentation] indent by 4 spaces\n"
+
+    def test_counts_differences_in_layout_and_fails_for_every_other_finding(self) -> None:
+        self.assertEqual(self.lint(self.LAYOUT * 2), ([], 2))
+        finding = "/copy/Sources/a.swift:2:1: warning: [OrderedImports] sort import statements\n"
+        note = "/copy/Sources/a.swift:3:1: note: add it here\n"
+        self.assertEqual(self.lint(self.LAYOUT + finding * 2 + note), (["Sources/a.swift:2:1: warning: [OrderedImports] sort import statements"], 1))
+        for other in ("/copy/a.swift:1:11: error: expected ')'\n", "/copy/a.swift:1:1: error: [Indentation] a\n", "Unable to open\n"):
+            self.assertEqual(len(self.lint(self.LAYOUT + other)[0]), 1, other)
+
+    def test_a_linter_that_says_nothing_is_a_failure(self) -> None:
+        self.assertEqual(len(self.lint("")[0]), 1)
+        self.assertEqual(self.checker.lint_problems(self.LAYOUT, "{", "{}", self.root)[1], 0)
+        self.assertEqual(len(self.checker.lint_problems(self.LAYOUT, "{", "{}", self.root)[0]), 1)
+
+    def test_every_rule_is_named_and_none_is_off_without_a_reason(self) -> None:
+        own = {"OrderedImports": True, "DoNotUseSemicolons": False, "NeverForceUnwrap": False}
+        for change, words in (({"OrderedImports": None}, "does not name the rule OrderedImports"), ({"NeverForceUnwrap": None}, "does not name"),
+                              ({"OrderedImports": False}, "without a reason"), ({"Other": True}, "does not know: Other")):
+            rules = {rule: on for rule, on in {**own, **change}.items() if on is not None}
+            problems = self.lint(self.LAYOUT, own=rules)[0]
+            self.assertTrue(len(problems) == 1 and words in problems[0], problems)
+
+    def test_a_configuration_in_another_form_is_a_failure_and_no_crash(self) -> None:
+        rules = json.dumps({"rules": {"OrderedImports": True}})
+        for own in ('{"rules": ["OrderedImports"]}', '{"rules": null}', "[]", "[" * 100_000, '{"rules": {"OrderedImports": 0}}',
+                    '{"rules": {"OrderedImports": false, "OrderedImports": true}}'):
+            problems = self.checker.lint_problems(self.LAYOUT, own, rules, pathlib.Path("/copy"))[0]
+            self.assertEqual(len(problems), 1, own[:80])
+
+    def test_a_name_that_looks_like_a_finding_hides_nothing(self) -> None:
+        for name in ("a:1:1: note: x.swift", "a:1:1: warning: [Indentation] x.swift"):
+            self.assertEqual(len(self.lint(f"{self.LAYOUT}/copy/Sources/{name}:2:1: warning: [OrderedImports] sort\n")[0]), 1, name)
+
+    def test_finds_what_the_linter_does_not_look_at(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for name in ("Sources", "Tests", "packaging/verify", ".build/checkouts"):
+                (root / name).mkdir(parents=True)
+            for name in ("Package.swift", "Sources/a.swift", "packaging/verify/window-probe.swift", ".build/checkouts/a.swift"):
+                (root / name).write_text("let a = 1\n", encoding="utf-8")
+            self.assertEqual(self.checker.not_linted(root), [])
+            (root / "Sources/off.swift").write_text("// swift-format-ignore-file\n", encoding="utf-8")
+            (root / "Sources/link.swift").symlink_to(root / "Package.swift")
+            (root / "Tests/folder").symlink_to(root / "Sources")
+            (root / "Sources/a:1:1: note: x.swift").write_text("", encoding="utf-8")
+            (root / "other.swift").write_text("", encoding="utf-8")
+            (root / "Sources/upper.SWIFT").write_text("", encoding="utf-8")
+            (root / ".hidden").mkdir()
+            (root / ".hidden/b.swift").write_text("", encoding="utf-8")
+            (root / "packaging/verify/window-probe.swift").unlink()
+            problems = self.checker.not_linted(root)
+            self.assertEqual(len(problems), 8, problems)
+            for name in ("upper.SWIFT", ".hidden/b.swift", "off.swift", "link.swift", "Tests/folder", "note: x.swift", "other.swift", "window-probe.swift"):
+                self.assertTrue(any(name in problem for problem in problems), name)
+
+    def test_foreign_text_in_the_record_is_only_text(self) -> None:
+        bad = "x` </code></details> @someone | \x1b[2J \u202e /Users/someone/b " + "y" * 1_000
+        row = self.checker.Row(bad, 1, 2, "ms", [1], 1)
+        text = self.checker.record({}, [self.checker.Result("Lint", False, 1, problems=[bad])], {"normal": [row]}, [bad])
+        for part in ("\x1b", "\u202e", "/Users/", "y" * 500):
+            self.assertNotIn(part, text)
+        # What is left stands in a pair of backticks of its own, where GitHub shows no link, no picture, and no name.
+        lines = [line for line in text.splitlines() if "@someone" in line]
+        self.assertEqual(len(lines), 3)
+        for line in lines:
+            self.assertEqual(line.count("`"), 2, line)
+            self.assertNotIn("@someone", re.sub(r"`[^`]*`", "", line))
+        self.assertEqual([line.count("|") for line in lines if line.startswith("| ")], [6])
+
+    def test_a_long_list_in_the_record_is_cut(self) -> None:
+        many = [f"place {index}" for index in range(100_000)]
+        text = self.checker.record({}, [self.checker.Result("Lint", False, 1, problems=many)], {}, many)
+        self.assertLess(len(text), 10_000)
+        self.assertEqual(text.count("and 99950 more"), 2)
+        self.assertIn("Warnings of the compiler: 100000<", text)
+
+    def test_a_line_full_of_unfinished_links_takes_no_time(self) -> None:
+        started = time.monotonic()
+        self.checker.compiler_warnings("\x1b]8;;" * 40_000, pathlib.Path("/copy"))
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_a_warning_names_no_folder_of_this_mac(self) -> None:
+        log = "/copy/a.swift:7:3: warning: also in /copy/Sources/b.swift\n"
+        self.assertEqual(self.checker.compiler_warnings(log, pathlib.Path("/copy")), ["a.swift:7: also in Sources/b.swift"])
+
+    def test_lists_the_warnings_of_the_compiler_once_and_without_the_folder(self) -> None:
+        log = ("/copy/Sources/a.swift:7:3: \x1b[1;33mwarning: \x1b[1;39mold\x1b[0;0m [#\x1b]8;;https://x\x1b\\Old\x1b]8;;\x1b\\]\n"
+               "  7 | warning: no line of the compiler\nBuild complete!\n")
+        warnings = self.checker.compiler_warnings(log, pathlib.Path("/copy"))
+        self.assertEqual(warnings, ["Sources/a.swift:7: old [#Old]"])
+        self.assertIn("compiler: 1", self.checker.record({}, [self.checker.Result("Lint", True, 1, note="2 places")], {}, warnings))
+        self.assertIn("pass, 2 places", self.checker.record({}, [self.checker.Result("Lint", True, 1, note="2 places")], {}))
+
     # MARK: Measured values
 
     def test_reads_values_and_the_attempt_that_met_the_limit(self) -> None:
@@ -144,6 +248,22 @@ class LocalCheckTests(unittest.TestCase):
         output = self.checker.read_values(f"PERF | {NESTED} | none | checks the measuring itself\n")
         self.assertEqual(self.checker.without_value([NESTED], output), [])
         self.assertEqual(output.values, [])
+
+    def test_a_unit_that_no_test_uses_is_a_damaged_value(self) -> None:
+        for unit in ("ms @someone [a](https://example.com)", "\x1b[2J", ""):
+            output = self.checker.read_values(f"PERF | {TIMING} | switch | 1 | 2 | {unit} | 1\n")
+            self.assertEqual((len(output.damaged), output.values), (1, []), unit)
+
+    def test_a_long_table_in_the_record_is_cut(self) -> None:
+        rows = [self.checker.Row(f"value {index}", 1, 2, "ms", [1.0] * 1_000, 1) for index in range(10_000)]
+        text = self.checker.record({}, [self.checker.Result("Timing", True, 1)], {"normal": rows})
+        self.assertLess(len(text), 50_000)
+        self.assertIn("\nand 9950 more", text)
+
+    def test_a_failed_test_comes_before_all_that_did_not_run(self) -> None:
+        problems = self.compare([NESTED, *(f"A.B/t{index}()" for index in range(100))], xunit(NESTED, failed=NESTED))
+        self.assertEqual((len(problems), problems[0]), (101, f"failed: {NESTED}"))
+        self.assertIn(NESTED, self.checker.record({}, [self.checker.Result("Other", False, 1, problems=problems)], {}))
 
     def test_a_damaged_value_line_is_an_error(self) -> None:
         output = self.checker.read_values(f"PERF | {TIMING} | switch | fast | 100.0 | ms | 1\n")
@@ -259,8 +379,9 @@ MAC = {"macOS": "27.3.1 (26D70)", "Xcode": "27.3 27C47", "Swift": "Apple Swift v
 
 def default_signals() -> None:
     """For a program that a test starts. `nohup` and a shell in the background pass on that they ignore some."""
-    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
         signal.signal(number, signal.SIG_DFL)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 class ProjectTests(unittest.TestCase):
@@ -328,7 +449,7 @@ class ProjectTests(unittest.TestCase):
         parts = {"Text recognition": f"--filter {recognition}", "Timing tests": f"--filter {timing} --skip {recognition}",
                  "All other tests": f"--skip {recognition} --skip {timing}"}
         checks = ["Tests of the checks", "Governance", "Packaging", "Bundle and entitlements", "Copy for the launch", "Launch", "Launch record"]
-        self.assertEqual(together, [[f"Build, {name}" for name in options],
+        self.assertEqual(together, [["Lint"], [f"Build, {name}" for name in options],
                                     *[[f"{part}, {name}"] for part in ("Text recognition", "Timing tests") for name in options],
                                     [f"All other tests, {name}" for name in options], *[[name] for name in checks]])
         commands = {step.name: " ".join(step.command) for step in steps}
@@ -337,8 +458,32 @@ class ProjectTests(unittest.TestCase):
             for part, selection in parts.items():
                 report = next(step.log for step in steps if step.name == f"{part}, {name}").with_suffix(".xml")
                 self.assertEqual(commands[f"{part}, {name}"], f"swift test --skip-build --no-parallel {selection} --xunit-output {report} {option}{swift_6}")
+        self.assertEqual(commands["Lint"], "swift format lint --recursive --parallel --no-color-diagnostics --configuration .swift-format Sources Tests Package.swift packaging/verify/window-probe.swift")
         self.assertTrue(commands["Governance"].endswith(" packaging/verify/verify-repo-governance.py"))
         self.assertTrue(commands["Launch record"].endswith(f" packaging/verify/e2e-acceptance-check.py {self.checker.LAUNCH}"))
+
+    def test_a_finding_of_the_linter_fails_the_run_before_the_builds(self) -> None:
+        self.stand_in("FINDS", "OrderedImports")
+        self.assertEqual(self.full_run(), 1)
+        self.assertIn("Sources/a.swift:1:1: warning: [OrderedImports]", self.record())
+        self.assertNotIn(str(self.temporary), self.record())
+        self.assertFalse(any("build" in call.split()[1:] for call in self.calls()))
+
+    def test_a_linter_that_crashes_after_a_line_fails_the_run(self) -> None:
+        self.stand_in("CRASHES", "yes")
+        self.assertEqual(self.full_run(), 1)
+        self.assertIn("exit code", self.record())
+
+    def test_the_record_lists_the_warnings_of_the_compiler(self) -> None:
+        self.stand_in("WARNS", "old")
+        self.assertEqual(self.full_run(), 0)
+        self.assertIn("Warnings of the compiler: 1<", self.record())
+        self.assertIn("- `Sources/a.swift:7: old`", self.record())
+
+    def test_a_missing_configuration_of_the_linter_fails_the_run(self) -> None:
+        self.project.git("rm", "--quiet", ".swift-format")
+        self.project.commit()
+        self.assertEqual(self.full_run(), 1)
 
     def test_a_test_that_did_not_run_fails_the_run(self) -> None:
         self.stand_in("OMITS", stand_ins.TESTS[2])
@@ -665,6 +810,13 @@ class ProjectTests(unittest.TestCase):
                 self.assertEqual(len(told), 1 if newest is self.BEGUN else 0)
                 self.assertEqual("NOT signed off" in said, not expected)
 
+    def test_a_status_that_is_gone_is_not_called_another_result(self) -> None:
+        result, said, _ = self.sign(lambda *arguments: [])
+        self.assertFalse(result)
+        self.assertIn("NOT signed off", said)
+        self.assertIn("no result", said)
+        self.assertNotIn("None", said)
+
     def test_an_end_from_outside_during_the_wait_says_that_nothing_is_signed(self) -> None:
         def ended(*_):
             raise KeyboardInterrupt
@@ -702,7 +854,19 @@ class ProjectTests(unittest.TestCase):
         self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))
         waits = self.folder / "waits"
         self.stand_in("WAITS", str(waits))
-        for number, send in ((signal.SIGTERM, os.kill), (signal.SIGHUP, os.kill), (signal.SIGHUP, os.killpg), (signal.SIGTERM, os.killpg), (signal.SIGINT, os.killpg)):
+        # The `ps` of Linux ends at SIGHUP and SIGTERM also when it was started with both ignored, and a program in Go, as `gh` is, at SIGTERM.
+        for name, program in (("ps", shutil.which("ps")), ("gh", self.project.programs / "gh.real")):
+            path = self.project.programs / name
+            if path.exists():
+                path.rename(program)
+            wrapper = self.project.programs / f"{name}-ends-at-a-signal.py"
+            wrapper.write_text("import os, signal, sys, time\nnumbers = signal.SIGHUP, signal.SIGTERM\nfor number in numbers:\n"
+                               "    signal.signal(number, lambda *_: os._exit(1))\ntime.sleep(0.2)\nfor number in numbers:\n"
+                               f"    signal.signal(number, signal.SIG_IGN)\nos.execv({str(program)!r}, sys.argv)\n", encoding="utf-8")
+            path.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{wrapper}" "$@"\n', encoding="utf-8")
+            path.chmod(0o755)
+        for number, send in ((signal.SIGTERM, os.kill), (signal.SIGHUP, os.kill), (signal.SIGHUP, os.killpg), (signal.SIGTERM, os.killpg), (signal.SIGINT, os.killpg),
+                             (signal.SIGQUIT, os.killpg)):
             with self.subTest(number=number, send=send.__name__):
                 waits.write_text("", encoding="utf-8")
                 process = self.command("--sign-off")
@@ -710,9 +874,16 @@ class ProjectTests(unittest.TestCase):
                     if len(waits.read_text(encoding="utf-8").splitlines()) == 3 or process.poll() is not None:
                         break
                     time.sleep(0.05)
-                send(process.pid, number)
-                process.communicate(timeout=30)
+                # Somebody who presses Ctrl-C presses it again, also while this command tells GitHub that the run has failed.
+                for _ in range(600):
+                    if process.poll() is not None:
+                        break
+                    with contextlib.suppress(ProcessLookupError, PermissionError):
+                        send(process.pid, number)
+                    time.sleep(0.05)
+                errors = process.communicate(timeout=30)[1]
                 self.assertNotEqual(process.returncode, 0)
+                self.assertNotIn("GitHub gave no usable answer", errors)
                 self.assertEqual(self.project.statuses(self.head())[0]["state"], "failure")
                 self.assertEqual(list(self.temporary.iterdir()), [])
                 children = [int(line) for line in waits.read_text(encoding="utf-8").splitlines()]
@@ -724,12 +895,13 @@ class ProjectTests(unittest.TestCase):
                             time.sleep(0.05)
 
     def test_a_second_signal_does_not_disturb_the_end_and_an_ignored_one_stays_ignored(self) -> None:
-        for number in (signal.SIGTERM, signal.SIGHUP):
+        numbers = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT)
+        for number in numbers:
             self.addCleanup(signal.signal, number, signal.signal(number, signal.SIG_DFL))
         self.checker.end_cleanly()
-        with self.assertRaises(SystemExit):
-            signal.getsignal(signal.SIGHUP)(signal.SIGHUP, None)
-        self.assertEqual([signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)], [signal.SIG_IGN] * 2)
+        with self.assertRaises(SystemExit), mock.patch.object(os, "write"):
+            signal.getsignal(signal.SIGINT)(signal.SIGINT, None)
+        self.assertEqual([signal.getsignal(number) for number in numbers], [signal.SIG_IGN] * 4)
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
         self.checker.end_cleanly()
         self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
@@ -769,6 +941,39 @@ class ProjectTests(unittest.TestCase):
                         time.sleep(0.05)
                 self.assertFalse((self.folder / "out").exists())
                 self.assertIsNone(older.poll())
+
+    def test_the_launch_check_takes_only_the_app_that_it_started(self) -> None:
+        """With the real script, and an app that does not start. Neither one that ran before nor a program that only names the app is its app."""
+        app = self.folder / "Some.app"
+        program = f"{app}/Contents/MacOS/ImageViewerMacApp"
+        (app / "Contents/MacOS").mkdir(parents=True)
+        for name, code in (("sw_vers", "echo 27"), ("codesign", "true"), ("swift", "echo onscreen=1"), ("seq", "echo 1"),
+                           ("sleep", "exec /bin/sleep 0.01"), ("open", '[ -z "$NAMES" ] || { bash -c "$NAMES" >/dev/null 2>&1 & }\n/bin/sleep 0.3')):
+            (self.project.programs / name).write_text(f"#!/bin/bash\n{code}\n", encoding="utf-8")
+            (self.project.programs / name).chmod(0o755)
+        script = pathlib.Path(__file__).with_name("launch-check.sh")
+        note = self.folder / "other"
+        cases = {"ran before": "", "names it": f"echo $$ > '{note}'; exec '{sys.executable}' -c 'import time; time.sleep(60)' '{program}'"}
+        for case, names in cases.items():
+            with self.subTest(case):
+                note.unlink(missing_ok=True)
+                before = None if names else subprocess.Popen([program, "60"], executable="/bin/sleep")
+                try:
+                    result = subprocess.run(["bash", str(script), str(app), str(self.root / "source"), str(self.folder / "out")],
+                                            capture_output=True, text=True, timeout=30, env={**os.environ, "NAMES": names})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("did not start", result.stderr)
+                    if before:
+                        self.assertIsNone(before.poll())
+                    else:
+                        os.kill(int(note.read_text(encoding="utf-8")), 0)
+                finally:
+                    if before:
+                        before.kill()
+                        before.wait()
+                    elif note.exists():
+                        with contextlib.suppress(ProcessLookupError):
+                            os.kill(int(note.read_text(encoding="utf-8")), signal.SIGKILL)
 
     def test_nothing_of_the_shell_changes_the_app_without_a_word(self) -> None:
         names = {"GIT_DIR": "a", "GIT_NO_REPLACE_OBJECTS": "1", "IMAGEVIEWER_VERSION": "9.9.9", "MACOS_SIGNING_IDENTITY": "a"}

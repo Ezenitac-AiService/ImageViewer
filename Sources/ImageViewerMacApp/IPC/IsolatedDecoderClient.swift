@@ -1,6 +1,6 @@
 import Foundation
-import ImageViewerCore
 import IOSurface
+import ImageViewerCore
 
 /// Narrow transport abstraction enabling deterministic fault-injection testing of
 /// `IsolatedDecoderClient` without mocking owned domain logic (`Constitution IV`).

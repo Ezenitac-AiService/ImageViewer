@@ -178,7 +178,8 @@ struct QRCodeFlowTests {
     @Test("The address goes to the default browser by name, never to the app of the site; no browser and a refusal are failures")
     func defaultBrowser() async throws {
         let (address, browser) = (try #require(URL(string: "https://numbers.apple.com/a?b=c")), URL(fileURLWithPath: "/Applications/Browser.app"))
-        var asked: [URL] = [], launched: [[URL]] = []
+        var asked: [URL] = []
+        var launched: [[URL]] = []
         var system = SystemWebAddressOpener(application: { asked.append($0); return browser }, launch: { launched.append([$0, $1]) })
         #expect(await system.open(address))
         #expect(launched == [[address, browser]])

@@ -8,7 +8,7 @@ struct FuzzAndRegressionTests {
     func fuzzMagicBytes() {
         var state: UInt64 = 0x5EED_CAFE_1234_5678
         func nextByte() -> UInt8 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return UInt8((state >> 32) & 0xFF)
         }
 

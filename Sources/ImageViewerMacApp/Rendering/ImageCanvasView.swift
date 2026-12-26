@@ -1,9 +1,9 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import IOSurface
 import ImageIO
 import ImageViewerCore
-import IOSurface
 import MetalKit
 import SwiftUI
 

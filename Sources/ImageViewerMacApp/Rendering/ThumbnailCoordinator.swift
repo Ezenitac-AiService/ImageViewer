@@ -1,9 +1,9 @@
-import AppKit
 import AVFoundation
+import AppKit
 import CoreGraphics
 import Foundation
-import ImageViewerCore
 import IOSurface
+import ImageViewerCore
 
 /// Manages lazy, bounded, fault-isolated thumbnail decoding for the bottom strip (`010-thumbnail-strip`).
 ///

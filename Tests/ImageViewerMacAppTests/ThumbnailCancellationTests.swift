@@ -299,7 +299,8 @@ struct ThumbnailCancellationTests {
             for name in ["1.png", "2.png"] { try png.write(to: dir.appendingPathComponent(name)) }
         }
         let model = MacViewerModel(settingsStore: SettingsStore(fileURL: f.dir.appendingPathComponent("settings.json")))
-        let folderC = f.dir.appendingPathComponent("C"), folderD = f.dir.appendingPathComponent("D")
+        let folderC = f.dir.appendingPathComponent("C")
+        let folderD = f.dir.appendingPathComponent("D")
         model.session = ViewerSession(accessMode: .folder(rootURL: folderC, bookmarkState: .active), entries: Self.entries(in: folderC), currentIndex: 0)
         let window = browser
             ? host(ThumbnailBrowserView(model: model, coordinator: f.coordinator))
