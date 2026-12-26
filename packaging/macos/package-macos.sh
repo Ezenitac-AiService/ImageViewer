@@ -26,7 +26,8 @@ BIN_PATH="${BIN_DIR}/ImageViewerMacApp"
 XPC_BIN_PATH="${BIN_DIR}/ImageViewerDecoderService"
 RES_BUNDLE="${BIN_DIR}/ImageViewer_ImageViewerMacApp.bundle"
 
-rm -rf "${APP_DIR}" "${DMG_PATH}"
+# Also what the local full run left beside its app: they name a commit and a launch that are not those of the new app.
+rm -rf "${APP_DIR}" "${DMG_PATH}" "${BUILD_DIR}/ImageViewer-commit.txt" "${BUILD_DIR}/launch-verification-local.json"
 mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources" "${XPC_DIR}/Contents/MacOS"
 
 cp "${BIN_PATH}" "${APP_DIR}/Contents/MacOS/ImageViewerMacApp"

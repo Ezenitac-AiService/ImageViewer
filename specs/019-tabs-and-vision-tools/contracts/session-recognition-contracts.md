@@ -91,7 +91,9 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
 - A refused file command shows the reason that holds: another window changes files, an archive is being opened, or the list is being
   updated. It can be read in fullscreen too, also while the toolbar is hidden.
 - The text of the message bar has a contrast of at least `4.5:1` in both appearances, in the window and over any picture in fullscreen. A message stays
-  until it is closed with its button or replaced, or until another picture or a later command takes it away, as before. In fullscreen it lies below the `12 pt` at the top edge that show the
+  until it is closed with its button or replaced, or until a picture that the user opens or a later command takes it away, as before. A picture whose decoding began before the message, and one that
+  comes by itself (slideshow, changed list, tab that is shown again), do not take it away. If such a picture cannot be shown, its error waits and appears when the message is gone, as long as the picture is still the current one.
+  The error of a picture goes as soon as that picture is no longer the current one, also when no picture follows. In fullscreen it lies below the `12 pt` at the top edge that show the
   toolbar, covers neither the lock indicator nor the Info HUD, and lets the pointer through beside it.
 - Every message of the message bar is announced by VoiceOver once each time an action causes it, also when the text is the same as before.
   Drawing it again or changing the language announces nothing, and neither does a picture that the slideshow shows by itself. A message of a hidden tab is announced when the tab is shown, if it is still there.

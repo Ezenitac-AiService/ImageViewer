@@ -79,12 +79,15 @@ struct ViewerCommands: Commands {
         }
         CommandMenu(text("menu.title.navigation")) {
             Group {
-                Button(text("menu.previous")) { Task { await model.navigateItem(.previous) } }
+                Button(text("menu.previous")) { Task { await model.navigateHorizontal(.left) } }
                     .keyboardShortcut(.leftArrow, modifiers: [])
                     .disabled(!model.session.canNavigateSiblings || !ShortcutGate.allows(.previousItem, context: model.shortcutContext))
-                Button(text("menu.next")) { Task { await model.navigateItem(.next) } }
+                Button(text("menu.next")) { Task { await model.navigateHorizontal(.right) } }
                     .keyboardShortcut(.rightArrow, modifiers: [])
                     .disabled(!model.session.canNavigateSiblings || !ShortcutGate.allows(.nextItem, context: model.shortcutContext))
+                Button(text("menu.spread.shiftPairing")) { model.shiftPagePairing() }
+                    .keyboardShortcut("p", modifiers: [.option, .command])
+                    .disabled(!model.session.canNavigateSiblings || model.shortcutContext.hasBlockingFocus)
                 Divider()
                 Button(text("menu.filter")) { model.toggleFilterBar() }
                     .keyboardShortcut("f", modifiers: .command)
@@ -163,6 +166,37 @@ struct ViewerCommands: Commands {
                     .disabled(!model.allows(.thumbnailStrip))
                 Button(text("menu.hdrDisplay")) { model.toggleHDRDisplay() }
                     .disabled(!model.allows(.hdrDisplay))
+                Menu(text("menu.spread.title")) {
+                    Picker(text("settings.020.layoutMode"), selection: Binding(
+                        get: { model.viewOptions.pageLayoutMode },
+                        set: { model.setPageLayoutMode($0) }
+                    )) {
+                        ForEach(PageLayoutMode.allCases, id: \.self) { mode in
+                            Text(text("menu.spread.mode.\(mode.rawValue)")).tag(mode)
+                        }
+                    }
+                    Divider()
+                    Picker(text("settings.020.readingDirection"), selection: Binding(
+                        get: { model.viewOptions.readingDirection },
+                        set: { model.setReadingDirection($0) }
+                    )) {
+                        ForEach(ReadingDirection.allCases, id: \.self) { direction in
+                            Text(text("menu.spread.direction.\(direction.rawValue)")).tag(direction)
+                        }
+                    }
+                    Divider()
+                    Picker(text("settings.020.pairingOffset"), selection: Binding(
+                        get: { model.viewOptions.spreadPairingOffset },
+                        set: { model.setSpreadPairingOffset($0) }
+                    )) {
+                        ForEach(SpreadPairingOffset.allCases, id: \.self) { offset in
+                            Text(text("menu.spread.offset.\(offset.rawValue)")).tag(offset)
+                        }
+                    }
+                    Divider()
+                    Button(text("menu.spread.shiftPairing")) { model.shiftPagePairing() }
+                }
+                .disabled(model.shortcutContext.hasBlockingFocus)
                 Divider()
                 Button(text("menu.browserMode")) { model.toggleBrowserMode() }
                     .keyboardShortcut("g", modifiers: .command)

@@ -110,7 +110,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         if event.keyCode == 51, coordinator.isViewerWindow(event.window) {
             return model.handleDeleteKey() ? nil : event
         }
-        // `↑`/`↓`: browser row selection, or a vertical pan step in the zoomed single view (FR-012).
+        // `↑`/`↓`: browser row selection, vertical pan when zoomed, or consistent spread navigation at fit zoom (`020`, FR-008).
         if let vertical = GalleryArrowKey.direction(forKeyCode: event.keyCode) {
             if model.viewMode == .browser {
                 model.moveBrowserSelection(vertical)
@@ -118,6 +118,10 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
             }
             if ShortcutGate.allows(vertical == .up ? .panUp : .panDown, context: model.shortcutContext) {
                 model.panVertically(vertical)
+                return nil
+            }
+            if !model.shortcutContext.hasBlockingFocus, model.viewMode == .singleImage, model.session.canNavigateSiblings {
+                Task { @MainActor in await model.navigateVertical(vertical == .up ? .up : .down) }
                 return nil
             }
             return event

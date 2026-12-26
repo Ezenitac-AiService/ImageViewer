@@ -133,6 +133,57 @@ struct MouseSettingsSection: View {
     }
 }
 
+/// `020` Two-Page Spread View settings section (FR-001–FR-003, FR-012, FR-013).
+struct SpreadSettingsSection: View {
+    @ObservedObject var hub: AppSettingsHub
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(hub.text("settings.020.spread")).font(.headline)
+            row("settings.020.layoutMode") {
+                Picker("", selection: binding(\.pageLayoutMode)) {
+                    ForEach(PageLayoutMode.allCases, id: \.self) { mode in
+                        Text(hub.text("menu.spread.mode.\(mode.rawValue)")).tag(mode)
+                    }
+                }
+            }
+            row("settings.020.readingDirection") {
+                Picker("", selection: binding(\.readingDirection)) {
+                    ForEach(ReadingDirection.allCases, id: \.self) { direction in
+                        Text(hub.text("menu.spread.direction.\(direction.rawValue)")).tag(direction)
+                    }
+                }
+            }
+            row("settings.020.pairingOffset") {
+                Picker("", selection: binding(\.spreadPairingOffset)) {
+                    ForEach(SpreadPairingOffset.allCases, id: \.self) { offset in
+                        Text(hub.text("menu.spread.offset.\(offset.rawValue)")).tag(offset)
+                    }
+                }
+            }
+            Text(hub.text("settings.020.autoWide.detail"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func row<Content: View>(_ key: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack {
+            Text(hub.text(key))
+            Spacer()
+            content().labelsHidden().frame(width: 240)
+        }
+    }
+
+    private func binding<Value>(_ keyPath: WritableKeyPath<AppSettings, Value>) -> Binding<Value> {
+        Binding(
+            get: { hub.settings[keyPath: keyPath] },
+            set: { value in hub.update { $0[keyPath: keyPath] = value } }
+        )
+    }
+}
+
 /// `018` FR-013: hover tooltips can be turned off; accessibility keeps the text as a hint.
 private struct HoverTooltipsEnabledKey: EnvironmentKey {
     static let defaultValue = true

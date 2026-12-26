@@ -60,4 +60,29 @@ public struct WheelInputRouter: Sendable {
             return .zoom(Self.zoomFactor(deltaY: deltaY, sensitivity: sensitivity))
         }
     }
+
+    /// Routes horizontal scroll deltas (`deltaX`) according to the active reading direction
+    /// (`020-two-page-spread-view`, FR-008; contract C2).
+    /// Trackpad phased gestures pass through unchanged.
+    public mutating func routeHorizontal(
+        deltaX: Double,
+        readingDirection: ReadingDirection,
+        hasPreciseDeltas: Bool,
+        isPhased: Bool,
+        isMomentum: Bool,
+        now: Double
+    ) -> WheelNavigationAction {
+        if hasPreciseDeltas && (isPhased || isMomentum) { return .none }
+        guard deltaX.isFinite, deltaX != 0 else { return .none }
+        let threshold = Self.threshold(for: sensitivity)
+        guard abs(deltaX) >= threshold else { return .none }
+        _ = now
+        let scrollingRight = deltaX > 0
+        switch readingDirection {
+        case .leftToRight:
+            return scrollingRight ? .next : .previous
+        case .rightToLeft:
+            return scrollingRight ? .previous : .next
+        }
+    }
 }

@@ -65,6 +65,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     // `019` window and tab fields (data-model §1).
     public var finderOpenTarget: FinderOpenTarget
     public var restoreWindowsAndTabs: Bool
+    // `020` two-page spread fields (data-model §5; all `decodeIfPresent ?? default`).
+    public var pageLayoutMode: PageLayoutMode
+    public var readingDirection: ReadingDirection
+    public var spreadPairingOffset: SpreadPairingOffset
 
     public static let minWheelSensitivity = 1
     public static let maxWheelSensitivity = 5
@@ -148,7 +152,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         edgeClickNavigationEnabled: Bool = false,
         hoverTooltipsEnabled: Bool = true,
         finderOpenTarget: FinderOpenTarget = .newWindow,
-        restoreWindowsAndTabs: Bool = false
+        restoreWindowsAndTabs: Bool = false,
+        pageLayoutMode: PageLayoutMode = .single,
+        readingDirection: ReadingDirection = .leftToRight,
+        spreadPairingOffset: SpreadPairingOffset = .oddEven
     ) {
         self.schemaVersion = schemaVersion
         self.locale = locale
@@ -200,6 +207,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.hoverTooltipsEnabled = hoverTooltipsEnabled
         self.finderOpenTarget = finderOpenTarget
         self.restoreWindowsAndTabs = restoreWindowsAndTabs
+        self.pageLayoutMode = pageLayoutMode
+        self.readingDirection = readingDirection
+        self.spreadPairingOffset = spreadPairingOffset
     }
 
     /// Copy re-validated through the clamping initializer (used by `SettingsStore.save`).
@@ -243,7 +253,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
             edgeClickNavigationEnabled: edgeClickNavigationEnabled,
             hoverTooltipsEnabled: hoverTooltipsEnabled,
             finderOpenTarget: finderOpenTarget,
-            restoreWindowsAndTabs: restoreWindowsAndTabs
+            restoreWindowsAndTabs: restoreWindowsAndTabs,
+            pageLayoutMode: pageLayoutMode,
+            readingDirection: readingDirection,
+            spreadPairingOffset: spreadPairingOffset
         )
     }
 
@@ -309,6 +322,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         let openTarget = ((try? container.decodeIfPresent(String.self, forKey: .finderOpenTarget)) ?? nil)
             .flatMap { FinderOpenTarget(rawValue: $0) } ?? .newWindow
         let restores = (try? container.decodeIfPresent(Bool.self, forKey: .restoreWindowsAndTabs)) ?? nil
+        // `020` spread fields: missing keys, wrong types, and unknown raw values fall back to defaults.
+        let layoutMode = ((try? container.decodeIfPresent(String.self, forKey: .pageLayoutMode)) ?? nil)
+            .flatMap { PageLayoutMode(rawValue: $0) } ?? .single
+        let direction = ((try? container.decodeIfPresent(String.self, forKey: .readingDirection)) ?? nil)
+            .flatMap { ReadingDirection(rawValue: $0) } ?? .leftToRight
+        let pairingOffset = ((try? container.decodeIfPresent(String.self, forKey: .spreadPairingOffset)) ?? nil)
+            .flatMap { SpreadPairingOffset(rawValue: $0) } ?? .oddEven
         self.init(
             schemaVersion: version,
             locale: locale,
@@ -348,7 +368,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
             edgeClickNavigationEnabled: edgeClick ?? false,
             hoverTooltipsEnabled: tooltips ?? true,
             finderOpenTarget: openTarget,
-            restoreWindowsAndTabs: restores ?? false
+            restoreWindowsAndTabs: restores ?? false,
+            pageLayoutMode: layoutMode,
+            readingDirection: direction,
+            spreadPairingOffset: pairingOffset
         )
     }
 }

@@ -32,6 +32,14 @@ public final class MacViewerModel: ObservableObject {
         // A recognition belongs to one displayed picture (`019` FR-015).
         didSet { if currentSurface?.metadata.generationID != oldValue?.metadata.generationID { endRecognition() } }
     }
+    /// `020` two-page spread partner page state and viewport tracking.
+    @Published public var secondaryImage: CGImage?
+    @Published public var secondarySurface: IsolatedDecodedFrame?
+    @Published public var secondaryEntryID: String?
+    @Published public var spreadViewportSize: CGSize = .zero
+    public var knownSpreadMetadata: [String: ImageMetadata] = [:]
+    var lastSpreadDecodeToken: UInt64 = 0
+    var spreadPartnerDecodeTask: Task<Void, Never>?
     /// Recognizing text in the displayed picture (`019` data-model §4).
     @Published var recognition: RecognitionState = .idle
     /// What is selected in the recognized text.
@@ -1479,7 +1487,15 @@ public final class MacViewerModel: ObservableObject {
                 if !keepsMessage, self?.saysGivenUp != true { self?.diagnostic = nil }
                 self?.currentImage = nil
                 self?.currentSurface = frame
+                if let entryID = self?.session.currentEntry?.id {
+                    self?.knownSpreadMetadata[entryID] = meta
+                }
                 self?.currentInfo = ImageInfoSnapshot(url: url, metadata: meta, zoomScale: self?.session.zoomScale ?? 1.0)
+                self?.lastSpreadDecodeToken = token
+                self?.syncSpreadPartnerDecode(generationToken: token)
+                if self?.activeSpread?.isPaired == true {
+                    self?.announceActiveSpread()
+                }
 
                 // Restore multi-frame animated playback strictly over the isolated XPC boundary (`FR-006`, `T023`).
                 if meta.frameCount > 1 {
@@ -1646,6 +1662,30 @@ public struct MainViewerView: View {
                             onGestureCommand: { command in Task { await model.runInputCommand(command) } },
                             onGestureHint: { model.gestureHint = $0 }
                         )
+                    } else if let spread = model.activeSpread,
+                              case .pair(let leftIndex, let rightIndex, let anchorIndex) = spread {
+                        let leftIsAnchor = (leftIndex == anchorIndex)
+                        SpreadCanvasView(
+                            leftImage: leftIsAnchor ? model.currentImage : model.secondaryImage,
+                            leftSurface: leftIsAnchor ? model.currentSurface : model.secondarySurface,
+                            leftAspectRatio: model.spreadAspectRatio(for: leftIndex),
+                            rightImage: leftIsAnchor ? model.secondaryImage : model.currentImage,
+                            rightSurface: leftIsAnchor ? model.secondarySurface : model.currentSurface,
+                            rightAspectRatio: model.spreadAspectRatio(for: rightIndex),
+                            transform: model.session.transform,
+                            hdrDisplayEnabled: model.settings.hdrDisplayEnabled,
+                            mouseOptions: CanvasMouseOptions(settings: model.settings),
+                            readingDirection: model.viewOptions.readingDirection,
+                            isPointerInputSuppressed: model.shortcutContext.hasBlockingFocus,
+                            accessibilityLabelText: model.spreadVoiceOverLabel,
+                            onMagnify: { model.zoomBy(factor: $0) },
+                            onPanDelta: { model.panBy(delta: $0) },
+                            onWheelNavigate: { action in
+                                Task { await model.navigateSpreadStep(action == .next ? .next : .previous) }
+                            },
+                            onDoubleClick: { model.toggleFullscreen() },
+                            onEdgeClick: { edge in Task { await model.runEdgeClick(edge) } }
+                        )
                     } else {
                         ImageCanvasView(
                         image: model.currentImage,
@@ -1691,6 +1731,30 @@ public struct MainViewerView: View {
                     }
 
                     CanvasStatusColumn(model: model)
+
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onAppear { model.updateSpreadViewportSize(proxy.size) }
+                            .onChange(of: proxy.size) { _, newSize in
+                                model.updateSpreadViewportSize(newSize)
+                            }
+                    }
+                    .allowsHitTesting(false)
+
+                    if model.viewMode == .singleImage,
+                       let spreadLabel = model.spreadDisplayLabel,
+                       model.activeSpread?.isPaired == true {
+                        Text(spreadLabel)
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding(.bottom, 12)
+                            .padding(.trailing, 14)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                            .allowsHitTesting(false)
+                            .accessibilityLabel(Text(model.spreadVoiceOverLabel))
+                    }
 
                     GalleryNoticeOverlay(gallery: model.gallery)
 
@@ -2042,6 +2106,8 @@ public struct SettingsView: View {
                     .frame(width: 180)
                 }
 
+                Divider()
+                SpreadSettingsSection(hub: hub)
                 Divider()
                 GallerySettingsSection(hub: hub)
                 Divider()
