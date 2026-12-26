@@ -10,7 +10,10 @@ struct MessageBarState {
         let url: URL
     }
 
-    enum Kind { case message, pictureError(isSpoken: Bool) }
+    enum Kind {
+        case message
+        case pictureError(isSpoken: Bool)
+    }
 
     /// New for each message, also for the same text: it can be caused twice.
     private(set) var id = UUID()
