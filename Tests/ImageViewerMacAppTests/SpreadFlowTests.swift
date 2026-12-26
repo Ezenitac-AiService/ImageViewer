@@ -1,8 +1,8 @@
 import CoreGraphics
 import CoreVideo
 import Foundation
-import ImageViewerCore
 import IOSurface
+import ImageViewerCore
 import Testing
 @testable import ImageViewerMacApp
 
