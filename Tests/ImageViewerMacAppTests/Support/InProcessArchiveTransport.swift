@@ -84,7 +84,7 @@ final class InProcessRecognitionTransport: DecoderXPCTransport, @unchecked Senda
         var (frameIndex, descriptor, password): (Int, Data?, Data?) = (0, nil, nil)
         switch source {
         case .frame(let index): frameIndex = index
-        case .archiveEntry(let entry, let data): (descriptor, password) = (try JSONEncoder().encode(entry), data)
+        case .archiveEntry(let entry, let data, let index): (frameIndex, descriptor, password) = (index, try JSONEncoder().encode(entry), data)
         }
         return try await withCheckedThrowingContinuation { continuation in
             call(frameIndex, descriptor, password) { data, code in

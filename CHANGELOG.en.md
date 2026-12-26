@@ -21,6 +21,9 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2
 - Something that had started before one of these prompts opened went on behind it. When a move to the next folder or the opening of an archive ended late, it closed the Rename prompt, and with the confirmation of the Trash turned off, the next keys could put a file into the Trash that nobody chose. When a prompt opens, a waiting move or opening is now given up and a message says so, a slideshow stops, and no video starts behind it. The password prompt that comes back by itself after a wrong password cancels nothing and waits until the opening has ended.
 - Moving or trashing a file while the next folder was looked for could not be undone with `⌘Z` afterwards, and an archive opened meanwhile lost to the next folder.
 - The question before an address opens stayed when another folder or archive could not be opened.
+- Animated images (GIF, WebP, and others) inside a `.zip` or `.cbz` showed only their first frame for a moment and then disappeared with an error (`021`). They now keep playing, also in an encrypted archive, and text recognition and QR code reading use the frame that is shown.
+- When a later frame of an animated image was damaged, the whole picture disappeared (`021`). The last frame that could be read now stays, playback stops, and a message gives the error.
+- The start of a WebP file is checked more strictly (`021`). A file that has only the WebP label and no image data is refused before it is decoded.
 
 ## [2.0.0-alpha.1] - 2026-12-25 (Apple Silicon macOS-native Swift 6 cutover & features `008`–`019`)
 

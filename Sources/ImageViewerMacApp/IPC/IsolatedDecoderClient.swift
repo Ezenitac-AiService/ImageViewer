@@ -479,7 +479,8 @@ extension LiveNSXPCTransport {
         var (frameIndex, descriptorData, passwordData): (Int, Data?, Data?) = (0, nil, nil)
         switch source {
         case .frame(let index): frameIndex = index
-        case .archiveEntry(let descriptor, let password): (descriptorData, passwordData) = (try JSONEncoder().encode(descriptor), password)
+        case .archiveEntry(let descriptor, let password, let index):
+            (frameIndex, descriptorData, passwordData) = (index, try JSONEncoder().encode(descriptor), password)
         }
         return try await withCheckedThrowingContinuation { continuation in
             let conn = activeConnection {}

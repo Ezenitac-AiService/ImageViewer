@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
-import ImageIO
 import IOSurface
+import ImageIO
 import Testing
 import UniformTypeIdentifiers
 @testable import ImageViewerCore
@@ -21,7 +21,7 @@ private enum TestZipBuilder {
             let size = UInt32(entry.data.count)
 
             // Local file header
-            archive.appendLE(UInt32(0x04034B50))
+            archive.appendLE(UInt32(0x0403_4B50))
             archive.appendLE(UInt16(20)) // version needed
             archive.appendLE(UInt16(0))  // flags
             archive.appendLE(UInt16(0))  // method: STORE
@@ -36,7 +36,7 @@ private enum TestZipBuilder {
             archive.append(entry.data)
 
             // Central directory header
-            centralDir.appendLE(UInt32(0x02014B50))
+            centralDir.appendLE(UInt32(0x0201_4B50))
             centralDir.appendLE(UInt16(20)) // version made by
             centralDir.appendLE(UInt16(20)) // version needed
             centralDir.appendLE(UInt16(0))  // flags
@@ -62,7 +62,7 @@ private enum TestZipBuilder {
         archive.append(centralDir)
 
         // End of central directory
-        archive.appendLE(UInt32(0x06054B50))
+        archive.appendLE(UInt32(0x0605_4B50))
         archive.appendLE(UInt16(0))
         archive.appendLE(UInt16(0))
         archive.appendLE(UInt16(entries.count))
@@ -75,19 +75,19 @@ private enum TestZipBuilder {
     }
 
     private static func crc32(_ data: Data) -> UInt32 {
-        var crc: UInt32 = 0xFFFFFFFF
+        var crc: UInt32 = 0xFFFF_FFFF
         for byte in data {
             crc ^= UInt32(byte)
             for _ in 0..<8 {
-                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : (crc >> 1)
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB8_8320 : (crc >> 1)
             }
         }
         return ~crc
     }
 }
 
-private extension Data {
-    mutating func appendLE<T: FixedWidthInteger>(_ value: T) {
+extension Data {
+    fileprivate mutating func appendLE<T: FixedWidthInteger>(_ value: T) {
         var v = value.littleEndian
         Swift.withUnsafeBytes(of: &v) { append(contentsOf: $0) }
     }
@@ -128,10 +128,12 @@ private final class RecordingArchiveDecoderTransport: DecoderXPCTransport, @unch
     private let decoder = IsolatedImageDecoder()
     private let lock = NSLock()
     private var recordedArchiveFrames: [Int] = []
+    private var recordedPasswords: [Data?] = []
     private var looseFrameCalls = 0
     var failAtFrameIndex: Int?
 
     func archiveFrames() -> [Int] { lock.withLock { recordedArchiveFrames } }
+    func archivePasswords() -> [Data?] { lock.withLock { recordedPasswords } }
     func looseCalls() -> Int { lock.withLock { looseFrameCalls } }
 
     func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata {
@@ -159,7 +161,10 @@ private final class RecordingArchiveDecoderTransport: DecoderXPCTransport, @unch
         frameIndex: Int,
         limits: ResourceLimits
     ) async throws -> IsolatedDecodedFrame {
-        lock.withLock { recordedArchiveFrames.append(frameIndex) }
+        lock.withLock {
+            recordedArchiveFrames.append(frameIndex)
+            recordedPasswords.append(passwordData)
+        }
         if let failAtFrameIndex, frameIndex == failAtFrameIndex {
             throw ViewerError.decodeFailed
         }
@@ -374,5 +379,98 @@ struct ArchiveAnimationFlowTests {
         #expect(transport.archiveFrames().count == countAfterSwitch)
         #expect(model.currentSurface?.metadata.frameCount == 1)
         model.endSession()
+    }
+
+    // MARK: Animated WebP and real encrypted archives (T014)
+
+    enum Format: String, CaseIterable, Sendable { case gif, webp }
+
+    /// An archive with one image of three frames, made by Info-ZIP of macOS, so that a password really encrypts it.
+    private func movingArchive(_ format: Format, in dir: URL, password: String?) throws -> URL {
+        let name = "01.\(format.rawValue)"
+        let data = format == .gif ? try makeAnimatedGIF(frameCount: 3) : WebPFixture.animated
+        try data.write(to: dir.appendingPathComponent(name))
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        process.currentDirectoryURL = dir
+        process.arguments = ["-q"] + (password.map { ["-P", $0] } ?? []) + ["anim.zip", name]
+        try process.run()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+        return dir.appendingPathComponent("anim.zip")
+    }
+
+    private func withModel(failAt failing: Int? = nil, _ body: (URL, MacViewerModel, RecordingArchiveDecoderTransport) async throws -> Void) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("archive-moving-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let transport = RecordingArchiveDecoderTransport()
+        transport.failAtFrameIndex = failing
+        let model = MacViewerModel(
+            settingsStore: SettingsStore(fileURL: dir.appendingPathComponent("settings.json")),
+            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { transport })
+        )
+        defer { model.endSession() }
+        try await body(dir, model, transport)
+    }
+
+    @Test("An animated WebP in a ZIP plays two full loops, and each frame has its own picture")
+    func archiveWebPMultiLoop() async throws {
+        try await withModel { dir, model, transport in
+            model.openArchive(url: try movingArchive(.webp, in: dir, password: nil))
+            var shown: [Int: [UInt8]] = [:]
+            #expect(await waitUntil {
+                if let frame = model.currentSurface { shown[frame.frameIndex] = frame.pixel(x: 8, y: 8) }
+                return (transport.archiveFrames().count >= 6 && shown.count == 3) || model.diagnostic != nil
+            })
+            #expect(transport.archiveFrames().prefix(6) == [0, 1, 2, 0, 1, 2])
+            #expect(transport.looseCalls() == 0 && model.diagnostic == nil)
+            for (index, color) in WebPFixture.frameColors.enumerated() { #expect(isClose(shown[index], color), "frame \(index): \(shown[index] ?? [])") }
+        }
+    }
+
+    @Test("An animated image in an encrypted archive plays two full loops, each frame with the password that opened it", arguments: Format.allCases)
+    func encryptedArchiveMultiLoop(format: Format) async throws {
+        try await withModel { dir, model, transport in
+            model.openArchive(url: try movingArchive(format, in: dir, password: "pass 1"))
+            #expect(await waitUntil { model.isArchivePasswordPresented })
+            #expect(model.session.currentEntry?.archiveDescriptor?.isEncrypted == true && model.currentSurface == nil)
+            let before = transport.archiveFrames().count
+            model.submitArchivePassword("pass 1")
+            #expect(await waitUntil { transport.archiveFrames().count >= before + 6 || model.diagnostic != nil })
+            #expect(transport.archiveFrames().dropFirst(before).prefix(6) == [0, 1, 2, 0, 1, 2])
+            #expect(transport.archivePasswords().dropFirst(before).allSatisfy { $0 == Data("pass 1".utf8) })
+            #expect(model.currentSurface != nil && model.diagnostic == nil)
+            #expect(!model.isArchivePasswordPresented && transport.looseCalls() == 0)
+        }
+    }
+
+    @Test("A later frame of an unlocked encrypted archive that fails is a decode error; the password is not asked for again", arguments: Format.allCases)
+    func encryptedArchiveFailure(format: Format) async throws {
+        try await withModel(failAt: 1) { dir, model, transport in
+            model.openArchive(url: try movingArchive(format, in: dir, password: "pass 1"))
+            #expect(await waitUntil { model.isArchivePasswordPresented })
+            model.submitArchivePassword("pass 1")
+            #expect(await waitUntil { model.diagnostic != nil || model.isArchivePasswordPresented })
+            #expect(model.session.currentEntry?.archiveDescriptor?.isEncrypted == true)
+            #expect(model.diagnostic == .error(.decodeFailed))
+            #expect(!model.isArchivePasswordPresented && model.archivePasswordFailure == nil)
+            #expect(model.currentSurface?.frameIndex == 0)
+            let count = transport.archiveFrames().count
+            try await Task.sleep(for: .milliseconds(250))
+            #expect(transport.archiveFrames().count == count)
+        }
+    }
+
+    @Test("A wrong password for an animated image is asked for again, and nothing plays")
+    func encryptedArchiveWrongPassword() async throws {
+        try await withModel { dir, model, transport in
+            model.openArchive(url: try movingArchive(.webp, in: dir, password: "pass 1"))
+            #expect(await waitUntil { model.isArchivePasswordPresented })
+            model.submitArchivePassword("wrong")
+            #expect(await waitUntil { model.isArchivePasswordPresented })
+            #expect(model.archivePasswordFailure == .key("error.archiveWrongPassword") && model.currentSurface == nil)
+            #expect(transport.archiveFrames().allSatisfy { $0 == 0 })
+        }
     }
 }
