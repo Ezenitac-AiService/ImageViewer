@@ -37,6 +37,7 @@ public protocol DecoderXPCTransport: AnyObject, Sendable {
         fileHandle: FileHandle,
         descriptor: ArchiveEntryDescriptor,
         passwordData: Data?,
+        frameIndex: Int,
         limits: ResourceLimits
     ) async throws -> IsolatedDecodedFrame
 
@@ -351,6 +352,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
         fileHandle: FileHandle,
         descriptor: ArchiveEntryDescriptor,
         passwordData: Data?,
+        frameIndex: Int,
         limits: ResourceLimits
     ) async throws -> IsolatedDecodedFrame {
         let descriptorData = try JSONEncoder().encode(descriptor)
@@ -371,6 +373,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
                 fileHandle: fileHandle,
                 descriptorData: descriptorData,
                 passwordData: passwordData,
+                frameIndex: frameIndex,
                 maxPixelCount: limits.maxPixelCount,
                 maxOutputBytes: limits.maxAnimationStreamBytes
             ) { surface, data, errorCode in
@@ -492,7 +495,8 @@ extension LiveNSXPCTransport {
         var (frameIndex, descriptorData, passwordData): (Int, Data?, Data?) = (0, nil, nil)
         switch source {
         case .frame(let index): frameIndex = index
-        case .archiveEntry(let descriptor, let password): (descriptorData, passwordData) = (try JSONEncoder().encode(descriptor), password)
+        case .archiveEntry(let descriptor, let password, let index):
+            (frameIndex, descriptorData, passwordData) = (index, try JSONEncoder().encode(descriptor), password)
         }
         return try await withCheckedThrowingContinuation { continuation in
             let conn = activeConnection {}
@@ -717,6 +721,7 @@ public actor IsolatedDecoderClient {
         generationID: UInt64,
         descriptor: ArchiveEntryDescriptor,
         passwordData: Data?,
+        frameIndex: Int = 0,
         limits: ResourceLimits = .default
     ) async throws -> IsolatedDecodedFrame {
         let handle = try OrdinaryFile.open(url)
@@ -731,10 +736,23 @@ public actor IsolatedDecoderClient {
                     fileHandle: handle,
                     descriptor: descriptor,
                     passwordData: passwordData,
+                    frameIndex: frameIndex,
                     limits: limits
                 )
             }
+            guard frame.metadata.generationID == generationID else {
+                throw ViewerError.decodeFailed
+            }
+            try IOSurfaceValidator.validate(
+                surface: frame.surface,
+                expectedWidth: frame.metadata.pixelWidth,
+                expectedHeight: frame.metadata.pixelHeight,
+                declaredFormat: frame.metadata.declaredPixelFormat,
+                colorSpace: frame.metadata.colorSpace,
+                limits: limits
+            )
             frame.file = read
+            frame.frameIndex = frameIndex
             return frame
         } catch let err as ViewerError {
             if err == .helperCrashed || err == .helperTimedOut {

@@ -46,6 +46,7 @@ import IOSurface
         fileHandle: FileHandle,
         descriptorData: Data,
         passwordData: Data?,
+        frameIndex: Int,
         maxPixelCount: Int64,
         maxOutputBytes: Int64,
         reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
@@ -107,7 +108,7 @@ public enum DecoderXPCInterface {
             )
             interface.setClasses(
                 allowedSurfaceClasses,
-                for: #selector(ImageViewerDecoderXPCProtocol.decodeArchiveEntry(generationID:fileHandle:descriptorData:passwordData:maxPixelCount:maxOutputBytes:reply:)),
+                for: #selector(ImageViewerDecoderXPCProtocol.decodeArchiveEntry(generationID:fileHandle:descriptorData:passwordData:frameIndex:maxPixelCount:maxOutputBytes:reply:)),
                 argumentIndex: 0,
                 ofReply: true
             )

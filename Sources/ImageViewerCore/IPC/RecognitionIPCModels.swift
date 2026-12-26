@@ -4,8 +4,8 @@ import Foundation
 public enum RecognitionSource: Equatable, Sendable {
     /// A frame of an image file.
     case frame(Int)
-    /// An image inside an archive.
-    case archiveEntry(ArchiveEntryDescriptor, password: Data?)
+    /// A frame of an image inside an archive (`021`).
+    case archiveEntry(ArchiveEntryDescriptor, password: Data?, frameIndex: Int)
 }
 
 /// Why there is no result. The texts for the user are in the app, and none of these carries content of the image

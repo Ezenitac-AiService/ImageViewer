@@ -14,7 +14,7 @@ struct MagicByteSnifferTests {
         #expect(try MagicByteSniffer.detect(leadingBytes: Data([0x4D, 0x4D, 0x00, 0x2A])) == .tiff)
         #expect(try MagicByteSniffer.detect(leadingBytes: Data([0x00, 0x00, 0x01, 0x00])) == .ico)
 
-        let webp = Data("RIFF\u{00}\u{00}\u{00}\u{00}WEBP".utf8)
+        let webp = Data("RIFF\u{00}\u{00}\u{00}\u{00}WEBPVP8 ".utf8)
         #expect(try MagicByteSniffer.detect(leadingBytes: webp) == .webp)
 
         let heic = Data([0x00, 0x00, 0x00, 0x18] + Array("ftypheic".utf8))

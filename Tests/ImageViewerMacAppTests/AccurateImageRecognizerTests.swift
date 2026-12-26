@@ -56,7 +56,7 @@ struct AccurateImageRecognizerTests {
                 let handle = try FileHandle(forReadingFrom: archive)
                 defer { try? handle.close() }
                 let entry = try #require(try ZipArchiveReader.indexArchive(fileHandle: handle, maxEntries: 10, sortMode: .windowsCompatible).entries.first)
-                let reply = try await reply(archive, source: .archiveEntry(entry, password: password.map { Data($0.utf8) }))
+                let reply = try await reply(archive, source: .archiveEntry(entry, password: password.map { Data($0.utf8) }, frameIndex: 0))
                 #expect(Fixture.accuracy(reply.text.fullText, Fixture.mixed.joined(separator: "\n")) >= 0.95, "\(reply.text.fullText)")
             }
         }

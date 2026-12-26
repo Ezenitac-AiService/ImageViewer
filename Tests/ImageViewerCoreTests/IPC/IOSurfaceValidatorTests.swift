@@ -158,7 +158,7 @@ struct IOSurfaceValidatorTests {
         let thumbAllowed = interface.classes(for: thumbSel, argumentIndex: 0, ofReply: true)
         #expect(thumbAllowed.contains { ($0.base as? AnyClass) === IOSurface.self })
 
-        let archSel = #selector(ImageViewerDecoderXPCProtocol.decodeArchiveEntry(generationID:fileHandle:descriptorData:passwordData:maxPixelCount:maxOutputBytes:reply:))
+        let archSel = #selector(ImageViewerDecoderXPCProtocol.decodeArchiveEntry(generationID:fileHandle:descriptorData:passwordData:frameIndex:maxPixelCount:maxOutputBytes:reply:))
         let archAllowed = interface.classes(for: archSel, argumentIndex: 0, ofReply: true)
         #expect(archAllowed.contains { ($0.base as? AnyClass) === IOSurface.self })
 
