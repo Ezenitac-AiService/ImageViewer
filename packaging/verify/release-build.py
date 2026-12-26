@@ -233,7 +233,7 @@ def make_draft(root: pathlib.Path, project: str, tag: str, commit: str, version:
 def other_files(folder: pathlib.Path) -> List[str]:
     """What looks like a record and would be passed over, so that the text would say "not checked"."""
     known = {IMAGE, SUMS, BUILD, *(path.name for path in folder.glob("launch-verification-*.json"))}
-    return sorted(path.name for path in folder.iterdir()
+    return sorted(local.harmless(path.name) for path in folder.iterdir()
                   if path.name not in known and ("launch-verification" in path.name.lower() or path.name.lower().endswith(".json")))
 
 
@@ -247,10 +247,13 @@ def read_records(folder: pathlib.Path, build_record: Dict[str, str], neo_not_che
         record = parts.read_json(path)
         problems = parts.release_problems(record, build_record)
         if problems:
-            raise Refused(f"{path.name}: {'; '.join(problems)}. Do not publish this draft, and do not leave this record out: when the check failed, the cause is corrected first")
+            advice = "It is no record of this release: make the check again with the files of this draft"
+            if not any(problem.startswith("it ") for problem in problems):
+                advice = "Do not publish this draft, and do not leave this record out: when the check failed, the cause is corrected first"
+            raise Refused(f"{local.harmless(path.name)}: {'; '.join(problems)}. {advice}")
         name = parts.CHECKED_MACS[record["mac_model"]][1]
         if name in found or path.name != name:
-            raise Refused(f"{path.name} is a second record of the same Mac, or has the name of another one")
+            raise Refused(f"{local.harmless(path.name)} is a second record of the same Mac, or has the name of another one")
         found[name] = path
     missing = [title for title, name in parts.CHECKED_MACS.values() if name not in found and not (neo_not_checked and name == neo_record)]
     if missing:
@@ -320,7 +323,8 @@ def add_records(root: pathlib.Path, project: str, tag: str, folder: pathlib.Path
             if not same_text(draft.get("body"), (temporary / NOTES).read_text(encoding="utf-8")):
                 raise Refused("the text of the draft is not the one that was sent")
         except (Refused, local.GitHubError) as error:
-            raise Refused(f"{error}. The files and the text of {tag} may not belong together now. Do not publish it: look at it, and run this again with all records")
+            raise Refused(f"{error}. The files and the text of {tag} may not belong together now. While it is a draft, do not publish it: look at it, and run this again "
+                          "with all records. When it is published already, its text may not name all of them")
     without = [title for title, name in parts.CHECKED_MACS.values() if name not in records]
     if without:
         print(f"Without a record: {', '.join(without)}. The text of the release says that it was not checked. Until you publish, this command can still add one, "
@@ -340,7 +344,7 @@ def clean_environment() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     parser.add_argument("tag", nargs="?")
     parser.add_argument("--try", dest="version", metavar="VERSION")
     parser.add_argument("--add-records", type=pathlib.Path, metavar="FOLDER")

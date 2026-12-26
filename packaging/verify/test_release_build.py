@@ -352,7 +352,9 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def test_a_trial_or_a_tag_and_not_both(self) -> None:
         for arguments in ([], [TAG, "--try", VERSION], ["--try", VERSION, "--add-records", "."], ["--add-records", "."],
-                          [TAG, "--neo-not-checked"], ["--try", VERSION, "--neo-not-checked"]):
+                          [TAG, "--neo-not-checked"], ["--try", VERSION, "--neo-not-checked"],
+                          # A short form would read as the opposite.
+                          [TAG, "--add-records", ".", "--neo"]):
             with self.assertRaises(SystemExit) as end:
                 self.run_command(*arguments)
             self.assertEqual(end.exception.code, 2)
@@ -424,6 +426,12 @@ class ReleaseBuildTests(unittest.TestCase):
                 changed = neo.rename(folder / name)
                 self.add_refused("is no file of this release", str(folder), "--neo-not-checked")
                 neo = changed.rename(folder / "launch-verification-macbook-neo.json")
+        strange = folder / "launch-verification-\x1b[2J.json"
+        for name in (strange.name, "\x1b[2J.json"):
+            shutil.copy(neo, folder / name)
+            code, text = self.run_command(TAG, "--add-records", str(folder))
+            self.assertEqual((code, "\x1b" in text), (1, False), text)
+            (folder / name).unlink()
         self.add_refused("is no folder", str(folder / "missing"), "--neo-not-checked")
         # The folder may be the one with the downloaded files of the draft.
         neo.unlink()
@@ -507,6 +515,10 @@ class ReleaseBuildTests(unittest.TestCase):
                        {"tag": "v1.0.0"}, {"tag": ""}, {"mac_model": "Mac17,3"}, {"mac_model": "Mac17,2"}, {"note": "/Users/someone"}, {"os_version": "a"}):
             with self.subTest(change):
                 self.add_refused("REFUSED: launch-verification-macbook-neo.json", self.records(build, Mac17_5=change))
+        # Only a check of this file that failed keeps its place in the folder.
+        self.add_refused("the cause is corrected first", self.records(build, Mac17_5={"clean_end": False, "status": "fail"}))
+        self.add_refused("no record of this release", self.records(build, Mac17_5={"tag": "v1.0.0", "status": "fail"}))
+        self.add_refused("no record of this release", self.records(build, Mac17_5={"mac_model": "Mac17,3"}))
         for model, name in (("Mac17_2", "macbook-pro-m5"), ("Macmini9_1", "mac-mini-m1")):
             self.add_refused(f"REFUSED: launch-verification-{name}.json", self.records(build, **{model: {"status": "fail"}}))
         folder = self.records(build)
@@ -541,6 +553,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.project.change(faults=["published meanwhile"])
         code, text = self.run_command(TAG, "--add-records", folder)
         self.assertEqual((code, self.releases()[0]["body"]), (1, body), text)
+        self.assertIn("When it is published already", text)
 
     def test_the_text_comes_from_the_commit_of_the_tag(self) -> None:
         folder = self.records(self.draft())

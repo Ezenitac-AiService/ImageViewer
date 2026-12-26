@@ -1102,6 +1102,16 @@ A first try of 5 and 19 was worthless, because its stand-in decoder shows no pic
 - **Unverified**: steps 4 (a slow location) and 15 (a cut network volume), the dark appearance of step 3, VoiceOver with a person (M1), and everything on the MacBook Neo and the Mac mini (T158).
 - **Found and not corrected**, low: after a failed move to the Trash the thumbnail of that picture shows a spinner until another picture is chosen. By the code `main` had this before.
 
+### Review of PR ⑪ (2026-12-26, T176)
+
+Two agents that did not write the change read `1a8a95c..7f7fc0c`, one for the code and one for security, and then the corrections in `323ff70`. Nothing critical or high.
+
+- **Failed check on the MacBook Neo**, medium, found by both: without its record the draft said "not checked yet", also when a check there had failed and its record was left out or had another name. Now a missing record is refused until `--neo-not-checked` says that no check was made there, and a file that looks like a record under another name is refused. The command cannot know of a record that nobody copied, so T158 asks the user.
+- **README**, medium: it still closed faults that appear only on the MacBook Neo, against the constitution. It names the target Macs now.
+- **Low**, corrected: a record that came during the upload left a text that denied it, and an upload without its text said nothing about it; the notes read as if the limits had been checked; the form for faults and `CONTRIBUTING.md` were not true for `2.0.0-alpha.1`; the governance check read only the release notes, and reads the form and ten public documents now; wrong references and old statements in `plan.md`, `tasks.md`, and `research.md`; and `rsync --delete` of a trial could have reached a repository, so it asks first whether there is one.
+- **Second round**, five low ones, corrected: `--neo` was taken for `--neo-not-checked`; control characters in a file name reached the terminal; two messages gave the wrong advice; and the notes did not say which limits, nor that a check of them on the MacBook Neo is not stated.
+- **Not checked**: GitHub itself, which only stand-ins replaced, and everything on the Mac mini and the MacBook Neo (T177, T158).
+
 ## Phase 9: Convergence
 
 **Purpose**: Gaps found in pull request ①. Complete this phase before pull request ① merges and before T036.

@@ -56,7 +56,7 @@ class ReleaseNotesTests(unittest.TestCase):
     def test_does_not_say_that_the_limits_were_checked(self) -> None:
         """019 T176: the list holds only the launch check, and no command looks for a record of the limits."""
         notes = self.render({PRO: launch(), MINI: launch(MINI), NEO: launch(NEO)})
-        for text in ("이 파일을 실행해 봤는지", "whether this file was started there", "the limits are decided on the Mac mini"):
+        for text in ("이 파일을 실행해 봤는지", "whether this file was started there", "the time and memory limits are decided on the Mac mini", "그 기준도 확인했는지는 적지 않습니다", "not whether the limits were checked there too"):
             self.assertIn(text, notes)
 
     def test_nothing_else_reads_as_passed(self) -> None:

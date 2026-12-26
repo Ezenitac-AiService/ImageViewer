@@ -71,7 +71,7 @@ def read_json(path: pathlib.Path) -> object:
     try:
         return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=once)
     except (OSError, ValueError, RecursionError) as error:
-        raise Refused(f"{path.name} cannot be read: {type(error).__name__}")
+        raise Refused(f"{ascii(path.name)[1:-1]} cannot be read: {type(error).__name__}")
 
 
 def checked_build(found: object) -> Dict[str, str]:
