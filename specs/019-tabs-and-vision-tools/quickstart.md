@@ -22,7 +22,7 @@ It works in this order. The separation matters: recognition can fail when severa
 
 | Part | How |
 |------|-----|
-| 0. Lint of the Swift code with `.swift-format` | first, in about a second. A finding ends the run before the builds; layout is only counted (T157) |
+| 0. Lint of the Swift code with `.swift-format` | first, in about a second. A finding, a link, or a `swift-format-ignore` in the code ends the run before the builds; layout is only counted (T157) |
 | 1. Build: normal, TSan, ASan | side by side, each with its own scratch path |
 | 2. `ImageRecognizerTests` and `AccurateImageRecognizerTests` in all three variants | one after another. Only this run proves the second one, because GitHub cannot run it (R17) |
 | 3. Timing suites (`*PerfTests`, every test with a limit) in all three variants | one after another, nothing else running |

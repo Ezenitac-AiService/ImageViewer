@@ -973,6 +973,23 @@ After that, `--documents` signed the last commit `8a5d9c5` on the real GitHub fo
   The record now lists the warnings of the compiler: 13 different places today, all of them older than this change, four of them for functions that `macOS 27.0` calls deprecated.
 - **Run here**: 734 app tests and 21 of the text recognition in the normal build, and all tests of the checks. Not run yet: the timing tests, TSan, ASan, the launch with the real app, the reviews, and the checks by hand of T162.
 
+### Reviews of PR ⑨ and corrections (2026-12-26, development Mac, T162)
+
+Two agents that did not write the change read `0a547c9`, one the code and one the security, before the full run. They found nothing that must be corrected before the merge, no way to sign a commit whose own run did not pass, and no change of behavior in the 50 Swift files.
+All other findings are low, except the first, which the code agent called medium to low. The main ones were repeated here in copies. No Swift code of the app or its tests changed after the review.
+
+- **The lint could be passed without a word**: by a comment `swift-format-ignore`, by a link, by a file name that looks like a finding, and at a place that is not in the list. `not_linted` refuses all four, and `window-probe.swift` is linted too. The project had no such comment and no link. `.swift-format` in another form is now a failure of the step with a record and not an exception.
+- **Text of the commit in the record**: a warning of the compiler, a finding, or the name of a measured value could bring links, `@names`, and control characters into the public pull request. All of it now stands in code spans, without control and invisible characters and without the name of a home folder, at most 300 characters in a line and 50 lines in a list. The logs keep everything.
+  One pattern needed 1 s for 40 KB of unfinished links and about four times as long for twice as much. It is replaced, and a test holds 200 KB below 1 s.
+- **Tests that noticed nothing**: a linter that crashes after its first line, the way of the warnings into the record, and `pwd -P` have tests now. Each of five deliberate faults made one fail.
+- **`launch-check.sh`**: found no app in a folder that is not ASCII when the locale is `C`, and left it running. It now asks `ps` in UTF-8 and refuses a path with a line break. Its record names the model of the Mac.
+- **Release notes**: they name the Mac of the record instead of always the MacBook Pro, and take only a version, a known model, and a known status from it.
+- **Governance check**: reads the minimum of the templates as a plist, refuses a `platforms` in a comment or a second one, and finds `#unavailable`, `@available`, several platforms in one guard, `27.3.0`, and claims such as "macOS 27부터". It still reads Swift as text; `assert-macos-bundle.sh` looks at the built app.
+- **Public texts**: the forms ask to leave out the serial number and private file names and no longer name iOS, the security policy has the link of the private form, the update of `macOS` is recommended everywhere, and the guide for contributors names the lint.
+- **Not corrected, older, low**: a program that a step starts in the moment in which the run is ended can stay (`stop` lists the programs once). The code agent saw it in 20 of 40 runs with stand-ins that start one exactly then, and in 14 of 40 on `d309ddd`. Not repeated here. The status and the copy were right each time.
+- **Not corrected, on purpose**: a signal in the moment in which GitHub stores the `success` of a run that passed makes the command say "NOT signed off". That is the safe side.
+- **Run here**: all tests of the checks, 187 that also run on Linux and 13 that need a Mac, the lint of the project (1,808 places of layout, no finding), and the governance check. Not run: the full run, GitHub's Linux, and a review of these corrections.
+
 ## Phase 9: Convergence
 
 **Purpose**: Gaps found in pull request ①. Complete this phase before pull request ① merges and before T036.
