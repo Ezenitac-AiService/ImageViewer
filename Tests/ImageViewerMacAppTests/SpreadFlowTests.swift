@@ -184,6 +184,302 @@ struct SpreadFlowTests {
         #expect(model.secondarySurface != nil)
         model.endSession()
     }
+
+    @Test("Vertical arrow navigation does not pan behind an open modal, focused text input, or browser mode")
+    func verticalNavigationRespectsBlockingFocusAndBrowserMode() async {
+        let model = makeModel(entryCount: 4)
+        model.setPageLayoutMode(.twoPage)
+        model.session.setZoom(2.0)
+        model.session.setPan(.zero)
+
+        model.trashConfirmation = TrashConfirmationState(
+            entryID: model.session.entries[0].id,
+            url: model.session.entries[0].url
+        )
+        await model.navigateVertical(.down)
+        await model.navigateVertical(.up)
+        #expect(model.session.panOffset == .zero)
+        model.trashConfirmation = nil
+
+        model.isTextInputFocused = true
+        await model.navigateVertical(.down)
+        #expect(model.session.panOffset == .zero)
+        model.isTextInputFocused = false
+
+        model.viewMode = .browser
+        await model.navigateVertical(.down)
+        #expect(model.session.panOffset == .zero)
+    }
+
+    @Test("Paired spread navigation obeys ShortcutGate when a text field is focused")
+    func pairedNavigationBlockedByTextInputFocus() async {
+        let model = makeModel(entryCount: 6)
+        model.setPageLayoutMode(.twoPage)
+        model.setReadingDirection(.leftToRight)
+        model.setSpreadPairingOffset(.oddEven)
+        #expect(model.activeSpread == .pair(leftIndex: 0, rightIndex: 1, anchorIndex: 0))
+
+        model.isTextInputFocused = true
+        await model.navigateHorizontal(.right)
+        await model.navigateVertical(.down)
+        await model.runEdgeClick(.next)
+        #expect(model.session.currentIndex == 0)
+
+        model.isTextInputFocused = false
+        await model.navigateHorizontal(.right)
+        #expect(model.session.currentIndex == 2)
+    }
+
+    @Test("Spread option mutators ignore calls behind blocking focus overlays")
+    func spreadMutatorsRespectBlockingFocus() {
+        let model = makeModel(entryCount: 6)
+        model.trashConfirmation = TrashConfirmationState(
+            entryID: model.session.entries[0].id,
+            url: model.session.entries[0].url
+        )
+
+        model.setPageLayoutMode(.twoPage)
+        model.setReadingDirection(.rightToLeft)
+        model.setSpreadPairingOffset(.shiftedEvenOdd)
+        model.shiftPagePairing()
+
+        #expect(model.viewOptions.pageLayoutMode == .single)
+        #expect(model.viewOptions.readingDirection == .leftToRight)
+        #expect(model.viewOptions.spreadPairingOffset == .oddEven)
+
+        model.trashConfirmation = nil
+        model.setPageLayoutMode(.twoPage)
+        #expect(model.viewOptions.pageLayoutMode == .twoPage)
+    }
+
+    @Test("Partner state and task clear on hideTab, browser mode, showNoPicture, endSession, and scheduleDecode for video")
+    func partnerStateClearsAcrossLifecycleTransitions() throws {
+        let frame = try makeTestSurface()
+        let model = makeModel(entryCount: 4)
+        model.setPageLayoutMode(.twoPage)
+
+        func seedPartner() {
+            model.secondarySurface = frame
+            model.secondaryEntryID = "02.png"
+        }
+
+        // Switching to browser mode clears secondary state.
+        seedPartner()
+        model.viewMode = .browser
+        #expect(model.secondarySurface == nil && model.secondaryEntryID == nil)
+        model.viewMode = .singleImage
+
+        // Hiding a tab releases secondary IOSurface memory.
+        seedPartner()
+        model.hideTab()
+        #expect(model.secondarySurface == nil && model.secondaryEntryID == nil)
+        model.showTab()
+
+        // Empty folder / no picture clears secondary state.
+        seedPartner()
+        model.showNoPicture()
+        #expect(model.secondarySurface == nil && model.secondaryEntryID == nil)
+
+        // Switching to a video entry clears secondary state via scheduleDecode.
+        seedPartner()
+        let videoURL = model.session.entries[0].url.deletingPathExtension().appendingPathExtension("mp4")
+        model.session.entries = [ImageEntry(id: videoURL.lastPathComponent, url: videoURL, detectedFormat: nil, fileSizeBytes: 100, mediaKind: .video)]
+        model.session.currentIndex = 0
+        model.scheduleDecode(url: videoURL, isSlideshowAdvance: false)
+        #expect(model.secondarySurface == nil && model.secondaryEntryID == nil)
+
+        // Ending the session releases secondary state.
+        seedPartner()
+        model.endSession()
+        #expect(model.secondarySurface == nil && model.secondaryEntryID == nil)
+    }
+
+    @Test("forgetDetails clears knownSpreadMetadata so filename collisions across folders do not poison pairing")
+    func forgetDetailsClearsSpreadMetadata() {
+        let model = makeModel(entryCount: 2)
+        model.setPageLayoutMode(.twoPage)
+        // Simulate folder A having an animated "02.png".
+        let secondID = model.session.entries[1].id
+        model.knownSpreadMetadata[secondID] = ImageMetadata(format: .gif, pixelWidth: 800, pixelHeight: 1200, frameCount: 6, fileSizeBytes: 2048)
+        #expect(model.activeSpread == .solo(index: 0))
+
+        // Opening a different container calls forgetDetails().
+        model.forgetDetails()
+        #expect(model.knownSpreadMetadata.isEmpty)
+        #expect(model.activeSpread == .pair(leftIndex: 0, rightIndex: 1, anchorIndex: 0))
+    }
+
+    @Test("In-flight partner decode does not write stale state after browser mode switch or entry replacement")
+    func inFlightPartnerCompletionChecksModeAndEntryID() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("spread-stale-mode-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let entriesA = (0..<2).map { idx -> ImageEntry in
+            let name = String(format: "a_%02d.png", idx + 1)
+            let url = dir.appendingPathComponent(name)
+            try? Data([0]).write(to: url)
+            return ImageEntry(id: name, url: url, detectedFormat: .png, fileSizeBytes: 1024, mediaKind: .image)
+        }
+        let entriesB = (0..<2).map { idx -> ImageEntry in
+            let name = String(format: "b_%02d.png", idx + 1)
+            let url = dir.appendingPathComponent(name)
+            try? Data([0]).write(to: url)
+            return ImageEntry(id: name, url: url, detectedFormat: .png, fileSizeBytes: 1024, mediaKind: .image)
+        }
+
+        let gate = AsyncPartnerGate()
+        let transport = GatedSpreadTransport(gate: gate)
+        let client = IsolatedDecoderClient(transportFactory: { transport })
+        let store = SettingsStore(fileURL: dir.appendingPathComponent("settings.json"))
+        let model = MacViewerModel(context: ViewerAppContext(settingsStore: store), isolatedDecoderClient: client)
+        model.session = ViewerSession(accessMode: .folder(rootURL: dir, bookmarkState: .active), entries: entriesA, currentIndex: 0)
+        model.spreadViewportSize = CGSize(width: 1600, height: 1000)
+        model.setPageLayoutMode(.twoPage)
+
+        // Case 1: switch to browser mode while partner decode is in flight.
+        let token1 = await model.generationCoordinator.advance()
+        model.lastSpreadDecodeToken = token1
+        model.syncSpreadPartnerDecode(generationToken: token1)
+        #expect(await gate.waitUntilWaitingCount(1))
+        model.viewMode = .browser
+        await gate.releaseSuccess()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.secondarySurface == nil && model.secondaryEntryID == nil)
+        #expect(model.knownSpreadMetadata["a_02.png"] == nil)
+
+        // Case 2: replace session with entriesB (same partnerIndex == 1, different entry id) while decode is in flight.
+        model.viewMode = .singleImage
+        await gate.reset()
+        let token2 = await model.generationCoordinator.advance()
+        model.lastSpreadDecodeToken = token2
+        model.syncSpreadPartnerDecode(generationToken: token2)
+        #expect(await gate.waitUntilWaitingCount(1))
+        model.session = ViewerSession(accessMode: .folder(rootURL: dir, bookmarkState: .active), entries: entriesB, currentIndex: 0)
+        await gate.releaseSuccess()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.secondarySurface == nil && model.secondaryEntryID == nil)
+        #expect(model.knownSpreadMetadata["a_02.png"] == nil)
+        model.endSession()
+    }
+
+    @Test("Stale failed partner decode does not clear valid partner surface from a newer generation")
+    func staleFailedPartnerDoesNotClearCurrentPartner() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("spread-stale-err-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let entries = (0..<2).map { idx -> ImageEntry in
+            let name = String(format: "%02d.png", idx + 1)
+            let url = dir.appendingPathComponent(name)
+            try? Data([0]).write(to: url)
+            return ImageEntry(id: name, url: url, detectedFormat: .png, fileSizeBytes: 1024, mediaKind: .image)
+        }
+
+        let gate = AsyncPartnerGate()
+        let transport = GatedSpreadTransport(gate: gate)
+        let client = IsolatedDecoderClient(transportFactory: { transport })
+        let store = SettingsStore(fileURL: dir.appendingPathComponent("settings.json"))
+        let model = MacViewerModel(context: ViewerAppContext(settingsStore: store), isolatedDecoderClient: client)
+        model.session = ViewerSession(accessMode: .folder(rootURL: dir, bookmarkState: .active), entries: entries, currentIndex: 0)
+        model.spreadViewportSize = CGSize(width: 1600, height: 1000)
+        model.setPageLayoutMode(.twoPage)
+
+        let oldToken = await model.generationCoordinator.advance()
+        model.lastSpreadDecodeToken = oldToken
+        model.syncSpreadPartnerDecode(generationToken: oldToken)
+        #expect(await gate.waitUntilWaitingCount(1))
+
+        // Detach reference so the in-flight task simulates an older generation still finishing after a new generation installed a valid partner.
+        model.spreadPartnerDecodeTask = nil
+        let newToken = await model.generationCoordinator.advance()
+        model.lastSpreadDecodeToken = newToken
+        let currentFrame = try makeTestSurface(generationID: newToken)
+        model.secondarySurface = currentFrame
+        model.secondaryEntryID = "other_partner.png"
+
+        // Now the stale old-generation task fails with a decode error.
+        await gate.releaseFailure()
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(model.secondaryEntryID == "other_partner.png")
+        #expect(model.secondarySurface != nil)
+        model.endSession()
+    }
+}
+
+private func makeTestSurface(generationID: UInt64 = 0) throws -> IsolatedDecodedFrame {
+    let props: [IOSurfacePropertyKey: Any] = [
+        .width: 16, .height: 24, .pixelFormat: kCVPixelFormatType_32BGRA, .bytesPerElement: 4,
+    ]
+    guard let surface = IOSurface(properties: props) else { throw ViewerError.decodeFailed }
+    let meta = DecodedFrameMetadata(
+        generationID: generationID,
+        format: .png,
+        pixelWidth: 16,
+        pixelHeight: 24,
+        frameCount: 1,
+        fileSizeBytes: 1024,
+        exifOrientation: .up,
+        frameDurationSeconds: 0,
+        colorSpace: ColorSpacePayload(canonicalName: "kCGColorSpaceSRGB", iccProfileData: nil),
+        declaredPixelFormat: .bgra8
+    )
+    return IsolatedDecodedFrame(surface: surface, metadata: meta)
+}
+
+private actor AsyncPartnerGate {
+    private var waiters: [CheckedContinuation<Bool, Never>] = []
+    var waitingCount: Int { waiters.count }
+
+    func wait() async -> Bool {
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func waitUntilWaitingCount(_ count: Int, timeout: Duration = .seconds(2)) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while waiters.count < count {
+            if clock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
+
+    func releaseSuccess() {
+        let current = waiters
+        waiters.removeAll()
+        for waiter in current { waiter.resume(returning: true) }
+    }
+
+    func releaseFailure() {
+        let current = waiters
+        waiters.removeAll()
+        for waiter in current { waiter.resume(returning: false) }
+    }
+
+    func reset() {
+        waiters.removeAll()
+    }
+}
+
+private final class GatedSpreadTransport: DecoderXPCTransport, @unchecked Sendable {
+    let gate: AsyncPartnerGate
+    init(gate: AsyncPartnerGate) { self.gate = gate }
+
+    func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata { throw ViewerError.helperUnavailable }
+    func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        let ok = await gate.wait()
+        guard ok else { throw ViewerError.decodeFailed }
+        return try makeTestSurface(generationID: generationID)
+    }
+    func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.helperUnavailable }
+    func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult { throw ViewerError.helperUnavailable }
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.helperUnavailable }
+    func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.helperUnavailable }
+    func invalidate() async {}
 }
 
 private final class SpreadRepartnerTransport: DecoderXPCTransport, @unchecked Sendable {

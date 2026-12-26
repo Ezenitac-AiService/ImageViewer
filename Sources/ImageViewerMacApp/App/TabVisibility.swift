@@ -35,6 +35,7 @@ extension MacViewerModel {
             videoController.teardown()
         }
         decodeTask?.cancel()
+        clearSpreadPartner()
         closeSelectionInfo()
         state.wasReadingCaptureDates = scanCoordinator.isReadingCaptureDates
         whileHidden = state

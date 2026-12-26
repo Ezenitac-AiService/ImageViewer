@@ -160,6 +160,7 @@ extension MacViewerModel {
         stopSlideshow()
         videoController.teardown()
         decodeTask?.cancel()
+        clearSpreadPartner()
         if replacesAccess {
             replaceAccess(with: access)
             authorizedParentRootURL = nil
