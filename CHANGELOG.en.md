@@ -22,6 +22,17 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2
 - Something that had started before one of these prompts opened went on behind it. When a move to the next folder or the opening of an archive ended late, it closed the Rename prompt, and with the confirmation of the Trash turned off, the next keys could put a file into the Trash that nobody chose. When a prompt opens, a waiting move or opening is now given up and a message says so, a slideshow stops, and no video starts behind it. The password prompt that comes back by itself after a wrong password cancels nothing and waits until the opening has ended.
 - Moving or trashing a file while the next folder was looked for could not be undone with `⌘Z` afterwards, and an archive opened meanwhile lost to the next folder.
 - The question before an address opens stayed when another folder or archive could not be opened.
+- Messages went away for reasons that had nothing to do with them. When a picture that was still loading appeared or the slideshow went on, the message of a failed file action was lost, so you could miss that a copy had left files behind. A message now stays until you open another picture, use another command, or press its close button.
+- The error of a damaged picture that was deleted in another tab stayed over the next picture.
+- In fullscreen no message could be seen while the toolbar was hidden. The text is also easier to read, a button closes the message, and VoiceOver reads it.
+- A tab that waits for its location did not say what it waits for. It now names the location on screen and for VoiceOver.
+- Paths with Korean letters or spaces could appear whole in a message, and a file name with characters that turn the order of the text around looked like another name.
+- A damaged list of saved windows and tabs could end the app at every start or hold it for a long time.
+- After something that is no ordinary file (a named pipe) was opened, its tab showed no other picture either. A message now says that the format is not supported.
+- Quitting could hang while a tab was on a network volume that did not answer. It now waits at most `2 s`.
+- Reading a QR code or text while moving to the next picture of an archive could show the result of the next picture over the one before. While two pages are shown side by side, recognition is not offered.
+- An address of a QR code whose site is written as a number that hides the real target, such as `http://127.1/`, was also offered for opening. It can now only be copied.
+- When Trash, Move, or Rename failed while a picture was still loading, the picture before it stayed on screen, and an animated picture stopped moving.
 
 ## [2.0.0-alpha.1] - 2026-12-25 (Apple Silicon macOS-native Swift 6 cutover & features `008`–`019`)
 

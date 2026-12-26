@@ -286,6 +286,7 @@ extension MacViewerModel {
         updated.currentIndex = result.currentIndex
         updated.generation &+= 1
         if result.current == .replaced { updated.transform.reset() }
+        if let old = session.currentEntry, let entry = updated.currentEntry, result.renamedIDs[old.id] == entry.id { pictureWasRenamed(to: entry) }
         session = updated
         if !browserSelection.isEmpty { browserSelection.retain(only: browserVisibleOrder) }
         if result.current != .unchanged { showCurrentEntry() }
@@ -384,6 +385,7 @@ extension MacViewerModel {
         updated.accessMode = .singleFile(url: renamed)
         updated.entries = [entry]
         session = updated
+        pictureWasRenamed(to: entry)
         showCurrentEntry()
     }
 
@@ -490,7 +492,6 @@ extension MacViewerModel {
         } else {
             return
         }
-        saysGivenUp = true
     }
 
     /// Asks again for the password that was wrong. Nobody asked for this prompt just now, so it gives nothing up: it waits
@@ -535,9 +536,8 @@ extension MacViewerModel {
     func show(_ missing: MissingLocation) {
         let isNew = missingLocation?.reason != missing.reason || missingLocation?.path != missing.path
         showCurrentEntry()
-        diagnostic = nil
         missingLocation = missing
-        if isNew, !isTabHidden { AccessibilityAnnouncer.announce(String(format: localized(missing.reason.textKey), missing.name)) }
+        if isNew, !isTabHidden { gallery.announce(String(format: localized(missing.reason.textKey), missing.name), .high) }
     }
 
     /// Opens a missing location again once the item itself is back.

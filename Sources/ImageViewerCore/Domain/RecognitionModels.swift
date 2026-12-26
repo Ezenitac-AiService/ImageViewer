@@ -264,9 +264,24 @@ public enum CodeAction: Equatable, Sendable {
               let parts = URLComponents(string: content), let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
               // An empty user name counts as well: `https://@example.com`.
               parts.percentEncodedUser == nil, parts.percentEncodedPassword == nil,
-              let url = parts.url, let host = url.host(percentEncoded: true), isPlain(host: host), url.absoluteString.allSatisfy(\.isASCII)
+              let url = parts.url, let host = url.host(percentEncoded: true), isPlain(host: host), !isNumberInDisguise(host), url.absoluteString.allSatisfy(\.isASCII)
         else { return .textOnly }
         return .web(url, host: host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host)
+    }
+
+    /// A browser reads a host that ends in a number as an IPv4 address in any notation: `2130706433`, `0x7f000001`, `0177.0.0.1`, and
+    /// `127.1.` are all `127.0.0.1` ([WHATWG](https://url.spec.whatwg.org/#ends-in-a-number-checker)). Only the ordinary notation
+    /// shows the user where it leads (`019` T174).
+    private static func isNumberInDisguise(_ host: String) -> Bool {
+        if host.contains(":") { return false }  // IPv6, which can end in an ordinary IPv4 address
+        let written = host.split(separator: ".", omittingEmptySubsequences: false)
+        let parts = written.count > 1 && written.last == "" ? written.dropLast() : written[...]
+        guard let last = parts.last?.lowercased(), !last.isEmpty else { return false }
+        let digits = Set("0123456789")
+        guard last.allSatisfy(digits.contains) || last.hasPrefix("0x") && last.dropFirst(2).allSatisfy(Set("0123456789abcdef").contains) else { return false }
+        return written.count != 4 || !written.allSatisfy { part in
+            part.allSatisfy(digits.contains) && (part == "0" || !part.hasPrefix("0")) && Int(part).map { $0 <= 255 } == true
+        }
     }
 
     private static func isPlain(host: String) -> Bool {

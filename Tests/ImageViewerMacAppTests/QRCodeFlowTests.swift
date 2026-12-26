@@ -88,8 +88,10 @@ struct QRCodeFlowTests {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
         let model = await showing(f)
+        // On a busy Mac the progress would be announced meanwhile, which is right but not looked at here.
+        model.recognitionDelays = .init(progress: .seconds(60), preparing: .seconds(90))
         var spoken: [String] = []
-        model.gallery.announce = { spoken.append($0) }
+        model.gallery.announce = { text, _ in spoken.append(text) }
         model.readQRCodes()
         #expect(await waitUntil { desk.questions.count == 2 })
         desk.questions[1].answerUnreadable([], 1)
@@ -326,7 +328,8 @@ struct QRCodeFlowTests {
         #expect(model.session.currentIndex == 3)
     }
 
-    @Test("Two pages do not turn behind a prompt either (T170, `020`)", arguments: Prompt.allCases)
+    // No code is read from two pages, so nothing asks about its address.
+    @Test("Two pages do not turn behind a prompt either (T170, `020`)", arguments: Prompt.allCases.filter { $0 != .question })
     func pagesWait(prompt: Prompt) async throws {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
@@ -539,6 +542,9 @@ struct QRCodeFlowTests {
         #expect(model.browserSelectedID != nil)
     }
 
+    @Test("A text field in a window of a test starts no view of another process (T149)")
+    func noPasswordAutoFill() { #expect(PasswordAutoFill.isOff, "macOS has renamed it; see `PasswordAutoFill`") }
+
     @Test("Esc cancels every prompt, also when the window has taken the focus, and nothing behind it", arguments: Prompt.allCases, [true, false])
     func escape(prompt: Prompt, hasFocus: Bool) async throws {
         let f = try SessionFixture.build()
@@ -556,7 +562,9 @@ struct QRCodeFlowTests {
         let escape = try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: hosted.window.windowNumber,
             context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53))
-        NSApplication.shared.sendEvent(escape)
+        // As AppKit does with the key window. No window of a test is one, and with a second one on screen the application gives the key to
+        // that one (measured in the review T149).
+        if !hosted.window.performKeyEquivalent(with: escape) { hosted.window.sendEvent(escape) }
         #expect(await waitUntil { !model.hasOpenPrompt })
         #expect(model.chosenCode != nil && opener.opened.isEmpty && f.trash.trashedNames.isEmpty)
     }

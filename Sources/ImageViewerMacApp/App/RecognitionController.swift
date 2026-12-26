@@ -56,9 +56,10 @@ extension MacViewerModel {
         return nil
     }
 
-    /// Only for an image that is seen, and not under a prompt.
+    /// Only for an image that is seen alone, and not under a prompt. The next item is chosen before its picture appears: until then
+    /// the picture on screen is another one (`019` T172). Marks would lie wrong over two pages.
     var canRecognize: Bool {
-        viewMode == .singleImage && !isTabHidden && missingLocation == nil && currentSurface != nil
+        viewMode == .singleImage && !isTabHidden && missingLocation == nil && currentSurface != nil && isPictureOfCurrentItem && activeSpread?.isPaired != true
             && session.currentEntry.map { $0.mediaKind != .video } == true && !shortcutContext.hasBlockingFocus
     }
 
@@ -133,7 +134,7 @@ extension MacViewerModel {
                 if found.hasCodeWithoutText {
                     gallery.post(.recognition, .key("qr.notText"), after: message)
                 } else {
-                    gallery.announce(message)
+                    gallery.announce(message, .high)
                 }
             } catch {
                 guard let self, !Task.isCancelled else { return }
@@ -147,7 +148,7 @@ extension MacViewerModel {
     private func showRecognitionPhase(_ phase: RecognitionState.Phase) {
         guard case .running = recognition, !Task.isCancelled else { return }
         recognition = .running(phase)
-        if let recognitionNotice { AccessibilityAnnouncer.announce(recognitionNotice) }
+        if let recognitionNotice { gallery.announce(recognitionNotice, .low) }
     }
 
     /// The timer stops at once. The task itself can still wait until its connection is closed, and a timer that
@@ -193,7 +194,7 @@ extension MacViewerModel {
     }
 
     private func copy(_ text: String) async {
-        if await clipboardPresenter.copyText(text) { AccessibilityAnnouncer.announce(localized("recognition.copied")) }
+        if await clipboardPresenter.copyText(text) { gallery.announce(localized("recognition.copied"), .high) }
     }
 
     // MARK: QR codes

@@ -11,6 +11,7 @@ public final class AppSettingsHub: ObservableObject {
     /// The window that shows a save error of a change made in the Settings window.
     weak var messageTarget: MacViewerModel?
     private var didClampLockedZoom: Bool
+    private var hasSaidLoadError = false
     private let sessions = NSHashTable<MacViewerModel>.weakObjects()
 
     public init(store: SettingsPersisting) {
@@ -29,6 +30,12 @@ public final class AppSettingsHub: ObservableObject {
     func takeZoomClampNotice() -> Bool {
         defer { didClampLockedZoom = false }
         return didClampLockedZoom
+    }
+
+    /// `true` once: the first tab in front says that the settings could not be read (`019` T139).
+    func takeLoadErrorAnnouncement() -> Bool {
+        defer { hasSaidLoadError = true }
+        return !hasSaidLoadError
     }
 
     /// A change made in the Settings window: it applies to every window and tab.

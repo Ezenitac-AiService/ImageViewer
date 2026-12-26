@@ -278,6 +278,7 @@ final class Hosted<Content: View> {
     let host: NSHostingView<Content>
 
     init(_ content: Content, size: CGSize) {
+        _ = PasswordAutoFill.isOff
         host = NSHostingView(rootView: content)
         window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

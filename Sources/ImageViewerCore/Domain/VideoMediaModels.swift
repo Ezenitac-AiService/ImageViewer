@@ -29,7 +29,7 @@ public enum VideoMagicByteSniffer {
         guard url.isFileURL else {
             throw ViewerError.unsupportedFormat
         }
-        let handle = try FileHandle(forReadingFrom: url)
+        let handle = try OrdinaryFile.open(url)
         defer { try? handle.close() }
         let data = try handle.read(upToCount: sniffLength) ?? Data()
         return try detect(leadingBytes: data)

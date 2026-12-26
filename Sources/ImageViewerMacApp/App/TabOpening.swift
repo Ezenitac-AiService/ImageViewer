@@ -33,6 +33,7 @@ extension MacViewerModel {
 
     func openFavoriteInNewTab(id: UUID) {
         guard !isBrowserInputBlocked, let url = resolvedFavorite(id: id) else { return }
+        context.locations.forgetBookmark(of: url)
         let access = TabAccess(grant: context.access.grant(for: url), root: url)
         openTabs([ClosedTabRecord(location: .folder(ContainerLocation.canonicalize(url)), currentItemID: nil, viewMode: viewMode, grant: access)])
     }

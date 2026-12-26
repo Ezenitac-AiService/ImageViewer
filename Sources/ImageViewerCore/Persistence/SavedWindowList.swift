@@ -6,6 +6,15 @@ public struct SavedWindowList: Equatable, Sendable, Codable {
     public static let maxTabs = 40
     public static let maxBytes = 256 * 1024
     public static let maxGrantBytes = 4 * 1024
+    /// `PATH_MAX`.
+    public static let maxPathBytes = 1_024
+    public static let maxOmittedCount = 1_000_000
+
+    /// Never passes the end of the range, also not with a count from a damaged file.
+    public static func omitted(_ count: Int, and more: Int) -> Int {
+        let known = (0...maxOmittedCount).contains(count) ? count : 0
+        return known + min(max(0, more), maxOmittedCount - known)
+    }
 
     public struct Tab: Equatable, Sendable, Codable {
         public enum Kind: String, Sendable, Codable { case folder, archive, file }
@@ -45,7 +54,7 @@ public struct SavedWindowList: Equatable, Sendable, Codable {
 
     public init(version: Int = SavedWindowList.currentVersion, omittedCount: Int, grants: [Data], windows: [Window]) {
         self.version = version
-        self.omittedCount = omittedCount
+        self.omittedCount = Self.omitted(omittedCount, and: 0)
         self.grants = grants
         self.windows = windows
     }
@@ -57,7 +66,9 @@ public struct SavedWindowList: Equatable, Sendable, Codable {
     /// The list as far as it may be saved: the front tab of every window first, then the others in order, up
     /// to `maxTabs` and `maxBytes`. The rest is counted.
     public static func fitting(windows: [Window], grants: [Data], maxBytes: Int = SavedWindowList.maxBytes) -> SavedWindowList {
-        func isUsable(_ tab: Tab) -> Bool { grants.indices.contains(tab.grantIndex) && grants[tab.grantIndex].count <= maxGrantBytes }
+        func isUsable(_ tab: Tab) -> Bool {
+            grants.indices.contains(tab.grantIndex) && grants[tab.grantIndex].count <= maxGrantBytes && tab.relativePath.utf8.count <= maxPathBytes
+        }
         var order: [(window: Int, tab: Int)] = []
         for (index, window) in windows.enumerated() where window.tabs.indices.contains(window.frontTab) && isUsable(window.tabs[window.frontTab]) {
             order.append((index, window.frontTab))
@@ -102,10 +113,10 @@ public struct SavedWindowList: Equatable, Sendable, Codable {
     func validated() -> SavedWindowList? {
         guard version == Self.currentVersion, tabCount <= Self.maxTabs, grants.allSatisfy({ $0.count <= Self.maxGrantBytes }) else { return nil }
         var result = self
-        result.omittedCount = max(0, omittedCount)
+        result.omittedCount = Self.omitted(omittedCount, and: 0)
         result.windows = windows.compactMap { window in
             let kept = window.tabs.indices.filter { grants.indices.contains(window.tabs[$0].grantIndex) }
-            result.omittedCount += window.tabs.count - kept.count
+            result.omittedCount = Self.omitted(result.omittedCount, and: window.tabs.count - kept.count)
             guard !kept.isEmpty else { return nil }
             let front = kept.lastIndex { $0 <= max(0, window.frontTab) } ?? 0
             return Window(frontTab: front, tabs: kept.map { window.tabs[$0] })
@@ -115,6 +126,7 @@ public struct SavedWindowList: Equatable, Sendable, Codable {
 
     /// The names below the folder of the grant, or `nil` when the path cannot come from this app.
     private static func parts(of tab: Tab) -> [String]? {
+        guard tab.relativePath.utf8.count <= maxPathBytes else { return nil }  // before thousands of parts are joined
         let parts = tab.relativePath.isEmpty ? [] : tab.relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard !tab.relativePath.contains("\0"), parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
         return parts
@@ -155,12 +167,11 @@ public struct SavedWindowListStore: Sendable {
 
     public init(fileURL: URL) { self.fileURL = fileURL }
 
-    private var isSymlink: Bool {
-        (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.type] as? FileAttributeType) == .typeSymbolicLink
-    }
+    private var type: FileAttributeType? { try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.type] as? FileAttributeType }
+    private var isSymlink: Bool { type == .typeSymbolicLink }
 
     public func load() -> SavedWindowList {
-        guard !isSymlink, let size = try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber,
+        guard type == .typeRegular, let size = try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber,
               size.intValue <= SavedWindowList.maxBytes, let data = try? Data(contentsOf: fileURL), data.count <= SavedWindowList.maxBytes,
               let list = try? JSONDecoder().decode(SavedWindowList.self, from: data) else { return .empty }
         return list.validated() ?? .empty

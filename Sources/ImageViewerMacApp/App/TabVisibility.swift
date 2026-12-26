@@ -51,6 +51,7 @@ extension MacViewerModel {
     func showTab() {
         guard isTabHidden else { return }
         isTabHidden = false
+        speakMessageSoon()
         let state = whileHidden
         state.previewTask?.cancel()
         whileHidden = HiddenTabState()

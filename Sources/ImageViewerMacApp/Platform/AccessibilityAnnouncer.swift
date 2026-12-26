@@ -5,11 +5,19 @@ import Foundation
 /// Uses AppKit's `NSAccessibility.Notification.announcementRequested` (macOS 10.7+).
 @MainActor
 public enum AccessibilityAnnouncer {
-    public static func announce(_ text: String) {
+    public enum Priority: Sendable {
+        /// For work that is still running, so that it never holds back the result (`019` research R18).
+        case low
+        case high
+
+        var level: NSAccessibilityPriorityLevel { self == .low ? .low : .high }
+    }
+
+    public static func announce(_ text: String, priority: Priority) {
         guard !text.isEmpty, let app = NSApp as NSApplication? else { return }
         let userInfo: [NSAccessibility.NotificationUserInfoKey: Any] = [
             .announcement: text,
-            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            .priority: priority.level.rawValue,
         ]
         NSAccessibility.post(element: app, notification: .announcementRequested, userInfo: userInfo)
     }

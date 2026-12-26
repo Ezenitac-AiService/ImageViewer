@@ -383,6 +383,139 @@ struct WindowRestoreTests {
         #expect(try Set(bookmarks(savedList(f))) == Set(bookmarks(list)))
     }
 
+    // MARK: Quitting (T173)
+
+    @Test("Quitting waits at most 2 s for a location that no longer answers, and saves the others", .timeLimit(.minutes(1)))
+    func quitWithoutAnswer() async throws {
+        let volume = SilentVolume()
+        let f = try WindowFixture(locations: volume.access)
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        f.coordinator.open([f.files.a])
+        f.coordinator.open([f.files.b])
+        #expect(await f.shown())
+        volume.silence(["B"])
+        // Only so that the test ends when nothing limits the wait.
+        let answer = Task.detached { try? await Task.sleep(for: .seconds(4)); volume.answer() }
+        let start = ContinuousClock.now
+        f.coordinator.saveWindows()
+        let time = start.duration(to: .now)
+        #expect(time < .seconds(3), "\(time)")
+        let list = try savedList(f)
+        #expect(list.tabCount == 1 && list.omittedCount == 1)
+        #expect(list.grants.map { MacBookmarkStore.expectedURL(of: $0)?.lastPathComponent } == ["A"])
+        await answer.value
+    }
+
+    @Test("A restored tab whose location no longer answers at the end is saved with the bookmark of the last run")
+    func quitWithEarlierBookmark() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let list = try save([[f.files.b], [f.files.a]], in: f)
+        let volume = SilentVolume()
+        defer { volume.answer() }
+        let next = nextRun(f, locations: volume.access)
+        defer { close(next) }
+        await launch(next)
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.madeFor == nil } })
+        volume.silence(["*"])
+        let answer = Task.detached { try? await Task.sleep(for: .seconds(4)); volume.answer() }
+        let start = ContinuousClock.now
+        next.saveWindows()
+        #expect(start.duration(to: .now) < .seconds(3))
+        let saved = try savedList(f)
+        #expect(saved.omittedCount == 0 && Set(bookmarks(saved)) == Set(bookmarks(list)))
+        #expect(saved.windows.map { $0.tabs.map(\.relativePath) } == list.windows.map { $0.tabs.map(\.relativePath) })
+        await answer.value
+    }
+
+    @Test("A restored tab whose folder gives no new bookmark at the end keeps the one of the last run (T149)")
+    func quitWithRefusedBookmark() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let list = try save([[f.files.b], [f.files.a]], in: f)
+        var access = LocationAccess()
+        access.bookmark = { _ in throw CocoaError(.fileReadNoSuchFile) }
+        let next = nextRun(f, locations: access)
+        defer { close(next) }
+        await launch(next)
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.madeFor == nil } })
+        next.saveWindows()
+        let saved = try savedList(f)
+        #expect(saved.omittedCount == 0 && Set(bookmarks(saved)) == Set(bookmarks(list)))
+        #expect(saved.windows.map { $0.tabs.map(\.relativePath) } == list.windows.map { $0.tabs.map(\.relativePath) })
+    }
+
+    @Test("An archive and a file with their own access, which only came back, keep the bookmark of the last run (T149)", arguments: [true, false])
+    func quitWithOwnAccess(isArchive: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        f.coordinator.open([isArchive ? f.files.archive : f.files.a.appendingPathComponent("img002.png")])
+        #expect(await waitUntil { f.coordinator.controllers[0].model.session.currentEntry != nil })
+        f.coordinator.saveWindows()
+        let list = try savedList(f)
+        var access = LocationAccess()
+        access.bookmark = { _ in throw CocoaError(.fileReadNoSuchFile) }
+        // The temporary folder has two paths, and outside it a location has one.
+        access.folder = { [folder = access.folder] in
+            if case .found(let url) = folder($0, $1) { .found(ContainerLocation.canonicalize(url)) } else { .gone }
+        }
+        let next = nextRun(f, locations: access)
+        defer { close(next) }
+        await launch(next)
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.madeFor == nil && $0.session.currentEntry != nil } })
+        next.saveWindows()
+        let saved = try savedList(f)
+        #expect(list.tabCount == 1 && saved.omittedCount == 0 && bookmarks(saved) == bookmarks(list))
+    }
+
+    @Test("A folder that the user opened anew is never saved with the bookmark of another folder that had its path (T149)")
+    func quitWithReplacedFolder() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        _ = try save([[f.files.b], [f.files.a]], in: f)
+        let next = nextRun(f)
+        defer { close(next) }
+        await launch(next)
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.madeFor == nil } })
+        for controller in next.controllers where controller.model.place?.url.lastPathComponent == "A" { controller.window.close() }
+        try FileManager.default.moveItem(at: f.files.a, to: f.files.root.appendingPathComponent("Moved"))
+        try FileManager.default.createDirectory(at: f.files.a, withIntermediateDirectories: true)
+        try GalleryFixtureBuilder.writeImage("new.png", in: f.files.a)
+        next.open([f.files.a])
+        #expect(await waitUntil { next.sessions.contains { $0.session.entries.map(\.id) == ["new.png"] } })
+        try FileManager.default.removeItem(at: f.files.a)
+        next.saveWindows()
+        let saved = try savedList(f)
+        #expect(saved.omittedCount == 1)
+        #expect(!saved.grants.contains { MacBookmarkStore.expectedURL(of: $0)?.lastPathComponent == "A" })
+    }
+
+    @Test("The highest count and a path of 40,000 parts in a saved list do not hold or end the start (T171)", .timeLimit(.minutes(1)))
+    func hostileNumbers() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let store = try #require(f.files.context.savedWindows)
+        var list = SavedWindowList(omittedCount: 0, grants: [try MacBookmarkStore().createBookmark(for: f.files.a)], windows: [
+            .init(frontTab: 0, tabs: ["", Array(repeating: "a", count: 40_000).joined(separator: "/")].map {
+                SavedWindowList.Tab(grantIndex: 0, relativePath: $0, kind: .folder, currentItemID: nil, viewMode: .browser)
+            } + [.init(grantIndex: 9, relativePath: "", kind: .folder, currentItemID: nil, viewMode: .browser)]),
+        ])
+        for (count, shown) in [(Int.max, "2"), (1_000_000, "1000000")] {
+            list.omittedCount = count
+            try JSONEncoder().encode(list).write(to: store.fileURL)
+            let next = nextRun(f)
+            let start = ContinuousClock.now
+            await launch(next)
+            #expect(start.duration(to: .now) < .seconds(2))
+            let notice = next.front.model?.gallery.notice?.text.filter(\.isNumber)
+            #expect(names(next) == [["A"]] && notice == shown, "\(notice ?? "-")")
+            close(next)
+        }
+    }
+
     @Test("A restored tab that can no longer be read says so, and opens when it is shown again and can be read")
     func unreadableLater() async throws {
         let f = try WindowFixture()
