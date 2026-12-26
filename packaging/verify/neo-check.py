@@ -139,7 +139,8 @@ def main() -> int:
         print("Connect the power adapter first: a Mac on battery can be slower.", file=sys.stderr)
         return 2
     print("Please close other apps, and leave the Mac alone until the end.\n", flush=True)
-
+    # Also when the connection to the Neo ends.
+    local.end_cleanly()
     return 0 if measure(root, mac) else 1
 
 

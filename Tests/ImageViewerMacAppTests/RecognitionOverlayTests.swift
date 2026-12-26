@@ -79,7 +79,9 @@ struct RecognitionOverlayTests {
             override func scrollWheel(with event: NSEvent) { received.append("wheel") }
             override func rightMouseDown(with event: NSEvent) { received.append("menu") }
         }
-        let root = NSView(frame: CGRect(x: 0, y: 0, width: 1_000, height: 500)), below = Below(frame: root.bounds), view = overlay(.sample("abcd"))
+        let root = NSView(frame: CGRect(x: 0, y: 0, width: 1_000, height: 500))
+        let below = Below(frame: root.bounds)
+        let view = overlay(.sample("abcd"))
         root.addSubview(below)
         root.addSubview(view)
         view.viewBelow = { below }
@@ -133,7 +135,8 @@ struct RecognitionOverlayTests {
             let scale = CGFloat(picture.pixelsWide) / view.bounds.width
             return try #require(picture.colorAt(x: Int(450 * scale), y: Int(62 * scale))).alphaComponent
         }
-        let plain = try ink(nil), selected = try ink(.all(of: .sample("abcd")))
+        let plain = try ink(nil)
+        let selected = try ink(.all(of: .sample("abcd")))
         #expect(plain > 0.05 && selected > plain + 0.1)
     }
 

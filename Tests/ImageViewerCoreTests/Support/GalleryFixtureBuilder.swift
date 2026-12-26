@@ -65,7 +65,7 @@ enum GalleryFixtureBuilder {
             let nameBytes = Data(entry.name.utf8)
             let offset = UInt32(archive.count)
             let crc = crc32(entry.data)
-            appendU32(&archive, 0x04034b50)
+            appendU32(&archive, 0x0403_4b50)
             appendU16(&archive, 20)
             appendU16(&archive, flags)
             appendU16(&archive, 0)
@@ -79,7 +79,7 @@ enum GalleryFixtureBuilder {
             archive.append(nameBytes)
             archive.append(entry.data)
 
-            appendU32(&cd, 0x02014b50)
+            appendU32(&cd, 0x0201_4b50)
             appendU16(&cd, 20)
             appendU16(&cd, 20)
             appendU16(&cd, flags)
@@ -101,7 +101,7 @@ enum GalleryFixtureBuilder {
 
         let cdOffset = UInt32(archive.count)
         archive.append(cd)
-        appendU32(&archive, 0x06054b50)
+        appendU32(&archive, 0x0605_4b50)
         appendU16(&archive, 0)
         appendU16(&archive, 0)
         appendU16(&archive, UInt16(entries.count))

@@ -43,7 +43,8 @@ struct TabPerfTests {
         }
         var tabs = [await tab(folders[0])]
         try await Task.sleep(for: .milliseconds(300))
-        let one = footprint(), onePicture = transport.livePictureBytes
+        let one = footprint()
+        let onePicture = transport.livePictureBytes
         #expect(onePicture >= 6_000 * 4_000 * 4)
         for folder in folders.dropFirst() {
             tabs[tabs.count - 1].hideTab()

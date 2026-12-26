@@ -186,7 +186,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     public func applicationWillTerminate(_ notification: Notification) {
         coordinator.saveFrontFrame()
         coordinator.saveWindows()  // before the sessions let go of their folder access
-        sessions().forEach { $0.endSession() }
+        for session in sessions() { session.endSession() }
         if let monitor = mouseMonitor {
             NSEvent.removeMonitor(monitor)
             mouseMonitor = nil

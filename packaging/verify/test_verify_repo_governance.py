@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -83,14 +84,14 @@ def _write(root: pathlib.Path, rel: str, text: str) -> None:
 
 
 def _write_compliant_baseline(root: pathlib.Path) -> None:
-    """A minimal repo that satisfies the macOS 27 platform baseline (018 US1 contract C10, 019 T131)."""
-    _write(root, "Package.swift", "// swift-tools-version: 6.4\nlet package = Package(name: \"App\", platforms: [.macOS(.v27)], dependencies: [], targets: [])\n")
-    plist = "<dict>\n    <key>LSMinimumSystemVersion</key>\n    <string>27.0</string>\n</dict>\n"
+    """A minimal repo that satisfies the macOS 27.3 platform baseline (018 US1 contract C10, 019 T160)."""
+    _write(root, "Package.swift", "// swift-tools-version: 6.4\nlet package = Package(name: \"App\", platforms: [.macOS(\"27.3\")], dependencies: [], targets: [])\n")
+    plist = "<dict>\n    <key>LSMinimumSystemVersion</key>\n    <string>27.3</string>\n</dict>\n"
     _write(root, "packaging/macos/Info.plist.in", plist)
     _write(root, "packaging/macos/DecoderService.Info.plist.in", plist)
-    _write(root, "README.md", "- **지원**: Apple Silicon(`arm64`), **macOS 27 이상**. `macOS 26 Tahoe` 이하는 지원하지 않습니다.\n")
-    _write(root, "README.en.md", "- **Supported**: Apple Silicon (`arm64`), **macOS 27+**. `macOS 26 Tahoe` and earlier are excluded.\n")
-    _write(root, "Sources/App/Feature.swift", "if #available(macOS 28, *) { newerAPI() }\n")
+    _write(root, "README.md", "- **지원**: Apple Silicon(`arm64`), **macOS 27.3 이상**. `macOS 27.2` 이하는 지원하지 않습니다.\n")
+    _write(root, "README.en.md", "- **Supported**: Apple Silicon (`arm64`), **macOS 27.3+**. `macOS 27.2` and earlier, and macOS 27.0–27.2, are excluded.\n")
+    _write(root, "Sources/App/Feature.swift", "if #available(macOS 27.4, *) { newerAPI() }\nif #available(macOS 28, *) { newerAPI() }\n")
 
 
 class PlatformBaselineTests(unittest.TestCase):
@@ -99,31 +100,85 @@ class PlatformBaselineTests(unittest.TestCase):
     def setUp(self) -> None:
         self.verifier = load_verifier()
 
-    def test_accepts_compliant_macos27_baseline(self) -> None:
+    def test_accepts_compliant_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             _write_compliant_baseline(root)
             self.assertEqual(self.verifier.check_platform_baseline(root), [])
 
-    def test_detects_plist_minimum_not_27(self) -> None:
+    def test_detects_another_plist_minimum(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             _write_compliant_baseline(root)
-            _write(root, "packaging/macos/DecoderService.Info.plist.in", "<key>LSMinimumSystemVersion</key>\n<string>26.0</string>\n")
-            errors = self.verifier.check_platform_baseline(root)
-            self.assertTrue(any("DecoderService.Info.plist.in" in e for e in errors), errors)
+            for version in ("26.0", "27.0", "27.3.1"):
+                _write(root, "packaging/macos/DecoderService.Info.plist.in", f"<dict><key>LSMinimumSystemVersion</key>\n<string>{version}</string></dict>\n")
+                errors = self.verifier.check_platform_baseline(root)
+                self.assertTrue(any("DecoderService.Info.plist.in" in e and repr(version) in e for e in errors), errors)
 
-    def test_detects_package_without_macos27_platform(self) -> None:
+    def test_detects_a_package_with_another_minimum(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             _write_compliant_baseline(root)
-            _write(root, "Package.swift", "// swift-tools-version: 6.2\nlet package = Package(name: \"App\", platforms: [.macOS(.v26)], targets: [])\n")
-            errors = self.verifier.check_platform_baseline(root)
-            self.assertTrue(any("Package.swift" in e for e in errors), errors)
+            for platforms in ("[.macOS(.v26)]", "[.macOS(.v27)]", '[.macOS("27.2")]', '[.macOS("27.3.1")]', '[.macOS("27.3"), .iOS(.v26)]', "[]"):
+                _write(root, "Package.swift", f'// swift-tools-version: 6.4\nlet package = Package(name: "App", platforms: {platforms}, targets: [])\n')
+                errors = self.verifier.check_platform_baseline(root)
+                self.assertTrue(any("Package.swift" in e for e in errors), (platforms, errors))
+
+    def test_a_minimum_that_only_a_comment_names_does_not_count(self) -> None:
+        right = 'platforms: [.macOS("27.3")]'
+        for text in (f"// {right}\nlet package = Package(name: \"App\", platforms : [.macOS(.v26)])\n", f"// {right}\nlet package = Package(name: \"App\")\n",
+                     f"/* {right} */\nlet package = Package(name: \"App\")\n", f"let package = Package(name: \"App\", {right})\npackage.platforms = [.macOS(.v26)]\n"):
+            with self.subTest(text), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                _write_compliant_baseline(root)
+                _write(root, "Package.swift", text)
+                self.assertEqual(len(self.verifier.check_platform_baseline(root)), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_compliant_baseline(root)
+            key = "<key>LSMinimumSystemVersion</key>"
+            _write(root, "packaging/macos/Info.plist.in", f"<dict><!-- {key}<string>27.3</string> -->{key}<string>26.0</string></dict>")
+            self.assertEqual(len(self.verifier.check_platform_baseline(root)), 1)
+            _write(root, "packaging/macos/Info.plist.in", f"<dict>{key}<string>26.0</string>{key}<string>27.3</string></dict>")
+            self.assertEqual(len(self.verifier.check_platform_baseline(root)), 1)
+
+    def test_detects_another_minimum_in_the_check_of_the_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write_compliant_baseline(root)
+            script = (pathlib.Path(__file__).resolve().parents[2] / "packaging/verify/assert-macos-bundle.sh").read_text(encoding="utf-8")
+            _write(root, "packaging/verify/assert-macos-bundle.sh", script)
+            self.assertEqual(self.verifier.check_platform_baseline(root), [])
+            _write(root, "packaging/verify/assert-macos-bundle.sh", script.replace('"27.3"', '"27.0"'))
+            self.assertEqual(len(self.verifier.check_platform_baseline(root)), 1)
+
+    def test_accepts_a_text_that_excludes_older_versions(self) -> None:
+        self.assertIsNone(self.verifier.OLD_SUPPORT_CLAIM_RE.search("macOS 27.0부터 27.2까지는 지원하지 않습니다"))
+        self.assertIsNotNone(self.verifier.OLD_SUPPORT_CLAIM_RE.search("macOS 27.0부터 지원합니다"))
+
+    def test_many_open_brackets_take_no_time(self) -> None:
+        started = time.monotonic()
+        list(self.verifier.AVAILABLE_RE.finditer("@available(" * 20_000))
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_detects_every_form_of_an_availability_guard(self) -> None:
+        old = ("#unavailable(macOS 27.1)", "@available(macOS 27.1, *)", "#available(iOS 27, macOS 26, *)", "#available(\n    macOS 27.0, *)", "#available(macOS 27.3.0, *)",
+               "@available(macOS, introduced: 26.0)", "@available(macOSApplicationExtension 27, *)", "#available(OSX 26, *)", "#available(anyAppleOS 26.1, *)")
+        new = ("#unavailable(macOS 27.4)", "@available(macOS 28, *)", "@available(*, unavailable)", "case .available(let place)", "@available(macOS 27.3.1, *)")
+        for text in (*old, *new):
+            with self.subTest(text), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                _write_compliant_baseline(root)
+                _write(root, "Sources/App/Old.swift", f"\n{text}\n")
+                errors = self.verifier.check_platform_baseline(root)
+                self.assertEqual(len(errors), text in old, errors)
+                self.assertTrue(all("Old.swift:2 " in error for error in errors), errors)
 
     def test_detects_old_support_claims_in_docs(self) -> None:
         for claim in ("`macOS 15+ arm64`", "**macOS 15 Sequoia 이상**", "Native Swift release for **macOS 15 (Sequoia)+**",
-                      "`macOS 26+`", "**macOS 26 이상**", "**macOS 26 or later**", "macOS 26 Tahoe 이상", "`macOS 26` or later", "`macOS 26` (`arm64`)를 최소"):
+                      "`macOS 26+`", "**macOS 26 이상**", "**macOS 26 or later**", "macOS 26 Tahoe 이상", "`macOS 26` or later", "`macOS 26` (`arm64`)를 최소",
+                      "`macOS 27+ arm64`", "**macOS 27 이상**", "`macOS 27` or later", "macOS 27.0+", "macOS 27.2.1 이상",
+                      "macOS 27 and later", "macOS 27 or newer", "`macOS 27`부터", "최소 `macOS 27`", "macOS 26부터"):
             for doc in ("README.md", "docs/CAPABILITIES.en.md", ".github/ISSUE_TEMPLATE/bug_report.yml", "packaging/release-notes.md.in"):
                 with self.subTest(claim=claim, doc=doc), tempfile.TemporaryDirectory() as tmp:
                     root = pathlib.Path(tmp)
@@ -136,9 +191,30 @@ class PlatformBaselineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             _write_compliant_baseline(root)
-            _write(root, "Sources/App/Old.swift", "if #available(macOS 15.0, *) { a() }\nguard #available(macOS 27, *) else { return }\n")
+            _write(root, "Sources/App/Old.swift", "if #available(macOS 15.0, *) { a() }\nguard #available(macOS 27, *) else { return }\nif #available(macOS 27.3, *) { a() }\n")
             errors = self.verifier.check_platform_baseline(root)
-            self.assertEqual(sum("Old.swift" in e for e in errors), 2, errors)
+            self.assertEqual(sum("Old.swift" in e for e in errors), 3, errors)
+
+    def test_detects_a_public_text_that_hides_which_macs_are_checked(self) -> None:
+        """019 T163: the form for a fault asks for the Mac, and the release notes name the checked ones."""
+        form, notes = ".github/ISSUE_TEMPLATE/bug_report.yml", "packaging/release-notes.md.in"
+        good = {form: "  - type: input\n    id: mac\n    validations:\n      required: true\n  - type: input\n    id: macos\n    validations:\n      required: true\n",
+                notes: "MacBook Pro 14-inch (M5), MacBook Air (M5): not checked, MacBook Neo\n"}
+        cases = [(form, "", "", 0), (form, "id: macos", "id: os", 1), (form, "id: mac\n", "id: model\n", 1), (form, "required: true", "required: false", 2),
+                 (form, "  - type", "        - iOS (arm64)\n  - type", 1), (notes, "MacBook Pro 14-inch (M5)", "Mac", 1), (notes, "MacBook Air (M5): not checked", "", 1),
+                 (notes, "MacBook Neo", "", 1)]
+        for name, old, new, count in cases:
+            with self.subTest(old=old, new=new), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                for file, text in good.items():
+                    _write(root, file, text.replace(old, new, -1 if count == 2 else 1) if file == name and old else text)
+                self.assertEqual(len(self.verifier.check_target_devices(root)), count, self.verifier.check_target_devices(root))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(len(self.verifier.check_target_devices(pathlib.Path(tmp))), 2)
+
+    def test_the_repository_itself_names_the_checked_macs(self) -> None:
+        root = pathlib.Path(__file__).resolve().parents[2]
+        self.assertEqual(self.verifier.check_target_devices(root) + self.verifier.check_platform_baseline(root), [])
 
     def _write_entitlements(self, root: pathlib.Path, app: str = "", helper: str = "") -> None:
         for name, extra in (("ImageViewer", app), ("DecoderService", helper)):

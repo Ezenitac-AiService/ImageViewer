@@ -68,7 +68,7 @@ public final class AppSettingsHub: ObservableObject {
         }
         let old = settings
         let before = others.map(\.settings)
-        allSessions.forEach { $0.objectWillChange.send() }
+        for session in allSessions { session.objectWillChange.send() }
         settings = stored
         session?.viewOptions = newOptions
         for other in others {
@@ -78,7 +78,7 @@ public final class AppSettingsHub: ObservableObject {
                 other.viewOptions.isRecursive = newOptions.isRecursive
             }
         }
-        if stored.locale != old.locale { allSessions.forEach { $0.languageDidChange() } }
+        if stored.locale != old.locale { for session in allSessions { session.languageDidChange() } }
         // A filename sort order changed in one window's toolbar clears only that window's selection.
         for (other, previous) in zip(others, before) { other.settingsDidChange(from: previous, clearsSelection: session == nil) }
     }

@@ -82,7 +82,8 @@ struct WindowRestoreTests {
         }
         let fronts = next.tabGroups.compactMap { $0.first(where: isFront)?.model.place?.url.lastPathComponent }
         #expect(Set(fronts) == ["t2", "t7", "t19"] && next.front.model?.place?.url.lastPathComponent == "t19")
-        let t19 = try #require(next.front.model), t2 = try #require(next.sessions.first { $0.place?.url.lastPathComponent == "t2" })
+        let t19 = try #require(next.front.model)
+        let t2 = try #require(next.sessions.first { $0.place?.url.lastPathComponent == "t2" })
         #expect(t19.session.currentEntry?.id == "y.png" && t19.viewMode == .singleImage && t2.viewMode == .browser)
         // A crash from here on restores nothing.
         #expect(try savedList(f) == .empty)
@@ -228,7 +229,9 @@ struct WindowRestoreTests {
         f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         let c = f.coordinator
         c.open([f.files.a])
-        let folder = f.files.nested, archive = ContainerLocation.canonicalize(f.files.archive), image = f.files.a.appendingPathComponent("img002.png")
+        let folder = f.files.nested
+        let archive = ContainerLocation.canonicalize(f.files.archive)
+        let image = f.files.a.appendingPathComponent("img002.png")
         let access = TabAccess(grant: nil, root: f.files.a)
         c.openBackgroundTab(ClosedTabRecord(location: .folder(ContainerLocation.canonicalize(folder)), currentItemID: nil, viewMode: .browser, grant: access))
         c.openBackgroundTab(ClosedTabRecord(location: .archive(archive, parentFolder: archive.deletingLastPathComponent()), currentItemID: nil, viewMode: .browser, grant: access))
@@ -347,7 +350,8 @@ struct WindowRestoreTests {
     func unplugged() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        let far = try GalleryFixtureBuilder.makeFolder("far", in: f.files.root), gone = try GalleryFixtureBuilder.makeFolder("gone", in: f.files.root)
+        let far = try GalleryFixtureBuilder.makeFolder("far", in: f.files.root)
+        let gone = try GalleryFixtureBuilder.makeFolder("gone", in: f.files.root)
         try GalleryFixtureBuilder.writeImage("x.png", in: far)
         _ = try save([[f.files.a, gone, far]], in: f)
         try FileManager.default.removeItem(at: gone)

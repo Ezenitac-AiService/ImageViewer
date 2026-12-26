@@ -58,8 +58,10 @@ struct ImageRecognizer: Sendable {
     /// Codes whose content is not text are only counted (contract C7).
     func codes(in image: CGImage) async throws -> (codes: [RecognizedCode], unreadable: Int) {
         guard min(image.width, image.height) > 2 else { return ([], 0) }
-        let tiles = RecognitionTiles(width: image.width, height: image.height), whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        var found: [RecognizedCode] = [], withoutText: [NormalizedQuad] = []
+        let tiles = RecognitionTiles(width: image.width, height: image.height)
+        let whole = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        var found: [RecognizedCode] = []
+        var withoutText: [NormalizedQuad] = []
         func read(_ area: CGRect, enlarged: Bool = false) async throws {
             let part = try await Self.codes(in: area, of: image, enlarged: enlarged)
             for code in part.codes where !found.contains(where: { $0.content == code.content && $0.box.bounds.intersects(code.box.bounds) }) {
@@ -91,7 +93,8 @@ struct ImageRecognizer: Sendable {
         request.symbologies = [.qr]
         let observations = try await request.perform(on: part)
         try Task.checkCancellation()
-        var codes: [RecognizedCode] = [], withoutText: [NormalizedQuad] = []
+        var codes: [RecognizedCode] = []
+        var withoutText: [NormalizedQuad] = []
         for observation in observations {
             let box = place(quad(observation), from: area, of: picture)
             let code = RecognizedCode(content: observation.payloadString ?? "", box: box)

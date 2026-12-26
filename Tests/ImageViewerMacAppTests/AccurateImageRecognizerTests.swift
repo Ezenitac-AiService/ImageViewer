@@ -104,7 +104,8 @@ struct AccurateImageRecognizerTests {
         }
         // Each line is where it was drawn, over its whole width.
         for (index, line) in text.lines.enumerated() {
-            let bounds = line.box.bounds, step = 1 / Double(count + 1)
+            let bounds = line.box.bounds
+            let step = 1 / Double(count + 1)
             #expect(abs(bounds.minX - 60 / size.width) < 0.01 && abs(bounds.midY - (step * Double(index + 1) - fontSize * 0.5 / size.height)) < step * 0.6)
             #expect(Swift.zip(line.characterBoxes, line.characterBoxes.dropFirst()).allSatisfy { $0.bounds.midX <= $1.bounds.midX + 0.004 })
         }

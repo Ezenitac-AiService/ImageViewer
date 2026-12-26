@@ -173,9 +173,9 @@ public struct SpreadCanvasView: View {
     }
 }
 
-private extension View {
+extension View {
     @ViewBuilder
-    func onSpatialTapIfAvailable(
+    fileprivate func onSpatialTapIfAvailable(
         spreadRect: CGRect,
         isAtFit: Bool,
         isEnabled: Bool,

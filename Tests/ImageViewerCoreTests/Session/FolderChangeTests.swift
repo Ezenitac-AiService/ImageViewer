@@ -96,7 +96,8 @@ struct FolderChangeTests {
         var random = SystemRandomNumberGenerator()
         let names = ["a", "ab", "b", "가", "é", "e\u{301}x"]
         func path(_ depth: Int) -> String { (0..<depth).map { _ in names.randomElement(using: &random)! }.joined(separator: "/") }
-        var kept = 0, gone = 0
+        var kept = 0
+        var gone = 0
         for _ in 0..<2_000 {
             let root = ["/", "/r", "/r/A", "/r/A/a", "/r/é", "/r/e\u{301}"].randomElement(using: &random)!
             let base = ["/", "/r", "/r/A", "/r/B", "/r/é"].randomElement(using: &random)!
@@ -108,7 +109,8 @@ struct FolderChangeTests {
                 let old = FolderChange.join(root, id)
                 renamed[old] = FolderChange.join(FolderChange.parent(of: old), "new")
             }
-            let change = change(removed: removed, renamed: renamed), items = change.goneItems(in: root)
+            let change = change(removed: removed, renamed: renamed)
+            let items = change.goneItems(in: root)
             let expected = plainIDs(change, ids, root: root)
             #expect(change.updatedIDs(ids, gone: items) == expected, "\(root) \(removed) \(renamed)")
             let list = ids.map { ImageEntry(id: $0, url: URL(fileURLWithPath: FolderChange.join(root, $0)), detectedFormat: nil, fileSizeBytes: 1) }

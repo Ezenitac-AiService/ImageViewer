@@ -23,11 +23,11 @@ public enum ZipArchiveReader {
     public static let maxPasswordBytes = 1024 // `A2`
     public static let maxCentralDirectoryBytes = 32 * 1024 * 1024 // 32 MB
 
-    private static let eocdSignature: UInt32 = 0x06054b50
-    private static let zip64EOCDLocatorSignature: UInt32 = 0x07064b50
-    private static let zip64EOCDSignature: UInt32 = 0x06064b50
-    private static let cdHeaderSignature: UInt32 = 0x02014b50
-    private static let localHeaderSignature: UInt32 = 0x04034b50
+    private static let eocdSignature: UInt32 = 0x0605_4b50
+    private static let zip64EOCDLocatorSignature: UInt32 = 0x0706_4b50
+    private static let zip64EOCDSignature: UInt32 = 0x0606_4b50
+    private static let cdHeaderSignature: UInt32 = 0x0201_4b50
+    private static let localHeaderSignature: UInt32 = 0x0403_4b50
 
     public static func indexArchive(
         fileHandle: FileHandle,
@@ -51,7 +51,7 @@ public enum ZipArchiveReader {
         var totalEntries = UInt64(readUInt16LE(tail, at: eocdOffsetInTail + 10))
 
         // Check ZIP64 EOCD Locator if standard fields indicate overflow or ZIP64.
-        if (cdOffset == 0xFFFF_FFFF || cdSize == 0xFFFF_FFFF || totalEntries == 0xFFFF),
+        if cdOffset == 0xFFFF_FFFF || cdSize == 0xFFFF_FFFF || totalEntries == 0xFFFF,
            eocdAbsOffset >= 20 {
             try fileHandle.seek(toOffset: eocdAbsOffset - 20)
             let locator = try fileHandle.read(upToCount: 20) ?? Data()
@@ -456,7 +456,7 @@ public enum ZipArchiveReader {
 
     private static func decryptZipCrypto(payload: Data, password: Data, crc32: UInt32, flags: UInt16) throws -> Data {
         guard payload.count >= 12 else { throw ArchiveError.corruptArchive }
-        var keys: (UInt32, UInt32, UInt32) = (0x12345678, 0x23456789, 0x34567890)
+        var keys: (UInt32, UInt32, UInt32) = (0x1234_5678, 0x2345_6789, 0x3456_7890)
         for byte in password {
             updateZipKeys(&keys, with: byte)
         }
@@ -492,7 +492,7 @@ public enum ZipArchiveReader {
     private static func updateZipKeys(_ keys: inout (UInt32, UInt32, UInt32), with byte: UInt8) {
         keys.0 = crc32Step(keys.0, byte)
         keys.1 = keys.1 &+ (keys.0 & 0xFF)
-        keys.1 = (keys.1 &* 134775813) &+ 1
+        keys.1 = (keys.1 &* 134_775_813) &+ 1
         keys.2 = crc32Step(keys.2, UInt8((keys.1 >> 24) & 0xFF))
     }
 
@@ -500,7 +500,7 @@ public enum ZipArchiveReader {
         (0..<256).map { i -> UInt32 in
             var c = UInt32(i)
             for _ in 0..<8 {
-                c = (c & 1) != 0 ? (0xEDB88320 ^ (c >> 1)) : (c >> 1)
+                c = (c & 1) != 0 ? (0xEDB8_8320 ^ (c >> 1)) : (c >> 1)
             }
             return c
         }

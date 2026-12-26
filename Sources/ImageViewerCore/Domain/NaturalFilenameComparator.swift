@@ -275,7 +275,8 @@ public enum NaturalFilenameComparator {
             case (_, nil): return .orderedDescending
             case (let l?, let r?):
                 let lower = { (b: UInt8) -> UInt8 in (b >= 0x41 && b <= 0x5A) ? b + 0x20 : b }
-                let a = lower(l), b = lower(r)
+                let a = lower(l)
+                let b = lower(r)
                 if a != b { return a < b ? .orderedAscending : .orderedDescending }
             }
         }

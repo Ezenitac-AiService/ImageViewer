@@ -1,8 +1,8 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import ImageViewerCore
 import IOSurface
+import ImageViewerCore
 import Metal
 import MetalKit
 import MetalPerformanceShaders

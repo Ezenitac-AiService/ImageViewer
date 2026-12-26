@@ -128,7 +128,7 @@ final class WindowCoordinator {
         }
         controller.onTabsChange = { [weak self] in self?.updateVisibility() }
         controller.onFullscreenChange = { [weak self] _ in
-            self?.controllers.forEach { $0.applyLevel() }
+            for controller in self?.controllers ?? [] { controller.applyLevel() }
             self?.onFullscreenChange()
         }
         controller.model.openTabs = { [weak self, weak controller] places in
