@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
 import pathlib
 import tempfile
@@ -55,9 +57,82 @@ class LimitsCheckTests(unittest.TestCase):
                     mock.patch.object(limits.platform, "machine", return_value="arm64"), mock.patch.object(limits.sys, "argv", ["limits-check.py"]), \
                     mock.patch.object(limits.local, "output", return_value=model), mock.patch.object(limits.local, "changed_files", return_value=[]), \
                     mock.patch.object(limits.local, "end_cleanly"), mock.patch.object(limits, "machine", return_value=mac), \
+                    mock.patch.object(limits, "open_apps", return_value=[("Finder", "com.apple.finder", 100)]), \
+                    mock.patch.object(limits, "ancestor_pids", return_value=set()), \
                     mock.patch.object(limits, "measure", side_effect=[True, False]) as measure, mock.patch("builtins.print"):
                 self.assertEqual([limits.main(), limits.main()], [0, 1])
                 measure.assert_called_with(mock.ANY, mac)
+
+    def test_parse_foreground_apps_filters_ui_element_and_background(self) -> None:
+        sample = (
+            '1) "Dock" ASN:0x0-0x1001:\n'
+            '    bundleID="com.apple.dock"\n'
+            '    pid = 500 type="UIElement" flavor=3 Version="2471" fileType="APPL" creator="dock" Arch=ARM64\n'
+            '2) "Finder" ASN:0x0-0x2002:\n'
+            '    bundleID="com.apple.finder"\n'
+            '    pid = 501 type="Foreground" flavor=3 Version="15.0" fileType="FNDR" creator="MACS" Arch=ARM64\n'
+            '3) "loginwindow" ASN:0x0-0x3003:\n'
+            '    bundleID="com.apple.loginwindow"\n'
+            '    pid = 180 type="UIElement" flavor=3 Version="9.0" fileType="APPL" creator="lgnw" Arch=ARM64\n'
+            '4) "mdworker" ASN:0x0-0x4004:\n'
+            '    bundleID="com.apple.mdworker"\n'
+            '    pid = 700 type="BackgroundOnly" flavor=3 Version="1.0" fileType="APPL" creator="????" Arch=ARM64\n'
+            '5) "Terminal" ASN:0x0-0x5005:\n'
+            '    bundleID="com.apple.Terminal"\n'
+            '    pid = 1000 type="Foreground" flavor=3 Version="2.14" fileType="APPL" creator="trmx" Arch=ARM64\n'
+        )
+        self.assertEqual(
+            limits.parse_foreground_apps(sample),
+            [("Finder", "com.apple.finder", 501), ("Terminal", "com.apple.Terminal", 1000)],
+        )
+
+    def test_other_open_apps_allows_finder_and_launcher_terminal(self) -> None:
+        apps = [
+            ("Finder", "com.apple.finder", 100),
+            ("Terminal", "com.apple.Terminal", 1000),
+            ("Activity Monitor", "com.apple.ActivityMonitor", 2000),
+            ("Safari", "com.apple.Safari", 3000),
+        ]
+        self.assertEqual(limits.other_open_apps(apps, {1000, 999}), ["Activity Monitor", "Safari"])
+        self.assertEqual(limits.other_open_apps(apps[:2], {1000}), [])
+
+    def test_main_refuses_to_start_when_other_apps_are_open(self) -> None:
+        apps = [("Finder", "com.apple.finder", 100), ("Activity Monitor", "com.apple.ActivityMonitor", 2000)]
+        mac = {"Commit": "0" * 40, "Mac": "Macmini9,1, stand-in", "Power": "adapter", "Open apps": "Finder, Activity Monitor"}
+        stderr = io.StringIO()
+        stdout = io.StringIO()
+        with mock.patch.object(limits.platform, "system", return_value="Darwin"), \
+                mock.patch.object(limits.platform, "machine", return_value="arm64"), \
+                mock.patch.object(limits.sys, "argv", ["limits-check.py"]), \
+                mock.patch.object(limits.local, "output", return_value="Macmini9,1"), \
+                mock.patch.object(limits.local, "changed_files", return_value=[]), \
+                mock.patch.object(limits.local, "end_cleanly"), \
+                mock.patch.object(limits, "open_apps", return_value=apps), \
+                mock.patch.object(limits, "ancestor_pids", return_value={1000}), \
+                mock.patch.object(limits, "machine", return_value=mac), \
+                mock.patch.object(limits, "measure") as measure, \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            self.assertEqual(limits.main(), 2)
+        measure.assert_not_called()
+        self.assertIn("Activity Monitor", stderr.getvalue())
+
+    def test_machine_records_open_apps(self) -> None:
+        outputs = {
+            ("pmset", "-g", "batt"): "Now drawing from 'AC Power'\n -InternalBattery-0\t100%",
+            ("git", "rev-parse", "HEAD"): "0" * 40,
+            ("sysctl", "-n", "hw.model"): "Macmini9,1",
+            ("sysctl", "-n", "machdep.cpu.brand_string"): "Apple M1",
+            ("sysctl", "-n", "hw.memsize"): str(8 << 30),
+            ("sw_vers", "-productVersion"): "27.3",
+            ("sw_vers", "-buildVersion"): "27C01",
+            ("swift", "--version"): "Apple Swift version 6.4",
+        }
+        root = pathlib.Path("/tmp/fake-repo")
+        with mock.patch.object(limits.local, "output", side_effect=lambda cmd, *_args: outputs[tuple(cmd)]):
+            apps = [("Finder", "com.apple.finder", 100), ("Terminal", "com.apple.Terminal", 1000)]
+            self.assertEqual(limits.machine(root, apps)["Open apps"], "Finder, Terminal")
+            with mock.patch.object(limits, "open_apps", return_value=[]):
+                self.assertEqual(limits.machine(root)["Open apps"], "none")
 
     def test_memory_has_the_present_and_the_highest_value(self) -> None:
         text = "App [1]: 64-bit    Footprint: 180 MB\n 0 B  Owned physical footprint\n    phys_footprint: 180 MB\n    phys_footprint_peak: 1292 MB\n"

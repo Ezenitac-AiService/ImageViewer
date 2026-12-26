@@ -12,6 +12,7 @@ repeated, and no limit is wider than on the development Mac. Each run leaves a r
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import platform
 import re
@@ -19,7 +20,7 @@ import shutil
 import subprocess
 import sys
 import time
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import release_parts as parts
 
@@ -54,9 +55,55 @@ def name_of(mac: str) -> Optional[Tuple[str, str]]:
     return None if slug in ("", "macbook-pro-m5") else (title, slug)
 
 
-def machine(root: pathlib.Path) -> Dict[str, str]:
+def parse_foreground_apps(text: str) -> List[Tuple[str, str, int]]:
+    """Foreground apps from `lsappinfo list` output as `(name, bundle_id, pid)` tuples."""
+    headers = list(re.finditer(r'^\s*\d+\)\s+"([^"]+)"\s+ASN:', text, re.MULTILINE))
+    apps: List[Tuple[str, str, int]] = []
+    for index, header in enumerate(headers):
+        end = headers[index + 1].start() if index + 1 < len(headers) else len(text)
+        body = text[header.end():end]
+        type_match = re.search(r'type="([^"]+)"', body)
+        pid_match = re.search(r"\bpid\s*=\s*(\d+)", body)
+        if not type_match or type_match.group(1) != "Foreground" or not pid_match:
+            continue
+        bundle_match = re.search(r'bundleID="([^"]+)"', body)
+        apps.append((header.group(1), bundle_match.group(1) if bundle_match else "", int(pid_match.group(1))))
+    return apps
+
+
+def ancestor_pids(pid: int) -> Set[int]:
+    """Parent PIDs of `pid` up to launchd (1), bounded to stop safely on cycles or errors."""
+    ancestors: Set[int] = set()
+    current = pid
+    for _ in range(64):
+        if current <= 1:
+            break
+        try:
+            parent = int(local.output(["ps", "-o", "ppid=", "-p", str(current)]).strip())
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            break
+        if parent <= 1 or parent == current or parent in ancestors:
+            break
+        ancestors.add(parent)
+        current = parent
+    return ancestors
+
+
+def open_apps() -> List[Tuple[str, str, int]]:
+    """Currently open foreground apps."""
+    return parse_foreground_apps(local.output(["/usr/bin/lsappinfo", "list"]))
+
+
+def other_open_apps(apps: Sequence[Tuple[str, str, int]], ancestors: Set[int]) -> List[str]:
+    """Foreground apps other than Finder and the terminal that launched this run."""
+    return [name for name, bundle_id, pid in apps if bundle_id != "com.apple.finder" and pid not in ancestors]
+
+
+def machine(root: pathlib.Path, apps: Optional[Sequence[Tuple[str, str, int]]] = None) -> Dict[str, str]:
     """As in the local full run, but without Xcode, and with the state of the battery, which can change the speed."""
     power = local.output(["pmset", "-g", "batt"]).splitlines()[0]
+    if apps is None:
+        apps = open_apps()
     return {
         "Commit": local.output(["git", "rev-parse", "HEAD"], root),
         "Mac": f"{local.output(['sysctl', '-n', 'hw.model'])}, {local.output(['sysctl', '-n', 'machdep.cpu.brand_string'])}",
@@ -64,6 +111,7 @@ def machine(root: pathlib.Path) -> Dict[str, str]:
         "macOS": f"{local.output(['sw_vers', '-productVersion'])} ({local.output(['sw_vers', '-buildVersion'])})",
         "Swift": local.output(["swift", "--version"]).splitlines()[0],
         "Power": "adapter" if "AC Power" in power else "battery",
+        "Open apps": ", ".join(name for name, _, _ in apps) or "none",
     }
 
 
@@ -141,10 +189,15 @@ def main() -> int:
     if changed:
         print("Commit or remove these changes first; the record names a commit:", *changed, sep="\n  ", file=sys.stderr)
         return 2
-    mac = machine(root)
+    apps = open_apps()
+    mac = machine(root, apps)
     print(*(f"{key}: {value}" for key, value in mac.items()), sep="\n")
     if mac["Power"] != "adapter":
         print("Connect the power adapter first: a Mac on battery can be slower.", file=sys.stderr)
+        return 2
+    blocking = other_open_apps(apps, ancestor_pids(os.getpid()))
+    if blocking:
+        print(f"Close these apps first: {', '.join(blocking)}.", file=sys.stderr)
         return 2
     print("Please close other apps, and leave the Mac alone until the end.\n", flush=True)
     # Also when the connection to this Mac ends.
