@@ -1,0 +1,32 @@
+schema_version: "1.0"
+
+extension:
+  id: "two-agents"
+  name: "Two Agents"
+  version: "1.0.0"
+  description: "Runs clarify or analyze with two independent agents when the user asks for it"
+  author: "Ezenitac-AiService"
+  repository: "https://github.com/Ezenitac-AiService/ImageViewer"
+  license: "GPL-3.0-or-later"
+
+requires:
+  speckit_version: ">=1.5.1"
+
+provides:
+  commands:
+    - name: "speckit.two-agents.run"
+      file: "commands/run.md"
+      description: "Second, independent look for clarify and analyze, only when the user asks for two agents"
+
+hooks:
+  before_clarify:
+    command: "speckit.two-agents.run"
+    optional: false
+    description: "Two independent agents, only when the user asks for them"
+  before_analyze:
+    command: "speckit.two-agents.run"
+    optional: false
+    description: "Two independent agents, only when the user asks for them"
+
+tags:
+  - "review"
