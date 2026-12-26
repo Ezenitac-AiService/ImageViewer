@@ -100,6 +100,7 @@ extension MacViewerModel {
     }
 
     public func setPageLayoutMode(_ mode: PageLayoutMode) {
+        guard !shortcutContext.hasBlockingFocus else { return }
         guard viewOptions.pageLayoutMode != mode else { return }
         viewOptions.pageLayoutMode = mode
         persistSpreadDefaults()
@@ -108,6 +109,7 @@ extension MacViewerModel {
     }
 
     public func setReadingDirection(_ direction: ReadingDirection) {
+        guard !shortcutContext.hasBlockingFocus else { return }
         guard viewOptions.readingDirection != direction else { return }
         viewOptions.readingDirection = direction
         persistSpreadDefaults()
@@ -116,6 +118,7 @@ extension MacViewerModel {
     }
 
     public func setSpreadPairingOffset(_ offset: SpreadPairingOffset) {
+        guard !shortcutContext.hasBlockingFocus else { return }
         guard viewOptions.spreadPairingOffset != offset else { return }
         viewOptions.spreadPairingOffset = offset
         persistSpreadDefaults()
@@ -125,6 +128,7 @@ extension MacViewerModel {
 
     /// Single-page pairing offset toggle (`FR-007`, `⌥⌘P`).
     public func shiftPagePairing() {
+        guard !shortcutContext.hasBlockingFocus else { return }
         let next = viewOptions.spreadPairingOffset.toggled
         viewOptions.spreadPairingOffset = next
         persistSpreadDefaults()
@@ -156,7 +160,8 @@ extension MacViewerModel {
     /// Maps plain `↑`/`↓` consistently regardless of reading direction when at fit zoom (`FR-008`).
     /// Preserves vertical pan when zoomed beyond fit.
     public func navigateVertical(_ direction: VerticalDirection) async {
-        guard viewMode == .singleImage, !shortcutContext.isZoomedBeyondFit else {
+        guard !shortcutContext.hasBlockingFocus, viewMode == .singleImage else { return }
+        guard !shortcutContext.isZoomedBeyondFit else {
             let deltaY: CGFloat = direction == .up ? 40 : -40
             panBy(delta: CGPoint(x: 0, y: deltaY))
             return
@@ -166,6 +171,8 @@ extension MacViewerModel {
 
     /// Advances or rewinds by a full displayed spread when paired, delegating to `navigateItem` at boundaries.
     public func navigateSpreadStep(_ direction: FolderNavigationDirection) async {
+        let command: GalleryCommand = direction == .next ? .nextItem : .previousItem
+        guard ShortcutGate.allows(command, context: shortcutContext) else { return }
         guard let anchor = session.currentIndex,
               let spread = activeSpread,
               spread.isPaired else {
@@ -195,6 +202,15 @@ extension MacViewerModel {
         }
     }
 
+    /// Cancels any in-flight partner decode and releases partner display buffers.
+    func clearSpreadPartner() {
+        spreadPartnerDecodeTask?.cancel()
+        spreadPartnerDecodeTask = nil
+        secondaryImage = nil
+        secondarySurface = nil
+        secondaryEntryID = nil
+    }
+
     /// Ensures the partner page of an active paired spread is decoded using the same generation token.
     func syncSpreadPartnerDecode(generationToken: UInt64? = nil) {
         spreadPartnerDecodeTask?.cancel()
@@ -205,9 +221,7 @@ extension MacViewerModel {
               let spread = activeSpread,
               let partnerIndex = spread.partner(of: anchor),
               session.entries.indices.contains(partnerIndex) else {
-            secondaryImage = nil
-            secondarySurface = nil
-            secondaryEntryID = nil
+            clearSpreadPartner()
             return
         }
         let partnerEntry = session.entries[partnerIndex]
@@ -245,7 +259,14 @@ extension MacViewerModel {
                 }
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
-                    guard let self else { return }
+                    guard let self,
+                          !Task.isCancelled,
+                          self.viewMode == .singleImage,
+                          !self.isTabHidden,
+                          self.session.entries.indices.contains(partnerIndex),
+                          self.session.entries[partnerIndex].id == partnerID else {
+                        return
+                    }
                     self.knownSpreadMetadata[partnerID] = frame.metadata.imageMetadata
                     // Re-check spread pairing after learning partner metadata (e.g., GIF or wide scan forces solo).
                     guard let currentAnchor = self.session.currentIndex,
@@ -266,9 +287,11 @@ extension MacViewerModel {
                     self.secondaryEntryID = partnerID
                 }
             } catch {
-                guard !Task.isCancelled else { return }
+                guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
-                    guard let self, self.secondaryEntryID != partnerID else { return }
+                    guard let self,
+                          !Task.isCancelled,
+                          self.secondaryEntryID != partnerID else { return }
                     self.secondaryImage = nil
                     self.secondarySurface = nil
                     self.secondaryEntryID = nil
