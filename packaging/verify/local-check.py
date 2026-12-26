@@ -5,8 +5,8 @@
     python3 packaging/verify/local-check.py --sign-off    the full run, and its result as a status of the pushed commit
     python3 packaging/verify/local-check.py --documents   signs a pushed commit that changed only documents since a full run
 
-Makes a new copy of the commit, builds and tests it there in three variants (normal, TSan, ASan), and runs the governance,
-packaging, and launch checks. It ends with a record for the pull request, and a passed run leaves its app in dist/.
+Makes a new copy of the commit, lints it, builds and tests it there in three variants (normal, TSan, ASan), and runs the
+governance, packaging, and launch checks. It ends with a record for the pull request, and a passed run leaves its app in dist/.
 Recognition and timing tests run alone, because other work on the Mac changes their result
 (specs/019-tabs-and-vision-tools/research.md R16). A failed test is never repeated.
 """
@@ -44,6 +44,11 @@ LOGS = pathlib.Path(".build/local-check")
 # Apart, so that the record of the full run stays.
 DOCUMENT_LOGS = pathlib.Path(".build/local-check-documents")
 STEP_LIMIT = 30 * 60
+LINT_RULES, LINTED = ".swift-format", ["Sources", "Tests", "Package.swift", "packaging/verify/window-probe.swift"]
+# No rule of the linter turns these off. They are only counted, because the code is not formatted as a whole (019 T157).
+LAYOUT = {"Indentation", "AddLines", "RemoveLine", "Spacing", "SpacingCharacter", "TrailingComma", "TrailingWhitespace", "EndOfLineComment", "LineLength"}
+# The only rules that the toolchain turns on and this project does not, each with its reason.
+LINT_OFF = {"DoNotUseSemicolons": "a short guard sets a value and returns in one line, at more than 200 places"}
 # What a passed run leaves in dist/, for the checks by hand, with the number of its commit beside it.
 APP, IMAGE, LAUNCH = "dist/ImageViewer.app", "dist/ImageViewer-macos-arm64.dmg", "dist/launch-verification-local.json"
 COMMIT_FILE = "ImageViewer-commit.txt"
@@ -54,6 +59,10 @@ STATUS = "Local Full Run"
 FULL, DOCUMENTS = "Full run", "Documents only"
 # GitHub names no limit for the text of a status. A longer one would not be read there anyway.
 LONGEST_TEXT = 140
+# Of each list in the record and on the terminal, and of each line in it.
+MOST_LINES, LONGEST_LINE = 50, 300
+# Of the measured values. The record shows them, so nothing else may stand there.
+UNITS = ("ms", "MB")
 # Between two tries to reach GitHub, in seconds.
 PAUSE = 5
 # How long a passed run is reported again while GitHub does not answer, in seconds, because the run took longer. The last try starts
@@ -77,6 +86,7 @@ class Result:
     tests: Optional[int] = None
     problems: List[str] = dataclasses.field(default_factory=list)
     empty: bool = False
+    note: str = ""
 
 
 @dataclasses.dataclass
@@ -137,12 +147,81 @@ def compare(expected: Sequence[str], report: pathlib.Path) -> List[str]:
     reported = [f"{case.get('classname')}/{case.get('name')}" for case in cases]
     names = [listed_as.get(name, name) for name in reported]
     ran, listed = collections.Counter(names), collections.Counter(expected)
-    problems = [f"did not run: {test}" for test in sorted(listed - ran)]
+    # The record shows only the first of a long list, so what failed comes first.
+    problems = [f"{outcome}: {name}" for outcome, tag in [("failed", "failure"), ("skipped", "skipped")] for name, case in zip(names, cases) if case.find(tag) is not None]
+    problems += [f"did not run: {test}" for test in sorted(listed - ran)]
     problems += [f"ran {ran[test]} times: {test}" for test in sorted(ran) if test in listed and ran[test] > listed[test]]
-    problems += [f"ran, but was not expected: {test}" for test in sorted(ran) if test not in listed]
-    for outcome, tag in [("skipped", "skipped"), ("failed", "failure")]:
-        problems += [f"{outcome}: {name}" for name, case in zip(names, cases) if case.find(tag) is not None]
+    return problems + [f"ran, but was not expected: {test}" for test in sorted(ran) if test not in listed]
+
+
+# MARK: The lint and the warnings of the compiler
+
+
+def lint_problems(text: str, own: str, defaults: str, root: pathlib.Path) -> Tuple[List[str], int]:
+    """What the linter found and a merge does not allow, and how many places differ only in the layout. The linter ends with 0 also
+    with findings, and a rule that its configuration does not name is off without a word."""
+    def once(pairs: List[Tuple[str, object]]) -> Dict[str, object]:
+        # Python would take the last one, and the linter the first.
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("a name stands there twice")
+        return dict(pairs)
+
+    problems = []
+    try:
+        rules, known = (dict(json.loads(text_of_rules, object_pairs_hook=once)["rules"].items()) for text_of_rules in (own, defaults))
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+        return [f"the rules cannot be read: {type(error).__name__}"], 0
+    problems += [f"{LINT_RULES} does not name the rule {rule}" for rule in sorted(set(known) - set(rules))]
+    problems += [f"{LINT_RULES} names a rule that the linter does not know: {rule}" for rule in sorted(set(rules) - set(known))]
+    problems += [f"{LINT_RULES} turns {rule} off without a reason in LINT_OFF" for rule in sorted(known) if known[rule] and rules.get(rule, True) is not True and rule not in LINT_OFF]
+    layout, found = 0, []
+    for line in filter(str.strip, text.splitlines()):
+        # `not_linted` refuses a name with a colon, so the first number is the place and not a part of the name.
+        match = re.fullmatch(r"([^:]+\.swift:\d+:\d+): (warning|error|note): (?:\[(\w+)\] )?(.*)", line)
+        if match and match.group(2) == "note":
+            continue
+        if match and match.group(2) == "warning" and match.group(3) in LAYOUT:
+            layout += 1
+        else:
+            found.append(line.replace(f"{root}/", ""))
+    # The linter names some places twice.
+    problems += dict.fromkeys(found)
+    if not layout and not found:
+        problems.append("the linter reported nothing at all, not even the known differences in layout")
+    return problems, layout
+
+
+def not_linted(root: pathlib.Path) -> List[str]:
+    """What the linter passes over without a word: links, code that turns it off for itself, and Swift files at another place."""
+    problems = [f"{name} is missing" for name in LINTED if not (root / name).exists()]
+
+    def unreadable(error: OSError) -> None:
+        problems.append(f"a folder cannot be read: {os.path.relpath(error.filename, root)}")
+
+    for folder, folders, files in os.walk(root, onerror=unreadable):
+        if folder == str(root):
+            folders[:] = [name for name in folders if name not in (".git", ".build")]
+        for name in sorted(folders + files):
+            path = pathlib.Path(folder, name)
+            place = path.relative_to(root)
+            inside = str(place) in LINTED or place.parts[0] in LINTED
+            is_swift = path.suffix.lower() == ".swift"
+            if path.is_symlink():
+                if inside or is_swift:
+                    problems.append(f"{place} is a link, which the linter passes over")
+            elif is_swift and path.is_file():
+                if not inside or path.suffix != ".swift":
+                    problems.append(f"{place} is not linted: it is not below LINTED, or does not end in .swift")
+                if ":" in str(place) or not str(place).isprintable():
+                    problems.append(f"{place} has a character in its name that can hide a finding")
+                if b"swift-format-ignore" in path.read_bytes():
+                    problems.append(f"{place} turns the linter off with swift-format-ignore")
     return problems
+
+
+def compiler_warnings(text: str, root: pathlib.Path) -> List[str]:
+    plain = re.sub(r"\x1b(?:\[[0-9;]*m|\]8;;[^\x1b\x07\n]*(?:\x1b\\|\x07))", "", text)
+    return [f"{place}: {warning}".replace(f"{root}/", "") for place, warning in re.findall(r"^(\S.*?\.swift:\d+):\d+: warning: (.*)$", plain, re.MULTILINE)]
 
 
 # MARK: Measured values
@@ -160,6 +239,8 @@ def read_values(text: str) -> Values:
             continue
         try:
             test, name, measured, limit, unit, attempt = fields
+            if unit not in UNITS:
+                raise ValueError(unit)
             found.values.append(Value(test, name, float(measured), float(limit), unit, int(attempt)))
         except ValueError:
             found.damaged.append(line)
@@ -198,12 +279,16 @@ def clean_environment() -> None:
 
 
 def end_cleanly() -> None:
-    """An end from outside, also a closed window of the terminal, runs through every `finally`, as Ctrl-C does."""
-    signals = [number for number in (signal.SIGTERM, signal.SIGHUP) if signal.getsignal(number) != signal.SIG_IGN]
+    """Every end from outside, also Ctrl-C and a closed window of the terminal, runs once through every `finally`. A second signal
+    does not disturb that, because the steps run in sessions of their own and nobody else ends them."""
+    signals = [number for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT, signal.SIGQUIT) if signal.getsignal(number) != signal.SIG_IGN]
 
     def end(*_: object) -> None:
         for number in signals:
             signal.signal(number, signal.SIG_IGN)
+        # Not `print`, which can fail when the signal comes during another one.
+        with contextlib.suppress(OSError):
+            os.write(2, b"\nEnding what was started; this can take a moment\n")
         sys.exit(1)
 
     for number in signals:
@@ -285,7 +370,9 @@ def github(root: pathlib.Path, *arguments: str) -> object:
         if attempt:
             time.sleep(PAUSE)
         try:
-            answer = subprocess.run(["gh", "api", *arguments], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            # In a session of its own, as `ps`. A second signal to the group would end `gh`, and this command would try again for nothing.
+            answer = subprocess.run(["gh", "api", *arguments], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                                    start_new_session=True)
             if answer.returncode == 0:
                 return json.loads(answer.stdout)
             problem = (answer.stderr.strip().splitlines() or ["no answer"])[0]
@@ -411,11 +498,17 @@ def no_documents(root: pathlib.Path, before: str, commit: str) -> List[str]:
 # MARK: Running commands
 
 
+def programs(columns: str) -> bytes:
+    """The programs of this Mac. In a session of its own, because the `ps` of Linux ends at a second signal to the group, also when this
+    command ignores it, and then nobody ends what is left."""
+    return subprocess.run(["ps", "-axww", "-o", columns], check=True, capture_output=True, start_new_session=True).stdout
+
+
 def stop(process: subprocess.Popen) -> None:
     """Ends a process that this command started, with everything below it. The test tool puts its children into
     process groups of their own, so ending one group is not enough."""
     children = collections.defaultdict(list)
-    for line in output(["ps", "-axo", "pid=,ppid="]).splitlines():
+    for line in programs("pid=,ppid=").splitlines():
         pid, parent = map(int, line.split())
         children[parent].append(pid)
     below = [process.pid]
@@ -432,8 +525,7 @@ def stop(process: subprocess.Popen) -> None:
 def stop_below(folder: pathlib.Path) -> None:
     """Ends the programs in this folder. Launch Services starts the app of the launch check, so it is no child of this command."""
     # As bytes, because the list holds every program on the Mac, and a command can hold any byte.
-    listing = subprocess.run(["ps", "-axww", "-o", "pid=,command="], check=True, capture_output=True).stdout
-    for line in listing.split(b"\n"):
+    for line in programs("pid=,command=").split(b"\n"):
         pid, _, command = line.strip().partition(b" ")
         if command.lstrip().startswith(os.fsencode(folder) + os.fsencode(os.sep)):
             # Gone already, or of another user, who only took this name.
@@ -484,23 +576,39 @@ def number(value: float) -> str:
 
 def table(rows: Sequence[Row]) -> List[str]:
     lines = ["| Value | Best | Limit | All attempts | Limit met at attempt |", "|-------|------|-------|--------------|----------------------|"]
-    for row in rows:
-        attempts = ", ".join(number(value) for value in row.attempts)
-        lines.append(f"| {row.name} | {number(row.best)} {row.unit} | {number(row.limit)} {row.unit} | {attempts} | {row.met_at or 'never'} |")
-    return lines
+    for row in rows[:MOST_LINES]:
+        attempts = ", ".join(shortened([number(value) for value in row.attempts]))
+        lines.append(f"| `{harmless(row.name)}` | {number(row.best)} {row.unit} | {number(row.limit)} {row.unit} | {attempts} | {row.met_at or 'never'} |")
+    return [*lines, "", f"and {len(rows) - MOST_LINES} more"] if len(rows) > MOST_LINES else lines
 
 
-def record(mac: Dict[str, str], results: Sequence[Result], values: Dict[str, List[Row]]) -> str:
+def harmless(text: str) -> str:
+    """One short line of a text that comes from the commit under test. The record goes into a public pull request and to the terminal, so
+    it holds no control or invisible character, no name of a home folder, and nothing that ends a code span or a column."""
+    text = re.sub(r"/(?:Users|home)/[^/\s'\"`]+", "~", text[:10_000])
+    text = "".join(letter if letter.isprintable() else "?" for letter in text).replace("`", "'").replace("|", "¦")
+    return text if len(text) <= LONGEST_LINE else f"{text[:LONGEST_LINE]}…"
+
+
+def shortened(lines: Sequence[str]) -> List[str]:
+    """The first lines, and how many more there are."""
+    return [*lines[:MOST_LINES], f"and {len(lines) - MOST_LINES} more"] if len(lines) > MOST_LINES else list(lines)
+
+
+def record(mac: Dict[str, str], results: Sequence[Result], values: Dict[str, List[Row]], warnings: Sequence[str] = ()) -> str:
     passed = bool(results) and all(result.ok for result in results)
     lines = [f"## Local full run: {'PASS' if passed else 'FAIL'}", ""]
     lines += [f"- {key}: {value}" for key, value in mac.items()]
     lines += ["", "| Part | Result | Tests | Time |", "|------|--------|-------|------|"]
     for result in results:
         outcome = "no tests in this tree" if result.empty else "pass" if result.ok else "**FAIL**"
+        outcome += f", {result.note}" if result.note else ""
         lines.append(f"| {result.name} | {outcome} | {'' if result.tests is None else result.tests} | {result.seconds:.0f} s |")
-    problems = [f"- {result.name}: {problem}" for result in results for problem in result.problems]
+    problems = [f"- {result.name}: `{harmless(problem)}`" for result in results for problem in shortened(result.problems)]
     if problems:
         lines += ["", "Problems:", "", *problems]
+    if warnings:
+        lines += ["", f"<details><summary>Warnings of the compiler: {len(warnings)}</summary>", "", *(f"- `{harmless(warning)}`" for warning in shortened(warnings)), "", "</details>"]
     if values.get("normal"):
         lines += ["", "Measured values (normal build):", "", *table(values["normal"])]
     for variant in values:
@@ -520,6 +628,7 @@ class Run:
         self.results: List[Result] = []
         self.values: Dict[str, List[Row]] = {}
         self.tests: Dict[str, Dict[str, List[str]]] = {}
+        self.warnings: List[str] = []
 
     def step(self, name: str, command: List[str]) -> Step:
         return Step(name, command, self.logs / f"{re.sub(r'[^a-z0-9]+', '-', name.lower())}.log")
@@ -527,16 +636,33 @@ class Run:
     def finish(self, results: Sequence[Result]) -> bool:
         for result in results:
             self.results.append(result)
-            count = "" if result.tests is None else f", {result.tests} tests"
+            count = ("" if result.tests is None else f", {result.tests} tests") + (f", {result.note}" if result.note else "")
             print(f"  {'ok  ' if result.ok else 'FAIL'} {result.name}{count}, {result.seconds:.0f} s", flush=True)
-            for problem in result.problems:
-                print(f"       {problem}", flush=True)
+            for problem in shortened(result.problems):
+                print(f"       {harmless(problem)}", flush=True)
         return all(result.ok for result in results)
+
+    def lint(self) -> bool:
+        """019 T157. Every finding of a rule that is turned on fails. Differences in layout are only counted."""
+        step = self.step("Lint", ["swift", "format", "lint", "--recursive", "--parallel", "--no-color-diagnostics", "--configuration", LINT_RULES, *LINTED])
+        try:
+            own = (self.root / LINT_RULES).read_text(encoding="utf-8")
+            defaults = output(["swift", "format", "dump-configuration"], self.root)
+            passed_over = not_linted(self.root)
+        except (OSError, UnicodeDecodeError, subprocess.CalledProcessError) as error:
+            return self.finish([Result("Lint", False, 0, problems=[f"the linter or its rules are missing: {type(error).__name__}"])])
+        result = run_together([step], self.root)[0]
+        problems, layout = lint_problems(step.log.read_text(encoding="utf-8", errors="replace"), own, defaults, self.root)
+        result.problems += passed_over + problems
+        result.ok = not result.problems
+        result.note = f"{layout} places differ only in layout"
+        return self.finish([result])
 
     def build(self) -> bool:
         """The builds, and the list of all tests in each of them."""
         steps = [self.step(f"Build, {name}", ["swift", "build", "--build-tests", *options, *SWIFT_6]) for name, options in VARIANTS.items()]
         results = run_together(steps, self.root)
+        self.warnings = sorted({warning for step in steps for warning in compiler_warnings(step.log.read_text(encoding="utf-8", errors="replace"), self.root)})
         for result, (name, options) in zip(results, VARIANTS.items()):
             if result.ok:
                 tests = output(["swift", "test", "list", "--skip-build", *options, *SWIFT_6], self.root).splitlines()
@@ -615,6 +741,10 @@ class Run:
                 failed.add(name)
 
     def all(self) -> None:
+        # Takes seconds, so nobody waits for the builds to learn of a finding.
+        print("Linting", flush=True)
+        if not self.lint():
+            return
         print("Building", flush=True)
         if self.build():
             for part in PARTS:
@@ -674,7 +804,7 @@ def full_run(root: pathlib.Path, mac: Dict[str, str], sign_off: bool = False) ->
             if passed:
                 keep_app(copy, root, commit)
         mac = {**mac, "Total time": f"{(time.monotonic() - started) / 60:.1f} min"}
-        record_text = record(mac, run.results, run.values)
+        record_text = record(mac, run.results, run.values, run.warnings)
         (logs / "record.md").write_text(record_text, encoding="utf-8")
         print(f"\n{record_text}\nAlso in {LOGS / 'record.md'}")
         state, text = "success" if passed else "failure", summary(run, mac, passed)
@@ -699,6 +829,9 @@ def sign(root: pathlib.Path, project: str, commit: str, state: str, text: str, b
                     if (newest.get("state"), newest.get("description")) == (state, text):
                         # Stored by the try before, whose answer was lost, or by another run with the same result.
                         return True
+                    if not newest:
+                        print("The commit is NOT signed off: GitHub has no result for it any more, not even the one of the start. Run it again", file=sys.stderr)
+                        return False
                     if (newest.get("state"), newest.get("description")) != ("failure", begun):
                         print(f"The commit is NOT signed off: GitHub has another result since this run began: {ascii(newest.get('description'))}. "
                               "Run it again, one at a time", file=sys.stderr)

@@ -7,13 +7,14 @@ FIXTURE_PATH="${2:?Usage: launch-check.sh <ImageViewer.app> <fixture> <output-js
 OUT_JSON="${3:?Usage: launch-check.sh <ImageViewer.app> <fixture> <output-json>}"
 
 # macOS Launch Services `open -a` requires absolute paths for non-installed bundles.
-APP_ABS="$(cd "$(dirname "${APP_PATH}")" && pwd)/$(basename "${APP_PATH}")"
+APP_ABS="$(cd "$(dirname "${APP_PATH}")" && pwd -P)/$(basename "${APP_PATH}")"
 FIXTURE_ABS="$(cd "$(dirname "${FIXTURE_PATH}")" && pwd)/$(basename "${FIXTURE_PATH}")"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROBE_SWIFT="${SCRIPT_DIR}/window-probe.swift"
 
 OS_VERSION="$(sw_vers -productVersion)"
+MAC_MODEL="$(sysctl -n hw.model 2>/dev/null || echo unknown)"
 ARCH="$(uname -m)"
 SIGN_INFO="$(codesign -dvvv "${APP_ABS}" 2>&1 || true)"
 SIGN_MODE="ad-hoc"
@@ -21,9 +22,22 @@ if grep -q "Developer ID Application" <<< "${SIGN_INFO}"; then
   SIGN_MODE="developer-id"
 fi
 
+if [[ "${APP_ABS}" == *$'\n'* ]]; then
+  echo "FAIL: the path of the app has a line break" >&2
+  exit 2
+fi
+
 APP_PID=""
 STARTED=""
-programs() { pgrep -f "${APP_ABS}/Contents/MacOS/ImageViewerMacApp" || true; }
+PROGRAM="${APP_ABS}/Contents/MacOS/ImageViewerMacApp"
+# Only one whose command begins with this path. Another can have the path among its arguments.
+programs() {
+  local pid command
+  # In the locale C, `ps` would write a path that is not ASCII in another way.
+  env LC_ALL=en_US.UTF-8 ps -axww -o pid=,command= | while read -r pid command; do
+    [[ "${command}" != "${PROGRAM}" && "${command}" != "${PROGRAM} "* ]] || echo "${pid}"
+  done
+}
 # One that runs already belongs to somebody else.
 BEFORE="$(programs)"
 new_program() { programs | grep -vxF -e "${BEFORE:-none}" | tail -n 1 || true; }
@@ -76,6 +90,7 @@ sleep 1
 cat > "${OUT_JSON}" <<EOF
 {
   "os_version": "${OS_VERSION}",
+  "mac_model": "${MAC_MODEL}",
   "arch": "${ARCH}",
   "signing_mode": "${SIGN_MODE}",
   "launch_method": "launch_services_open_a",

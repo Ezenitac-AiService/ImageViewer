@@ -391,7 +391,7 @@ extension MacViewerModel {
     /// that arrives meanwhile, also one of the window itself, starts it over, so an older listing
     /// never brings a removed file back.
     func relistCurrentFolder() {
-        guard !isTabHidden else { return isListStale = true }
+        guard !isTabHidden else { isListStale = true; return }
         relistRequests += 1
         guard relistTask == nil else { return }
         relistTask = Task { [weak self] in

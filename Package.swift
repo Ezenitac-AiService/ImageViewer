@@ -5,7 +5,7 @@ let package = Package(
     name: "ImageViewer",
     defaultLocalization: "ko",
     platforms: [
-        .macOS(.v27),
+        .macOS("27.3"),
     ],
     products: [
         .library(name: "ImageViewerCore", targets: ["ImageViewerCore"]),

@@ -22,7 +22,7 @@ struct ZipArchiveReaderTests {
             let offset = UInt32(archive.count)
 
             // Local File Header (`0x04034b50`) with arbitrary extra field (`Z1`)
-            appendU32(&archive, 0x04034b50)
+            appendU32(&archive, 0x0403_4b50)
             appendU16(&archive, 20)
             appendU16(&archive, 0x0800) // UTF-8
             appendU16(&archive, 0)      // STORE
@@ -38,7 +38,7 @@ struct ZipArchiveReaderTests {
             archive.append(entry.data)
 
             // Central Directory Header (`0x02014b50`) with 0 extra field bytes
-            appendU32(&cd, 0x02014b50)
+            appendU32(&cd, 0x0201_4b50)
             appendU16(&cd, 20)
             appendU16(&cd, 20)
             appendU16(&cd, 0x0800)
@@ -62,7 +62,7 @@ struct ZipArchiveReaderTests {
         archive.append(cd)
 
         // End of Central Directory (`0x06054b50`)
-        appendU32(&archive, 0x06054b50)
+        appendU32(&archive, 0x0605_4b50)
         appendU16(&archive, 0)
         appendU16(&archive, 0)
         appendU16(&archive, UInt16(entries.count))

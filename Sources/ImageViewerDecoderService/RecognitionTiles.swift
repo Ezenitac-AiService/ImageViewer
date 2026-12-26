@@ -26,7 +26,8 @@ struct RecognitionTiles {
     /// Tiles of at most `side` pixels, without what they share.
     init(width: Int, height: Int, side: Double) {
         size = CGSize(width: width, height: height)
-        let columns = max(1, Int((Double(width) / side - 0.001).rounded(.up))), lines = max(1, Int((Double(height) / side - 0.001).rounded(.up)))
+        let columns = max(1, Int((Double(width) / side - 0.001).rounded(.up)))
+        let lines = max(1, Int((Double(height) / side - 0.001).rounded(.up)))
         let margin = (side * 0.12).rounded(.up)
         let whole = CGRect(origin: .zero, size: size)
         let (w, h) = (size.width / CGFloat(columns), size.height / CGFloat(lines))
@@ -90,7 +91,8 @@ struct RecognitionTiles {
 
     /// Whether most of `line` lies in `other`.
     private func covers(_ other: RecognizedTextLine, _ line: RecognizedTextLine) -> Bool {
-        let (a, b) = (pixels(other), pixels(line)), shared = a.intersection(b)
+        let (a, b) = (pixels(other), pixels(line))
+        let shared = a.intersection(b)
         return !shared.isNull && shared.width * shared.height > b.width * b.height / 2
     }
 
@@ -110,7 +112,8 @@ struct RecognitionTiles {
         func spaces(_ line: RecognizedTextLine) -> [(index: Int, x: CGFloat)] {
             line.text.enumerated().compactMap { index, character in character == " " ? (index, pixels(line.characterBoxes[index], size).midX) : nil }
         }
-        let middle = (b.minX + a.maxX) / 2, others = spaces(right)
+        let middle = (b.minX + a.maxX) / 2
+        let others = spaces(right)
         let pairs = spaces(left).compactMap { space -> (left: Int, right: Int, distance: CGFloat)? in
             guard let match = others.min(by: { abs($0.x - space.x) < abs($1.x - space.x) }), abs(match.x - space.x) < near else { return nil }
             return (space.index, match.index, abs(space.x - middle))

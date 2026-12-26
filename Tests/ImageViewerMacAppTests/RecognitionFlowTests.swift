@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
 import ImageIO
-import os
 import Testing
 import UniformTypeIdentifiers
+import os
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
 
@@ -242,7 +242,8 @@ struct RecognitionFlowTests {
         let model = await showing(f)
         let broken = f.b.appendingPathComponent("broken.cbz")
         try Data("no archive".utf8).write(to: broken)
-        let empty = try GalleryFixtureBuilder.makeFolder("empty", in: f.root), locked = try GalleryFixtureBuilder.makeFolder("locked", in: f.root)
+        let empty = try GalleryFixtureBuilder.makeFolder("empty", in: f.root)
+        let locked = try GalleryFixtureBuilder.makeFolder("locked", in: f.root)
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path) }
         func refuseArchive() async {
@@ -446,9 +447,9 @@ struct RecognitionFlowTests {
     }
 }
 
-private extension RecognizedText {
+extension RecognizedText {
     /// One line at the place with this number.
-    static func sample(contentsOf lines: [String], from number: Int) -> [RecognizedTextLine] {
+    fileprivate static func sample(contentsOf lines: [String], from number: Int) -> [RecognizedTextLine] {
         lines.enumerated().map { offset, text in
             let (y, width) = (0.1 + 0.1 * Double(number + offset), 0.8 / Double(max(text.count, 1)))
             return RecognizedTextLine(text: text, box: NormalizedQuad(x: 0.1, y: y, width: 0.8, height: 0.05),

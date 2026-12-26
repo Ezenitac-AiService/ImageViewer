@@ -22,7 +22,8 @@ struct EmptyCanvasMessageTests {
         host.cacheDisplay(in: host.bounds, to: picture)
         let (columns, rows) = (picture.pixelsWide, picture.pixelsHigh)
         var bytes = [UInt8](repeating: 0, count: columns * rows * 4)
-        let image = try #require(picture.cgImage), space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let image = try #require(picture.cgImage)
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         try bytes.withUnsafeMutableBytes { buffer in
             let context = try #require(CGContext(data: buffer.baseAddress, width: columns, height: rows, bitsPerComponent: 8, bytesPerRow: columns * 4, space: space,
                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))

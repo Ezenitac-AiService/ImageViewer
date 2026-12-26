@@ -1,6 +1,6 @@
 import Foundation
-import os
 import Testing
+import os
 @testable import ImageViewerMacApp
 
 /// `019` T007 (R6): access starts once per folder and ends with its last holder.
@@ -72,7 +72,8 @@ struct FolderAccessGrantTests {
         let root = try GalleryFixtureBuilder.makeTempRoot("iv-019")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = MacBookmarkStore()
-        let folder = try GalleryFixtureBuilder.makeFolder("a", in: root), trash = try GalleryFixtureBuilder.makeFolder(".Trash", in: root)
+        let folder = try GalleryFixtureBuilder.makeFolder("a", in: root)
+        let trash = try GalleryFixtureBuilder.makeFolder(".Trash", in: root)
         let bookmark = try store.createBookmark(for: folder)
         #expect(MacBookmarkStore.expectedURL(of: bookmark)?.lastPathComponent == "a")
         for connects in [false, true] {

@@ -31,7 +31,8 @@ struct ImageRecognizerTests {
 
     @Test("Characters without a place of their own, such as spaces, get the one between their neighbors")
     func gaps() {
-        let line = NormalizedQuad(x: 0.1, y: 0.5, width: 0.8, height: 0.1), empty = NormalizedQuad(x: 0, y: 0, width: 0, height: 0)
+        let line = NormalizedQuad(x: 0.1, y: 0.5, width: 0.8, height: 0.1)
+        let empty = NormalizedQuad(x: 0, y: 0, width: 0, height: 0)
         func box(_ x: Double, _ width: Double) -> NormalizedQuad { NormalizedQuad(x: x, y: 0.5, width: width, height: 0.1) }
         func rounded(_ value: CGFloat) -> Double { (Double(value) * 1_000).rounded() / 1_000 }
         func edges(_ boxes: [NormalizedQuad]) -> [[Double]] { boxes.map { [rounded($0.bounds.minX), rounded($0.bounds.maxX)] } }

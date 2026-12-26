@@ -1,8 +1,8 @@
-import AppKit
 import AVFoundation
+import AppKit
 import Foundation
-import ImageViewerCore
 import IOSurface
+import ImageViewerCore
 
 /// Generation-stamped background fill for the gallery browser (`017`, research R5, SC-006).
 ///
@@ -265,7 +265,7 @@ public final class ContainerScanCoordinator: ObservableObject {
     }
 
     private func startFill() {
-        guard !isSuspended else { return isScanning = false }
+        guard !isSuspended else { isScanning = false; return }
         let (gen, client) = (generation, self.client)
         for _ in 0..<min(Self.maxConcurrentDecodes - fillWorkers.count, fillQueue.count) {
             workersStarted += 1
@@ -654,7 +654,9 @@ public final class ContainerScanCoordinator: ObservableObject {
     /// `MM:SS` (or `H:MM:SS`) for a duration in seconds.
     public nonisolated static func durationText(_ seconds: Double) -> String {
         let total = Int(seconds.rounded(.down))
-        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
     }
 

@@ -120,7 +120,8 @@ struct TabFlowTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
-        let folder = ContainerLocation.canonicalize(f.files.b), archive = ContainerLocation.canonicalize(f.files.archive)
+        let folder = ContainerLocation.canonicalize(f.files.b)
+        let archive = ContainerLocation.canonicalize(f.files.archive)
         let file = ContainerLocation.canonicalize(f.files.a).appendingPathComponent("img002.png")
         let records = [place(f.files.nested), place(f.files.b),
                        ClosedTabRecord(location: .archive(archive, parentFolder: archive.deletingLastPathComponent()), currentItemID: nil, viewMode: .browser),

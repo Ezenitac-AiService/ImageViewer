@@ -206,7 +206,8 @@ final class CodeOverlayView: ImageMarksView {
 
     override func draw(_ dirtyRect: NSRect) {
         for index in marks.indices {
-            let outline = outline(index), isChosen = index == chosen
+            let outline = outline(index)
+            let isChosen = index == chosen
             guard outline.bounds.insetBy(dx: -4, dy: -4).intersects(dirtyRect) else { continue }
             NSColor.controlAccentColor.withAlphaComponent(isChosen ? 0.25 : 0.1).setFill()
             NSColor.controlAccentColor.withAlphaComponent(isChosen ? 1 : 0.7).setStroke()
@@ -301,7 +302,8 @@ struct RecognitionLayer: View {
                 )
             }
         } else if let code = model.chosenCode, let frame = model.currentSurface {
-            let codes = model.recognizedCodes, index = model.chosenCodeIndex
+            let codes = model.recognizedCodes
+            let index = model.chosenCodeIndex
             CodeOverlay(
                 codes: codes, chosen: index, names: codes.indices.map { String(format: model.localized("qr.codeName"), $0 + 1) },
                 imageSize: CGSize(width: frame.metadata.pixelWidth, height: frame.metadata.pixelHeight), transform: model.session.transform,

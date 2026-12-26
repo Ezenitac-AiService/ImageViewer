@@ -5,13 +5,13 @@
 - Code, tests, doc comments, and Spec-Kit artifacts (`.agents/`, `.specify/`, `specs/`) are written in English.
 - User-facing replies, Git commit messages, and default root docs are Korean, paired with synchronized `*.en.md` files.
 - **TDD mandatory**: Write failing tests first before minimal implementation (zero external Swift packages in milestone 1).
-- **Active target**: Apple Silicon `arm64` **`macOS 27+`**. `macOS 26 Tahoe` and earlier are not supported (Constitution `v6.0.0`). `Linux`, `Android`, Intel `x86_64`, and `Windows` are retired.
+- **Active target**: Apple Silicon `arm64` **`macOS 27.3+`**. `macOS 27.2` and earlier are not supported (Constitution `v7.0.0`). The targets are the MacBook Pro 14-inch (M5), the MacBook Air (M5), and the MacBook Neo, and only the MacBook Pro and the MacBook Neo are used for checks. A fault that appears only on another Mac is answered and closed, and code only for that Mac is not added. A security report is judged by the code, whatever Mac it comes from. `Linux`, `Android`, Intel `x86_64`, and `Windows` are retired.
 - **The full run on the development Mac decides about a merge** (Constitution `v7.0.0`). The last commit of a PR has to pass the full run on the development Mac of the maintainer and to carry the `Local Full Run` sign-off. See "Review and merge" below.
 
 ## What contributors do
 
 - You need no sign-off. The maintainer runs the full checks and signs.
-- Run the repository checks before you open a PR. With an Apple Silicon Mac and full Xcode you can also try the full run yourself. Both commands send nothing to GitHub.
+- Run the repository checks before you open a PR. With an Apple Silicon Mac and full Xcode you can also try the full run yourself. Both commands send nothing to GitHub. The full run begins with the lint of the Swift code (`.swift-format`) and ends before the builds when it finds something. Layout, such as indentation and line breaks, is only counted, so please do not format the whole code.
   ```bash
   python3 packaging/verify/verify-repo-governance.py # the repository checks
   python3 packaging/verify/local-check.py            # the full run (does not start with uncommitted changes)

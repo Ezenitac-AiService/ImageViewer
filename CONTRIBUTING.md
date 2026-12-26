@@ -5,13 +5,13 @@
 - 모든 코드·테스트·문서 주석·스펙(`.agents/`, `.specify/`, `specs/`)은 영문으로 작성합니다.
 - 사용자 응답·Git 커밋 메시지·루트 기본 문서는 한국어로 작성하며, 대응 영문 문서(`*.en.md`)를 함께 동기화합니다.
 - **TDD 필수**: 실패하는 테스트를 먼저 작성한 뒤 최소 구현으로 통과시킵니다(외부 Swift 패키지 `0개` 유지).
-- **지원 타깃**: Apple Silicon `arm64` **`macOS 27+`** 전용. `macOS 26 Tahoe` 이하는 지원하지 않습니다(헌장 `v6.0.0`). `Linux`, `Android`, Intel `x86_64`, `Windows` 지원은 은퇴했습니다.
+- **지원 타깃**: Apple Silicon `arm64` **`macOS 27.3+`** 전용. `macOS 27.2` 이하는 지원하지 않습니다(헌장 `v7.0.0`). 대상은 MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo이고, 확인은 MacBook Pro와 MacBook Neo에서만 합니다. 다른 Mac에서만 나타나는 문제는 답변한 뒤 닫으며, 그 Mac만을 위한 코드는 넣지 않습니다. 보안 제보는 어느 Mac에서 왔든 코드를 기준으로 판단합니다. `Linux`, `Android`, Intel `x86_64`, `Windows` 지원은 은퇴했습니다.
 - **병합은 개발 Mac의 전체 검사로 결정합니다**(헌장 `v7.0.0`). PR의 마지막 커밋이 관리자의 개발 Mac에서 전체 검사를 통과하고, 그 커밋에 `Local Full Run` 서명이 있어야 병합합니다. 아래 "PR 검토와 병합"을 따릅니다.
 
 ## 기여자가 할 일
 
 - 서명은 필요 없습니다. 전체 검사와 서명은 관리자가 합니다.
-- PR을 올리기 전에 저장소 검사를 실행해 주세요. 전체 Xcode가 설치된 Apple Silicon Mac이 있다면 전체 검사도 직접 해 볼 수 있습니다. 두 명령은 GitHub에 아무것도 보내지 않습니다.
+- PR을 올리기 전에 저장소 검사를 실행해 주세요. 전체 Xcode가 설치된 Apple Silicon Mac이 있다면 전체 검사도 직접 해 볼 수 있습니다. 두 명령은 GitHub에 아무것도 보내지 않습니다. 전체 검사는 Swift 코드의 Lint(`.swift-format`)부터 하며, 지적이 있으면 빌드하지 않고 끝납니다. 들여쓰기와 줄바꿈 같은 배치는 세기만 하므로, 코드 전체를 자동으로 정렬하지 마세요.
   ```bash
   python3 packaging/verify/verify-repo-governance.py # 저장소 검사
   python3 packaging/verify/local-check.py            # 전체 검사 (커밋하지 않은 변경이 있으면 시작하지 않음)

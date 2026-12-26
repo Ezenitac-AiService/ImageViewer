@@ -37,7 +37,8 @@ struct LanguageSettingTests {
 
     @Test("System Default keeps the language macOS chose for the app")
     func systemLanguage() async throws {
-        let ko = try table("ko"), en = try table("en")
+        let ko = try table("ko")
+        let en = try table("en")
         try await withModel { model, _ in
             let before = model.localized("menu.open")
             #expect([ko["menu.open"], en["menu.open"]].contains(before))
@@ -56,7 +57,8 @@ struct LanguageSettingTests {
         hub.update { $0.locale = .ko }
         let size = CGSize(width: 900, height: 480)
         let (a, b) = (f.session(), f.session())
-        let one = Hosted(MainViewerView(model: a), size: size), two = Hosted(MainViewerView(model: b), size: size)
+        let one = Hosted(MainViewerView(model: a), size: size)
+        let two = Hosted(MainViewerView(model: b), size: size)
         let settings = Hosted(SettingsView(hub: hub), size: CGSize(width: 480, height: 600))
         let korean = (try await one.pixels(), try await settings.pixels())
         #expect(try await two.pixels() == korean.0)
@@ -73,7 +75,9 @@ struct LanguageSettingTests {
     func shownInEveryWindow(fromSettings: Bool) async throws {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
-        let hub = f.context.settings, en = try table("en"), ko = try table("ko")
+        let hub = f.context.settings
+        let en = try table("en")
+        let ko = try table("ko")
         hub.update { $0.locale = .ko }
         let windows = [await f.session(showing: f.a), await f.session(showing: f.b)]
         for (index, model) in windows.enumerated() {
@@ -121,7 +125,8 @@ struct LanguageSettingTests {
             #expect(model.diagnosticMessage == LocalizedStrings.message(for: .unsupportedFormat, locale: .en))
 
             model.reportBatch(BatchOperationRunner.Outcome<Int>.rolledBack(failedItemName: "a1.png", error: FileOrganizationError.nameCollision))
-            let en = try table("en"), ko = try table("ko")
+            let en = try table("en")
+            let ko = try table("ko")
             #expect(model.diagnosticMessage == String(format: en["group.failedAt"]!, "a1.png", en["error.organizeCollision"]!))
             model.updateGallerySettings { $0.locale = .ko }
             #expect(model.diagnosticMessage == String(format: ko["group.failedAt"]!, "a1.png", ko["error.organizeCollision"]!))
@@ -137,7 +142,8 @@ struct LanguageSettingTests {
 
     @Test("Tab notices on screen change language (019)")
     func tabNotices() async throws {
-        let en = try table("en"), ko = try table("ko")
+        let en = try table("en")
+        let ko = try table("ko")
         try await withModel { model, _ in
             for (message, key, value) in [(LocalizedMessage.tabsNotRestored(3), "tabs.notRestored", 3 as CVarArg),
                                           (.key("missing.notFound", name: "gone"), "missing.notFound", "gone" as CVarArg)] {
@@ -182,7 +188,8 @@ struct LanguageSettingTests {
 
     @Test("Open prompts change language: rename, new folder")
     func prompts() async throws {
-        let en = try table("en"), ko = try table("ko")
+        let en = try table("en")
+        let ko = try table("ko")
         try await withModel { model, tree in
             model.updateGallerySettings { $0.locale = .ko }
             model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)

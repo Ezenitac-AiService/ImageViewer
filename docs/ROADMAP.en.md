@@ -2,12 +2,12 @@
 
 # ImageViewer Roadmap, Analysis & Research Record
 
-> Last updated: `2026-12-26` (`main` @ `4fd5100`, Constitution `v7.0.0`)
+> Last updated: `2026-12-26` (`main` @ `d309ddd`, Constitution `v7.0.0`)
 > Durable reference restoring project status, verified research findings, and deferred milestones across sessions.
 
 ---
 
-## 1. Completed & Merged Milestones (`main` @ `4fd5100`)
+## 1. Completed & Merged Milestones (`main` @ `d309ddd`)
 
 | Feature | PR / Commit | Summary |
 |---------|-------------|---------|
@@ -23,7 +23,7 @@
 | `016-video-media` | PR #18 (`a733ea0`) | Native `.mp4`/`.mov`/`.m4v` thumbnails (`image(at:)`) & inline playback (muted autoplay + loop), context `Space`, `⌘O` archive routing fix |
 | `017-flowvision-ui-ux-parity` | PR #21 (`463f114`) | Unified toolbar, `Justified` rows, sidebar, `⌘F` filter, continuous traversal of folders and archives (details in section 2) |
 | `018-gestures-and-view-locks` | PR #23 (`df48323`), #24 (`b192240`), #25 (`d7eab86`), #26 (`54f397b`) | Minimum OS `macOS 26`, hold-to-zoom, rotation and zoom locks, right-drag gestures, wheel and edge-click options, browser multi-select and batches, New Folder from Selection, Show Info |
-| `019-tabs-and-vision-tools` | PR #31 (`480452a`), #33 (`62f6b06`), #35 (`b72d5aa`), #36 (`f64e209`), #38 (`c9b8b1c`), #39 (`ae61aa1`), #40 (`8193d6c`), #41 (`7c04597`), #42 (`c7962d9`), #43 (`1d73ef7`) | Independent windows, tabs and restoring windows, Always on Top, `Vision` text and QR recognition, checks divided with the local full run, minimum OS `macOS 27`, locations that cannot be read, release `2.0.0-alpha.1`, corrected commands and notices while a prompt is open |
+| `019-tabs-and-vision-tools` | PR #31 (`480452a`), #33 (`62f6b06`), #35 (`b72d5aa`), #36 (`f64e209`), #38 (`c9b8b1c`), #39 (`ae61aa1`), #40 (`8193d6c`), #41 (`7c04597`), #42 (`c7962d9`), #43 (`1d73ef7`), #46 (`9cf3ca2`), #44 (`d309ddd`) | Independent windows, tabs and restoring windows, Always on Top, `Vision` text and QR recognition, checks divided with the local full run, minimum OS `macOS 27`, locations that cannot be read, release `2.0.0-alpha.1`, corrected commands and notices while a prompt is open, the checks that decide about a merge moved to the development Mac, nothing goes on behind an open prompt |
 | `020-two-page-spread-view` | PR #45 (`4fd5100`) | Two-page view for wide screens: one page, two pages, or two pages only in a wide window, reading direction (from the left or the right), shifting by one page (`⌥⌘P`), one page alone for videos, moving images, and wide images |
 
 ---
