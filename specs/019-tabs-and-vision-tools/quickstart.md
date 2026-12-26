@@ -5,14 +5,14 @@ Data: [data-model.md](./data-model.md).
 
 ## Prerequisites
 
-- Apple Silicon Mac with `macOS 27.3` or later and full Xcode 27.3 (until T160 `macOS 27` and Swift 6.4 are enough). The full run happens on the development Mac, the MacBook Pro 14-inch (M5).
+- Apple Silicon Mac with `macOS 27.3` or later and full Xcode 27.3. The full run happens on the development Mac, the MacBook Pro 14-inch (M5).
 - For time and memory limits also the daily-use Mac, the MacBook Neo (section "Daily-use Mac"). The Swift toolchain of the Command Line Tools is enough there.
 - Use disposable copies of files only. The app checks move files to the Trash.
 
 ## Automated checks (every pull request)
 
 One command does everything below, in about 11 minutes on the development Mac, and prints the record for the pull request. It needs a tree without uncommitted changes. Since T159 (PR ⑧) it builds from a new copy of the commit, which
-takes less than a minute longer, and signs off the pushed commit with `--sign-off`; `--documents` signs a later commit that changed only documents. Its launch check starts a copy with an identifier of its own. On a branch without T159, such as that of T170, it can still empty the list of saved windows and tabs of the app on this Mac when restoring is on, so ask the user before each run there. The checks by hand below use the app in `dist/` that this run leaves, and its commit number stands beside it. That app shares its settings and saved tabs with the one in daily use. The merge requires the sign-off:
+takes less than a minute longer, and signs off the pushed commit with `--sign-off`; `--documents` signs a later commit that changed only documents. Its launch check starts a copy with an identifier of its own. On an old commit without T159 it can still empty the list of saved windows and tabs of the app on this Mac when restoring is on, so ask the user before each run there. The checks by hand below use the app in `dist/` that this run leaves, and its commit number stands beside it. That app shares its settings and saved tabs with the one in daily use. The merge requires the sign-off:
 
 ```bash
 python3 packaging/verify/local-check.py
@@ -22,6 +22,7 @@ It works in this order. The separation matters: recognition can fail when severa
 
 | Part | How |
 |------|-----|
+| 0. Lint of the Swift code with `.swift-format` | first, in about a second. A finding ends the run before the builds; layout is only counted (T157) |
 | 1. Build: normal, TSan, ASan | side by side, each with its own scratch path |
 | 2. `ImageRecognizerTests` and `AccurateImageRecognizerTests` in all three variants | one after another. Only this run proves the second one, because GitHub cannot run it (R17) |
 | 3. Timing suites (`*PerfTests`, every test with a limit) in all three variants | one after another, nothing else running |
