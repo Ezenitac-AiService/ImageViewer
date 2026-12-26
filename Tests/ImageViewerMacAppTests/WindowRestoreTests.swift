@@ -446,6 +446,30 @@ struct WindowRestoreTests {
         #expect(saved.windows.map { $0.tabs.map(\.relativePath) } == list.windows.map { $0.tabs.map(\.relativePath) })
     }
 
+    @Test("An archive and a file with their own access, which only came back, keep the bookmark of the last run (T149)", arguments: [true, false])
+    func quitWithOwnAccess(isArchive: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        f.coordinator.open([isArchive ? f.files.archive : f.files.a.appendingPathComponent("img002.png")])
+        #expect(await waitUntil { f.coordinator.controllers[0].model.session.currentEntry != nil })
+        f.coordinator.saveWindows()
+        let list = try savedList(f)
+        var access = LocationAccess()
+        access.bookmark = { _ in throw CocoaError(.fileReadNoSuchFile) }
+        // The temporary folder has two paths, and outside it a location has one.
+        access.folder = { [folder = access.folder] in
+            if case .found(let url) = folder($0, $1) { .found(ContainerLocation.canonicalize(url)) } else { .gone }
+        }
+        let next = nextRun(f, locations: access)
+        defer { close(next) }
+        await launch(next)
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.madeFor == nil && $0.session.currentEntry != nil } })
+        next.saveWindows()
+        let saved = try savedList(f)
+        #expect(list.tabCount == 1 && saved.omittedCount == 0 && bookmarks(saved) == bookmarks(list))
+    }
+
     @Test("A folder that the user opened anew is never saved with the bookmark of another folder that had its path (T149)")
     func quitWithReplacedFolder() async throws {
         let f = try WindowFixture()

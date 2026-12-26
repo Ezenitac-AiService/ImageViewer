@@ -177,8 +177,10 @@ struct MessageBarTests {
         if byHiding {
             _ = try fail(.tag, in: model, f)
             await turn()
-            model.hideTab()
-            model.showTab()
+            for _ in 0..<2 {  // the second one comes before the first one has its answer
+                model.hideTab()
+                model.showTab()
+            }
         } else {
             await model.requestBatchTrash(model.items("img002.png", "img003.png"))
             await model.confirmBatchTrash()

@@ -74,7 +74,7 @@ extension MacViewerModel {
     /// Another picture, or the same one again, is going to be shown.
     /// - Parameter opensByUser: Not for one that comes by itself: in a slideshow, after a change of the list, or when the tab is shown again.
     func pictureWillLoad(_ entry: ImageEntry?, opensByUser: Bool) {
-        let isKnown = messageBar.waiting.map { !$0.isSpoken } ?? (messageBar.isPictureError && !messageBar.isUnspoken)
+        let isKnown = messageBar.waiting.map { !$0.isSpoken } ?? (messageBar.isErrorKnown || messageBar.isPictureError && !messageBar.isUnspoken)
         messageBar.waiting = nil
         let picture = entry.map { MessageBarState.Picture(id: $0.id, url: $0.url) }
         messageBar.isErrorKnown = isKnown && picture == messageBar.picture && !opensByUser
@@ -92,6 +92,7 @@ extension MacViewerModel {
         messageBar.leaving = nil
         messageBar.isPictureLoading = false
         guard let error else {
+            messageBar.isErrorKnown = false
             if givesWay, diagnostic != nil { diagnostic = nil }
             return
         }
