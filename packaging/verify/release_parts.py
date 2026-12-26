@@ -11,15 +11,18 @@ import sys
 from typing import Dict, List
 
 IMAGE, SUMS, BUILD = "ImageViewer-macos-arm64.dmg", "SHA256SUMS.txt", "build-record.json"
-# The Macs on which a release is checked (Constitution "Target Devices"), and the name of the record of each.
+# The Macs on which a release can be checked (Constitution "Target Devices"), and the name of the record of each.
 CHECKED_MACS = {"Mac17,2": ("MacBook Pro 14-inch (M5)", "launch-verification-macbook-pro-m5.json"),
+                "Macmini9,1": ("Mac mini (M1)", "launch-verification-mac-mini-m1.json"),
                 "Mac17,5": ("MacBook Neo", "launch-verification-macbook-neo.json")}
+# No release waits for this one, because it is often taken along (019 T175). A record of it that says "fail" still ends the release.
+NOT_REQUIRED = ("Mac17,5",)
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|beta|rc)\.[0-9]+)?"
 MACOS = r"[0-9]+(?:\.[0-9]+){1,2}"
 # Everything that goes into a public release has one of these forms, and nothing else goes there. An empty tag stands for a trial.
 BUILD_FIELDS = {"tag": rf"(?:v{VERSION})?", "version": VERSION, "commit": "[0-9a-f]{40}", "macos": MACOS, "xcode": r"[0-9.]+ \([0-9A-Za-z]+\)",
                 "swift": r"[0-9.]+", "mac_model": r"Mac[0-9]+,[0-9]+", "image_sha256": "[0-9a-f]{64}"}
-LAUNCH_FIELDS = {"os_version": MACOS, "mac_model": r"Mac[0-9]+,[0-9]+", "arch": "arm64", "signing_mode": "ad-hoc|developer-id",
+LAUNCH_FIELDS = {"os_version": MACOS, "mac_model": r"Mac(?:mini)?[0-9]+,[0-9]+", "arch": "arm64", "signing_mode": "ad-hoc|developer-id",
                  "launch_method": "launch_services_open_a", "status": "pass|fail"}
 LAUNCH_ANSWERS = ("window_onscreen", "picture_shown", "clean_end", "bookmark_persists_across_updates")
 # What a check has to prove (Constitution "Launch Verification Gate").

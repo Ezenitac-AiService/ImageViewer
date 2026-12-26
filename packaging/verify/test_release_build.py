@@ -190,7 +190,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertEqual(json.loads(files["102"]), {"tag": TAG, "version": VERSION, "commit": self.commit, "macos": "27.3.1", "xcode": "27.3 (27C47)", "swift": "6.4.4",
                                                     "mac_model": "Mac17,2", "image_sha256": checksum})
         self.assertIn(f"{checksum}  {parts.IMAGE}\n", files["101"])
-        self.assertEqual(draft["body"].count("not checked yet"), 2)
+        self.assertEqual(draft["body"].count("not checked yet"), 3)
         self.assertEqual(len(self.sent()), 1)
         self.assertNotIn("NOTE", text)
         # What the user can compare, and what --add-records compares.
@@ -363,23 +363,46 @@ class ReleaseBuildTests(unittest.TestCase):
             (folder / name).write_text(json.dumps(record), encoding="utf-8")
         return str(folder)
 
-    def test_adds_the_records_of_both_macs(self) -> None:
+    def test_adds_the_records_of_every_mac(self) -> None:
         folder = self.records(self.draft())
         code, text = self.run_command(TAG, "--add-records", folder)
         self.assertEqual(code, 0, text)
         (draft,) = self.releases()
         self.assertTrue(draft["draft"])
-        self.assertEqual(len(draft["assets"]), 5)
-        self.assertEqual(draft["body"].count("/ pass, macOS 27.3.1"), 2)
+        self.assertEqual(len(draft["assets"]), 6)
+        self.assertEqual(draft["body"].count("/ pass, macOS 27.3.1"), 3)
         self.assertIn(f"Do not publish {TAG}", text)
         # What was compared is sent, and not what stands in the folder by then.
         (upload,) = [words for words in self.sent() if words[:2] == ["release", "upload"]]
         self.assertEqual([word for word in upload if word.startswith(folder)], [])
-        self.assertEqual(len([word for word in upload if word.endswith(".json")]), 2)
+        self.assertEqual(len([word for word in upload if word.endswith(".json")]), 3)
         # The same again changes no file.
         self.assertEqual(self.run_command(TAG, "--add-records", folder)[0], 0)
         self.assertEqual(self.releases(), [draft])
         self.assertEqual([words[1] for words in self.sent() if words[0] == "release"], ["create", "upload"])
+
+    def test_no_release_waits_for_the_macbook_neo(self) -> None:
+        """019 T175: it is a laptop that is often away. The notes say that it was not checked, and its record can follow until the publication."""
+        build = self.draft()
+        folder = self.records(build)
+        neo = pathlib.Path(folder) / parts.CHECKED_MACS["Mac17,5"][1]
+        record = neo.read_text(encoding="utf-8")
+        neo.unlink()
+        code, text = self.run_command(TAG, "--add-records", folder)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Without a record: MacBook Neo", text)
+        (draft,) = self.releases()
+        self.assertEqual(len(draft["assets"]), 5)
+        self.assertIn("  - MacBook Neo: `아직 확인하지 않음 / not checked yet`", draft["body"])
+        neo.write_text(record, encoding="utf-8")
+        code, text = self.run_command(TAG, "--add-records", folder)
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("Without a record", text)
+        (draft,) = self.releases()
+        self.assertEqual((len(draft["assets"]), draft["body"].count("/ pass, macOS 27.3.1")), (6, 3))
+        # What is in the draft already cannot be left out of its text.
+        neo.unlink()
+        self.add_refused("the draft holds launch-verification-macbook-neo.json", folder)
 
     def test_finishes_an_upload_that_ended_halfway(self) -> None:
         folder = self.records(self.draft())
@@ -387,7 +410,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertEqual(self.run_command(TAG, "--add-records", folder)[0], 1)
         self.project.change(faults=[])
         self.assertEqual(self.run_command(TAG, "--add-records", folder)[0], 0)
-        self.assertEqual(len(self.releases()[0]["assets"]), 5)
+        self.assertEqual(len(self.releases()[0]["assets"]), 6)
 
     def test_says_what_to_do_about_an_unfinished_file(self) -> None:
         folder = self.records(self.draft())
@@ -444,7 +467,12 @@ class ReleaseBuildTests(unittest.TestCase):
         self.add_refused("second record", folder)
         neo.with_name("launch-verification-second.json").unlink()
         neo.unlink()
-        self.add_refused("no record of: MacBook Neo", folder)
+        for name in ("macbook-pro-m5", "mac-mini-m1"):
+            path = pathlib.Path(folder) / f"launch-verification-{name}.json"
+            record = path.read_text(encoding="utf-8")
+            path.unlink()
+            self.add_refused(f"no record of: {'Mac mini (M1)' if name == 'mac-mini-m1' else 'MacBook Pro 14-inch (M5)'}", folder)
+            path.write_text(record, encoding="utf-8")
         for damaged in ("damaged", json.dumps(launch("Mac17,5", build)).replace('"status"', '"status": "/Users/someone", "status"')):
             neo.write_text(damaged, encoding="utf-8")
             self.add_refused("cannot be read", folder)

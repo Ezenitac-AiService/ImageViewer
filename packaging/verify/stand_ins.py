@@ -1,5 +1,5 @@
 """A small project with small programs in place of `swift`, the packaging, and GitHub, for the tests of local-check.py and
-neo-check.py. Needs only Python, Git, and a shell, so the tests also pass on Linux (019 T146, T159)."""
+limits-check.py. Needs only Python, Git, and a shell, so the tests also pass on Linux (019 T146, T159)."""
 
 from __future__ import annotations
 

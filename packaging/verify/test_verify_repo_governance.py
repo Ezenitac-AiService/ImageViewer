@@ -211,10 +211,10 @@ class PlatformBaselineTests(unittest.TestCase):
         """019 T163: the form for a fault asks for the Mac, and the release notes name the checked ones."""
         form, notes = ".github/ISSUE_TEMPLATE/bug_report.yml", "packaging/release-notes.md.in"
         good = {form: "  - type: input\n    id: mac\n    validations:\n      required: true\n  - type: input\n    id: macos\n    validations:\n      required: true\n",
-                notes: "MacBook Pro 14-inch (M5), MacBook Air (M5): not checked, MacBook Neo\n"}
+                notes: "MacBook Pro 14-inch (M5), MacBook Air (M5): not checked, MacBook Neo, Mac mini (M1)\n"}
         cases = [(form, "", "", 0), (form, "id: macos", "id: os", 1), (form, "id: mac\n", "id: model\n", 1), (form, "required: true", "required: false", 2),
                  (form, "  - type", "        - iOS (arm64)\n  - type", 1), (notes, "MacBook Pro 14-inch (M5)", "Mac", 1), (notes, "MacBook Air (M5): not checked", "", 1),
-                 (notes, "MacBook Neo", "", 1)]
+                 (notes, "MacBook Neo", "", 1), (notes, "Mac mini (M1)", "", 1)]
         for name, old, new, count in cases:
             with self.subTest(old=old, new=new), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp)

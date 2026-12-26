@@ -2,7 +2,7 @@
 """Builds the file of a release on the development Mac and makes a draft of it on GitHub (019 T148, Constitution "Release Path Gate").
 
     python3 packaging/verify/release-build.py v2.0.0-alpha.2                         builds the commit of the tag, and makes the draft
-    python3 packaging/verify/release-build.py v2.0.0-alpha.2 --add-records <folder>  adds the launch records of both checked Macs to it
+    python3 packaging/verify/release-build.py v2.0.0-alpha.2 --add-records <folder>  adds the launch records of the checked Macs to it
     python3 packaging/verify/release-build.py --try 2.0.0-alpha.2                    builds the present commit in the same way, without
                                                                                      a tag and without GitHub, into dist/release-try
 
@@ -219,7 +219,8 @@ def make_draft(root: pathlib.Path, project: str, tag: str, commit: str, version:
         raise Refused(f"{error}. An unfinished draft of {tag} may be on GitHub: delete it there before the next try")
     print(f"\nSHA-256 of {IMAGE}: {parts.sha256(folder / IMAGE)}")
     print(f"The draft of {tag} is on https://github.com/{project}/releases and is not published.\n"
-          "Download its files with a browser on both checked Macs, and run packaging/verify/release-check.py there.")
+          "Download its files with a browser on the MacBook Pro and the Mac mini, on the MacBook Neo too when it is there, and run "
+          "packaging/verify/release-check.py on each.")
     if not is_immutable(root, project):
         print(f"NOTE: {IMMUTABLE}. Turn it on in the settings before you add the records.")
 
@@ -239,7 +240,7 @@ def read_records(folder: pathlib.Path, build_record: Dict[str, str]) -> Dict[str
         if name in found or path.name != name:
             raise Refused(f"{path.name} is a second record of the same Mac, or has the name of another one")
         found[name] = path
-    missing = [title for title, name in parts.CHECKED_MACS.values() if name not in found]
+    missing = [title for model, (title, name) in parts.CHECKED_MACS.items() if name not in found and model not in parts.NOT_REQUIRED]
     if missing:
         raise Refused(f"no record of: {', '.join(missing)}")
     return found
@@ -279,6 +280,8 @@ def add_records(root: pathlib.Path, project: str, tag: str, folder: pathlib.Path
         records = read_records(copies, record)
         there = {asset["name"]: asset.get("digest") for asset in draft["assets"] if asset["name"] in names}
         for file, digest in there.items():
+            if file not in records:
+                raise Refused(f"the draft holds {file}, but the folder does not; the text of the release would leave it out")
             if digest != f"sha256:{parts.sha256(records[file])}":
                 raise Refused(f"the draft holds another {file} already")
         subprocess.run([sys.executable, str(root / "packaging/verify/render-release-notes.py"), record["version"], str(copies), str(temporary / NOTES)],
@@ -295,7 +298,10 @@ def add_records(root: pathlib.Path, project: str, tag: str, folder: pathlib.Path
         need_files(draft, {**expected, **{file: parts.sha256(path) for file, path in records.items()}})
         if not same_text(draft.get("body"), (temporary / NOTES).read_text(encoding="utf-8")):
             raise Refused("the text of the draft is not the one that was sent")
-    print(f"The draft of {tag} has the records of both checked Macs. It is not published; only you publish it.")
+    without = [title for title, name in parts.CHECKED_MACS.values() if name not in records]
+    if without:
+        print(f"Without a record: {', '.join(without)}. The text of the release says so. Until you publish, this command can still add one.")
+    print(f"The draft of {tag} has the records that a release needs. It is not published; only you publish it.")
 
 
 # MARK: The command

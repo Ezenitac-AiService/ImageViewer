@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the files of a draft release on one of the two checked Macs, and writes the record of this Mac (019 T148, T164).
+"""Checks the files of a draft release on one of the checked Macs, and writes the record of this Mac (019 T148, T164).
 
     python3 packaging/verify/release-check.py <folder>
 

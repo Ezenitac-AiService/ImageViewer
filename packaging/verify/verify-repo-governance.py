@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repository governance verifier for macOS-native ImageViewer (Constitution v7.0.0).
+"""Repository governance verifier for macOS-native ImageViewer (Constitution v8.0.0).
 
 Checks:
 - SC-001: Zero retired Rust/Linux/Android/Intel paths on main.
@@ -89,7 +89,7 @@ AVAILABLE_MACOS_RE = re.compile(r"\b(?:(?:macOS|OSX)(?:ApplicationExtension)?|an
 
 # 019 T163, Constitution "Target Devices": the public texts name the Macs that are checked and the one that is not.
 BUG_REPORT, RELEASE_NOTES = ".github/ISSUE_TEMPLATE/bug_report.yml", "packaging/release-notes.md.in"
-NAMED_MACS = ("MacBook Pro 14-inch (M5)", "MacBook Air (M5)", "MacBook Neo")
+NAMED_MACS = ("MacBook Pro 14-inch (M5)", "MacBook Air (M5)", "MacBook Neo", "Mac mini (M1)")
 
 STRINGS_KEY_RE = re.compile(r'^\s*"([^"]+)"\s*=\s*"((?:\\.|[^"\\])*)"\s*;')
 
