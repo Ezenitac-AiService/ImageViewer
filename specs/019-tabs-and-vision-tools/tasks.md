@@ -1004,6 +1004,16 @@ Left as it is, low: `end_cleanly()` in `neo-check.py` and some refusals of damag
 
 **Run here**: all tests of the checks, 193 that also run on Linux and 14 that need a Mac, the lint of the project (1,808 places of layout, no finding), and the governance check. No agent read these last corrections; the user was told so, and the pull request says it too. Not run: the full run and GitHub's Linux.
 
+### Failed `Governance Audit` of PR ⑨ and correction (2026-12-26, T162)
+
+The local full run of `7242884` passed and was signed off, but `Governance Audit` failed on GitHub's Linux, so nothing was merged. One of the 193 tests failed, for two of its six cases: after a second SIGHUP or SIGTERM to the whole group, a program of the ended run stayed. This is a fault of `local-check.py`, not only of the test. The `ps` of Linux sets its own handling of these signals ([source](https://gitlab.com/procps-ng/procps/-/blob/v4.0.4/src/ps/display.c)), so it ended although the command ignored them, and then nobody ended what was left. The test sends the signal more than once since G2 of this pull request. The full run is used only on a Mac, whose `ps` did not end in this test, and no commit could be signed off this way.
+
+- **`ps` and `gh` now run in a session of their own**, which a signal to the group does not reach. For `gh` the fault was smaller: GitHub has the failure since the start of the run, and the command only tried again for about 10 s and then gave a wrong reason.
+- **The test finds it on a Mac too**: its `ps` and `gh` end at these signals, and the signal comes until the command has ended. Without either correction, two cases fail.
+- **Order from now on**: the result of `Governance Audit` comes before the local full run, so that a fault that only Linux shows does not cost a full run.
+
+**Run here**: all tests of the checks and the governance check. After the push: `Governance Audit`, a short review of `dc7d83e..` by the same two agents, which includes the last corrections above that no agent had read, and then a new full run. Their results go into the pull request.
+
 ## Phase 9: Convergence
 
 **Purpose**: Gaps found in pull request ①. Complete this phase before pull request ① merges and before T036.

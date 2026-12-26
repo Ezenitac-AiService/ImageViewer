@@ -370,7 +370,9 @@ def github(root: pathlib.Path, *arguments: str) -> object:
         if attempt:
             time.sleep(PAUSE)
         try:
-            answer = subprocess.run(["gh", "api", *arguments], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            # In a session of its own, as `ps`. A second signal to the group would end `gh`, and this command would try again for nothing.
+            answer = subprocess.run(["gh", "api", *arguments], cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                                    start_new_session=True)
             if answer.returncode == 0:
                 return json.loads(answer.stdout)
             problem = (answer.stderr.strip().splitlines() or ["no answer"])[0]
@@ -496,11 +498,17 @@ def no_documents(root: pathlib.Path, before: str, commit: str) -> List[str]:
 # MARK: Running commands
 
 
+def programs(columns: str) -> bytes:
+    """The programs of this Mac. In a session of its own, because the `ps` of Linux ends at a second signal to the group, also when this
+    command ignores it, and then nobody ends what is left."""
+    return subprocess.run(["ps", "-axww", "-o", columns], check=True, capture_output=True, start_new_session=True).stdout
+
+
 def stop(process: subprocess.Popen) -> None:
     """Ends a process that this command started, with everything below it. The test tool puts its children into
     process groups of their own, so ending one group is not enough."""
     children = collections.defaultdict(list)
-    for line in output(["ps", "-axo", "pid=,ppid="]).splitlines():
+    for line in programs("pid=,ppid=").splitlines():
         pid, parent = map(int, line.split())
         children[parent].append(pid)
     below = [process.pid]
@@ -517,8 +525,7 @@ def stop(process: subprocess.Popen) -> None:
 def stop_below(folder: pathlib.Path) -> None:
     """Ends the programs in this folder. Launch Services starts the app of the launch check, so it is no child of this command."""
     # As bytes, because the list holds every program on the Mac, and a command can hold any byte.
-    listing = subprocess.run(["ps", "-axww", "-o", "pid=,command="], check=True, capture_output=True).stdout
-    for line in listing.split(b"\n"):
+    for line in programs("pid=,command=").split(b"\n"):
         pid, _, command = line.strip().partition(b" ")
         if command.lstrip().startswith(os.fsencode(folder) + os.fsencode(os.sep)):
             # Gone already, or of another user, who only took this name.

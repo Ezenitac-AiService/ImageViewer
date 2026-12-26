@@ -854,6 +854,17 @@ class ProjectTests(unittest.TestCase):
         self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))
         waits = self.folder / "waits"
         self.stand_in("WAITS", str(waits))
+        # The `ps` of Linux ends at SIGHUP and SIGTERM also when it was started with both ignored, and a program in Go, as `gh` is, at SIGTERM.
+        for name, program in (("ps", shutil.which("ps")), ("gh", self.project.programs / "gh.real")):
+            path = self.project.programs / name
+            if path.exists():
+                path.rename(program)
+            wrapper = self.project.programs / f"{name}-ends-at-a-signal.py"
+            wrapper.write_text("import os, signal, sys, time\nnumbers = signal.SIGHUP, signal.SIGTERM\nfor number in numbers:\n"
+                               "    signal.signal(number, lambda *_: os._exit(1))\ntime.sleep(0.2)\nfor number in numbers:\n"
+                               f"    signal.signal(number, signal.SIG_IGN)\nos.execv({str(program)!r}, sys.argv)\n", encoding="utf-8")
+            path.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{wrapper}" "$@"\n', encoding="utf-8")
+            path.chmod(0o755)
         for number, send in ((signal.SIGTERM, os.kill), (signal.SIGHUP, os.kill), (signal.SIGHUP, os.killpg), (signal.SIGTERM, os.killpg), (signal.SIGINT, os.killpg),
                              (signal.SIGQUIT, os.killpg)):
             with self.subTest(number=number, send=send.__name__):
@@ -863,13 +874,16 @@ class ProjectTests(unittest.TestCase):
                     if len(waits.read_text(encoding="utf-8").splitlines()) == 3 or process.poll() is not None:
                         break
                     time.sleep(0.05)
-                # Somebody who presses Ctrl-C presses it again.
-                for _ in range(4):
+                # Somebody who presses Ctrl-C presses it again, also while this command tells GitHub that the run has failed.
+                for _ in range(600):
+                    if process.poll() is not None:
+                        break
                     with contextlib.suppress(ProcessLookupError, PermissionError):
                         send(process.pid, number)
-                    time.sleep(0.02)
-                process.communicate(timeout=30)
+                    time.sleep(0.05)
+                errors = process.communicate(timeout=30)[1]
                 self.assertNotEqual(process.returncode, 0)
+                self.assertNotIn("GitHub gave no usable answer", errors)
                 self.assertEqual(self.project.statuses(self.head())[0]["state"], "failure")
                 self.assertEqual(list(self.temporary.iterdir()), [])
                 children = [int(line) for line in waits.read_text(encoding="utf-8").splitlines()]
