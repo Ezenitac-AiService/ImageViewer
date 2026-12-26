@@ -219,7 +219,8 @@ Disposable files only.
 | 12 | Make a named pipe (`mkfifo pipe.png`) and drop it into a window. Then open a normal picture in the same tab (T171) | A message says that the format is not supported, and the picture appears |
 | 13 | Open an archive with two pictures that hold different codes. Hold the helper still as in step 6, go to the second picture, and press `⇧⌘K`. Then let the helper go on and press `⇧⌘K` again (T172) | Nothing is read while the first picture is still shown. Afterwards the code of the second picture is shown over the second one |
 | 14 | Press `⇧⌘K` and `Esc` at once, three times, then once without `Esc` (T172) | No result appears after a cancel, and the last one gives its result |
-| 15 | Only if T173 changed something: with restoring on and a tab on a network volume, cut the connection and quit | The app ends within `3 s`, and the other tabs return at the next start |
+| 15 | With restoring on and a tab on a network volume, cut the connection and quit (T173) | The app ends within `3 s`, and the other tabs return at the next start |
+| 16 | Cause a message as in step 6, press `Tab` until its button is marked, then `Space` (T142). Cause it again, press `Space` without `Tab` | First the message closes and no slideshow starts; then the slideshow starts and the message stays |
 
 ## Checks that need a person
 

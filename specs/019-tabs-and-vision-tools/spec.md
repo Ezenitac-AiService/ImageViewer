@@ -211,7 +211,7 @@ As a user drawing or writing from a reference image, I want to keep the viewer a
 - **FR-012**: "Recognize Text" MUST be available for the current image in single view, from the menu, a shortcut, and the context menu. It MUST run only when the user asks.
 - **FR-013**: Recognition MUST support at least Korean and English, including both in one image, without a language choice by the user.
 - **FR-014**: Results MUST be shown on the image, follow zoom, pan, and rotation, allow selecting part or all of the text, and support copying as plain text.
-- **FR-015**: Recognition MUST be cancellable, MUST keep controls responding, and MUST be discarded when the current item changes.
+- **FR-015**: Recognition MUST be cancellable, MUST keep controls responding, and MUST be discarded when the current item changes. It MUST NOT be offered while two pages are shown side by side.
 
 **QR codes**
 

@@ -94,7 +94,7 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   until it is closed with its button or replaced, or until a picture that the user opens or a later command takes it away, as before. A picture whose decoding began before the message, and one that
   comes by itself (slideshow, changed list, tab that is shown again), do not take it away, and neither does the missing-folder state. The same holds for videos. If such a picture cannot be shown, its error waits and appears when the message is gone, as long as the picture is still the current one.
   The error of a picture goes as soon as that picture is no longer the current one, also when no picture follows. In fullscreen it lies below the `12 pt` at the top edge that show the
-  toolbar, covers neither the lock indicator nor the Info HUD, and lets the pointer through beside it. It is at most `120 pt` high and scrolls beyond that, so that every name in it can be read.
+  toolbar, covers neither the lock indicator nor the Info HUD, and lets the pointer through beside it. It is at most `120 pt` high and scrolls beyond that, so that every name in it can be read. Its button gets the keyboard focus only by `Tab`, never because a window opens; while it has it, `Space` and `Return` close the message.
 - Every message of the message bar is announced by VoiceOver once each time an action causes it, also when the text is the same as before.
   Drawing it again or changing the language announces nothing, and neither does a picture that the slideshow shows by itself. A message of a hidden tab is announced when the tab is shown, if it is still there and was not announced before. Of many names the announcement says the first `5` and the number of the others.
 - A message that is shown or announced contains no full path of this Mac, whatever letters and spaces the path has: everything up to its last `/` is replaced. If a
@@ -149,6 +149,7 @@ Behavioral contracts that tests MUST assert. Types are defined in [data-model.md
   priority like every announcement of work that is still running (an archive being opened, a recognition), so that it never holds back the result. When the missing-folder state is
   already shown and the location is checked again, that state stays, without the text and its announcement.
 - Items opened from Finder during restoring open in addition and come to the front.
+- A quit waits at most `2 s` for all locations together. A tab whose location has not answered by then is saved with the bookmark of the last run; without one it is not saved and is counted.
 - After start the stored list is empty until the next normal quit, so a crash restores nothing.
 - Only an ordinary file is opened as a file. A named pipe, a device, or a socket is refused at once, from the saved list, by dropping, and from Finder, and the tab goes on showing other pictures.
 - Hostile files (over `256 KB`, wrong version, bad JSON, symlink, `..` paths, absolute paths, index out of
@@ -187,6 +188,7 @@ Rules:
 - Opening another location puts a recognition, its result, and the old picture away, also for a folder without images, for a video, and
   for an archive that asks for its password. An opening that fails or is cancelled keeps them. An archive without images cannot be opened, so it fails.
 - A recognition starts only when the picture on screen belongs to the current entry. A result is never shown over another picture, also not between two entries of one archive.
+- While two pages are shown side by side, no recognition is offered, and a result that is shown ends when the second page appears.
 - A recognition that is cancelled before its connection exists opens none.
 - An animated image shows the frame that was read until the result is closed.
 - Recognized content never appears in logs, error messages, settings, or `windows.json`.
