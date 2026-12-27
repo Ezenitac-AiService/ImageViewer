@@ -317,7 +317,10 @@ final class WindowCoordinator {
         promoteNextWaitingWindowIfLastOpen(closing: controller)
         saveFrame(of: controller)
         controllers.removeAll { $0 === controller }
-        defer { updateVisibility() }
+        defer {
+            updateVisibility()
+            if !controllers.isEmpty { endLaunchIfRestored() }
+        }
         guard front.model === controller.model else { return }
         // AppKit makes the next window key a moment later; menus must not describe a closed one.
         let next = NSApp?.orderedWindows.lazy.compactMap { window in self.controllers.first { $0.window === window } }.first

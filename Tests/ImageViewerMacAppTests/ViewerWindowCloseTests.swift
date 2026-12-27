@@ -97,6 +97,27 @@ struct ViewerWindowCloseTests {
         #expect(tabCloses == 0)
     }
 
+    @Test("Close All waits for the tab with a running operation and closes the others (T188)")
+    func closeAllWaitsForOperation() async throws {
+        let organizer = BlockingOrganizer()
+        let f = try WindowFixture(organizer: organizer, makeWindow: WindowFixture.appWindow)
+        defer { f.cleanUp() }
+        let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
+        f.coordinator.open([f.files.b])
+        f.coordinator.open([f.files.a])
+        let host = try #require(f.coordinator.controllers.last)
+        f.coordinator.openBackgroundTab(try #require(host.model.place), behind: host)
+        let items = host.model.browserItems.filter { $0.entry != nil }
+        let batch = Task { await host.model.copyItems(items, to: dest) }
+        #expect(await waitUntil { organizer.hasStarted })
+        #expect(host.window.tryToPerform(#selector(ViewerWindow.closeAll(_:)), with: nil))
+        #expect(await waitUntil { f.coordinator.controllers.count == 1 })
+        #expect(f.coordinator.controllers.first === host && host.model.batchRunner.isRunning)
+        organizer.release.signal()
+        #expect(await waitUntil { f.coordinator.controllers.isEmpty })
+        await batch.value
+    }
+
     @Test("A sheet in any tab keeps the whole window open (T188)")
     func sheetKeepsWholeWindow() throws {
         final class SheetWindow: ViewerWindow {

@@ -102,7 +102,8 @@ extension WindowCoordinator {
         endLaunchIfRestored()
     }
 
-    private func endLaunchIfRestored() {
+    /// Not called while a window closes: the notice would go to that one. `didClose` calls it afterwards.
+    func endLaunchIfRestored() {
         guard hasLaunched, restoring == nil else { return }
         openEmptyWindowIfNeeded()
         guard pendingDeferredTabs == nil else { return }
@@ -369,7 +370,6 @@ extension WindowCoordinator {
                 pending.dripTask?.cancel()
                 resetPreShownTabBarIfNeeded(pending.didPreShowTabBar)
                 pendingDeferredTabs = nil
-                endLaunchIfRestored()
             } else {
                 pendingDeferredTabs = pending
             }
@@ -394,17 +394,22 @@ extension WindowCoordinator {
     }
 
     /// A window closes with all its tabs: those still to come go to the closed tabs before the open ones, so that the
-    /// front tab is reopened first (`019` T188).
+    /// front tab is reopened first (`019` T188). While another tab of the restored window is open elsewhere, because one
+    /// of them was dragged out, they still come there.
     func giveUpWaitingTabs(of tabs: [ViewerWindowController]) {
+        func areAllClosing(_ placed: [ViewerWindowController]) -> Bool {
+            let open = placed.filter { entry in controllers.contains { $0 === entry } }
+            return !open.isEmpty && open.allSatisfy { entry in tabs.contains { $0 === entry } }
+        }
         if let pending = pendingDeferredTabs {
-            let ids = pending.windows.filter { $0.value.placed.contains { entry in tabs.contains { $0 === entry.controller } } }.keys
+            let ids = pending.windows.filter { areAllClosing($0.value.placed.map(\.controller)) }.keys
             giveUpDeferredItems { ids.contains($0.windowID) }
         }
         guard var current = restoring else { return }
         for index in current.windows.indices {
             let window = current.windows[index]
             let open = window.earlyPlaced + (window.host.map { [(index: $0.tab, controller: $0.controller)] } ?? [])
-            guard open.contains(where: { entry in tabs.contains { $0 === entry.controller } }) else { continue }
+            guard areAllClosing(open.map(\.controller)) else { continue }
             let handled = window.closedIndices.union(open.map(\.index))
             for tab in window.places.indices.reversed() where !handled.contains(tab) {
                 guard let place = window.place(tab)?.place else { continue }
@@ -445,7 +450,6 @@ extension WindowCoordinator {
         pending.dripTask?.cancel()
         resetPreShownTabBarIfNeeded(pending.didPreShowTabBar)
         pendingDeferredTabs = nil
-        endLaunchIfRestored()
     }
 
     /// Removes a closed controller from deferred-restore tracking; only remembers pending deferred tabs as closed when
@@ -476,7 +480,6 @@ extension WindowCoordinator {
                     pending.dripTask?.cancel()
                     resetPreShownTabBarIfNeeded(pending.didPreShowTabBar)
                     pendingDeferredTabs = nil
-                    endLaunchIfRestored()
                 } else {
                     pendingDeferredTabs = pending
                 }
@@ -497,6 +500,16 @@ extension WindowCoordinator {
                 current.windows[index].earlyPlaced.removeAll { $0.controller === controller }
                 if current.windows[index].earlyPlaced.count != before { changed = true }
             }
+            // The last restored window takes the tab bar with it that was shown for it, or macOS keeps it on for every
+            // later window, also after the next start.
+            let isAnyOpen = current.windows.contains { window in
+                let placed = window.earlyPlaced.map(\.controller) + (window.host.map { [$0.controller] } ?? [])
+                return placed.contains { entry in entry !== controller && controllers.contains { $0 === entry } }
+            }
+            if changed, current.didPreShowTabBar, !isAnyOpen {
+                resetPreShownTabBarIfNeeded(true)
+                current.didPreShowTabBar = false
+            }
             if changed { restoring = current }
         }
     }
@@ -510,7 +523,7 @@ extension WindowCoordinator {
         var previousWindowIDs: [UUID] = []
         for window in windows {
             let tabs = window.places.indices.compactMap { index in window.place(index).map { (index, $0.place) } }
-            notRestoredCount = SavedWindowList.omitted(notRestoredCount, and: window.places.count - tabs.count)
+            notRestoredCount = SavedWindowList.omitted(notRestoredCount, and: window.places.indices.filter { window.place($0) == nil && !window.closedIndices.contains($0) }.count)
             guard let front = window.host?.tab ?? window.front(isFinal: true) else { continue }
             guard let shownFront = window.place(front) else { continue }
             let placed: [(index: Int, controller: ViewerWindowController)]
