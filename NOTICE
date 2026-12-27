@@ -20,24 +20,22 @@ Copyright (C) 2026 Ezenitac-AiService
   https://github.com/edith2580/ImageViewer (Windows C#/.NET v1.0.6 기준선)
 
 독립 포크 및 변경 일자:
-  2026-11-16 · 2026-11-17 · 2026-11-24 · 2026-12-21–2026-12-27 (Apple Silicon macOS 네이티브 Swift 6 전환 및 기능·보안 고도화)
+  2026-11-16 · 2026-11-17 · 2026-11-24 · 2026-12-21 (Apple Silicon macOS 네이티브 Swift 6 전환, Linux/Android/Intel/Rust 은퇴 — Constitution v4.1.0)
   Ezenitac-AiService (https://github.com/Ezenitac-AiService/ImageViewer)
 
 주요 변경 사항 요약:
-  - Windows 전용 C#/.NET v1.0.6 코드베이스를 Apple Silicon macOS 27.3+ 네이티브
-    Swift 6 아키텍처(ImageViewerCore, ImageViewerMacApp,
-    ImageViewerDecoderService)로 재작성했으며, 외부 Swift 패키지 의존성 0개를
-    유지합니다.
-  - Apple 시스템 프레임워크(SwiftUI, AppKit, Metal, ImageIO, AVFoundation,
-    Vision) 기반의 독립 최소 샌드박스 XPC 디코더(DecoderService.xpc),
-    읽기 전용 .zip/.cbz 스트리밍(애니메이션 포함), 2페이지 보기, 탭·창 복원,
-    Finder 통합 파일 정리(휴지통·이름 변경·이동·복사·새 폴더·태그),
-    온디바이스 텍스트·QR 인식을 구현했으며 네트워크 권한을 부여하지 않습니다.
+  - Windows 전용 C#/.NET v1.0.6 코드베이스를 독립 Rust 워크스페이스(iv-core, iv-media,
+    iv-platform, iv-app)로 재작성했으며, 2026-11-24 플랫폼 우선순위 재정렬(Constitution
+    v3.0.0) 이후 활성 지원 대상을 macOS(최우선·실행 검증)와 Linux x64(하위 우선순위·
+    빌드 전용·미검증)로 전환하고 Windows 타깃을 활성 빌드에서 제외했습니다(모바일 iOS·
+    Android는 007 예정, 레거시 C#/.NET 기준선은 legacy-v1.0.6 태그에 보존).
+  - Windows 전용 GDI+/DirectComposition/WPF 렌더링을 eframe/egui, winit, wgpu
+    (glow OpenGL 대체 경로 포함) 및 zune-jpeg, image, image-webp, tiff, moxcms,
+    fast_image_resize, kamadak-exif, 읽기 전용 zip 스트리밍 파이프라인으로
+    대체했습니다(jxl-oxide 등 확장 포맷은 기본 배포본에서 비활성화됨).
   - 번들 식별자(com.ezenitac.imageviewer)와 이슈·보안·릴리스 워크플로를
-    Ezenitac-AiService/ImageViewer 전용으로 분리했습니다.
-  - 이전 전환 이력인 2026-11 Rust 워크스페이스와 원본 Windows C#/.NET v1.0.6
-    기준선은 각각 불변 Git 태그 legacy-rust-v1.1.0-alpha.2 및 legacy-v1.0.6에
-    보존되어 있습니다.
+    Ezenitac-AiService/ImageViewer 전용으로 분리했습니다(v1.1.0-alpha.2 배포본은
+    업데이트 확인 및 네트워크 접속 기능을 포함하지 않습니다).
 
-현재의 외부 의존성 0개 상태 및 이전 Rust 아카이브의 제3자 출처·라이선스 고지는
-THIRD_PARTY_NOTICES.md (English: THIRD_PARTY_NOTICES.en.md)를 참고해 주세요.
+서드파티 Rust 프레임워크 및 라이브러리 출처·라이선스 고지는 THIRD_PARTY_NOTICES.md
+(English: THIRD_PARTY_NOTICES.en.md)를 참고해 주세요.
