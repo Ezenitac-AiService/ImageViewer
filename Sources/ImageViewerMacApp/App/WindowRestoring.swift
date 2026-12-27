@@ -70,6 +70,7 @@ extension WindowCoordinator {
     private func endLaunchIfRestored() {
         guard hasLaunched, restoring == nil else { return }
         openEmptyWindowIfNeeded()
+        guard pendingDeferredTabs == nil else { return }
         guard notRestoredCount > 0, let model = front.model else { return }
         model.gallery.post(.tabsNotRestored, .tabsNotRestored(notRestoredCount))
         notRestoredCount = 0
@@ -287,6 +288,7 @@ extension WindowCoordinator {
             }
             if self?.pendingDeferredTabs?.remaining.isEmpty == true {
                 self?.pendingDeferredTabs = nil
+                self?.endLaunchIfRestored()
             }
         }
     }
