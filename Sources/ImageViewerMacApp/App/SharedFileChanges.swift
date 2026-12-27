@@ -468,20 +468,13 @@ extension MacViewerModel {
 
     /// Closes every open prompt without doing anything: the window starts to show something else, or
     /// its location is gone. A prompt never acts on files of another location (Constitution VII).
-    /// Returns the ID of the current video whose player was torn down by an open Rename prompt, if any,
-    /// so a failed or cancelled opening can show it again (`T190`).
+    /// Returns the ID of the current video that Rename or the trash question has put away, also when that was before
+    /// the opening that is still going on, so a failed or cancelled opening can show it again (`T190`).
     @discardableResult
     func closeFilePrompts() -> String? {
-        let tornDownVideoID: String? =
-            if isRenamePresented,
-               viewMode == .singleImage,
-               let entry = session.currentEntry,
-               entry.mediaKind == .video,
-               renameTarget?.id == entry.id {
-                entry.id
-            } else {
-                nil
-            }
+        let askedAbout = isRenamePresented ? renameTarget?.id : trashConfirmation?.entryID
+        let isCurrentVideo = viewMode == .singleImage && session.currentEntry?.mediaKind == .video && session.currentEntry?.id == askedAbout
+        let tornDownVideoID = isCurrentVideo ? askedAbout : archiveOpening?.tornDownVideoID
         trashConfirmation = nil
         batchTrashConfirmation = nil
         newFolderPrompt = nil
@@ -512,6 +505,10 @@ extension MacViewerModel {
         let wasMoving = gallery.giveUpLooks()
         if let opening = archiveOpening {
             archiveOpening = nil
+            if let tornDownVideoID = opening.tornDownVideoID {
+                restoreTornDownVideoIfCurrent(tornDownVideoID)
+                if videoController.isPlaying { videoController.togglePlayPause() }  // the prompt opens now
+            }
             diagnostic = .key("archive.opening.givenUp", name: opening.name)
         } else if wasMoving {
             diagnostic = .key("container.givenUp")

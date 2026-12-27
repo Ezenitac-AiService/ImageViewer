@@ -332,23 +332,11 @@ final class WindowCoordinator {
     }
 }
 
-/// Distinguishes whole-window close (red close button, Close Window menu, `⇧⌘W`) from closing the front tab (`⌘W`)
-/// by sender instead of inspecting `NSApp?.currentEvent` (`019` T188).
-final class ViewerWindow: NSWindow {
+/// Lets the controller tell closing this tab from closing the whole window. AppKit's own `performClose` presses the red
+/// button, which closes the whole window here, so it is not used (`019` T188).
+class ViewerWindow: NSWindow {
     override func performClose(_ sender: Any?) {
-        let controller = delegate as? ViewerWindowController
-        let wholeWindow =
-            (controller?.isClosingWholeWindow ?? false)
-            || ViewerWindowController.isWholeWindowClose(sender: sender, in: self)
-        controller?.isClosingWholeWindow = wholeWindow
-        defer { controller?.isClosingWholeWindow = false }
-        if wholeWindow, let group = tabGroup, group.windows.count >= 2 {
-            let members = Array(group.windows)
-            if !members.contains(where: { ($0.delegate as? ViewerWindowController)?.model.batchRunner.isRunning == true }) {
-                for member in members { member.close() }
-                return
-            }
-        }
-        super.performClose(sender)
+        guard let controller = delegate as? ViewerWindowController else { return super.performClose(sender) }
+        controller.performClose(sender)
     }
 }

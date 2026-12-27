@@ -753,7 +753,6 @@ public final class MacViewerModel: ObservableObject {
         guard let entry = session.currentEntry else { return }
         // Stop slideshow immediately to prevent background index changes (`E1`).
         stopSlideshow()
-        videoController.teardown()
         let captured = TrashConfirmationState(
             entryID: entry.id,
             url: entry.url,
@@ -762,9 +761,11 @@ public final class MacViewerModel: ObservableObject {
         )
         if settings.confirmBeforeTrash {
             makeWayForPrompt()
+            videoController.teardown()
             promptFiles = WatchedFiles([entry.url])
             trashConfirmation = captured
         } else {
+            videoController.teardown()
             executeMoveToTrash(target: captured, persistRememberChoice: false)
         }
     }
@@ -783,7 +784,9 @@ public final class MacViewerModel: ObservableObject {
 
     public func cancelTrashConfirmation() {
         // Never persist suppression when the user clicks Cancel (`FR-002`).
+        let askedAbout = trashConfirmation?.entryID
         trashConfirmation = nil
+        if let askedAbout { restoreTornDownVideoIfCurrent(askedAbout) }
     }
 
     public func activateFocusedTrashAction() {

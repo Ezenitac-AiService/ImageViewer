@@ -970,8 +970,7 @@ struct WindowRestoreTests {
         }
         let frontWindow = try #require(next.frontController?.window)
         if action == "closeButton" {
-            let button = try #require(frontWindow.standardWindowButton(.closeButton))
-            button.performClick(nil)
+            try f.pressCloseButton(of: frontWindow)
         } else {
             let menuItem = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
             menuItem.keyEquivalentModifierMask = [.command, .shift]

@@ -667,6 +667,46 @@ struct ArchiveContainerFlowTests {
         #expect(model.diagnosticMessage == model.localized("error.archiveCorrupt"))
     }
 
+    enum EndOfOpening: CaseIterable, Sendable { case newFolderPrompt, trashPrompt, renamePrompt, failedFolder, nothingOpening }
+
+    @Test("The video that Rename put away returns when a prompt or a failed opening ends the opening that followed (T190)",
+          arguments: EndOfOpening.allCases)
+    func videoReturnsAfterEndedOpening(by end: EndOfOpening) async throws {
+        let (tree, gate, model, _) = try waiting()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        _ = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        model.selectEntry(at: try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" }))
+        var opening: Task<Void, Never>?
+        if end != .nothingOpening {
+            model.requestRename()
+            let archive = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+            opening = Task { _ = await model.openContainer(archive, origin: .user) }
+            #expect(await waitUntil { gate.waitingCount == 1 })
+        }
+        switch end {
+        case .newFolderPrompt:
+            model.requestNewFolderFromSelection(model.browserItems.filter { $0.entry != nil })
+            #expect(model.newFolderPrompt != nil && !model.videoController.isPlaying)
+            model.cancelNewFolderPrompt()
+        case .trashPrompt, .nothingOpening:
+            model.requestMoveToTrash()
+            #expect(model.trashConfirmation != nil && model.videoController.player == nil)
+            model.cancelTrashConfirmation()
+        case .renamePrompt:
+            model.requestRename()
+            #expect(model.isRenamePresented && model.videoController.player == nil)
+            model.cancelRename()
+        case .failedFolder:
+            #expect(!model.openFolder(url: tree.parent.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: false,
+                                      authorizedParentRoot: tree.parent))
+        }
+        #expect(!model.isOpeningArchive && model.videoController.player != nil)
+        gate.open()
+        await opening?.value
+        #expect(model.session.currentEntry?.id == "clip.mp4" && model.videoController.player != nil)
+    }
+
     @Test("Cancelling a slow archive open or password prompt reloads video when it closed Rename (T190)")
     func cancellingArchiveOpenReloadsVideoAfterClosingRename() async throws {
         let (tree, gate, model, _) = try waiting()

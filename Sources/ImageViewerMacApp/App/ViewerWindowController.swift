@@ -22,8 +22,8 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     var isAlwaysOnTop = false {
         didSet { applyLevel() }
     }
-    /// Set during `performClose(_:)` when the sender requests closing the whole window (close button or `⇧⌘W`).
-    var isClosingWholeWindow = false
+    /// The window closes with all its tabs, so no waiting tab takes the place of this one.
+    private var isClosingWholeWindow = false
     /// The tab group at the last look, which tells who joined whom.
     weak var knownTabGroup: NSWindowTabGroup?
     private var titleUpdates: AnyCancellable?
@@ -86,19 +86,25 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
 
     // MARK: Closing
 
-    @objc private func closeButtonPressed(_ sender: NSButton) {
-        window.performClose(sender)
+    /// The red button closes the window with all its tabs.
+    @objc private func closeButtonPressed(_ sender: NSButton) { closeWholeWindow() }
+
+    /// A menu item with `⇧` closes the window with all its tabs, everything else (`⌘W`) only this tab.
+    func performClose(_ sender: Any?) {
+        guard window.attachedSheet == nil else { return NSSound.beep() }
+        if let item = sender as? NSMenuItem, item.keyEquivalentModifierMask.contains(.shift) { return closeWholeWindow() }
+        if windowShouldClose(window) { window.close() }
     }
 
-    /// True when `sender` represents closing the whole window rather than the front tab (`019` T188).
-    static func isWholeWindowClose(sender: Any?, in window: NSWindow) -> Bool {
-        if let button = sender as? NSButton, button === window.standardWindowButton(.closeButton) {
-            return true
+    /// Closes every tab. One with a running operation ends that first and closes afterwards.
+    private func closeWholeWindow() {
+        let tabs = window.tabGroup?.windows ?? []
+        for tab in tabs.isEmpty ? [window] : tabs {
+            guard let controller = tab.delegate as? ViewerWindowController else { continue }
+            controller.isClosingWholeWindow = true
+            defer { controller.isClosingWholeWindow = false }
+            if controller.windowShouldClose(tab) { tab.close() }
         }
-        if let item = sender as? NSMenuItem, item.keyEquivalentModifierMask.contains(.shift) {
-            return true
-        }
-        return false
     }
 
     /// A window that changes files ends its operation safely first and closes afterwards, so its
@@ -111,11 +117,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
             Task {
                 let ended = await model.endFileOperationsForQuit()
                 isEndingOperation = false
-                if ended {
-                    isClosingWholeWindow = wholeWindow
-                    defer { isClosingWholeWindow = false }
-                    window.performClose(nil)
-                }
+                if ended { wholeWindow ? window.close() : window.performClose(nil) }
             }
             return false
         }

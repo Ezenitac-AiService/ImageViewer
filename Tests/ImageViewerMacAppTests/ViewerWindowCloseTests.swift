@@ -11,6 +11,49 @@ import Testing
 struct ViewerWindowCloseTests {
     private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
+    enum CloseAction: CaseIterable, Sendable { case closeButton, closeWindowItem, closeItem, noSender }
+
+    @Test("The app's own window: the close button and Close Window close all its tabs, Close closes one (T188)",
+          arguments: CloseAction.allCases, [1, 3])
+    func appWindowCloses(action: CloseAction, tabs: Int) throws {
+        let f = try WindowFixture(makeWindow: WindowFixture.appWindow)
+        defer { f.cleanUp() }
+        f.coordinator.open([f.files.a])
+        let host = try #require(f.coordinator.controllers.first)
+        for _ in 1..<tabs { f.coordinator.openBackgroundTab(try #require(host.model.place), behind: host) }
+        #expect(f.coordinator.controllers.count == tabs && f.coordinator.tabGroups.count == 1)
+        #expect(host.window is ViewerWindow)
+        let item = NSMenuItem(title: "", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        item.keyEquivalentModifierMask = action == .closeWindowItem ? [.command, .shift] : [.command]
+        switch action {
+        case .closeButton: try f.pressCloseButton(of: host.window)
+        case .closeWindowItem, .closeItem: host.window.performClose(item)
+        case .noSender: host.window.performClose(nil)
+        }
+        let closesAll = action == .closeButton || action == .closeWindowItem
+        #expect(f.coordinator.controllers.count == (closesAll ? 0 : tabs - 1))
+        #expect(!f.coordinator.controllers.contains { $0 === host })
+    }
+
+    @Test("The close button of a window with a running operation in one tab closes the others and waits for that one (T188)")
+    func closeButtonWaitsForOperation() async throws {
+        let organizer = BlockingOrganizer()
+        let f = try WindowFixture(organizer: organizer, makeWindow: WindowFixture.appWindow)
+        defer { f.cleanUp() }
+        let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
+        f.coordinator.open([f.files.a])
+        let host = try #require(f.coordinator.controllers.first)
+        for _ in 0..<2 { f.coordinator.openBackgroundTab(try #require(host.model.place), behind: host) }
+        let items = host.model.browserItems.filter { $0.entry != nil }
+        let batch = Task { await host.model.copyItems(items, to: dest) }
+        #expect(await waitUntil { organizer.hasStarted })
+        try f.pressCloseButton(of: host.window)
+        #expect(f.coordinator.controllers.count == 1 && f.coordinator.controllers.first === host)
+        organizer.release.signal()
+        #expect(await waitUntil { f.coordinator.controllers.isEmpty })
+        await batch.value
+    }
+
     @Test("The last viewer window stays open while its operation runs, then closes")
     func lastWindowWaits() async throws {
         let organizer = BlockingOrganizer()
