@@ -1079,7 +1079,7 @@ public final class MacViewerModel: ObservableObject {
         if viewMode == .singleImage,
            let entry = session.currentEntry,
            entry.mediaKind == .video,
-           (cancelledTarget?.id == entry.id || cancelledTarget == nil) {
+           cancelledTarget?.id == entry.id || cancelledTarget == nil {
             scheduleDecode(url: entry.url, isSlideshowAdvance: false)
         }
     }
