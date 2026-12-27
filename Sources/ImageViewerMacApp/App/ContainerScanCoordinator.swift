@@ -70,7 +70,7 @@ public final class ContainerScanCoordinator: ObservableObject {
     private var fillWorkers: [Int: Task<Void, Never>] = [:]
     private var workersStarted = 0
     /// The number tells a reading that was given up apart from a later one for the same name.
-    private var durationTasks: [String: (number: Int, task: Task<Void, Never>)] = [:]
+    private(set) var durationTasks: [String: (number: Int, task: Task<Void, Never>)] = [:]
     private var durationsAsked = 0
     /// Grows when a duration, or the reading of one, was given up: cards on screen ask again (`019` T112).
     @Published private(set) var durationEpoch = 0
@@ -618,12 +618,18 @@ public final class ContainerScanCoordinator: ObservableObject {
         durationsAsked += 1
         let number = durationsAsked
         durationTasks[id] = (number, Task { [weak self] in
-            let asset = AVURLAsset(url: url)
-            let seconds = (try? await asset.load(.duration)).map(CMTimeGetSeconds)
+            let seconds = await Self.readDuration(of: url)
             guard let self, durationTasks[id]?.number == number else { return }
             durationTasks[id] = nil
             if let seconds, seconds.isFinite, seconds >= 0 { videoDurations[id] = seconds }
         })
+    }
+
+    /// The same check as for playing and thumbnails comes first: macOS never parses a file that only has the name of a
+    /// video, or a symbolic link (`V3`, `019` T195). Reads the file away from the main actor.
+    @concurrent private nonisolated static func readDuration(of url: URL) async -> Double? {
+        guard (try? VideoMagicByteSniffer.detect(url: url)) != nil, !Task.isCancelled else { return nil }
+        return (try? await AVURLAsset(url: url).load(.duration)).map(CMTimeGetSeconds)
     }
 
     /// Gives up the durations, and the reading of them, for the IDs that `isGone` names.

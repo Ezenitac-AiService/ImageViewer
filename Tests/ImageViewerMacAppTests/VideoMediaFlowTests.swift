@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import Foundation
 import ImageViewerCore
@@ -110,5 +111,39 @@ struct VideoMediaFlowTests {
         #expect(!model.isRenamePresented)
         #expect(model.videoController.activeURL == videoURL)
         #expect(model.videoController.player != nil)
+    }
+
+    enum Refused: CaseIterable { case textFile, otherBrand, link }
+
+    @MainActor
+    @Test("A file that would not play as a video gets no length either (V3)", arguments: Refused.allCases)
+    func noLengthForRefusedFile(kind: Refused) async throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let clip = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: dir, frames: 60)
+        let refused = dir.appendingPathComponent("refused.mp4")
+        switch kind {
+        case .textFile:
+            try Data("<!doctype html><html></html>".utf8).write(to: refused)
+        case .otherBrand:
+            var bytes = try Data(contentsOf: clip)
+            bytes.replaceSubrange(8..<12, with: Data("XXXX".utf8))
+            try bytes.write(to: refused)
+        case .link:
+            try FileManager.default.createSymbolicLink(at: refused, withDestinationURL: clip)
+        }
+        if kind != .textFile {
+            // macOS alone would read it, so only the check of the app keeps the length away.
+            #expect(try await AVURLAsset(url: refused).load(.duration).seconds.rounded() == 2)
+        }
+
+        let model = MacViewerModel(settingsStore: SettingsStore(fileURL: dir.appendingPathComponent("settings.json")))
+        let scan = model.scanCoordinator
+        for url in [refused, clip] {
+            scan.requestDuration(for: ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 1, mediaKind: .video))
+        }
+        #expect(await waitUntil { scan.durationTasks.isEmpty })
+        #expect(scan.videoDurations.mapValues { $0.rounded() } == ["clip.mp4": 2])
+        #expect(!model.videoController.load(url: refused, autoplay: false, muted: true, loop: false))
     }
 }
