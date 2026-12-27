@@ -16,6 +16,8 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     var onBeforePerformClose: (ViewerWindowController) -> Void = { _ in }
     /// Called with all open tabs of a window before they close together.
     var onBeforeWholeWindowCloses: ([ViewerWindowController]) -> Void = { _ in }
+    /// Called when this window stays because its operation could not be ended.
+    var onStaysOpen: () -> Void = {}
     /// Called before all windows close.
     var onBeforeAllWindowsClose: () -> Void = {}
     /// The record is taken before the session lets go of everything.
@@ -27,7 +29,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         didSet { applyLevel() }
     }
     /// The window closes with all its tabs, so no waiting tab takes the place of this one.
-    private var isClosingWholeWindow = false
+    private(set) var isClosingWholeWindow = false
     /// The tab group at the last look, which tells who joined whom.
     weak var knownTabGroup: NSWindowTabGroup?
     private var titleUpdates: AnyCancellable?
@@ -119,6 +121,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         guard tabs.allSatisfy({ $0.attachedSheet == nil }) else { return NSSound.beep() }
         let controllers = tabs.compactMap { $0.delegate as? ViewerWindowController }
         onBeforeWholeWindowCloses(controllers)
+        for controller in controllers { controller.isClosingWholeWindow = true }
         for controller in controllers { controller.closeWithWholeWindow() }
     }
 
@@ -139,7 +142,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
                 // The user may have asked for the whole window meanwhile.
                 let wholeWindow = isClosingWholeWindow
                 isClosingWholeWindow = false
-                guard ended else { return }
+                guard ended else { return onStaysOpen() }
                 if wholeWindow { closeWithWholeWindow() } else { window.performClose(nil) }
             }
             return false

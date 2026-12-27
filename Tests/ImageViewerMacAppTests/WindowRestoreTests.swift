@@ -971,8 +971,8 @@ struct WindowRestoreTests {
         #expect(names(next) == [saved.filter { $0 != name }])
     }
 
-    @Test("The notice about tabs that were not restored reaches a window that stays (T188)")
-    func noticeAfterClosing() async throws {
+    @Test("The notice about tabs that were not restored reaches a window that stays (T188)", arguments: [1, 3])
+    func noticeAfterClosing(placed: Int) async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let saved = try saveEightTabWindow(in: f, prefix: "no")
@@ -981,7 +981,8 @@ struct WindowRestoreTests {
         defer { close(next) }
         next.open([f.files.b])
         next.finishLaunching()
-        #expect(await waitUntil { next.pendingDeferredTabs != nil })
+        #expect(await waitUntil { next.pendingDeferredTabs != nil && next.controllers.count >= placed + 1 })
+        #expect(next.pendingDeferredTabs?.remaining.isEmpty == false)
         let staying = try #require(next.controllers.first { $0.model.place?.url.lastPathComponent == "B" })
         let restored = try #require(next.controllers.first { $0 !== staying })
         restored.window.makeKeyAndOrderFront(nil)
@@ -1021,6 +1022,38 @@ struct WindowRestoreTests {
         #expect(isVisible == false)
         // macOS remembers it beyond this run, and the other tests start without it.
         if isVisible == true { fresh.frontController?.window.toggleTabBar(nil) }
+    }
+
+    @Test("The notice comes also when a file operation cannot be ended and its window stays (T188)")
+    func noticeWhenWindowStays() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let saved = try saveEightTabWindow(in: f, prefix: "st")
+        try FileManager.default.removeItem(at: f.files.root.appendingPathComponent(saved[3]))
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.pendingDeferredTabs != nil && next.controllers.count == 3 })
+        let host = try #require(next.frontController)
+        let release = DispatchSemaphore(value: 0)
+        let batch = Task {
+            _ = await host.model.batchRunner.run(
+                kind: .copy, items: [0], name: { "\($0)" },
+                perform: { item -> Int in
+                    release.wait()
+                    return item
+                },
+                rollback: { _ in throw FileOrganizationError.permissionDenied }
+            )
+        }
+        #expect(await waitUntil { host.model.batchRunner.isRunning })
+        try f.pressCloseButton(of: host.window)
+        #expect(next.controllers.count == 1 && next.controllers.first === host && next.pendingDeferredTabs == nil)
+        #expect(host.model.gallery.notice?.kind != .tabsNotRestored, "it could still close")
+        release.signal()
+        await batch.value
+        #expect(await waitUntil { host.model.gallery.notice?.kind == .tabsNotRestored })
+        #expect(next.controllers.count == 1)
     }
 
     @Test("A tab in the closed tabs is not counted as not restored when its location turns out to be gone (T188)")

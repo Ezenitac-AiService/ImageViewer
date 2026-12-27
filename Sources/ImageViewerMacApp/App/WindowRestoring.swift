@@ -102,7 +102,7 @@ extension WindowCoordinator {
         endLaunchIfRestored()
     }
 
-    /// Not called while a window closes: the notice would go to that one. `didClose` calls it afterwards.
+    /// Not called while a window closes: the notice would go to that one. `endLaunchAfterClosing` calls it.
     func endLaunchIfRestored() {
         guard hasLaunched, restoring == nil else { return }
         openEmptyWindowIfNeeded()
