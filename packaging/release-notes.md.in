@@ -36,7 +36,7 @@ This app is not notarized by Apple, so macOS blocks it at first. Try to open it 
 
 - **서명**: Developer ID가 아닌 ad-hoc 서명입니다. 업데이트하면 macOS가 다른 앱으로 보므로 폴더 접근을 다시 허용해야 합니다. / **Signing**: signed ad hoc, not with a Developer ID. macOS takes an update for a different app, so you must allow access to your folders again.
 - **권한**: App Sandbox와 Hardened Runtime을 사용합니다. 앱은 사용자가 고른 파일만 읽고, 사용자가 요청한 파일 작업에서만 씁니다. 네트워크 권한은 없습니다. / **Permissions**: the app uses App Sandbox and Hardened Runtime. It reads only the files you choose and writes only for the file operations you ask for. It has no network permission.
-- **격리**: 이미지와 압축 파일은 쓰기 권한이 없는 별도 프로세스(`DecoderService.xpc`)에서 해석합니다. / **Isolation**: images and archives are decoded in a separate process without write permission (`DecoderService.xpc`).
+- **격리**: 이미지와 압축 파일은 사용자의 파일에 쓸 권한이 없는 별도 프로세스(`DecoderService.xpc`)에서 해석합니다. 동영상은 앱 안에서 macOS의 AVFoundation으로 재생합니다. / **Isolation**: images and archives are decoded in a separate process that may not write to your files (`DecoderService.xpc`). Videos are played inside the app with AVFoundation of macOS.
 - **외부 라이브러리**: 없습니다. / **External libraries**: none.
 - **빌드**: 이 파일은 관리자의 Mac에서 만들었습니다. 어느 커밋에서 만들었는지 독립적으로 증명하는 곳은 없습니다. `build-record.json`은 관리자가 적은 기록입니다. / **Build**: this file was built on the Mac of the maintainer. No independent party proves from which commit it was built. `build-record.json` is what the maintainer states.
 

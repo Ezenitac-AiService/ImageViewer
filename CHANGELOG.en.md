@@ -12,11 +12,12 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2
 - **Two-page spread view (`020`)**: Supports Single Page, Two-Page Spread, and Auto When Wide modes. Offers all 4 combinations of Left-to-Right (LTR) / Right-to-Left (RTL) reading direction and Odd+Even (`1–2`, `3–4`) / Even+Odd (Cover `1`, `2–3`) pairing, with `⌥⌘P` to shift page pairing by one. Wide landscape images, animated images, and videos are shown solo, and spread state is kept independently per tab.
 
 ### Changed
+- **Moving with `↑`/`↓` and a horizontal wheel**: On an image that is not zoomed in, `↑`/`↓` go to the previous/next item. On a zoomed image they move the image up and down as before. When the wheel changes images, a horizontal mouse wheel does so too. Right-to-left reading also turns the direction of `←`/`→`, edge clicks, and the horizontal wheel around.
 - **Needs `macOS 27.3` or later**: `macOS 27.0`–`27.2` are no longer supported, because the app opens images from strangers and Apple corrected vulnerabilities in reading images in 27.2 and 27.3. An update of `macOS` is recommended; without it you can keep `2.0.0-alpha.1`.
 - **Named target Macs**: The app is made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), the MacBook Neo, and the Mac mini (M1), and is checked on the MacBook Pro and the Mac mini. The MacBook Neo is checked only when it is available. It is not checked on a MacBook Air or any other Mac with Apple Silicon.
 - **One line in the system log**: After the first picture of something opened from Finder or another app, the app writes "first picture drawn" once into the log of macOS, for the automated check before a release. It holds no file name or path and is sent nowhere.
-- **Order of restoring windows and tabs**: The first image of the front window comes first, and the other tabs are made after it. With many tabs the first image appears sooner.
-- **Symbolic link images rejected**: Images opened through symbolic links are now rejected for security reasons (`OrdinaryFile.open`, `O_NOFOLLOW`, `T151`), matching the existing behavior for videos.
+- **Order of restoring windows and tabs**: The first image of the front window comes first (after `1 s` at the latest), and the other windows and tabs are made after it. With many tabs the first image appears sooner.
+- **Symbolic links rejected**: Images and archives opened through symbolic links are now rejected for security reasons (`OrdinaryFile.open`, `O_NOFOLLOW`, `T151`), matching the existing behavior for videos. For an archive the message says that it is corrupted or not supported, so open the original file itself.
 
 ### Fixed
 - While the question before an address opens, Rename, New Folder, a Trash confirmation, or the archive password was shown, commands such as `⌘G`, Slideshow, Sidebar, Filter, zoom, and rotation still ran, and some of them closed the question. They are now off until the prompt is closed.
@@ -50,7 +51,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2
 - In the question before an address opens, VoiceOver did not say which button `Tab` had moved to. Without a look at the screen you could open the address without knowing it.
 
 ### Known limits
-- When an external disk or a network volume stops answering while the list of a folder is read, the whole app stops until it answers again. It is to be corrected after this release.
+- When an external disk or a network volume stops answering while the list of a folder is read, the whole app stops until it answers again. It is to be corrected after this release, and `2.0.0-alpha.1` has it too.
 
 ## [2.0.0-alpha.1] - 2026-12-25 (Apple Silicon macOS-native Swift 6 cutover & features `008`–`019`)
 

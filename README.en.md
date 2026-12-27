@@ -30,7 +30,7 @@ See [Capabilities](docs/CAPABILITIES.en.md) for the complete supported-format ma
 | :--- | :--- | :--- |
 | **Navigation** | `⌘G` | Toggle single image / Grid & Waterfall browser |
 | **Navigation** | `⌘F` | Live browser filter (name, tags, type) |
-| **Navigation** | `←` / `→` | Previous / next media item |
+| **Navigation** | `←` / `→`, `↑` / `↓` | Previous / next media item (`↑` / `↓` move a zoomed image) |
 | **Navigation** | `⌥←` / `⌥→` | Previous / next sibling folder (mouse side buttons supported) |
 | **View** | `Space` | Play/pause video or toggle image slideshow |
 | **View** | `⌘L` / `⌘I` | Toggle sidebar / Info HUD |
