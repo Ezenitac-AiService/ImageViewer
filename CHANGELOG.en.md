@@ -40,6 +40,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2
 - Animated images (GIF, WebP, and others) inside a `.zip` or `.cbz` showed only their first frame for a moment and then disappeared with an error (`021`). They now keep playing, also in an encrypted archive, and text recognition and QR code reading use the frame that is shown.
 - When a later frame of an animated image was damaged, the whole picture disappeared (`021`). The last frame that could be read now stays, playback stops, and a message gives the error.
 - The start of a WebP file is checked more strictly (`021`). A file that has only the WebP label and no image data is refused before it is decoded.
+- The length of a video was read from any file with the extension of a video, without a look at its content. The format is now checked first, as for playing and thumbnails, and a format that would not play, or a symbolic link, shows no length.
 
 ## [2.0.0-alpha.1] - 2026-12-25 (Apple Silicon macOS-native Swift 6 cutover & features `008`–`019`)
 
