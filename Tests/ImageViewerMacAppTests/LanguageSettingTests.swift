@@ -310,7 +310,8 @@ private final class MenuFiller: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) { count += 1 }
 }
 
-/// Remembers the title set for VoiceOver. `accessibilityTitle()` does not give it back in the same process.
+/// Remembers the title set for VoiceOver. `accessibilityTitle()` does not give it back for an item made here, though it
+/// does for the items of SwiftUI.
 @MainActor
 private final class SpokenItem: NSMenuItem {
     private(set) var spokenTitle: String?
