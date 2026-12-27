@@ -569,6 +569,57 @@ struct ArchiveContainerFlowTests {
         #expect(model.gallery.notice?.kind == .needsFolderAccess)
         #expect(model.gallery.notice?.text == model.localized("container.grantFolderAccess"))
     }
+
+    @Test("Cancelling an open Rename prompt on a video still reloads it (O2, T183)")
+    func cancelOpenRenameReloadsVideo() async throws {
+        let (tree, model) = try setUp()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let videoURL = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+        let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
+        model.selectEntry(at: videoIndex)
+        #expect(model.session.currentEntry?.mediaKind == .video)
+        #expect(model.videoController.player != nil)
+
+        model.requestRename()
+        #expect(model.isRenamePresented)
+        #expect(model.videoController.player == nil)
+
+        model.cancelRename()
+        #expect(!model.isRenamePresented)
+        #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
+        #expect(model.videoController.player != nil)
+    }
+
+    @Test("Cancelling an archive open or failing to open an unreadable folder does not reload a playing video (O10, T183)")
+    func closingPromptsDoesNotReloadPlayingVideo() async throws {
+        let (tree, gate, model, _) = try waiting()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tree.folderD.path)
+            try? FileManager.default.removeItem(at: tree.root)
+        }
+        _ = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
+        model.selectEntry(at: videoIndex)
+        let originalPlayer = try #require(model.videoController.player)
+
+        let archiveB = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+        let opening = Task { await model.openContainer(archiveB, origin: .user) }
+        #expect(await waitUntil { gate.waitingCount == 1 })
+        model.cancelArchiveOpening()
+        gate.open()
+        await opening.value
+        #expect(model.videoController.player === originalPlayer)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: tree.folderD.path)
+        let opened = model.openFolder(url: tree.folderD, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        if opened {
+            // Running as root bypasses POSIX 000; skip only the unreadable assertion in that case.
+            return
+        }
+        #expect(model.videoController.player === originalPlayer)
+    }
 }
 
 @Suite("017 Gallery key map (T027, Q18)")

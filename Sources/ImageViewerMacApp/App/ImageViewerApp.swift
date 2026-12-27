@@ -1077,15 +1077,18 @@ public final class MacViewerModel: ObservableObject {
         isRenamePresented = true
     }
 
-    public func cancelRename() {
+    public func cancelRename(reloadVideo: Bool = true) {
+        let wasPresented = isRenamePresented
         let cancelledTarget = renameTarget
         isRenamePresented = false
         renameTarget = nil
         renameFailure = nil
-        if viewMode == .singleImage,
+        if reloadVideo,
+           wasPresented,
+           viewMode == .singleImage,
            let entry = session.currentEntry,
            entry.mediaKind == .video,
-           cancelledTarget?.id == entry.id || cancelledTarget == nil {
+           cancelledTarget?.id == entry.id {
             scheduleDecode(url: entry.url, isSlideshowAdvance: false)
         }
     }
@@ -1093,7 +1096,7 @@ public final class MacViewerModel: ObservableObject {
     public func confirmRename() {
         guard isRenamePresented, let entry = renameTarget else { return }
         if isArchiveSession {
-            cancelRename()
+            cancelRename(reloadVideo: false)
             diagnostic = .key("error.archiveReadOnly")
             return
         }
@@ -1119,7 +1122,7 @@ public final class MacViewerModel: ObservableObject {
             }
             followOwnSingleFile(from: originalURL, to: renamedURL)
             setUndoableAction(.rename(entryID: entry.id, originalURL: originalURL, renamedURL: renamedURL), operation: change.operation)
-            cancelRename()
+            cancelRename(reloadVideo: false)
             diagnostic = nil
             if isCurrent { scheduleDecode(url: renamedURL, isSlideshowAdvance: false) }
         } catch let err as FileOrganizationError {
