@@ -173,4 +173,29 @@ struct TrashDeletionFlowTests {
             #expect(model.localized(key) != key)
         }
     }
+
+    @MainActor
+    @Test("Failed move to Trash re-requests purged thumbnail instead of leaving spinner state (O3)")
+    func failedTrashMoveRecoversThumbnailState() throws {
+        let (dir, _) = try makeTempFolderWithImages(["one.png", "two.png"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = SettingsStore(fileURL: dir.appendingPathComponent("settings.json"))
+        let op = StubTrashOperator(trashResult: .failure(.permissionDenied))
+        let model = MacViewerModel(settingsStore: store, trashOperator: op)
+        model.openFolder(url: dir, persistBookmark: false)
+        model.updateSettings(maxPixelMegapixels: 150, slideshowIntervalSeconds: 3.0, locale: .en, confirmBeforeTrash: false)
+
+        let entry = try #require(model.session.currentEntry)
+        model.thumbnailCoordinator.requestThumbnail(for: entry)
+        #expect(model.thumbnailCoordinator.states[entry.id] == .loading)
+
+        model.requestMoveToTrash()
+        #expect(model.session.entries.count == 2)
+        #expect(model.diagnosticMessage == model.localized("error.trashPermissionDenied"))
+        // After failure the thumbnail must be re-requested (not left nil/purged showing a stuck spinner).
+        let stateAfterFailure = model.thumbnailCoordinator.states[entry.id]
+        #expect(stateAfterFailure != nil)
+        model.thumbnailCoordinator.cancelAll()
+    }
 }

@@ -396,4 +396,85 @@ struct ThumbnailCancellationTests {
     private static func entries(in folder: URL) -> [ImageEntry] {
         ["1.png", "2.png"].map { ImageEntry(id: $0, url: folder.appendingPathComponent($0), detectedFormat: .png, fileSizeBytes: 4) }
     }
+
+    @Test("Submitting archive password clears failed thumbnails and re-decodes them (O8)")
+    func submitArchivePasswordRetriesFailedThumbnails() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("iv-thumb-pw-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let archiveURL = dir.appendingPathComponent("locked.zip")
+        try Data("PK\u{03}\u{04}".utf8).write(to: archiveURL)
+        let desc = ArchiveEntryDescriptor(
+            id: "01.png",
+            displayName: "01.png",
+            localHeaderOffset: 0,
+            compressedSize: 4,
+            uncompressedSize: 4,
+            compressionMethod: 0,
+            generalPurposeFlags: 1,
+            crc32: 0,
+            isEncrypted: true
+        )
+        let entry = ImageEntry(
+            id: "01.png",
+            url: archiveURL,
+            detectedFormat: .png,
+            fileSizeBytes: 4,
+            archiveDescriptor: desc
+        )
+
+        final class PasswordArchiveTransport: DecoderXPCTransport, @unchecked Sendable {
+            func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+                guard passwordData == Data("secret".utf8) else {
+                    throw ViewerError.decodeFailed
+                }
+                let props: [IOSurfacePropertyKey: Any] = [
+                    .width: 16, .height: 16, .pixelFormat: kCVPixelFormatType_32BGRA, .bytesPerElement: 4,
+                ]
+                guard let surface = IOSurface(properties: props) else { throw ViewerError.decodeFailed }
+                return IsolatedDecodedFrame(surface: surface, metadata: DecodedFrameMetadata(
+                    generationID: generationID,
+                    format: .png,
+                    pixelWidth: 16,
+                    pixelHeight: 16,
+                    frameCount: 1,
+                    fileSizeBytes: 4,
+                    exifOrientation: .up,
+                    frameDurationSeconds: 0.1,
+                    colorSpace: ColorSpacePayload(canonicalName: "kCGColorSpaceSRGB", iccProfileData: nil),
+                    declaredPixelFormat: .bgra8
+                ))
+            }
+            func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.decodeFailed }
+            func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata { throw ViewerError.decodeFailed }
+            func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.decodeFailed }
+            func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult { throw ViewerError.decodeFailed }
+            func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.decodeFailed }
+            func invalidate() async {}
+        }
+
+        let coordinator = ThumbnailCoordinator(client: IsolatedDecoderClient(transportFactory: { PasswordArchiveTransport() }))
+        let model = MacViewerModel(
+            settingsStore: SettingsStore(fileURL: dir.appendingPathComponent("settings.json")),
+            thumbnailCoordinator: coordinator
+        )
+        model.session = ViewerSession(
+            accessMode: .archive(archiveURL: archiveURL, entryCount: 1),
+            entries: [entry],
+            currentIndex: 0
+        )
+
+        coordinator.requestThumbnail(for: entry)
+        try await waitUntil("initial thumbnail fails without password") {
+            coordinator.states[entry.id] == .failedPlaceholder && coordinator.activeVisibleCount == 0
+        }
+
+        model.submitArchivePassword("secret")
+        try await waitUntil("thumbnail recovers after password unlock") {
+            coordinator.states[entry.id] == .ready && coordinator.images[entry.id] != nil
+        }
+        #expect(coordinator.states[entry.id] == .ready)
+        #expect(coordinator.images[entry.id] != nil)
+    }
 }
