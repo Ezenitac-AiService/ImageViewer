@@ -196,7 +196,7 @@ struct FileCommandFlowTests {
         await open(overlay, model)
 
         let state = (model.trashConfirmation, model.batchTrashConfirmation, model.isRenamePresented, model.newFolderPrompt)
-        for command in [FileCommand.trash, .undo, .rename, .move, .copy, .tags] {
+        for command in FileCommand.allCases {
             #expect(!model.canPerform(command), "\(command)")
             await model.perform(command)
         }
@@ -261,6 +261,65 @@ struct FileCommandFlowTests {
         for command in [FileCommand.reveal, .copyFile, .rename, .move, .copy, .tags] { #expect(s.model.canPerform(command), "\(command)") }
         s.model.isTextInputFocused = false
         #expect(s.model.canPerform(.trash) && s.model.canPerform(.undo))
+    }
+
+    @Test("View-mutating actions are blocked while any prompt is open (T151 F3)")
+    func promptBlocksDropAndViewActions() async throws {
+        let s = try await setUp()
+        defer { s.tree.cleanUp() }
+        let model = s.model
+        let zoom = model.session.zoomScale
+        let transform = model.session.transform
+        let hud = model.session.isInfoHUDVisible
+        let sidebar = model.session.isSidebarVisible
+        let strip = model.settings.thumbnailStripMode
+        let hdr = model.settings.hdrDisplayEnabled
+        let untagged = model.tagFilter.includeUntagged
+        model.tagFilter.selectedColors.insert(.red)
+        let selectedColors = model.tagFilter.selectedColors
+
+        model.pendingEncryptedArchiveURL = URL(fileURLWithPath: "/tmp/locked.cbz")
+        #expect(model.hasOpenPrompt)
+
+        model.zoomBy(factor: 2.0)
+        #expect(model.session.zoomScale == zoom)
+        model.actualSize()
+        #expect(model.session.zoomScale == zoom)
+        model.fitToWindow()
+        #expect(model.session.zoomScale == zoom)
+        model.rotateClockwise()
+        model.rotateCounterClockwise()
+        #expect(model.session.transform == transform)
+        model.toggleInfoHUD()
+        #expect(model.session.isInfoHUDVisible == hud)
+        model.toggleSidebar()
+        #expect(model.session.isSidebarVisible == sidebar)
+        model.cycleThumbnailStripMode()
+        #expect(model.settings.thumbnailStripMode == strip)
+        model.toggleHDRDisplay()
+        #expect(model.settings.hdrDisplayEnabled == hdr)
+        model.toggleUntaggedFilter()
+        #expect(model.tagFilter.includeUntagged == untagged)
+        model.clearTagFilter()
+        #expect(model.tagFilter.selectedColors == selectedColors)
+        let prevDiagnostic = model.diagnosticMessage
+        model.navigateSiblingFolder(direction: .next)
+        #expect(model.diagnosticMessage == prevDiagnostic)
+    }
+
+    @Test("ArchivePasswordOverlay truncates multi-byte UTF-8 on a valid character boundary (T151 F5)")
+    func archivePasswordTruncationPreservesUTF8() {
+        let emoji = "🔑"  // 4 UTF-8 bytes
+        let input = String(repeating: emoji, count: (ZipArchiveReader.maxPasswordBytes / 4) + 5)
+        let truncated = ArchivePasswordOverlay.truncatedPassword(input)
+        #expect(!truncated.isEmpty)
+        #expect(truncated.utf8.count <= ZipArchiveReader.maxPasswordBytes)
+        #expect(truncated.allSatisfy { $0 == "🔑" })
+
+        let boundary = "a" + String(repeating: "가", count: 10)  // 1 + 30 = 31 bytes
+        let cut = ArchivePasswordOverlay.truncatedPassword(boundary, maxUTF8Bytes: 5)
+        #expect(cut == "a가")
+        #expect(cut.utf8.count == 4)
     }
 }
 

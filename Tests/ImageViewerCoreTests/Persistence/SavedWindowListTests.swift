@@ -184,6 +184,33 @@ struct SavedWindowListTests {
         }
     }
 
+    @Test("A tab with an oversized or traversal path is dropped at load time and counted (T151 F19)")
+    func validatedDropsInvalidPaths() throws {
+        try withStore { store, _ in
+            let oversized = String(repeating: "a", count: SavedWindowList.maxPathBytes + 1)
+            let list = SavedWindowList(omittedCount: 0, grants: [Data([1])], windows: [
+                Window(frontTab: 2, tabs: [tab("../escape"), tab("ok"), tab(oversized), tab("a\0b")]),
+            ])
+            try JSONEncoder().encode(list).write(to: store.fileURL)
+            let loaded = store.load()
+            #expect(paths(loaded) == [["ok"]])
+            #expect(loaded.omittedCount == 3)
+        }
+    }
+
+    @Test("A symlink root itself is rejected when relativePath is empty (T151 F19)")
+    func resolveRejectsSymlinkRoot() throws {
+        try withStore { _, root in
+            let real = root.appendingPathComponent("real")
+            try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+            let link = root.appendingPathComponent("linkRoot")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+            #expect(SavedWindowList.resolve(tab("", kind: .folder), root: real).state == .available)
+            #expect(SavedWindowList.resolve(tab("", kind: .folder), root: link).url == nil)
+            #expect(SavedWindowList.resolve(tab("", kind: .folder), root: link).state == .notFound)
+        }
+    }
+
     @Test("A folder, an archive, and a file that cannot be read are told apart from missing ones (T114)")
     func unreadable() throws {
         try withStore { _, root in

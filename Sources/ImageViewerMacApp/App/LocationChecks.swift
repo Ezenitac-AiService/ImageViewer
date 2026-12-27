@@ -51,7 +51,7 @@ final class LocationChecks {
 
     private enum Finding: Sendable {
         case available(StoredFind?)
-        case missing(MissingLocation.Reason, nearestParent: URL?)
+        case missing(MissingLocation.Reason, nearestParent: URL?, bookmarkGone: Bool = false)
     }
 
     /// What a stored bookmark led to. `allowed` carries the access.
@@ -119,10 +119,12 @@ final class LocationChecks {
         guard let (connected, askers) = running.removeValue(forKey: key) else { return }
         for asker in askers {
             switch finding {
-            case .missing(.noAnswer, _) where asker.connectsVolume && !connected:
+            case .missing(.noAnswer, _, _) where asker.connectsVolume && !connected:
                 // It joined a look of the start, which connects no volume.
                 check(asker.place, connectsVolume: true, answer: asker.answer)
-            case .missing(let reason, let parent): asker.answer(.missing(reason, nearestParent: parent))
+            case .missing(let reason, let parent, let bookmarkGone):
+                if bookmarkGone { forgetBookmark(of: asker.place.url) }
+                asker.answer(.missing(reason, nearestParent: parent))
             case .available(nil): asker.answer(.available(asker.place))
             case .available(let found?): asker.answer(.available(record(asker.place, at: found)))
             }
@@ -213,7 +215,7 @@ final class LocationChecks {
             return state == .available ? .available(nil) : missing(state, place.url)
         }
         switch folder.value({ access.folder(stored.bookmark, connectsVolume) }) {
-        case .gone: return missing(.notFound, place.url)
+        case .gone: return .missing(.notFound, nearestParent: nearestFolder(above: place.url), bookmarkGone: true)
         case .notConnected: return missing(.noAnswer, place.url)
         case .found(let allowed):
             let hasAccess = allowed.startAccessingSecurityScopedResource()

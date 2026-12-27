@@ -603,6 +603,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func zoomBy(factor: Double) {
+        guard !hasOpenPrompt else { return }
         guard factor.isFinite, factor > 0 else { return }
         session.setZoom(session.zoomScale * factor)
         refreshInfoZoom()
@@ -615,41 +616,45 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func fitToWindow() {
+        guard !hasOpenPrompt else { return }
         session.fitToWindow()
         refreshInfoZoom()
         recordUserTransformForLocks()
     }
 
     public func actualSize() {
+        guard !hasOpenPrompt else { return }
         session.actualSize()
         refreshInfoZoom()
         recordUserTransformForLocks()
     }
 
     public func rotateClockwise() {
-        guard !isTrashConfirmationPresented else { return }
+        guard !hasOpenPrompt else { return }
         session.rotateClockwise()
         recordUserTransformForLocks()
         syncSpreadPartnerDecode()  // a page that is wide now stands alone
     }
 
     public func rotateCounterClockwise() {
-        guard !isTrashConfirmationPresented else { return }
+        guard !hasOpenPrompt else { return }
         session.rotateCounterClockwise()
         recordUserTransformForLocks()
         syncSpreadPartnerDecode()
     }
 
     public func toggleInfoHUD() {
+        guard !hasOpenPrompt else { return }
         session.isInfoHUDVisible.toggle()
     }
 
     public func toggleSidebar() {
+        guard !hasOpenPrompt else { return }
         session.isSidebarVisible.toggle()
     }
 
     public func cycleThumbnailStripMode() {
-        guard !isTrashConfirmationPresented, !isArchivePasswordPresented else { return }
+        guard !hasOpenPrompt else { return }
         let next = settings.thumbnailStripMode.nextMode()
         updateSettings(
             maxPixelMegapixels: settings.maxPixelMegapixels,
@@ -665,6 +670,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func toggleHDRDisplay() {
+        guard !hasOpenPrompt else { return }
         updateSettings(
             maxPixelMegapixels: settings.maxPixelMegapixels,
             slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
@@ -681,7 +687,7 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func navigateSiblingFolder(direction: FolderNavigationDirection) {
-        guard !isTrashConfirmationPresented, !isArchivePasswordPresented else { return }
+        guard !hasOpenPrompt else { return }
         guard case .folder(let currentRoot, _) = session.accessMode,
               let authRoot = authorizedParentRootURL,
               let target = SiblingFolderNavigator.adjacentImageFolder(
@@ -1226,10 +1232,12 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func toggleUntaggedFilter() {
+        guard !hasOpenPrompt else { return }
         tagFilter.includeUntagged.toggle()
     }
 
     public func clearTagFilter() {
+        guard !hasOpenPrompt else { return }
         tagFilter = TagFilterState()
     }
 
@@ -1928,7 +1936,7 @@ public struct MainViewerView: View {
                 }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isModal)
+            .accessibilityAddTraits(model.hasOpenPrompt ? .isModal : [])
             BatchProgressOverlay(runner: model.batchRunner, localize: model.localized)
         }
         .onDrop(of: [.fileURL], isTargeted: $model.isDropTargeted) { providers in

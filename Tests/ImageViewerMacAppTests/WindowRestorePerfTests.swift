@@ -20,25 +20,34 @@ struct WindowRestorePerfTests {
         }
         f.coordinator.saveWindows()
         let list = try flow.savedList(f)
-        func firstImage(_ start: (WindowCoordinator) -> Void) async -> Duration {
-            let next = flow.nextRun(f)
-            defer { flow.close(next) }
+        func firstImage(_ next: WindowCoordinator, _ start: (WindowCoordinator) -> Void) async -> Duration {
             let began = ContinuousClock.now
             start(next)
             #expect(await waitUntil { next.front.model?.currentSurface != nil })
             return ContinuousClock.now - began
         }
-        let limit = PerfBudget.scaled(.milliseconds(500))
+        let (limit, blockLimit) = (PerfBudget.scaled(.milliseconds(500)), PerfBudget.scaled(.milliseconds(100)))
         var best = Duration.seconds(60)
-        for attempt in 1...3 where best > limit {
+        var bestBlock = Duration.seconds(60)
+        for attempt in 1...3 where best > limit || bestBlock > blockLimit {
             try f.files.context.savedWindows?.erase()
-            let plain = await firstImage { $0.open([f.files.b]) }
+            let plainRun = flow.nextRun(f)
+            let plain = await firstImage(plainRun) { $0.open([f.files.b]) }
+            flow.close(plainRun)
             try f.files.context.savedWindows?.save(list)
-            let restored = await firstImage { $0.finishLaunching() }
+            let next = flow.nextRun(f)
+            defer { flow.close(next) }
+            let restored = await firstImage(next) { $0.finishLaunching() }
+            let block = await MainActorProbe.longestBlock {
+                #expect(await waitUntil(timeout: .seconds(5)) { next.controllers.count == 20 })
+            }
             best = min(best, restored - plain)
+            bestBlock = min(bestBlock, block)
             PerfBudget.report("restoring 20 tabs delays the first image", restored - plain, limit: limit, attempt: attempt)
+            PerfBudget.report("main actor blocked by deferred tab creation", block, limit: blockLimit, attempt: attempt)
         }
         #expect(best <= limit)
+        #expect(bestBlock <= blockLimit)
     }
 
     @Test("39 of 40 locations that never answer delay the first image by at most 500 ms, and the controls respond (T114)")
@@ -73,7 +82,7 @@ struct WindowRestorePerfTests {
             let next = flow.nextRun(f, locations: volume.access)
             defer { flow.close(next) }
             let delay = await firstImage(next) { $0.finishLaunching() } - plain
-            #expect(await waitUntil { next.restoring == nil } && next.controllers.count == 40)
+            #expect(await waitUntil { next.restoring == nil && next.pendingDeferredTabs == nil } && next.controllers.count == 40)
             let block = await MainActorProbe.longestBlock { try? await Task.sleep(for: .milliseconds(500)) }
             PerfBudget.report("39 silent locations delay the first image", delay, limit: limit, attempt: attempt)
             PerfBudget.report("main actor blocked beside 39 silent locations", block, limit: blockLimit, attempt: attempt)

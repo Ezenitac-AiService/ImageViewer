@@ -85,8 +85,22 @@ public struct ArchivePasswordOverlay: View {
         }
     }
 
+    /// Truncates on a valid character boundary so multi-byte UTF-8 input never yields `""`.
+    static func truncatedPassword(_ input: String, maxUTF8Bytes: Int = ZipArchiveReader.maxPasswordBytes) -> String {
+        guard input.utf8.count > maxUTF8Bytes else { return input }
+        var result = ""
+        var byteCount = 0
+        for character in input {
+            let charBytes = character.utf8.count
+            guard byteCount + charBytes <= maxUTF8Bytes else { break }
+            result.append(character)
+            byteCount += charBytes
+        }
+        return result
+    }
+
     private func submit() {
-        let trimmed = String(model.archivePasswordInput.utf8.prefix(ZipArchiveReader.maxPasswordBytes)) ?? ""
+        let trimmed = Self.truncatedPassword(model.archivePasswordInput)
         model.archivePasswordInput = ""
         model.submitArchivePassword(trimmed)
     }

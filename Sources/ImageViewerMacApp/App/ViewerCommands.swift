@@ -27,6 +27,7 @@ struct ViewerCommands: Commands {
                 }
             }
             .keyboardShortcut("o", modifiers: .command)
+            .disabled(front.hasWindow && model.hasOpenPrompt)
             // Without a window they open one (C2).
             Button(text("menu.newTab")) { coordinator.newTab() }
                 .keyboardShortcut("t", modifiers: .command)

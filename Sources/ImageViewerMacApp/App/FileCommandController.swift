@@ -40,11 +40,11 @@ extension MacViewerModel {
         if command.changesFiles, fileCommandBlockedReason != nil { return false }
         switch command {
         case .reveal:
-            return isArchiveSession || hasFileCommandTarget
+            return !isBrowserInputBlocked && (isArchiveSession || hasFileCommandTarget)
         case .copyFile:
-            return !isArchiveSession && hasFileCommandTarget
+            return !isBrowserInputBlocked && !isArchiveSession && hasFileCommandTarget
         case .copyImage:
-            return (viewMode != .browser || browserSelection.isEmpty) && (currentImage != nil || currentSurface != nil)
+            return !isBrowserInputBlocked && (viewMode != .browser || browserSelection.isEmpty) && (currentImage != nil || currentSurface != nil)
         case .undo:
             // While a text field has focus, `⌘Z` and `⌘⌫` belong to the field.
             // A step is about files of a location that is missing now, so it waits (`019` T098).

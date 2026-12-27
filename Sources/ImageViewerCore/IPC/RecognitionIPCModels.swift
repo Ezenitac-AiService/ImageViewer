@@ -17,9 +17,11 @@ public enum RecognitionError: Error, Equatable, Sendable {
     case failed
 }
 
-/// The size and the modification time of an open file, to notice that it is not the displayed one any more.
+/// The size, device/inode identity, and modification time of a file, to notice that it is not the displayed one any more.
 public struct FileSnapshot: Equatable, Sendable {
     public let size: Int64
+    public let device: UInt64
+    public let inode: UInt64
     private let seconds: Int
     private let nanoseconds: Int
 
@@ -29,15 +31,17 @@ public struct FileSnapshot: Equatable, Sendable {
         self.init(status)
     }
 
-    /// The file that is at this place now.
+    /// The file that is at this place now, without following a trailing symlink.
     public init?(of url: URL) {
         var status = stat()
-        guard stat(url.path, &status) == 0 else { return nil }
+        guard lstat(url.path, &status) == 0 else { return nil }
         self.init(status)
     }
 
     private init(_ status: stat) {
         size = Int64(status.st_size)
+        device = UInt64(status.st_dev)
+        inode = UInt64(status.st_ino)
         seconds = status.st_mtimespec.tv_sec
         nanoseconds = status.st_mtimespec.tv_nsec
     }
