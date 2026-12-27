@@ -291,4 +291,37 @@ struct MacViewerModelTests {
         #expect(model.localized("menu.thumbnailStrip") != "menu.thumbnailStrip")
         #expect(model.localized("thumbnail.placeholder") != "thumbnail.placeholder")
     }
+
+    @Test("Fullscreen top-edge and toolbar hover keep top chrome visible and reset on exit (O4)")
+    @MainActor
+    func fullscreenTopChromeHoverStateTransitions() {
+        let (dir, settingsURL) = makeTempSettings()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let model = MacViewerModel(settingsStore: SettingsStore(fileURL: settingsURL))
+        #expect(model.shouldShowTopChrome)
+
+        model.isFullscreen = true
+        #expect(!model.shouldShowTopChrome)
+
+        model.isTopHovering = true
+        #expect(model.shouldShowTopChrome)
+
+        // Moving pointer from top edge onto the revealed toolbar keeps chrome visible.
+        model.isTopToolbarHovering = true
+        model.isTopHovering = false
+        #expect(model.shouldShowTopChrome)
+
+        // Leaving toolbar hides chrome again in fullscreen.
+        model.isTopToolbarHovering = false
+        #expect(!model.shouldShowTopChrome)
+
+        // Exiting fullscreen resets both hover flags.
+        model.isTopHovering = true
+        model.isTopToolbarHovering = true
+        model.isFullscreen = false
+        #expect(!model.isTopHovering)
+        #expect(!model.isTopToolbarHovering)
+        #expect(model.shouldShowTopChrome)
+    }
 }
