@@ -11,7 +11,7 @@ struct DeferredTabRestore {
         let place: ClosedTabRecord
         let isKnown: Bool
         let isMultiTab: Bool
-        let behindWindowID: UUID?
+        let behindWindowIDs: [UUID]
     }
 
     struct PendingTab {
@@ -458,7 +458,7 @@ extension WindowCoordinator {
         var windowStates: [UUID: DeferredTabRestore.RestoredWindowState] = [:]
         var anyMultiTabHost: ViewerWindowController?
         var anySingleTabHost: ViewerWindowController?
-        var previousWindowID: UUID?
+        var previousWindowIDs: [UUID] = []
         for window in windows {
             let tabs = window.places.indices.compactMap { index in window.place(index).map { (index, $0.place) } }
             notRestoredCount = SavedWindowList.omitted(notRestoredCount, and: window.places.count - tabs.count)
@@ -484,7 +484,7 @@ extension WindowCoordinator {
                     place: shownFront.place,
                     isKnown: shownFront.isKnown,
                     isMultiTab: tabs.count >= 2,
-                    behindWindowID: previousWindowID
+                    behindWindowIDs: previousWindowIDs
                 )))
                 placed = []
                 placedIndices = Set([front]).union(window.closedIndices)
@@ -501,7 +501,7 @@ extension WindowCoordinator {
             if hasPending || window.host == nil || windows.contains(where: { $0.host == nil }) {
                 windowStates[window.id] = .init(placed: placed)
             }
-            previousWindowID = window.id
+            previousWindowIDs.append(window.id)
         }
         let remaining = remainingWindows + remainingTabs
         guard !remaining.isEmpty else {
@@ -572,11 +572,18 @@ extension WindowCoordinator {
     ) -> ViewerWindowController? {
         switch item {
         case .window(let pending):
-            let neighbor: ViewerWindowController? = pending.behindWindowID
-                .flatMap { windows[$0]?.placed.first?.controller }
-                .flatMap { candidate -> ViewerWindowController? in
-                    controllers.contains { $0 === candidate } ? candidate : nil
+            var earlierNeighbor: ViewerWindowController?
+            for windowID in pending.behindWindowIDs.reversed() {
+                if let candidate = windows[windowID]?.placed.first?.controller,
+                    controllers.contains(where: { $0 === candidate })
+                {
+                    earlierNeighbor = candidate
+                    break
                 }
+            }
+            let neighbor = earlierNeighbor ?? controllers.last { controller in
+                !isRestoredController(controller, in: windows)
+            }
             let model = openWindow(behind: neighbor)
             guard let host = controllers.last else { return nil }
             if allowsTabs, pending.isMultiTab, !didPreShowTabBar, host.window.tabGroup?.isTabBarVisible == false {
@@ -623,6 +630,13 @@ extension WindowCoordinator {
             return (after.controller, .below)
         }
         return nil
+    }
+
+    private func isRestoredController(
+        _ controller: ViewerWindowController,
+        in windows: [UUID: DeferredTabRestore.RestoredWindowState]
+    ) -> Bool {
+        windows.values.contains { state in state.placed.contains { $0.controller === controller } }
     }
 
     /// The window that a late one belongs behind: the restored one before it, or what the user has opened meanwhile.

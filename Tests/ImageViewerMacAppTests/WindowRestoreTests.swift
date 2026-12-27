@@ -876,4 +876,59 @@ struct WindowRestoreTests {
         #expect(next.controllers.count == 2)
         #expect(Set(names(next)) == [["e1"], ["e2"]])
     }
+
+    // MARK: Preserving Finder window front order for late or deferred restored windows (T189)
+
+    @Test("Late front restored window stays behind a Finder-opened window (T189)")
+    func lateFrontWindowStaysBehindFinder() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let b0 = try GalleryFixtureBuilder.makeFolder("b0", in: f.files.root)
+        let b1 = try GalleryFixtureBuilder.makeFolder("b1", in: f.files.root)
+        let finder = try GalleryFixtureBuilder.makeFolder("finder", in: f.files.root)
+        for folder in [b0, b1, finder] { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
+        _ = try save([[b0], [b1]], in: f)
+
+        let volume = SilentVolume(["b0"])
+        defer { volume.answer() }
+        let next = nextRun(f, locations: volume.access)
+        defer { close(next) }
+        next.finishLaunching()
+        // Wait for the 30 ms first step so b1 opens while b0 is still silent.
+        #expect(await waitUntil(timeout: .seconds(5)) { next.controllers.count == 1 })
+        #expect(next.front.model?.place?.url.lastPathComponent == "b1")
+        // User opens a window from Finder while b0 is still silent.
+        next.open([finder])
+        #expect(next.front.model?.place?.url.lastPathComponent == "finder")
+        // Now b0 answers; it must not steal focus from the Finder window.
+        volume.answer()
+        #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil && next.pendingDeferredTabs == nil && next.controllers.count == 3 })
+        #expect(next.front.model?.place?.url.lastPathComponent == "finder")
+    }
+
+    @Test("Deferred restored window whose predecessor closed stays behind a Finder-opened window (T189)")
+    func deferredWindowWithoutPredecessorStaysBehindFinder() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let d0 = try GalleryFixtureBuilder.makeFolder("d0", in: f.files.root)
+        let d1 = try GalleryFixtureBuilder.makeFolder("d1", in: f.files.root)
+        let finder = try GalleryFixtureBuilder.makeFolder("finder", in: f.files.root)
+        for folder in [d0, d1, finder] { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
+        _ = try save([[d0], [d1]], in: f)
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.restoring == nil && next.controllers.count == 1 })
+        let restoredFirst = try #require(next.controllers.first)
+        #expect(restoredFirst.model.place?.url.lastPathComponent == "d0")
+        // Open a Finder window, then close d0 before d1 is created.
+        next.open([finder])
+        #expect(next.front.model?.place?.url.lastPathComponent == "finder")
+        restoredFirst.window.close()
+        #expect(await waitUntil(timeout: .seconds(5)) { next.pendingDeferredTabs == nil && next.controllers.count == 2 })
+        #expect(next.front.model?.place?.url.lastPathComponent == "finder")
+    }
 }
