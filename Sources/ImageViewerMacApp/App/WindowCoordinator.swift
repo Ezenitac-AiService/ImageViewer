@@ -139,6 +139,7 @@ final class WindowCoordinator {
             // Each one goes right behind this tab, so the last one first keeps their order.
             for place in places.reversed() { openBackgroundTab(place, behind: controller) }
         }
+        controller.onBeforePerformClose = { [weak self] in self?.preparePerformClose($0) }
         controller.onClose = { [weak self] in self?.didClose($0, record: $1) }
         return controller
     }
@@ -310,6 +311,7 @@ final class WindowCoordinator {
 
     private func didClose(_ controller: ViewerWindowController, record: ClosedTabRecord?) {
         if let record { closedTabs.push(record) }
+        removeClosedControllerFromDeferredRestore(controller)
         saveFrame(of: controller)
         controllers.removeAll { $0 === controller }
         defer { updateVisibility() }

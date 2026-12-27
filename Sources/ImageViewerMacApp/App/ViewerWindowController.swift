@@ -12,6 +12,8 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     let model: MacViewerModel
     var onBecomeKey: (ViewerWindowController) -> Void = { _ in }
     var onFullscreenChange: (ViewerWindowController) -> Void = { _ in }
+    /// Called before `performClose` closes this tab (e.g. `⌘W`), distinct from explicit `window.close()`.
+    var onBeforePerformClose: (ViewerWindowController) -> Void = { _ in }
     /// The record is taken before the session lets go of everything.
     var onClose: (ViewerWindowController, ClosedTabRecord?) -> Void = { _, _ in }
     var onTabsChange: () -> Void = {}
@@ -81,15 +83,18 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     /// A window that changes files ends its operation safely first and closes afterwards, so its
     /// progress and messages stay visible (`018` T099).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard model.batchRunner.isRunning else { return true }
-        guard !isEndingOperation else { return false }
-        isEndingOperation = true
-        Task {
-            let ended = await model.endFileOperationsForQuit()
-            isEndingOperation = false
-            if ended { window.performClose(nil) }
+        if model.batchRunner.isRunning {
+            guard !isEndingOperation else { return false }
+            isEndingOperation = true
+            Task {
+                let ended = await model.endFileOperationsForQuit()
+                isEndingOperation = false
+                if ended { window.performClose(nil) }
+            }
+            return false
         }
-        return false
+        onBeforePerformClose(self)
+        return true
     }
 
     func windowWillClose(_ notification: Notification) {
