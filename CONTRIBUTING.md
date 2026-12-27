@@ -5,7 +5,7 @@
 - 모든 코드·테스트·문서 주석은 영문으로 작성합니다. 헌장, 스펙, 계획과 에이전트 설정(`.agents/`, `.claude/`, `.specify/`, `specs/`)은 관리자의 Mac에만 있고 이 저장소에 공개하지 않습니다. 문서에 나오는 헌장 버전과 스펙 번호는 그 기록을 가리킵니다.
 - 사용자 응답·Git 커밋 메시지·루트 기본 문서는 한국어로 작성하며, 대응 영문 문서(`*.en.md`)를 함께 동기화합니다.
 - **TDD 필수**: 실패하는 테스트를 먼저 작성한 뒤 최소 구현으로 통과시킵니다(외부 Swift 패키지 `0개` 유지).
-- **지원 타깃**: Apple Silicon `arm64` **`macOS 27.3+`** 전용. `macOS 27.2` 이하는 지원하지 않습니다(헌장 `v8.0.0`). 대상은 MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo, Mac mini(M1)이고, 다음 릴리스부터 릴리스마다 MacBook Pro와 Mac mini에서 확인합니다. MacBook Neo는 가능할 때만 확인하고, MacBook Air에서는 확인하지 않습니다. 대상이 아닌 Mac에서만 나타나는 문제는 답변한 뒤 닫으며, 그 Mac만을 위한 코드는 넣지 않습니다. 보안 제보는 어느 Mac에서 왔든 코드를 기준으로 판단합니다. `Linux`, `Android`, Intel `x86_64`, `Windows` 지원은 은퇴했습니다.
+- **지원 타깃**: Apple Silicon `arm64` **`macOS 27.3+`** 전용. `macOS 27.2` 이하는 지원하지 않습니다(헌장 `v8.0.0`). 대상은 MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo, Mac mini(M1)이고, 릴리스마다 MacBook Pro와 Mac mini에서 확인합니다. MacBook Neo는 가능할 때만 확인하고, MacBook Air에서는 확인하지 않습니다. 대상이 아닌 Mac에서만 나타나는 문제는 답변한 뒤 닫으며, 그 Mac만을 위한 코드는 넣지 않습니다. 보안 제보는 어느 Mac에서 왔든 코드를 기준으로 판단합니다. `Linux`, `Android`, Intel `x86_64`, `Windows` 지원은 은퇴했습니다.
 - **병합은 개발 Mac의 전체 검사로 결정합니다**(헌장 `v8.0.0`). PR의 마지막 커밋이 관리자의 개발 Mac에서 전체 검사를 통과하고, 그 커밋에 `Local Full Run` 서명이 있어야 병합합니다. 아래 "PR 검토와 병합"을 따릅니다.
 
 ## 기여자가 할 일
@@ -49,6 +49,37 @@
    git push origin <읽은 커밋의 SHA>:refs/heads/<새 브랜치 이름>
    git switch --detach <읽은 커밋의 SHA>
    ```
+
+## 릴리스 (관리자)
+
+이 순서대로 합니다. 고칠 것이 나오면 PR로 고치고 3번부터 다시 합니다.
+
+1. **버전을 정합니다.** 이 릴리스에 넣기로 한 변경이 모두 병합된 뒤에 시작합니다.
+2. **준비 PR을 만듭니다.** 두 언어의 변경 이력(버전, 릴리스 날짜, 수정 고지의 날짜와 헌장 버전, 알려진 한계), `packaging/macos/package-macos.sh`의 기본 버전, README의 버전, 로드맵, 지원 기능, 릴리스 노트(`packaging/release-notes.md.in`)를 고칩니다. 스크립트가 바뀌므로 검토와 전체 검사를 합니다.
+3. **병합된 `main`의 커밋을 다시 검사합니다.** 병합하면 커밋 번호가 바뀌므로 `--documents`로는 부족합니다. 아래 두 명령을 차례로 실행합니다.
+   ```bash
+   python3 packaging/verify/local-check.py --sign-off
+   python3 packaging/verify/release-build.py --try <버전>
+   ```
+   같은 커밋으로 Mac mini(M1)에서, 가능하면 MacBook Neo에서도 속도·메모리 기준과 앱 실행을 확인합니다. 기록은 2번의 PR에 댓글로 남깁니다.
+   ```bash
+   python3 packaging/verify/limits-check.py
+   ```
+4. **설정을 확인합니다.** 저장소의 변경 불가 릴리스(immutable releases)가 켜져 있는지, 문서와 확인한 Mac이 가장 새로운 `macOS 27`을 쓰는지, 코드 검사와 Dependabot 알림을 켰다면 그 결과를 봅니다.
+5. **관리자가 태그를 푸시합니다.** 변경 이력에 적은 날짜에 합니다. 날짜가 달라지면 변경 이력부터 고칩니다.
+6. **개발 Mac에서 파일과 초안을 만듭니다.**
+   ```bash
+   python3 packaging/verify/release-build.py v<버전>
+   ```
+7. **초안의 파일을 확인합니다.** MacBook Pro와 Mac mini에서, 가능하면 MacBook Neo에서도 태그의 커밋을 체크아웃하고 아래 명령을 터미널에서 실행합니다. Mac mini에서는 먼저 브라우저로 내려받아 [첫 실행 안내](docs/FIRST_LAUNCH.md)대로 열고, 그림이 보이는지 확인한 뒤 `⌘Q`로 종료합니다.
+   ```bash
+   python3 packaging/verify/release-check.py <받은 파일의 폴더>
+   ```
+8. **확인 기록을 초안에 넣습니다.** `--neo-not-checked`는 MacBook Neo에서 확인하지 않았을 때만 씁니다. 확인했는데 실패했다면 쓰지 않습니다.
+   ```bash
+   python3 packaging/verify/release-build.py v<버전> --add-records <기록의 폴더>
+   ```
+9. **관리자가 공개합니다.** 8번의 명령이 끝난 뒤에 합니다. 명령과 에이전트는 공개하지 않습니다.
 
 ## GitHub가 하는 일
 

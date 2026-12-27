@@ -13,7 +13,7 @@ This app is not notarized by Apple, so macOS blocks it at first. Try to open it 
 ## 주요 기능 / What it does
 
 - 폴더와 `.zip`·`.cbz` 압축 파일 탐색, 탭과 독립된 창, 윈도우와 탭 복원 / Browsing folders and `.zip`/`.cbz` archives, tabs and independent windows, restoring windows and tabs
-- 이미지, HDR, 동영상(`.mp4`·`.mov`·`.m4v`) 보기 / Viewing images, HDR, and videos (`.mp4`, `.mov`, `.m4v`)
+- 이미지, HDR, 동영상(`.mp4`·`.mov`·`.m4v`) 보기, 넓은 화면의 2페이지 보기 / Viewing images, HDR, and videos (`.mp4`, `.mov`, `.m4v`), and two pages side by side on a wide screen
 - 이름 변경, 이동, 복사, 휴지통, Finder 태그와 실행 취소 / Rename, move, copy, Trash, Finder tags, and undo
 - Mac 안에서만 처리하는 텍스트 인식과 QR 코드 읽기 / Text recognition and QR code reading that stay on the Mac
 
@@ -25,8 +25,12 @@ This app is not notarized by Apple, so macOS blocks it at first. Try to open it 
 @LAUNCH_CHECKS@
 - **대상 Mac**: MacBook Pro 14형(M5), MacBook Air(M5), MacBook Neo, Mac mini(M1)를 위해 만들었습니다. MacBook Pro에서 개발하고, MacBook Pro와 Mac mini에서 확인합니다. 속도와 메모리 기준은 Mac mini에서 판단합니다. MacBook Neo는 가능할 때만 확인하며, 거기서 이 파일을 실행해 봤는지는 위 목록에 있습니다. 거기서 그 기준도 확인했는지는 적지 않습니다. MacBook Air에서는 확인하지 않았습니다. 다른 Apple Silicon Mac에도 설치할 수 있지만 확인하지 않습니다.
 - **Target Macs**: made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), the MacBook Neo, and the Mac mini (M1). It is developed on the MacBook Pro and checked on the MacBook Pro and the Mac mini, and the time and memory limits are decided on the Mac mini. The MacBook Neo is checked only when it is available; the list above says whether this file was started there, and not whether the limits were checked there too. It was not checked on a MacBook Air. It can be installed on other Macs with Apple Silicon, but is not checked there.
-- **사람이 확인하지 않은 것**: 이 앱을 연 적이 없는 깨끗한 Mac에서의 첫 실행, VoiceOver, 실제 HDR 화면의 밝기, 실제 네트워크 볼륨.
-- **Not checked by a person**: the first launch on a clean Mac that never ran this app, VoiceOver, the brightness on a real HDR display, and a real network volume.
+- **사람이 확인하지 않은 것**: 이 앱을 연 적이 없는 깨끗한 Mac에서의 첫 실행, 일부 메시지와 질문을 뺀 VoiceOver, 실제 HDR 화면의 밝기, 실제 네트워크 볼륨.
+- **Not checked by a person**: the first launch on a clean Mac that never ran this app, VoiceOver apart from some messages and questions, the brightness on a real HDR display, and a real network volume.
+
+## 알려진 한계 / Known limit
+
+- 외장 디스크나 네트워크 볼륨이 폴더의 목록을 읽는 도중에 응답을 멈추면, 다시 응답할 때까지 앱 전체가 멈춥니다. / When an external disk or a network volume stops answering while the list of a folder is read, the whole app stops until it answers again.
 
 ## 서명과 보안 / Signing and security
 

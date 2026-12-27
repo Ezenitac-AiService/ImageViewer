@@ -107,6 +107,11 @@ class ReleaseNotesTests(unittest.TestCase):
         for text in ("Not checked by a person", "VoiceOver", "HDR", "network volume", "clean Mac"):
             self.assertIn(text, notes)
 
+    def test_names_the_known_limit_of_a_volume_that_stops_answering(self) -> None:
+        notes = self.render({})
+        for text in ("알려진 한계 / Known limit", "앱 전체가 멈춥니다", "the whole app stops until it answers"):
+            self.assertIn(text, notes)
+
     def test_does_not_announce_the_isolated_decoder_as_future_work(self) -> None:
         notes = self.render({})
         self.assertIn("DecoderService.xpc", notes)

@@ -5,7 +5,7 @@
 - Code, tests, and doc comments are written in English. The constitution, the specifications, the plans, and the settings of the agents (`.agents/`, `.claude/`, `.specify/`, `specs/`) stay on the Mac of the maintainer and are not published here. The versions of the constitution and the numbers of the specifications in these documents refer to them.
 - User-facing replies, Git commit messages, and default root docs are Korean, paired with synchronized `*.en.md` files.
 - **TDD mandatory**: Write failing tests first before minimal implementation (zero external Swift packages in milestone 1).
-- **Active target**: Apple Silicon `arm64` **`macOS 27.3+`**. `macOS 27.2` and earlier are not supported (Constitution `v8.0.0`). The targets are the MacBook Pro 14-inch (M5), the MacBook Air (M5), the MacBook Neo, and the Mac mini (M1). From the next release on, every release is checked on the MacBook Pro and the Mac mini, the MacBook Neo is checked only when it is available, and nothing is checked on a MacBook Air. A fault that appears only on a Mac that is no target is answered and closed, and code only for that Mac is not added. A security report is judged by the code, whatever Mac it comes from. `Linux`, `Android`, Intel `x86_64`, and `Windows` are retired.
+- **Active target**: Apple Silicon `arm64` **`macOS 27.3+`**. `macOS 27.2` and earlier are not supported (Constitution `v8.0.0`). The targets are the MacBook Pro 14-inch (M5), the MacBook Air (M5), the MacBook Neo, and the Mac mini (M1). Every release is checked on the MacBook Pro and the Mac mini, the MacBook Neo is checked only when it is available, and nothing is checked on a MacBook Air. A fault that appears only on a Mac that is no target is answered and closed, and code only for that Mac is not added. A security report is judged by the code, whatever Mac it comes from. `Linux`, `Android`, Intel `x86_64`, and `Windows` are retired.
 - **The full run on the development Mac decides about a merge** (Constitution `v8.0.0`). The last commit of a PR has to pass the full run on the development Mac of the maintainer and to carry the `Local Full Run` sign-off. See "Review and merge" below.
 
 ## What contributors do
@@ -49,6 +49,37 @@ As soon as its commit is on a branch of this repository, its workflows run with 
    git push origin <SHA of the commit you read>:refs/heads/<name of a new branch>
    git switch --detach <SHA of the commit you read>
    ```
+
+## Release (maintainer)
+
+In this order. What has to be corrected is corrected by a PR, and step 3 starts again.
+
+1. **Decide the version.** Start when every change that belongs into this release has merged.
+2. **Open a PR that prepares it.** It changes the changelogs in both languages (the version, the date of the release, the date and the versions of the constitution in the modification notice, and the known limits), the default version in `packaging/macos/package-macos.sh`, the version in the README, the roadmap, the capabilities, and the release notes (`packaging/release-notes.md.in`). It changes a script, so it needs a review and a full run.
+3. **Check the merged commit on `main` again.** The merge gives it another number, so `--documents` is not enough. Run these two one after the other.
+   ```bash
+   python3 packaging/verify/local-check.py --sign-off
+   python3 packaging/verify/release-build.py --try <version>
+   ```
+   Check the time and memory limits and the start of the app for the same commit on the Mac mini (M1), and on the MacBook Neo when it is available. The record goes as a comment into the PR of step 2.
+   ```bash
+   python3 packaging/verify/limits-check.py
+   ```
+4. **Look at the settings.** Immutable releases are on in the repository, the documents and the checked Macs use the newest `macOS 27`, and the results of code scanning and of the Dependabot alerts were looked at, if they are on.
+5. **The maintainer pushes the tag**, on the date in the changelog. With another date the changelog is corrected first.
+6. **Build the files and the draft on the development Mac.**
+   ```bash
+   python3 packaging/verify/release-build.py v<version>
+   ```
+7. **Check the files of the draft.** Check out the commit of the tag on the MacBook Pro and the Mac mini, and on the MacBook Neo when it is available, and run the command below in a terminal. On the Mac mini first download the files with a browser, open the app as the [First Launch Guide](docs/FIRST_LAUNCH.en.md) says, see that a picture appears, and quit with `⌘Q`.
+   ```bash
+   python3 packaging/verify/release-check.py <folder of the files>
+   ```
+8. **Add the records to the draft.** Use `--neo-not-checked` only when no check was made on the MacBook Neo, never when one failed there.
+   ```bash
+   python3 packaging/verify/release-build.py v<version> --add-records <folder of the records>
+   ```
+9. **The maintainer publishes**, after the command of step 8 has ended. No command and no agent publishes.
 
 ## What GitHub does
 

@@ -4,7 +4,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-VERSION="${IMAGEVIEWER_VERSION:-2.0.0-alpha.1}"
+VERSION="${IMAGEVIEWER_VERSION:-2.0.0-alpha.2}"
 BUNDLE_VERSIONS="$("${REPO_ROOT}/packaging/macos/bundle-version.sh" "${VERSION}")"
 SIGN_IDENTITY="${MACOS_SIGNING_IDENTITY:--}"
 BUILD_DIR="${REPO_ROOT}/dist"

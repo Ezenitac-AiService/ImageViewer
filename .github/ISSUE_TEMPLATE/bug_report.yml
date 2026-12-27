@@ -41,7 +41,7 @@ body:
     id: version
     attributes:
       label: 앱 버전 / App Version
-      placeholder: "예: 2.0.0-alpha.1"
+      placeholder: "예: 2.0.0-alpha.2"
     validations:
       required: true
   - type: textarea
