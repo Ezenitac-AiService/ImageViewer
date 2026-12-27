@@ -312,6 +312,7 @@ final class WindowCoordinator {
     private func didClose(_ controller: ViewerWindowController, record: ClosedTabRecord?) {
         if let record { closedTabs.push(record) }
         removeClosedControllerFromDeferredRestore(controller)
+        promoteNextWaitingWindowIfLastOpen(closing: controller)
         saveFrame(of: controller)
         controllers.removeAll { $0 === controller }
         defer { updateVisibility() }

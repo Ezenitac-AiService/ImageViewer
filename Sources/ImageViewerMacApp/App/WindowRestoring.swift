@@ -352,6 +352,53 @@ extension WindowCoordinator {
         restoring = current
     }
 
+    /// When the last open viewer window is closing while other restored windows are still waiting (either in
+    /// `pendingDeferredTabs` or `restoring`), open the next waiting window before removing the closing one so
+    /// `controllers` never drops to `0` (`019` T187).
+    func promoteNextWaitingWindowIfLastOpen(closing controller: ViewerWindowController) {
+        guard controllers.count == 1, controllers[0] === controller else { return }
+        if var pending = pendingDeferredTabs,
+            let nextIndex = pending.remaining.firstIndex(where: {
+                if case .window = $0 { return true }
+                return false
+            })
+        {
+            let next = pending.remaining.remove(at: nextIndex)
+            let promoted = addDeferredItem(next, into: &pending.windows, didPreShowTabBar: &pending.didPreShowTabBar)
+            if pending.didPreShowTabBar, let promoted, (promoted.window.tabGroup?.windows.count ?? 0) >= 2 {
+                (promoted.window.tabGroup?.selectedWindow ?? promoted.window).toggleTabBar(nil)
+                pending.didPreShowTabBar = false
+            }
+            if pending.remaining.isEmpty {
+                pending.surfaceObserver?.cancel()
+                pending.fallbackTask?.cancel()
+                pending.dripTask?.cancel()
+                resetPreShownTabBarIfNeeded(pending.didPreShowTabBar)
+                pendingDeferredTabs = nil
+                endLaunchIfRestored()
+            } else {
+                pendingDeferredTabs = pending
+            }
+            return
+        }
+        guard var current = restoring,
+            let index = current.windows.firstIndex(where: { $0.host == nil && $0.front(isFinal: true) != nil }),
+            let front = current.windows[index].front(isFinal: true),
+            let shown = current.windows[index].place(front)
+        else { return }
+        let model = openWindow(behind: nil)
+        guard let host = controllers.last else { return }
+        let isMultiTab = current.windows[index].places.indices.filter({ current.windows[index].place($0) != nil }).count >= 2
+        if allowsTabs, isMultiTab, !current.didPreShowTabBar, host.window.tabGroup?.isTabBarVisible == false {
+            host.window.toggleTabBar(nil)
+            current.didPreShowTabBar = true
+        }
+        model.madeFor = shown.place
+        if shown.isKnown { model.showPlace(shown.place) } else { model.openMadeForPlace() }
+        current.windows[index].host = (host, front)
+        restoring = current
+    }
+
     /// Removes a closed controller from deferred-restore tracking; only remembers pending deferred tabs as closed when
     /// the last open tab of that restored window closes.
     func removeClosedControllerFromDeferredRestore(_ controller: ViewerWindowController) {

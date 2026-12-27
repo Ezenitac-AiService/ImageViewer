@@ -843,4 +843,37 @@ struct WindowRestoreTests {
         #expect(next.controllers.count == 1)
         #expect(frontWindow.tabGroup?.isTabBarVisible == false)
     }
+
+    // MARK: Closing last open window while restored windows wait (T187)
+
+    @Test("Closing the last open window while other restored windows wait keeps a window open (T187)", arguments: [false, true])
+    func closeLastWindowPromotesWaitingRestoredWindow(useWindowClose: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let folders = try (0..<3).map { index in
+            let folder = try GalleryFixtureBuilder.makeFolder("e\(index)", in: f.files.root)
+            try GalleryFixtureBuilder.writeImage("x.png", in: folder)
+            return folder
+        }
+        for folder in folders.reversed() {
+            f.coordinator.open([folder])
+        }
+        f.coordinator.saveWindows()
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.controllers.count == 1 && next.frontController != nil })
+        let frontWindow = try #require(next.frontController?.window)
+        if useWindowClose {
+            frontWindow.close()
+        } else {
+            frontWindow.performClose(nil)
+        }
+        #expect(next.controllers.count > 0, "closing the last open window must not drop controllers to 0 while restored windows wait")
+        #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil && next.pendingDeferredTabs == nil })
+        #expect(next.controllers.count == 2)
+        #expect(Set(names(next)) == [["e1"], ["e2"]])
+    }
 }
