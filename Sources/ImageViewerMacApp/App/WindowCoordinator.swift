@@ -139,6 +139,10 @@ final class WindowCoordinator {
             // Each one goes right behind this tab, so the last one first keeps their order.
             for place in places.reversed() { openBackgroundTab(place, behind: controller) }
         }
+        controller.onBeforePerformClose = { [weak self] in self?.preparePerformClose($0) }
+        controller.onBeforeWholeWindowCloses = { [weak self] in self?.giveUpWaitingTabs(of: $0) }
+        controller.onStaysOpen = { [weak self] in self?.endLaunchIfRestored() }
+        controller.onBeforeAllWindowsClose = { [weak self] in self?.giveUpAllWaiting() }
         controller.onClose = { [weak self] in self?.didClose($0, record: $1) }
         return controller
     }
@@ -310,9 +314,14 @@ final class WindowCoordinator {
 
     private func didClose(_ controller: ViewerWindowController, record: ClosedTabRecord?) {
         if let record { closedTabs.push(record) }
+        removeClosedControllerFromDeferredRestore(controller)
+        promoteNextWaitingWindowIfLastOpen(closing: controller)
         saveFrame(of: controller)
         controllers.removeAll { $0 === controller }
-        defer { updateVisibility() }
+        defer {
+            updateVisibility()
+            if !controllers.isEmpty { endLaunchIfRestored() }
+        }
         guard front.model === controller.model else { return }
         // AppKit makes the next window key a moment later; menus must not describe a closed one.
         let next = NSApp?.orderedWindows.lazy.compactMap { window in self.controllers.first { $0.window === window } }.first
@@ -320,7 +329,34 @@ final class WindowCoordinator {
     }
 
     static func standardWindow() -> NSWindow {
-        NSWindow(contentRect: CGRect(origin: .zero, size: defaultContentSize),
-                 styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        ViewerWindow(
+            contentRect: CGRect(origin: .zero, size: defaultContentSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+    }
+}
+
+/// Lets the controller tell closing this tab from closing the whole window or all windows. AppKit's own `performClose`
+/// presses the red button, which closes the whole window here, so it is not used (`019` T188).
+class ViewerWindow: NSWindow {
+    private var controller: ViewerWindowController? { delegate as? ViewerWindowController }
+
+    override func performClose(_ sender: Any?) {
+        guard let controller else { return super.performClose(sender) }
+        controller.performClose()
+    }
+
+    /// The action of the item Close Window (`⇧⌘W`) that macOS adds. Its own one does not know the tabs still to come.
+    @objc(performCloseTabbedWindowGroup:) func closeWithAllTabs(_ sender: Any?) {
+        controller?.closeWholeWindow()
+    }
+
+    /// Close All (`⌥⌘W`) reaches the front window before the app, which closes all windows but does not know what is
+    /// still to come.
+    @objc func closeAll(_ sender: Any?) {
+        controller?.onBeforeAllWindowsClose()
+        NSApplication.shared.sendAction(#selector(closeAll(_:)), to: NSApplication.shared, from: sender)
     }
 }

@@ -37,14 +37,15 @@ struct WindowRestorePerfTests {
             try f.files.context.savedWindows?.save(list)
             let next = flow.nextRun(f)
             defer { flow.close(next) }
-            let restored = await firstImage(next) { $0.finishLaunching() }
+            var restored = Duration.seconds(60)
             let block = await MainActorProbe.longestBlock {
+                restored = await firstImage(next) { $0.finishLaunching() }
                 #expect(await waitUntil(timeout: .seconds(5)) { next.controllers.count == 20 })
             }
             best = min(best, restored - plain)
             bestBlock = min(bestBlock, block)
             PerfBudget.report("restoring 20 tabs delays the first image", restored - plain, limit: limit, attempt: attempt)
-            PerfBudget.report("main actor blocked by deferred tab creation", block, limit: blockLimit, attempt: attempt)
+            PerfBudget.report("main actor blocked during restore and deferred tab creation", block, limit: blockLimit, attempt: attempt)
         }
         #expect(best <= limit)
         #expect(bestBlock <= blockLimit)

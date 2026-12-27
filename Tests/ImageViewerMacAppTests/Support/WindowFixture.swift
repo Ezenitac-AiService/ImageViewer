@@ -12,17 +12,38 @@ final class WindowFixture {
     let delegate = ImageViewerAppDelegate()
 
     init(organizer: FileOrganizing = SystemFileOrganizer(), trash: TrashFileOperator? = nil, allowsTabs: Bool = true,
-         locations: LocationAccess = LocationAccess()) throws {
+         locations: LocationAccess = LocationAccess(), makeWindow: @escaping @MainActor () -> NSWindow = { OffscreenWindow() }) throws {
         let files = try SessionFixture.build(locations: locations)
         self.files = files
         coordinator = WindowCoordinator(
             context: files.context,
             makeModel: { files.session(organizer: organizer, trash: trash) },
-            makeWindow: { OffscreenWindow() },
+            makeWindow: makeWindow,
             frameName: nil,
             allowsTabs: allowsTabs
         )
         delegate.coordinator = coordinator
+    }
+
+    /// The window that the app itself makes, off screen (`019` T188).
+    static func appWindow() -> NSWindow {
+        _ = PasswordAutoFill.isOff
+        _ = OwnTabBarSetting.isOn
+        let window = WindowCoordinator.standardWindow()
+        window.setFrameOrigin(CGPoint(x: -6000, y: -6000))
+        return window
+    }
+
+    /// What a click on the red button does, without `performClick`: its animation stops the main run loop of the test
+    /// runner, which then exits with status 0 before the other tests.
+    func pressCloseButton(of window: NSWindow) throws {
+        let button = try #require(window.standardWindowButton(.closeButton))
+        #expect(NSApplication.shared.sendAction(try #require(button.action), to: button.target, from: button))
+    }
+
+    /// Close Window (`⇧⌘W`): the item of macOS sends this action to the window, not `performClose:`.
+    func chooseCloseWindow(of window: NSWindow) {
+        #expect(NSApplication.shared.sendAction(Selector(("performCloseTabbedWindowGroup:")), to: window, from: nil))
     }
 
     /// Waits until the front tab of each window shows its location: it opens once that location has answered (T114).
@@ -48,17 +69,22 @@ final class WindowFixture {
     }
 }
 
-final class OffscreenWindow: NSWindow {
+final class OffscreenWindow: ViewerWindow {
     convenience init() {
         _ = PasswordAutoFill.isOff
+        _ = OwnTabBarSetting.isOn
         self.init(contentRect: CGRect(x: -6000, y: -6000, width: 700, height: 480),
                   styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
     }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
-    /// Closes like a click on the close button, without AppKit's button animation: that animation
-    /// stops the test runner's main run loop, and the runner then exits with status 0 before the
-    /// other tests.
-    override func performClose(_ sender: Any?) {
-        if delegate?.windowShouldClose?(self) ?? true { close() }
-    }
+}
+
+/// The full run starts several test processes side by side, and all share the defaults of the runner. A tab bar that one of them shows
+/// for a moment appeared in the windows of another one, so each process has a name of its own (`019` T192).
+@MainActor
+enum OwnTabBarSetting {
+    static let isOn: Bool = {
+        ViewerWindowController.tabbingIdentifier = "viewer-test-\(ProcessInfo.processInfo.processIdentifier)"
+        return true
+    }()
 }

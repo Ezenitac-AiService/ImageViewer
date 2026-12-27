@@ -9,11 +9,13 @@ struct ArchiveOpening {
     let name: String
     /// Decides whether the archive is still the same one when it has been read.
     var watch: FileWatch
+    let tornDownVideoID: String?
     var isNoticeVisible = false
 
-    init(url: URL) {
+    init(url: URL, tornDownVideoID: String?) {
         name = LogRedactor.sanitize(url.lastPathComponent)
         watch = FileWatch(path: FolderChange.path(of: url))
+        self.tornDownVideoID = tornDownVideoID
     }
 }
 
@@ -78,16 +80,18 @@ extension MacViewerModel {
 
     /// The Cancel button of the notice.
     func cancelArchiveOpening() {
+        let tornDownVideoID = archiveOpening?.tornDownVideoID
         archiveOpening = nil
         reopenReturnedLocation()
+        if let tornDownVideoID { restoreTornDownVideoIfCurrent(tornDownVideoID) }
         askForWaitingPassword()
     }
 
     private func beginArchiveOpening(_ url: URL) -> UUID? {
         guard !refuseWhileBatchRuns() else { return nil }
-        closeFilePrompts()
+        let tornDownVideoID = closeFilePrompts()
         gallery.arbiter.disarm()
-        let opening = ArchiveOpening(url: url)
+        let opening = ArchiveOpening(url: url, tornDownVideoID: tornDownVideoID)
         archiveOpening = opening
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.openingNoticeDelay)
@@ -130,6 +134,7 @@ extension MacViewerModel {
         guard let index else {
             diagnostic = .key("error.archiveCorrupt")
             reopenReturnedLocation()
+            if let tornDownVideoID = opening.tornDownVideoID { restoreTornDownVideoIfCurrent(tornDownVideoID) }
             return .failed
         }
         willLeave()

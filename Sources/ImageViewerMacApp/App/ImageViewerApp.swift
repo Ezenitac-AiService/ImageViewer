@@ -486,7 +486,7 @@ public final class MacViewerModel: ObservableObject {
         selectedItemID: String? = nil
     ) -> Bool {
         guard !refuseWhileBatchRuns() else { return false }
-        closeFilePrompts()
+        let tornDownVideoID = closeFilePrompts()
         archiveOpening = nil  // the last opening wins
         gallery.arbiter.disarm()
         // Beside the old access, which stays when the folder cannot be read (`019` T105).
@@ -545,6 +545,7 @@ public final class MacViewerModel: ObservableObject {
             return true
         } catch {
             diagnostic = .error(.sandboxAccessDenied)
+            if let tornDownVideoID { restoreTornDownVideoIfCurrent(tornDownVideoID) }
             return false
         }
     }
@@ -752,7 +753,6 @@ public final class MacViewerModel: ObservableObject {
         guard let entry = session.currentEntry else { return }
         // Stop slideshow immediately to prevent background index changes (`E1`).
         stopSlideshow()
-        videoController.teardown()
         let captured = TrashConfirmationState(
             entryID: entry.id,
             url: entry.url,
@@ -761,10 +761,13 @@ public final class MacViewerModel: ObservableObject {
         )
         if settings.confirmBeforeTrash {
             makeWayForPrompt()
+            videoController.teardown()
             promptFiles = WatchedFiles([entry.url])
             trashConfirmation = captured
         } else {
+            videoController.teardown()
             executeMoveToTrash(target: captured, persistRememberChoice: false)
+            restoreTornDownVideoIfCurrent(captured.entryID)  // when nothing was moved
         }
     }
 
@@ -782,7 +785,9 @@ public final class MacViewerModel: ObservableObject {
 
     public func cancelTrashConfirmation() {
         // Never persist suppression when the user clicks Cancel (`FR-002`).
+        let askedAbout = trashConfirmation?.entryID
         trashConfirmation = nil
+        if let askedAbout { restoreTornDownVideoIfCurrent(askedAbout) }
     }
 
     public func activateFocusedTrashAction() {
@@ -798,6 +803,7 @@ public final class MacViewerModel: ObservableObject {
         guard let state = trashConfirmation, !isTrashInFlight else { return }
         let persistSuppress = state.rememberChoice
         trashConfirmation = nil
+        defer { restoreTornDownVideoIfCurrent(state.entryID) }  // when nothing was moved
         guard !refuseWhileOthersWork() else { return }
         // Another file may have the name by now (Constitution VII).
         guard promptFiles.paths == [state.url.path], promptFiles.areAllPresent else {
@@ -1077,15 +1083,18 @@ public final class MacViewerModel: ObservableObject {
         isRenamePresented = true
     }
 
-    public func cancelRename() {
+    public func cancelRename(reloadVideo: Bool = true) {
+        let wasPresented = isRenamePresented
         let cancelledTarget = renameTarget
         isRenamePresented = false
         renameTarget = nil
         renameFailure = nil
-        if viewMode == .singleImage,
+        if reloadVideo,
+           wasPresented,
+           viewMode == .singleImage,
            let entry = session.currentEntry,
            entry.mediaKind == .video,
-           cancelledTarget?.id == entry.id || cancelledTarget == nil {
+           cancelledTarget?.id == entry.id {
             scheduleDecode(url: entry.url, isSlideshowAdvance: false)
         }
     }
@@ -1093,7 +1102,7 @@ public final class MacViewerModel: ObservableObject {
     public func confirmRename() {
         guard isRenamePresented, let entry = renameTarget else { return }
         if isArchiveSession {
-            cancelRename()
+            cancelRename(reloadVideo: false)
             diagnostic = .key("error.archiveReadOnly")
             return
         }
@@ -1119,7 +1128,7 @@ public final class MacViewerModel: ObservableObject {
             }
             followOwnSingleFile(from: originalURL, to: renamedURL)
             setUndoableAction(.rename(entryID: entry.id, originalURL: originalURL, renamedURL: renamedURL), operation: change.operation)
-            cancelRename()
+            cancelRename(reloadVideo: false)
             diagnostic = nil
             if isCurrent { scheduleDecode(url: renamedURL, isSlideshowAdvance: false) }
         } catch let err as FileOrganizationError {

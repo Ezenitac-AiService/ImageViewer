@@ -260,7 +260,7 @@ extension MacViewerModel {
         guard isRenamePresented, let target = renameTarget else { return }
         let path = FolderChange.path(of: target.url)
         if change.removes(path) {
-            cancelRename()
+            cancelRename(reloadVideo: false)
             diagnostic = .key("error.trashMissing")
         } else if let renamed = change.renamed[path] {
             let name = URL(fileURLWithPath: renamed).lastPathComponent
@@ -439,7 +439,7 @@ extension MacViewerModel {
 
     private func applyListing(_ entries: [ImageEntry]) {
         if isRenamePresented, let target = renameTarget, !entries.contains(where: { $0.url.path == target.url.path }) {
-            cancelRename()
+            cancelRename(reloadVideo: false)
             diagnostic = .key("error.notListed")
         }
         guard entries != session.entries else { return }
@@ -468,15 +468,35 @@ extension MacViewerModel {
 
     /// Closes every open prompt without doing anything: the window starts to show something else, or
     /// its location is gone. A prompt never acts on files of another location (Constitution VII).
-    func closeFilePrompts() {
+    /// Returns the ID of the current video that Rename or the trash question has put away, also when that was before
+    /// the opening that is still going on, so a failed or cancelled opening can show it again (`T190`).
+    @discardableResult
+    func closeFilePrompts() -> String? {
+        let askedAbout = isRenamePresented ? renameTarget?.id : trashConfirmation?.entryID
+        let isCurrentVideo = viewMode == .singleImage && session.currentEntry?.mediaKind == .video && session.currentEntry?.id == askedAbout
+        let tornDownVideoID = isCurrentVideo ? askedAbout : archiveOpening?.tornDownVideoID
         trashConfirmation = nil
         batchTrashConfirmation = nil
         newFolderPrompt = nil
         promptFiles = WatchedFiles()
         cancelOpeningAddress()
-        cancelRename()
+        cancelRename(reloadVideo: false)
         if pendingEncryptedArchiveURL != nil { clearActiveArchivePassword() }
         gallery.giveUpLooks()
+        return tornDownVideoID
+    }
+
+    /// Shows the video again when an opening that closed its Rename prompt failed or was cancelled,
+    /// or Move to Trash was refused, and keeps the message about it. A video that plays or waits here again is left
+    /// alone (`T190`).
+    func restoreTornDownVideoIfCurrent(_ videoID: String) {
+        guard missingLocation == nil,
+              viewMode == .singleImage,
+              videoController.player == nil,
+              let entry = session.currentEntry,
+              entry.mediaKind == .video,
+              entry.id == videoID else { return }
+        scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true)
     }
 
     /// Every prompt calls this before it opens, except the first question for the password of an archive that has just
@@ -487,6 +507,11 @@ extension MacViewerModel {
         let wasMoving = gallery.giveUpLooks()
         if let opening = archiveOpening {
             archiveOpening = nil
+            if let tornDownVideoID = opening.tornDownVideoID {
+                let wasAway = videoController.player == nil
+                restoreTornDownVideoIfCurrent(tornDownVideoID)
+                if wasAway, videoController.isPlaying { videoController.togglePlayPause() }  // the prompt opens now
+            }
             diagnostic = .key("archive.opening.givenUp", name: opening.name)
         } else if wasMoving {
             diagnostic = .key("container.givenUp")

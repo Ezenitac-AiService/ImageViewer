@@ -652,7 +652,7 @@ struct WindowRestoreTests {
         #expect(afterQuit.tabCount == 12 && afterQuit.omittedCount == 0)
         #expect(afterQuit.windows.map { $0.tabs.count } == saved.windows.map { $0.tabs.count })
 
-        // 2. Close a restored window mid-deferral: its pending tabs are kept in closedTabs.
+        // 2. Explicit whole-window close (window.close()) mid-deferral: its pending tabs are kept in closedTabs.
         try f.files.context.savedWindows?.save(saved)
         let closeRun = nextRun(f)
         defer { close(closeRun) }
@@ -684,5 +684,571 @@ struct WindowRestoreTests {
         let groups = names(finderRun)
         #expect(groups.first == ["B"])
         #expect(Set(groups.dropFirst()) == Set(savedOrder))
+    }
+
+    // MARK: Closing front tab during deferred restore (T181)
+
+    @Test("Closing the front tab via performClose pre-drip with 20 tabs leaves 19 tabs open in exact order (T181)")
+    func closeFrontTabPreDrip() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let folders = try (0..<20).map { index in
+            let folder = try GalleryFixtureBuilder.makeFolder("p\(index)", in: f.files.root)
+            try GalleryFixtureBuilder.writeImage("x.png", in: folder)
+            return folder
+        }
+        f.coordinator.open([folders[0]])
+        let host = try #require(f.coordinator.controllers.last)
+        for index in (1..<20).reversed() {
+            f.coordinator.openBackgroundTab(place(folders[index], mode: .singleImage), behind: host)
+        }
+        let frontIndex = 5
+        let target = f.coordinator.tabGroups[0][frontIndex].window
+        target.tabGroup?.selectedWindow = target
+        f.makeKey(target)
+        let expected = names(f.coordinator)[0].enumerated().filter { $0.offset != frontIndex }.map(\.element)
+        f.coordinator.saveWindows()
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.restoring == nil && next.controllers.count == 1 })
+        let frontController = try #require(next.controllers.first)
+        #expect((frontController.window.tabGroup?.windows.count ?? 1) == 1)
+        frontController.window.performClose(nil)
+        #expect(await waitUntil(timeout: .seconds(5)) { next.pendingDeferredTabs == nil && next.controllers.count == 19 })
+        #expect(next.tabGroups.count == 1)
+        #expect(names(next) == [expected])
+    }
+
+    @Test("Closing the front tab via performClose mid-drip with 20 tabs leaves 19 tabs open in exact order (T181)")
+    func closeFrontTabMidDrip() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let folders = try (0..<20).map { index in
+            let folder = try GalleryFixtureBuilder.makeFolder("q\(index)", in: f.files.root)
+            try GalleryFixtureBuilder.writeImage("x.png", in: folder)
+            return folder
+        }
+        f.coordinator.open([folders[0]])
+        let host = try #require(f.coordinator.controllers.last)
+        for index in (1..<20).reversed() {
+            f.coordinator.openBackgroundTab(place(folders[index], mode: .singleImage), behind: host)
+        }
+        let frontIndex = 5
+        let target = f.coordinator.tabGroups[0][frontIndex].window
+        target.tabGroup?.selectedWindow = target
+        f.makeKey(target)
+        let expected = names(f.coordinator)[0].enumerated().filter { $0.offset != frontIndex }.map(\.element)
+        f.coordinator.saveWindows()
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.restoring == nil && next.controllers.count >= 2 && next.controllers.count < 20 })
+        let frontController = try #require(next.frontController)
+        #expect(frontController.model.place?.url.lastPathComponent == "q\(frontIndex)")
+        frontController.window.performClose(nil)
+        #expect(await waitUntil(timeout: .seconds(5)) { next.pendingDeferredTabs == nil && next.controllers.count == 19 })
+        #expect(next.tabGroups.count == 1)
+        #expect(names(next) == [expected])
+    }
+
+    // MARK: Pre-showing tab bar for multi-tab restored windows (T182)
+
+    @Test("Multi-tab restored window shows tab bar before first image with unchanged content height after drip (T182)")
+    func multiTabPreShowsTabBar() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let folders = try (0..<6).map { index in
+            let folder = try GalleryFixtureBuilder.makeFolder("tb\(index)", in: f.files.root)
+            try GalleryFixtureBuilder.writeImage("x.png", in: folder)
+            return folder
+        }
+        f.coordinator.open([folders[0]])
+        let host = try #require(f.coordinator.controllers.last)
+        for index in (1..<6).reversed() {
+            f.coordinator.openBackgroundTab(place(folders[index], mode: .singleImage), behind: host)
+        }
+        f.coordinator.saveWindows()
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        // Wait for the host window before any deferred tab is added.
+        #expect(await waitUntil { next.controllers.count == 1 && next.frontController != nil })
+        let frontWindow = try #require(next.frontController?.window)
+        let heightBeforeDrip = try #require(frontWindow.contentView?.frame.height)
+        #expect(frontWindow.tabGroup?.isTabBarVisible == true)
+        #expect(await waitUntil(timeout: .seconds(5)) { next.front.model?.currentSurface != nil })
+        #expect(await waitUntil(timeout: .seconds(5)) { next.pendingDeferredTabs == nil && next.controllers.count == 6 })
+        #expect(frontWindow.tabGroup?.isTabBarVisible == true)
+        #expect(frontWindow.contentView?.frame.height == heightBeforeDrip)
+        // Fresh single-tab window opened afterwards must not inherit the pre-shown tab bar flag.
+        let fresh = nextRun(f)
+        defer { close(fresh) }
+        fresh.open([f.files.a])
+        #expect(fresh.frontController?.window.tabGroup?.isTabBarVisible == false)
+    }
+
+    @Test("Single-tab restored window keeps tab bar hidden before first image and after restore completes (T182)")
+    func singleTabKeepsTabBarHidden() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        f.coordinator.open([f.files.b])
+        f.coordinator.saveWindows()
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.front.model?.currentSurface != nil })
+        let frontWindow = try #require(next.frontController?.window)
+        #expect(frontWindow.tabGroup?.isTabBarVisible == false)
+        #expect(await waitUntil(timeout: .seconds(2)) { next.restoring == nil && next.pendingDeferredTabs == nil })
+        #expect(frontWindow.tabGroup?.isTabBarVisible == false)
+    }
+
+    @Test("Multi-tab saved window hides pre-shown tab bar when all other tabs are missing at finalization (T182)")
+    func multiTabAllOthersMissingHidesTabBar() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let gone1 = try GalleryFixtureBuilder.makeFolder("gone1", in: f.files.root)
+        let gone2 = try GalleryFixtureBuilder.makeFolder("gone2", in: f.files.root)
+        try GalleryFixtureBuilder.writeImage("x.png", in: gone1)
+        try GalleryFixtureBuilder.writeImage("x.png", in: gone2)
+        f.coordinator.open([f.files.b])
+        let host = try #require(f.coordinator.controllers.last)
+        f.coordinator.openBackgroundTab(place(gone1, mode: .singleImage), behind: host)
+        f.coordinator.openBackgroundTab(place(gone2, mode: .singleImage), behind: host)
+        f.coordinator.saveWindows()
+
+        // Hold gone1/gone2 silent until B opens its host window with a pre-shown tab bar, then remove and answer them.
+        let volume = SilentVolume(["gone1", "gone2"])
+        defer { volume.answer() }
+        let next = nextRun(f, locations: volume.access)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.controllers.count == 1 && next.frontController != nil })
+        let frontWindow = try #require(next.frontController?.window)
+        #expect(frontWindow.tabGroup?.isTabBarVisible == true)
+        try FileManager.default.removeItem(at: gone1)
+        try FileManager.default.removeItem(at: gone2)
+        volume.answer()
+        #expect(await waitUntil { next.restoring == nil && next.pendingDeferredTabs == nil && next.front.model?.currentSurface != nil })
+        #expect(next.controllers.count == 1)
+        #expect(frontWindow.tabGroup?.isTabBarVisible == false)
+    }
+
+    // MARK: Closing last open window while restored windows wait (T187)
+
+    @Test("Closing the last open window while other restored windows wait keeps a window open (T187)", arguments: [false, true])
+    func closeLastWindowPromotesWaitingRestoredWindow(useWindowClose: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let folders = try (0..<3).map { index in
+            let folder = try GalleryFixtureBuilder.makeFolder("e\(index)", in: f.files.root)
+            try GalleryFixtureBuilder.writeImage("x.png", in: folder)
+            return folder
+        }
+        for folder in folders.reversed() {
+            f.coordinator.open([folder])
+        }
+        f.coordinator.saveWindows()
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.controllers.count == 1 && next.frontController != nil })
+        let frontWindow = try #require(next.frontController?.window)
+        if useWindowClose {
+            frontWindow.close()
+        } else {
+            frontWindow.performClose(nil)
+        }
+        #expect(next.controllers.count > 0, "closing the last open window must not drop controllers to 0 while restored windows wait")
+        #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil && next.pendingDeferredTabs == nil })
+        #expect(next.controllers.count == 2)
+        #expect(Set(names(next)) == [["e1"], ["e2"]])
+    }
+
+    // MARK: Preserving Finder window front order for late or deferred restored windows (T189)
+
+    @Test("Late front restored window stays behind a Finder-opened window (T189)")
+    func lateFrontWindowStaysBehindFinder() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let b0 = try GalleryFixtureBuilder.makeFolder("b0", in: f.files.root)
+        let b1 = try GalleryFixtureBuilder.makeFolder("b1", in: f.files.root)
+        let finder = try GalleryFixtureBuilder.makeFolder("finder", in: f.files.root)
+        for folder in [b0, b1, finder] { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
+        _ = try save([[b0], [b1]], in: f)
+
+        let volume = SilentVolume(["b0"])
+        defer { volume.answer() }
+        let next = nextRun(f, locations: volume.access)
+        defer { close(next) }
+        next.finishLaunching()
+        // Wait for the 30 ms first step so b1 opens while b0 is still silent.
+        #expect(await waitUntil(timeout: .seconds(5)) { next.controllers.count == 1 })
+        #expect(next.front.model?.place?.url.lastPathComponent == "b1")
+        // User opens a window from Finder while b0 is still silent.
+        next.open([finder])
+        #expect(next.front.model?.place?.url.lastPathComponent == "finder")
+        // Now b0 answers; it must not steal focus from the Finder window.
+        volume.answer()
+        #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil && next.pendingDeferredTabs == nil && next.controllers.count == 3 })
+        #expect(next.front.model?.place?.url.lastPathComponent == "finder")
+    }
+
+    @Test("Deferred restored window whose predecessor closed stays behind a Finder-opened window (T189)")
+    func deferredWindowWithoutPredecessorStaysBehindFinder() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let d0 = try GalleryFixtureBuilder.makeFolder("d0", in: f.files.root)
+        let d1 = try GalleryFixtureBuilder.makeFolder("d1", in: f.files.root)
+        let finder = try GalleryFixtureBuilder.makeFolder("finder", in: f.files.root)
+        for folder in [d0, d1, finder] { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
+        _ = try save([[d0], [d1]], in: f)
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.restoring == nil && next.controllers.count == 1 })
+        let restoredFirst = try #require(next.controllers.first)
+        #expect(restoredFirst.model.place?.url.lastPathComponent == "d0")
+        // Open a Finder window, then close d0 before d1 is created.
+        next.open([finder])
+        #expect(next.front.model?.place?.url.lastPathComponent == "finder")
+        restoredFirst.window.close()
+        #expect(await waitUntil(timeout: .seconds(5)) { next.pendingDeferredTabs == nil && next.controllers.count == 2 })
+        #expect(next.front.model?.place?.url.lastPathComponent == "finder")
+    }
+
+    // MARK: Whole-window close vs close-tab by sender (T188)
+
+    private func saveEightTabWindow(in f: WindowFixture, prefix: String) throws -> [String] {
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let folders = try (0..<8).map { index in
+            let folder = try GalleryFixtureBuilder.makeFolder("\(prefix)\(index)", in: f.files.root)
+            try GalleryFixtureBuilder.writeImage("x.png", in: folder)
+            return folder
+        }
+        f.coordinator.open([folders[0]])
+        let host = try #require(f.coordinator.controllers.last)
+        for index in (1..<8).reversed() {
+            f.coordinator.openBackgroundTab(place(folders[index], mode: .singleImage), behind: host)
+        }
+        let expected = names(f.coordinator)[0]
+        f.coordinator.saveWindows()
+        return expected
+    }
+
+    @Test("Closing a tab that was dragged out of a restored window leaves the tabs still to come to that window (T188)")
+    func draggedOutTabCloses() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let saved = try saveEightTabWindow(in: f, prefix: "dr")
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.controllers.count >= 3 })
+        #expect(next.pendingDeferredTabs?.remaining.isEmpty == false)
+        let dragged = next.controllers[1]
+        let name = try #require(dragged.model.place?.url.lastPathComponent)
+        dragged.window.tabGroup?.removeWindow(dragged.window)
+        #expect(next.tabGroups.count == 2)
+        try f.pressCloseButton(of: dragged.window)
+        #expect(await waitUntil { next.pendingDeferredTabs == nil })
+        #expect(next.closedTabs.records.map(\.url.lastPathComponent) == [name])
+        #expect(names(next) == [saved.filter { $0 != name }])
+    }
+
+    @Test("The notice about tabs that were not restored reaches a window that stays (T188)", arguments: [1, 3])
+    func noticeAfterClosing(placed: Int) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let saved = try saveEightTabWindow(in: f, prefix: "no")
+        try FileManager.default.removeItem(at: f.files.root.appendingPathComponent(saved[3]))
+        let next = nextRun(f)
+        defer { close(next) }
+        next.open([f.files.b])
+        next.finishLaunching()
+        #expect(await waitUntil { next.pendingDeferredTabs != nil && next.controllers.count >= placed + 1 })
+        #expect(next.pendingDeferredTabs?.remaining.isEmpty == false)
+        let staying = try #require(next.controllers.first { $0.model.place?.url.lastPathComponent == "B" })
+        let restored = try #require(next.controllers.first { $0 !== staying })
+        restored.window.makeKeyAndOrderFront(nil)
+        restored.onBecomeKey(restored)
+        try f.pressCloseButton(of: restored.window)
+        #expect(names(next) == [["B"]] && next.pendingDeferredTabs == nil)
+        #expect(staying.model.gallery.notice?.kind == .tabsNotRestored)
+    }
+
+    @Test("Closing the restored window while its locations are checked does not leave the tab bar on for later windows (T182, T188)",
+          arguments: ["closeButton", "close", "closeAll"], [false, true])
+    func closingEarlyResetsTabBar(action: String, othersMissing: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let saved = try saveEightTabWindow(in: f, prefix: "bar")
+        if othersMissing {
+            for name in saved[1..<7] { try FileManager.default.removeItem(at: f.files.root.appendingPathComponent(name)) }
+        }
+        let volume = SilentVolume([saved[7]])
+        let next = nextRun(f, locations: volume.access)
+        defer { volume.answer(); close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.controllers.count == 1 })
+        #expect(next.restoring != nil)
+        let window = try #require(next.controllers.first?.window)
+        #expect(window.tabGroup?.isTabBarVisible == true)
+        switch action {
+        case "closeButton": try f.pressCloseButton(of: window)
+        case "close": while let window = next.controllers.first?.window { window.performClose(nil) }
+        default: #expect(window.tryToPerform(#selector(ViewerWindow.closeAll(_:)), with: nil))
+        }
+        #expect(next.controllers.isEmpty)
+        let fresh = nextRun(f)
+        defer { close(fresh) }
+        fresh.open([f.files.a])
+        let isVisible = fresh.frontController?.window.tabGroup?.isTabBarVisible
+        #expect(isVisible == false)
+        // macOS remembers it beyond this run, and the other tests start without it.
+        if isVisible == true { fresh.frontController?.window.toggleTabBar(nil) }
+    }
+
+    @Test("The notice waits for ⌘W of the first tab, and for a window that ends its operation while the locations answer (T188)",
+          arguments: [false, true])
+    func noticeNotOnClosingTab(whileChecking: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let folders = try (0..<3).map { try GalleryFixtureBuilder.makeFolder("q\($0)", in: f.files.root) }
+        for folder in folders { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
+        f.coordinator.open([folders[0]])
+        let first = try #require(f.coordinator.controllers.last)
+        for folder in folders.dropFirst().reversed() { f.coordinator.openBackgroundTab(place(folder, mode: .singleImage), behind: first) }
+        f.coordinator.saveWindows()
+        try FileManager.default.removeItem(at: folders[2])
+        let volume = SilentVolume(whileChecking ? ["q1"] : [])
+        let next = nextRun(f, locations: volume.access)
+        defer { volume.answer(); close(next) }
+        if whileChecking { next.open([f.files.b]) }
+        next.finishLaunching()
+        #expect(await waitUntil { whileChecking ? next.controllers.count == 2 : next.pendingDeferredTabs != nil })
+        let host = try #require(next.controllers.first { $0.model.place?.url.lastPathComponent == "q0" })
+        if whileChecking {
+            #expect(next.restoring != nil)
+            host.onBecomeKey(host)
+            let release = DispatchSemaphore(value: 0)
+            let batch = Task {
+                _ = await host.model.batchRunner.run(
+                    kind: .copy, items: [0], name: { "\($0)" },
+                    perform: { item -> Int in
+                        release.wait()
+                        return item
+                    },
+                    rollback: { _ in }
+                )
+            }
+            #expect(await waitUntil { host.model.batchRunner.isRunning })
+            try f.pressCloseButton(of: host.window)
+            volume.answer()
+            #expect(await waitUntil { next.restoring == nil })
+            #expect(host.model.gallery.notice?.kind != .tabsNotRestored)
+            release.signal()
+            await batch.value
+            #expect(await waitUntil { next.controllers.count == 1 })
+        } else {
+            #expect(next.controllers.count == 1 && next.pendingDeferredTabs?.remaining.count == 1)
+            host.window.performClose(nil)
+        }
+        #expect(names(next) == [[whileChecking ? "B" : "q1"]])
+        #expect(await waitUntil(timeout: .seconds(5)) { next.controllers.first?.model.gallery.notice?.kind == .tabsNotRestored })
+    }
+
+    @Test("After Close All the notice comes in the window that stays because of its operation (T188)")
+    func noticeAfterCloseAll() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let saved = try saveEightTabWindow(in: f, prefix: "ca")
+        try FileManager.default.removeItem(at: f.files.root.appendingPathComponent(saved[3]))
+        let next = nextRun(f)
+        defer { close(next) }
+        next.open([f.files.b])
+        next.finishLaunching()
+        #expect(await waitUntil { next.pendingDeferredTabs != nil && next.controllers.count >= 4 })
+        let staying = try #require(next.controllers.first { $0.model.place?.url.lastPathComponent == "B" })
+        let restored = try #require(next.controllers.first { $0 !== staying })
+        restored.onBecomeKey(restored)
+        let release = DispatchSemaphore(value: 0)
+        let batch = Task {
+            _ = await staying.model.batchRunner.run(
+                kind: .copy, items: [0], name: { "\($0)" },
+                perform: { item -> Int in
+                    release.wait()
+                    return item
+                },
+                rollback: { _ in throw FileOrganizationError.permissionDenied }
+            )
+        }
+        #expect(await waitUntil { staying.model.batchRunner.isRunning })
+        #expect(restored.window.tryToPerform(#selector(ViewerWindow.closeAll(_:)), with: nil))
+        #expect(await waitUntil { next.controllers.count == 1 })
+        release.signal()
+        await batch.value
+        #expect(await waitUntil(timeout: .seconds(5)) { staying.model.gallery.notice?.kind == .tabsNotRestored })
+        #expect(names(next) == [["B"]])
+    }
+
+    @Test("The notice comes also when a file operation cannot be ended and its window stays (T188)")
+    func noticeWhenWindowStays() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let saved = try saveEightTabWindow(in: f, prefix: "st")
+        try FileManager.default.removeItem(at: f.files.root.appendingPathComponent(saved[3]))
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.pendingDeferredTabs != nil && next.controllers.count == 3 })
+        let host = try #require(next.frontController)
+        let release = DispatchSemaphore(value: 0)
+        let batch = Task {
+            _ = await host.model.batchRunner.run(
+                kind: .copy, items: [0], name: { "\($0)" },
+                perform: { item -> Int in
+                    release.wait()
+                    return item
+                },
+                rollback: { _ in throw FileOrganizationError.permissionDenied }
+            )
+        }
+        #expect(await waitUntil { host.model.batchRunner.isRunning })
+        try f.pressCloseButton(of: host.window)
+        #expect(next.controllers.count == 1 && next.controllers.first === host && next.pendingDeferredTabs == nil)
+        #expect(host.model.gallery.notice?.kind != .tabsNotRestored, "it could still close")
+        release.signal()
+        await batch.value
+        #expect(await waitUntil { host.model.gallery.notice?.kind == .tabsNotRestored })
+        #expect(next.controllers.count == 1)
+    }
+
+    @Test("A tab in the closed tabs is not counted as not restored when its location turns out to be gone (T188)")
+    func givenUpTabIsNotCounted() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let saved = try saveEightTabWindow(in: f, prefix: "co")
+        let volume = SilentVolume([saved[3]])
+        let next = nextRun(f, locations: volume.access)
+        defer { volume.answer(); close(next) }
+        next.open([f.files.b])
+        next.finishLaunching()
+        #expect(await waitUntil { next.controllers.count == 2 })
+        #expect(next.restoring != nil)
+        let restored = try #require(next.controllers.first { $0.model.place?.url.lastPathComponent == saved[0] })
+        try f.pressCloseButton(of: restored.window)
+        #expect(Set(next.closedTabs.records.map(\.url.lastPathComponent)) == Set(saved))
+        try FileManager.default.removeItem(at: f.files.root.appendingPathComponent(saved[3]))
+        volume.answer()
+        #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil })
+        #expect(names(next) == [["B"]] && next.front.model?.gallery.notice?.kind != .tabsNotRestored)
+        #expect(next.closedTabs.records.count == 8)
+    }
+
+    @Test("Close All closes everything, also what is still to come (T188)", arguments: [[8], [1, 1, 1], [3, 1]], [false, true])
+    func closeAllWhileRestoring(tabs: [Int], midDrip: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        var saved: Set<String> = []
+        for (window, count) in tabs.enumerated() {
+            let folders = try (0..<count).map { try GalleryFixtureBuilder.makeFolder("w\(window)t\($0)", in: f.files.root) }
+            for folder in folders { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
+            f.coordinator.open([folders[0]])
+            let host = try #require(f.coordinator.controllers.last)
+            for folder in folders.dropFirst().reversed() { f.coordinator.openBackgroundTab(place(folder, mode: .singleImage), behind: host) }
+            saved.formUnion(folders.map(\.lastPathComponent))
+        }
+        f.coordinator.saveWindows()
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        let enough = midDrip ? 2 : 1
+        #expect(await waitUntil { next.controllers.count >= enough })
+        let window = try #require(next.controllers.first?.window)
+        #expect(window.tryToPerform(Selector(("closeAll:")), with: nil), "a viewer window takes the command before the app does")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(next.controllers.isEmpty && next.restoring == nil && next.pendingDeferredTabs == nil)
+        #expect(Set(next.closedTabs.records.map(\.url.lastPathComponent)) == saved)
+    }
+
+    @Test(
+        "Close button and Close Window menu close the whole 8-tab window pre-drip and mid-drip (T188)",
+        arguments: ["closeButton", "closeWindowMenu"], [false, true]
+    )
+    func wholeWindowCloseActions(action: String, midDrip: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let savedNames = try saveEightTabWindow(in: f, prefix: "wc\(midDrip ? "m" : "p")\(action.prefix(2))")
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        if midDrip {
+            #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil && next.controllers.count >= 2 && next.controllers.count < 8 })
+        } else {
+            #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil && next.controllers.count == 1 })
+        }
+        let frontWindow = try #require(next.frontController?.window)
+        if action == "closeButton" {
+            try f.pressCloseButton(of: frontWindow)
+        } else {
+            f.chooseCloseWindow(of: frontWindow)
+        }
+        #expect(next.controllers.isEmpty, "whole-window close (\(action), midDrip: \(midDrip)) must close all tabs without promoting")
+        let closed = next.closedTabs.records.map(\.url.lastPathComponent)
+        #expect(closed.first == savedNames.first && closed.sorted() == savedNames.sorted(), "the front tab returns first")
+        // Tabs that were already there come before those still to come.
+        if !midDrip { #expect(closed == savedNames) }
+        #expect(next.pendingDeferredTabs == nil)
+        #expect(next.front.hasClosedTabs)
+    }
+
+    @Test(
+        "Close Tab menu and performClose(nil) close only the front tab on an 8-tab restored window (T188)",
+        arguments: ["closeTabMenu", "nilSender"], [false, true]
+    )
+    func closeTabActionsPreserveRemainingTabs(action: String, midDrip: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let savedNames = try saveEightTabWindow(in: f, prefix: "ct\(midDrip ? "m" : "p")\(action.prefix(2))")
+        let expected = Array(savedNames.dropFirst())
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        if midDrip {
+            #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil && next.controllers.count >= 2 && next.controllers.count < 8 })
+        } else {
+            #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil && next.controllers.count == 1 })
+        }
+        let frontWindow = try #require(next.frontController?.window)
+        if action == "closeTabMenu" {
+            let menuItem = NSMenuItem(title: "Close Tab", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+            menuItem.keyEquivalentModifierMask = [.command]
+            frontWindow.performClose(menuItem)
+        } else {
+            frontWindow.performClose(nil)
+        }
+        #expect(await waitUntil(timeout: .seconds(5)) { next.pendingDeferredTabs == nil && next.controllers.count == 7 })
+        #expect(next.tabGroups.count == 1)
+        #expect(names(next) == [expected])
     }
 }

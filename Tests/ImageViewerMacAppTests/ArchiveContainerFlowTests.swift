@@ -569,6 +569,234 @@ struct ArchiveContainerFlowTests {
         #expect(model.gallery.notice?.kind == .needsFolderAccess)
         #expect(model.gallery.notice?.text == model.localized("container.grantFolderAccess"))
     }
+
+    @Test("Cancelling an open Rename prompt on a video still reloads it (O2, T183)")
+    func cancelOpenRenameReloadsVideo() async throws {
+        let (tree, model) = try setUp()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let videoURL = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+        let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
+        model.selectEntry(at: videoIndex)
+        #expect(model.session.currentEntry?.mediaKind == .video)
+        #expect(model.videoController.player != nil)
+
+        model.requestRename()
+        #expect(model.isRenamePresented)
+        #expect(model.videoController.player == nil)
+
+        model.cancelRename()
+        #expect(!model.isRenamePresented)
+        #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
+        #expect(model.videoController.player != nil)
+    }
+
+    @Test("Cancelling an archive open or failing to open an unreadable folder does not reload a playing video (O10, T183)")
+    func closingPromptsDoesNotReloadPlayingVideo() async throws {
+        let (tree, gate, model, _) = try waiting()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tree.folderD.path)
+            try? FileManager.default.removeItem(at: tree.root)
+        }
+        _ = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
+        model.selectEntry(at: videoIndex)
+        let originalPlayer = try #require(model.videoController.player)
+
+        let archiveB = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+        let opening = Task { await model.openContainer(archiveB, origin: .user) }
+        #expect(await waitUntil { gate.waitingCount == 1 })
+        model.cancelArchiveOpening()
+        gate.open()
+        await opening.value
+        #expect(model.videoController.player === originalPlayer)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: tree.folderD.path)
+        let opened = model.openFolder(url: tree.folderD, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        if opened {
+            // Running as root bypasses POSIX 000; skip only the unreadable assertion in that case.
+            return
+        }
+        #expect(model.videoController.player === originalPlayer)
+    }
+
+    @Test("Failed folder open reloads video when it closed an open Rename prompt (T190)")
+    func failedFolderOpenReloadsVideoAfterClosingRename() async throws {
+        let (tree, model) = try setUp()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let videoURL = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
+        model.selectEntry(at: videoIndex)
+        #expect(model.videoController.player != nil)
+
+        model.requestRename()
+        #expect(model.isRenamePresented)
+        #expect(model.videoController.player == nil)
+
+        let missingFolder = tree.parent.appendingPathComponent("DoesNotExist")
+        let opened = model.openFolder(url: missingFolder, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        #expect(!opened)
+        #expect(!model.isRenamePresented)
+        #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
+        #expect(model.videoController.player != nil)
+        #expect(model.diagnosticMessage == LocalizedStrings.message(for: .sandboxAccessDenied, locale: model.settings.locale))
+    }
+
+    @Test("Failed damaged archive open reloads video when it closed an open Rename prompt (T190)")
+    func damagedArchiveOpenReloadsVideoAfterClosingRename() async throws {
+        let (tree, gate, model, _) = try waiting(damaged: true)
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let videoURL = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
+        model.selectEntry(at: videoIndex)
+        #expect(model.videoController.player != nil)
+
+        model.requestRename()
+        #expect(model.isRenamePresented)
+        #expect(model.videoController.player == nil)
+
+        let archiveB = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+        gate.open()
+        await model.openContainer(archiveB, origin: .user)
+        #expect(!model.isRenamePresented)
+        #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
+        #expect(model.videoController.player != nil)
+        #expect(model.diagnosticMessage == model.localized("error.archiveCorrupt"))
+    }
+
+    @Test("A cancelled opening does not touch the video that is shown again meanwhile (T190)")
+    func cancelledOpeningKeepsPausedVideo() async throws {
+        let (tree, gate, model, _) = try waiting()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        _ = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        let index = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
+        model.selectEntry(at: index)
+        model.requestRename()
+        let archive = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+        let opening = Task { await model.openContainer(archive, origin: .user) }
+        #expect(await waitUntil { gate.waitingCount == 1 })
+        model.selectEntry(at: index == 0 ? 1 : 0)
+        model.selectEntry(at: index)
+        if model.videoController.isPlaying { model.videoController.togglePlayPause() }
+        let player = try #require(model.videoController.player)
+        model.cancelArchiveOpening()
+        #expect(model.videoController.player === player && !model.videoController.isPlaying)
+        gate.open()
+        _ = await opening.value
+    }
+
+    @Test("The video stays when Move to Trash is refused, without the question and after it (T190)", arguments: [false, true])
+    func refusedTrashKeepsVideo(asks: Bool) async throws {
+        let (tree, gate, model, trash) = try waiting()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        gate.open()
+        _ = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        model.selectEntry(at: try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" }))
+        model.settings.confirmBeforeTrash = asks
+        var opening: Task<Void, Never>?
+        if asks {
+            model.requestMoveToTrash()
+            #expect(model.trashConfirmation != nil)
+            #expect(model.context.fileLock.acquire(by: UUID()))  // another window works now
+            model.confirmMoveToTrash()
+        } else {
+            gate.close()
+            let archive = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+            opening = Task { _ = await model.openContainer(archive, origin: .user) }
+            #expect(await waitUntil { gate.waitingCount == 1 })
+            model.requestMoveToTrash()
+        }
+        let message = model.diagnosticMessage
+        #expect(message != nil && trash.trashedNames.isEmpty)
+        #expect(model.session.currentEntry?.id == "clip.mp4" && model.videoController.player != nil)
+        model.cancelArchiveOpening()
+        gate.open()
+        await opening?.value
+    }
+
+    enum EndOfOpening: CaseIterable, Sendable { case newFolderPrompt, trashPrompt, renamePrompt, failedFolder, nothingOpening }
+
+    @Test("The video that Rename put away returns when a prompt or a failed opening ends the opening that followed (T190)",
+          arguments: EndOfOpening.allCases)
+    func videoReturnsAfterEndedOpening(by end: EndOfOpening) async throws {
+        let (tree, gate, model, _) = try waiting()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        _ = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        model.selectEntry(at: try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" }))
+        var opening: Task<Void, Never>?
+        if end != .nothingOpening {
+            model.requestRename()
+            let archive = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+            opening = Task { _ = await model.openContainer(archive, origin: .user) }
+            #expect(await waitUntil { gate.waitingCount == 1 })
+        }
+        switch end {
+        case .newFolderPrompt:
+            model.requestNewFolderFromSelection(model.browserItems.filter { $0.entry != nil })
+            #expect(model.newFolderPrompt != nil && !model.videoController.isPlaying)
+            model.cancelNewFolderPrompt()
+        case .trashPrompt, .nothingOpening:
+            model.requestMoveToTrash()
+            #expect(model.trashConfirmation != nil && model.videoController.player == nil)
+            model.cancelTrashConfirmation()
+        case .renamePrompt:
+            model.requestRename()
+            #expect(model.isRenamePresented && model.videoController.player == nil)
+            model.cancelRename()
+        case .failedFolder:
+            #expect(!model.openFolder(url: tree.parent.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: false,
+                                      authorizedParentRoot: tree.parent))
+        }
+        #expect(!model.isOpeningArchive && model.videoController.player != nil)
+        gate.open()
+        await opening?.value
+        #expect(model.session.currentEntry?.id == "clip.mp4" && model.videoController.player != nil)
+    }
+
+    @Test("Cancelling a slow archive open or password prompt reloads video when it closed Rename (T190)")
+    func cancellingArchiveOpenReloadsVideoAfterClosingRename() async throws {
+        let (tree, gate, model, _) = try waiting()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let videoURL = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
+        model.selectEntry(at: videoIndex)
+        #expect(model.videoController.player != nil)
+
+        // 1. Cancel slow archive open
+        model.requestRename()
+        #expect(model.isRenamePresented)
+        #expect(model.videoController.player == nil)
+
+        let archiveB = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+        let opening = Task { await model.openContainer(archiveB, origin: .user) }
+        #expect(await waitUntil { gate.waitingCount == 1 })
+        model.cancelArchiveOpening()
+        gate.open()
+        await opening.value
+        #expect(!model.isRenamePresented)
+        #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
+        #expect(model.videoController.player != nil)
+
+        // 2. Cancel password prompt on encrypted archive
+        model.requestRename()
+        #expect(model.isRenamePresented)
+        #expect(model.videoController.player == nil)
+
+        let archiveC = try #require(ContainerLocation.archive(tree.archiveC, authorizedRoot: tree.parent))
+        await model.openContainer(archiveC, origin: .user)
+        #expect(model.isArchivePasswordPresented)
+        await model.cancelArchivePasswordAndRestore()
+        #expect(!model.isArchivePasswordPresented)
+        #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
+        #expect(model.videoController.player != nil)
+    }
 }
 
 @Suite("017 Gallery key map (T027, Q18)")
