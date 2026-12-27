@@ -2,12 +2,12 @@
 
 # ImageViewer Roadmap, Analysis & Research Record
 
-> Last updated: `2026-12-26` (`main` @ `382f7d9`, Constitution `v8.0.0`)
+> Last updated: `2026-12-27` (`main` @ `000f571`, Constitution `v8.0.0`)
 > Durable reference restoring project status, verified research findings, and deferred milestones across sessions.
 
 ---
 
-## 1. Completed & Merged Milestones (`main` @ `382f7d9`)
+## 1. Completed & Merged Milestones (`main` @ `000f571`)
 
 | Feature | PR / Commit | Summary |
 |---------|-------------|---------|
@@ -23,8 +23,9 @@
 | `016-video-media` | PR #18 (`a733ea0`) | Native `.mp4`/`.mov`/`.m4v` thumbnails (`image(at:)`) & inline playback (muted autoplay + loop), context `Space`, `⌘O` archive routing fix |
 | `017-flowvision-ui-ux-parity` | PR #21 (`463f114`) | Unified toolbar, `Justified` rows, sidebar, `⌘F` filter, continuous traversal of folders and archives (details in section 2) |
 | `018-gestures-and-view-locks` | PR #23 (`df48323`), #24 (`b192240`), #25 (`d7eab86`), #26 (`54f397b`) | Minimum OS `macOS 26`, hold-to-zoom, rotation and zoom locks, right-drag gestures, wheel and edge-click options, browser multi-select and batches, New Folder from Selection, Show Info |
-| `019-tabs-and-vision-tools` | PR #31 (`480452a`), #33 (`62f6b06`), #35 (`b72d5aa`), #36 (`f64e209`), #38 (`c9b8b1c`), #39 (`ae61aa1`), #40 (`8193d6c`), #41 (`7c04597`), #42 (`c7962d9`), #43 (`1d73ef7`), #46 (`9cf3ca2`), #44 (`d309ddd`), #47 (`6b93587`), #49 (`5309fb1`), #50 (`1a8a95c`), #52 (`382f7d9`) | Independent windows, tabs and restoring windows, Always on Top, `Vision` text and QR recognition, checks divided with the local full run, minimum OS `macOS 27`, locations that cannot be read, release `2.0.0-alpha.1`, corrected commands and notices while a prompt is open, the checks that decide about a merge moved to the development Mac, nothing goes on behind an open prompt, minimum OS `macOS 27.3` and the named target Macs, commands that build and check the release file, corrected messages, waiting tabs, damaged lists, and recognition, the Mac mini (M1) as a target that decides about the time and memory limits |
-| `020-two-page-spread-view` | PR #45 (`4fd5100`) | Two-page view for wide screens: one page, two pages, or two pages only in a wide window, reading direction (from the left or the right), shifting by one page (`⌥⌘P`), one page alone for videos, moving images, and wide images |
+| `019-tabs-and-vision-tools` | PR #31 (`480452a`), #33 (`62f6b06`), #35 (`b72d5aa`), #36 (`f64e209`), #38 (`c9b8b1c`), #39 (`ae61aa1`), #40 (`8193d6c`), #41 (`7c04597`), #42 (`c7962d9`), #43 (`1d73ef7`), #46 (`9cf3ca2`), #44 (`d309ddd`), #47 (`6b93587`), #49 (`5309fb1`), #50 (`1a8a95c`), #52 (`382f7d9`), #53 (`fe2c13f`), #55 (`aa17108`), #56 (`1a0f351`), #57 (`ea0963a`), #58 (`000f571`) | Independent windows, tabs and window restore, always on top, `Vision` text and QR recognition, division of local full checks, minimum OS `macOS 27.3`, release build/check commands, Mac mini (M1) added as target Mac, private folder exclusion (`T180`), launch-app guard and defense-in-depth hardening (`T151`/`T178`), Open decisions `O2`–`O9` fixes, deferred tab restore meeting M1 `500 ms` limit, window/tab close, tab bar, and video restore fixes (`T181`–`T190`) |
+| `020-two-page-spread-view` | PR #45 (`4fd5100`), #55 (`aa17108`) | Two-page spread view for wide screens: single page, two pages, two pages only when wide, reading direction (from left or right), shift by one page (`⌥⌘P`), solo display for videos, animated images, and wide images; PR #55 fixed 7 spread defects (`T179`) |
+| `021-archive-gif-and-webp-webm` | PR #54 (`258dcd3`) | Fixed animated image playback (GIF, WebP, etc., including encrypted archives) inside `.zip`/`.cbz`, strict WebP container header validation, last-frame retention on corrupt trailing frames, and current-frame text/QR recognition |
 
 ---
 
@@ -51,14 +52,19 @@
 
 > Renumbered from `020-release-hardening` and `021-perf-harness` to `024` and `025` to avoid colliding with merged `020-two-page-spread-view` and `021-archive-gif-and-webp-webm`, while keeping `022`/`023` reserved for WebM and Korean subtitles.
 
-1. **`024-release-hardening` — Signing, Notarization & Manual Acceptance** (formerly `020-release-hardening`)
+1. **`022-webm-hardware-playback` — `.webm` Hardware-Accelerated Playback (planned)**
+   - Explore and implement `.webm` video playback using Apple Silicon hardware decoding
+2. **`023` — Korean Subtitle Handling (reserved)**
+   - Evaluate video subtitle display and Korean subtitle encoding/rendering quality
+3. **`024-release-hardening` — Signing, Notarization & Manual Acceptance** (formerly `020-release-hardening`)
    - Developer ID signing & Apple notarization (persistent cross-rebuild bookmarks)
    - Physical HDR/EDR hardware brightness verification
    - Real `JXL`/`EXR`/`PSD`/`DDS`/`HDR`/video fixture visual verification
    - Manual desktop checks: Finder `Reveal`, sandboxed `NSOpenPanel`, cross-app `Cmd+V`, `AXUIElement`/VoiceOver
-2. **`025-perf-harness` — Apple Silicon Benchmark Harness** (formerly `021-perf-harness`)
+4. **`025-perf-harness` — Apple Silicon Benchmark Harness** (formerly `021-perf-harness`)
    - Automated measurement for 10,000-file first image `<= 1 s`, control latency `<= 100 ms`, memory target `<= 470 MB`
-3. **Deferred / `Unavailable` Formats**
+5. **Deferred / `Unavailable` Formats**
+   - `.webm` (unavailable until `022`)
    - `.7z`, `.rar` extended archives (requires GPLv3/security audit & dependency decision)
    - `.pcx`, `.mkv`, `.avi` non-native formats
    - `iOS` (excluded under Constitution `v4.4.0`)
