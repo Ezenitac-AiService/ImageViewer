@@ -5,7 +5,7 @@
 - Code, tests, and doc comments are written in English. The constitution, the specifications, the plans, and the settings of the agents (`.agents/`, `.claude/`, `.specify/`, `specs/`) stay on the Mac of the maintainer and are not published here. The versions of the constitution and the numbers of the specifications in these documents refer to them.
 - User-facing replies, Git commit messages, and default root docs are Korean, paired with synchronized `*.en.md` files.
 - **TDD mandatory**: Write failing tests first before minimal implementation (zero external Swift packages in milestone 1).
-- **Active target**: Apple Silicon `arm64` **`macOS 27.3+`**. `macOS 27.2` and earlier are not supported (Constitution `v8.0.0`). The targets are the MacBook Pro 14-inch (M5), the MacBook Air (M5), the MacBook Neo, and the Mac mini (M1). From the next release on, every release is checked on the MacBook Pro and the Mac mini, the MacBook Neo is checked only when it is available, and nothing is checked on a MacBook Air. A fault that appears only on a Mac that is no target is answered and closed, and code only for that Mac is not added. A security report is judged by the code, whatever Mac it comes from. `Linux`, `Android`, Intel `x86_64`, and `Windows` are retired.
+- **Active target**: Apple Silicon `arm64` **`macOS 27.3+`**. `macOS 27.2` and earlier are not supported (Constitution `v8.0.0`). The targets are the MacBook Pro 14-inch (M5), the MacBook Air (M5), the MacBook Neo, and the Mac mini (M1). Every release is checked on the MacBook Pro and the Mac mini, the MacBook Neo is checked only when it is available, and nothing is checked on a MacBook Air. A fault that appears only on a Mac that is no target is answered and closed, and code only for that Mac is not added. A security report is judged by the code, whatever Mac it comes from. `Linux`, `Android`, Intel `x86_64`, and `Windows` are retired.
 - **The full run on the development Mac decides about a merge** (Constitution `v8.0.0`). The last commit of a PR has to pass the full run on the development Mac of the maintainer and to carry the `Local Full Run` sign-off. See "Review and merge" below.
 
 ## What contributors do
@@ -49,6 +49,37 @@ As soon as its commit is on a branch of this repository, its workflows run with 
    git push origin <SHA of the commit you read>:refs/heads/<name of a new branch>
    git switch --detach <SHA of the commit you read>
    ```
+
+## Release (maintainer)
+
+In this order. When something has to be corrected before the tag is pushed, correct it by a PR and start again at step 3. When it shows up after the tag was pushed, delete the draft and start again at step 2 **with a new version number**. A pushed tag is never moved or used again.
+
+1. **Decide the version.** Start when every change that belongs into this release has merged.
+2. **Open a PR that prepares it.** It changes the changelogs in both languages (the version, the date of the release, the date and the versions of the constitution in the modification notice, and the known limits), the dates of modification in `NOTICE`, the default version in `packaging/macos/package-macos.sh`, the version in the README and in the form for bug reports, the roadmap, the capabilities, and the release notes (`packaging/release-notes.md.in`). It changes a script, so it needs a review and a full run.
+3. **Check the merged commit on `main` again.** First see that the development Mac and the checked Macs use the newest `macOS 27`: after a later change of macOS or Xcode these checks are due again. The merge gives the commit another number, so `--documents` is not enough. Run these two one after the other.
+   ```bash
+   python3 packaging/verify/local-check.py --sign-off
+   python3 packaging/verify/release-build.py --try <version>
+   ```
+   Check the time and memory limits and the start of the app for the same commit on the Mac mini (M1), and on the MacBook Neo when it is available. It starts only with the power adapter connected and other apps closed. Fill in the second part of the record that it prints (such as the memory with 10 tabs) by hand in the packaged app. The record goes as a comment into the PR of step 2 and is not committed to this repository.
+   ```bash
+   python3 packaging/verify/limits-check.py
+   ```
+4. **Look at the settings.** Immutable releases are on in the repository, and the results of code scanning and of the Dependabot alerts were looked at, if they are on.
+5. **The maintainer pushes the tag.** It names exactly the commit that passed all of step 3, given by its number (SHA). The release command does not know the result of the time and memory limits. Push it on the date in the changelog. With another date the changelog is corrected first.
+6. **Build the files and the draft on the development Mac.** Do it in a folder with the commit of the tag checked out, and leave this folder as it is until step 8.
+   ```bash
+   python3 packaging/verify/release-build.py v<version>
+   ```
+7. **Check the files of the draft.** On the MacBook Pro and the Mac mini, and on the MacBook Neo when it is available, download all files of the draft with a browser into a new folder, and compare them there with `shasum -a 256 -c SHA256SUMS.txt`. Then check out the commit of the tag and run the command below in a terminal. On the Mac mini, before that, open the app as the [First Launch Guide](docs/FIRST_LAUNCH.en.md) says, see that a picture appears, and quit with `⌘Q`.
+   ```bash
+   python3 packaging/verify/release-check.py <folder of the files>
+   ```
+8. **Add the records to the draft.** The command of step 7 writes a `launch-verification-*.json` into the folder of the files. Collect the records of all Macs, with their names unchanged, in one folder on the development Mac, and run the command below in the folder of step 6. Use `--neo-not-checked` only when no check was made on the MacBook Neo, never when one failed there.
+   ```bash
+   python3 packaging/verify/release-build.py v<version> --add-records <folder of the records>
+   ```
+9. **The maintainer publishes**, only after the command of step 8 has ended without an error. After `REFUSED` or `FAIL` nobody publishes. The files cannot be corrected once they are published. No command and no agent publishes.
 
 ## What GitHub does
 

@@ -4,7 +4,7 @@
 
 ![ImageViewer app icon and horizontal banner on a dark slate-indigo background](docs/assets/github-banner.png)
 
-`macOS 27.3+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.1`
+`macOS 27.3+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.2`
 
 A fast, secure native Apple Silicon macOS viewer for images, comic archives, and videos.
 
@@ -30,7 +30,7 @@ See [Capabilities](docs/CAPABILITIES.en.md) for the complete supported-format ma
 | :--- | :--- | :--- |
 | **Navigation** | `⌘G` | Toggle single image / Grid & Waterfall browser |
 | **Navigation** | `⌘F` | Live browser filter (name, tags, type) |
-| **Navigation** | `←` / `→` | Previous / next media item |
+| **Navigation** | `←` / `→`, `↑` / `↓` | Previous / next media item (`↑` / `↓` move a zoomed image) |
 | **Navigation** | `⌥←` / `⌥→` | Previous / next sibling folder (mouse side buttons supported) |
 | **View** | `Space` | Play/pause video or toggle image slideshow |
 | **View** | `⌘L` / `⌘I` | Toggle sidebar / Info HUD |
@@ -47,7 +47,7 @@ See [Capabilities](docs/CAPABILITIES.en.md) for the complete supported-format ma
 ### Requirements & Platforms
 
 - **Supported**: Apple Silicon (`arm64`), **macOS 27.3 or later**, Swift 6.4+ toolchain (Xcode or Command Line Tools)
-- **Target Macs**: MacBook Pro 14-inch (M5), MacBook Air (M5), MacBook Neo, and Mac mini (M1). The app is developed on the MacBook Pro and, from the next release on, checked on the MacBook Pro and the Mac mini (`2.0.0-alpha.1` was checked on the MacBook Pro and the MacBook Neo). The MacBook Neo is checked only when it is available, and the release notes say whether it was. Nothing is checked on a MacBook Air. It can be installed on other Macs with Apple Silicon and `macOS 27.3`, but is not checked there.
+- **Target Macs**: MacBook Pro 14-inch (M5), MacBook Air (M5), MacBook Neo, and Mac mini (M1). The app is developed on the MacBook Pro and checked on the MacBook Pro and the Mac mini. The MacBook Neo is checked only when it is available, and the release notes say whether it was. Nothing is checked on a MacBook Air. It can be installed on other Macs with Apple Silicon and `macOS 27.3`, but is not checked there.
 - **Faults on another Mac**: A fault that also appears on one of the target Macs is handled; otherwise the report is answered and closed. A security report is judged by the code, whatever Mac it comes from ([Security Policy](SECURITY.en.md)).
 - **`macOS 27.0`–`27.2`**: Not supported, because the app opens images from strangers and Apple corrected vulnerabilities in reading images in 27.2 and 27.3. An update of `macOS` is recommended. Without it you can keep `2.0.0-alpha.1`, the last release that supported them, but the vulnerabilities stay.
 - **Excluded / Unsupported**: `macOS 26 Tahoe` and earlier, `iOS` (currently unsupported), `Linux`, `Android`, Intel `x86_64`, and `Windows`
