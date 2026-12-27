@@ -29,6 +29,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2
 - Messages went away for reasons that had nothing to do with them. When a picture that was still loading appeared or the slideshow went on, the message of a failed file action was lost, so you could miss that a copy had left files behind. A message now stays until you open another picture, use another command, or press its close button.
 - The error of a damaged picture that was deleted in another tab stayed over the next picture.
 - In fullscreen no message could be seen while the toolbar was hidden. The text is also easier to read, a button closes the message, and VoiceOver reads it.
+- In fullscreen the toolbar disappeared when the pointer went up to the menu bar. It now moves down with the menu bar and the title bar of the window, stays visible, and can be used.
 - A tab that waits for its location did not say what it waits for. It now names the location on screen and for VoiceOver.
 - Paths with Korean letters or spaces could appear whole in a message, and a file name with characters that turn the order of the text around looked like another name.
 - A damaged list of saved windows and tabs could end the app at every start or hold it for a long time.

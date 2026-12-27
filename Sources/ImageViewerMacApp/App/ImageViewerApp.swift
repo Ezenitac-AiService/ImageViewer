@@ -70,13 +70,19 @@ public final class MacViewerModel: ObservableObject {
             if !isFullscreen {
                 isTopHovering = false
                 isTopToolbarHovering = false
+                topChrome = .init()
             }
         }
     }
     @Published public var isTopHovering: Bool = false
     @Published public var isTopToolbarHovering: Bool = false
+    /// Kept by `followTopChrome` while the toolbar is shown in fullscreen.
+    @Published var topChrome = FullscreenTopChrome()
+    var topChromeTask: Task<Void, Never>?
+    /// Tests set their own.
+    lazy var readTopChrome: @MainActor () -> FullscreenTopChrome? = { [weak self] in FullscreenTopChrome(window: self?.window) }
     public var shouldShowTopChrome: Bool {
-        !isFullscreen || isTopHovering || isTopToolbarHovering
+        !isFullscreen || isTopHovering || isTopToolbarHovering || topChrome.isPointerAtTop || topChrome.covered > 0
     }
     @Published public var isBottomHovering: Bool = false
     @Published public var isDropTargeted: Bool = false
@@ -1745,6 +1751,13 @@ public struct MainViewerView: View {
                             MessageBarView(model: model, text: diagnostic, floats: false)
                         }
                     }
+                    // Down by what the title bar covers, over the picture, which keeps its place and size (`019` T197).
+                    .padding(.top, model.topChrome.covered)
+                    .background(alignment: .top) {
+                        Rectangle().fill(.bar).frame(height: model.topChrome.covered)
+                    }
+                    .padding(.bottom, -model.topChrome.covered)
+                    .zIndex(1)
                     .onHover { hovering in
                         if model.isFullscreen {
                             model.isTopToolbarHovering = hovering
@@ -1907,10 +1920,11 @@ public struct MainViewerView: View {
                 // 12 pt top-edge hover zone anchored at y = 0 in fullscreen (`FR-002`, `T036`, `O4`).
                 if model.isFullscreen {
                     Color.clear
-                        .frame(height: 12)
+                        .frame(height: FullscreenTopChrome.hoverHeight)
                         .contentShape(Rectangle())
                         .onHover { hovering in
                             model.isTopHovering = hovering
+                            model.followTopChrome()
                         }
                 }
             }

@@ -1,0 +1,165 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import ImageViewerCore
+@testable import ImageViewerMacApp
+
+@Suite("Toolbar in fullscreen beside the menu bar (019 T197)", .serialized)
+@MainActor
+struct FullscreenTopChromeTests {
+    /// Measured on a MacBook Pro 14 (M5) with a real pointer: the window lies below the notch, the menu bar beside it.
+    private static let notched = CGRect(x: 0, y: 0, width: 1512, height: 982)
+
+    @Test("The pointer counts as at the top in the hover zone and above the content, also when it jumps over the zone", arguments: [
+        (936, false), (937, true), (949, true), (950, true), (982, true),
+    ] as [(CGFloat, Bool)])
+    func pointerWithNotch(y: CGFloat, isAtTop: Bool) {
+        let content = CGRect(x: 0, y: 0, width: 1512, height: 949)
+        let bar = CGRect(x: 0, y: 949, width: 1512, height: 32)
+        #expect(FullscreenTopChrome(pointer: CGPoint(x: 439, y: y), content: content, screen: Self.notched, titleBar: bar) == .init(isPointerAtTop: isAtTop, covered: 0))
+    }
+
+    @Test("The title bar covers what it reaches into the content: moving, down, with tabs, and without a notch", arguments: [
+        (CGRect(x: 0, y: 0, width: 1512, height: 949), CGRect(x: 0, y: 934, width: 1512, height: 32), 15),
+        (CGRect(x: 0, y: 0, width: 1512, height: 949), CGRect(x: 0, y: 917, width: 1512, height: 32), 32),
+        (CGRect(x: 0, y: 0, width: 1512, height: 913), CGRect(x: 0, y: 881, width: 1512, height: 68), 32),
+        (CGRect(x: 0, y: 0, width: 1512, height: 982), CGRect(x: 0, y: 926, width: 1512, height: 32), 56),
+    ] as [(CGRect, CGRect, CGFloat)])
+    func covered(content: CGRect, titleBar: CGRect, covered: CGFloat) {
+        let chrome = FullscreenTopChrome(pointer: CGPoint(x: 400, y: 800), content: content, screen: Self.notched, titleBar: titleBar)
+        #expect(chrome == .init(isPointerAtTop: false, covered: covered))
+    }
+
+    @Test("A pointer on another display is not at the top")
+    func otherDisplay() {
+        let content = CGRect(x: 0, y: 0, width: 1512, height: 949)
+        for pointer in [CGPoint(x: 700, y: 1_200), CGPoint(x: 1_700, y: 960), CGPoint(x: -5, y: 960)] {
+            #expect(!FullscreenTopChrome(pointer: pointer, content: content, screen: Self.notched, titleBar: nil).isPointerAtTop)
+        }
+    }
+
+    @Test("The title bar of a window is found, with and without tabs, and covers nothing outside fullscreen")
+    func titleBarOfWindow() throws {
+        let windows = [OffscreenWindow(), OffscreenWindow()]
+        defer { for window in windows { window.close() } }
+        for window in windows { window.isReleasedWhenClosed = false; window.tabbingIdentifier = ViewerWindowController.tabbingIdentifier }
+        for tabs in [false, true] {
+            if tabs { windows[0].addTabbedWindow(windows[1], ordered: .above) }
+            let window = windows[0]
+            let bar = try #require(FullscreenTopChrome.titleBar(of: window))
+            #expect(bar.width == window.frame.width && bar.maxY == window.frame.maxY && bar.minY == window.convertToScreen(window.contentLayoutRect).maxY, "\(bar)")
+        }
+    }
+
+    // MARK: The toolbar follows
+
+    /// What the window reports, changed by a test while the model goes on reading it.
+    @MainActor private final class Report {
+        var now: FullscreenTopChrome?
+        init(_ now: FullscreenTopChrome?) { self.now = now }
+    }
+
+    private func inFullscreen(_ body: @MainActor (MacViewerModel, SessionFixture) async throws -> Void) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = MacViewerModel(context: f.context)
+        model.openFolder(url: f.a, persistBookmark: false)
+        await model.decodeTask?.value
+        model.isFullscreen = true
+        try await body(model, f)
+    }
+
+    @Test("The toolbar stays while the pointer goes to the menu bar and back, moves with the title bar, and goes with it")
+    func follows() async throws {
+        try await inFullscreen { model, _ in
+            let report = Report(.init(isPointerAtTop: true))
+            model.readTopChrome = { report.now }
+            model.isTopHovering = true
+            model.followTopChrome()
+            #expect(model.shouldShowTopChrome)
+
+            model.isTopHovering = false  // the pointer is in the menu bar, outside the window
+            #expect(model.shouldShowTopChrome)
+            report.now?.covered = 32
+            #expect(await waitUntil { model.topChrome.covered == 32 })
+
+            report.now?.isPointerAtTop = false  // over the title bar, on the way back to the toolbar
+            #expect(await waitUntil { !model.topChrome.isPointerAtTop })
+            #expect(model.shouldShowTopChrome)
+
+            report.now?.covered = 0
+            #expect(await waitUntil { !model.shouldShowTopChrome })
+            #expect(await waitUntil { model.topChromeTask == nil }, "it goes on looking")
+        }
+    }
+
+    @Test("A pointer that jumps into the menu bar shows the toolbar without touching the top of the window")
+    func jump() async throws {
+        try await inFullscreen { model, _ in
+            model.readTopChrome = { .init(isPointerAtTop: false) }
+            model.followTopChrome()
+            #expect(!model.shouldShowTopChrome && model.topChromeTask == nil)
+            model.readTopChrome = { .init(isPointerAtTop: true) }
+            model.followTopChrome()
+            #expect(model.shouldShowTopChrome)
+            model.isFullscreen = false
+            #expect(model.topChrome == .init())
+        }
+    }
+
+    @Test("A window, a hidden tab, and a window on another Space follow nothing")
+    func notInFront() async throws {
+        try await inFullscreen { model, _ in
+            let report = Report(.init(isPointerAtTop: true, covered: 32))
+            model.readTopChrome = { report.now }
+            model.followTopChrome()
+            #expect(model.topChrome.covered == 32)
+            report.now = nil
+            #expect(await waitUntil { !model.shouldShowTopChrome && model.topChromeTask == nil })
+            report.now = .init(isPointerAtTop: true, covered: 32)
+            model.isTabHidden = true
+            model.followTopChrome()
+            #expect(!model.shouldShowTopChrome)
+            model.isTabHidden = false
+            model.isFullscreen = false
+            model.followTopChrome()
+            #expect(model.topChrome == .init())
+        }
+    }
+
+    @Test("Under the title bar the toolbar moves down by as much, over the picture, which keeps its place")
+    func layout() async throws {
+        try await inFullscreen { model, _ in
+            model.readTopChrome = { model.topChrome }
+            model.topChrome = .init(isPointerAtTop: true, covered: 0)
+            let size = CGSize(width: 1_280, height: 700)
+            let hosted = Hosted(MainViewerView(model: model), size: size)
+            defer { hosted.window.close() }
+            try await AccessibilityTree.enabled {
+                let name = model.localized("toolbar.sidebar")
+                @MainActor func sidebarButton() async throws -> CGRect {
+                    await hosted.layout()
+                    let button = AccessibilityTree.elements(in: hosted.host).first { $0.label == name }
+                    return try #require(button?.frame)
+                }
+                /// Where the picture begins to get the clicks, from the top.
+                @MainActor func pictureTop() -> CGFloat? {
+                    stride(from: 1, to: size.height, by: 1).first { y in
+                        let point = CGPoint(x: size.width / 2, y: hosted.host.isFlipped ? y : size.height - y)
+                        let hit = hosted.host.hitTest(hosted.host.convert(point, to: hosted.host.superview))
+                        return sequence(first: hit, next: { $0?.superview }).prefix { $0 != nil }.contains { $0 is CanvasHostNSView }
+                    }
+                }
+                let before = try await sidebarButton()
+                let pictureBefore = try #require(pictureTop())
+                let canvas = model.canvasViewportSize
+                try #require(before.height > 0 && canvas.height > 0)
+                model.topChrome.covered = 32
+                let after = try await sidebarButton()
+                #expect(abs((before.minY - after.minY) - 32) < 1, "\(before) \(after)")
+                #expect(model.canvasViewportSize == canvas)
+                #expect(try #require(pictureTop()) == pictureBefore + 32, "the part over the picture takes the clicks, not the picture")
+            }
+        }
+    }
+}

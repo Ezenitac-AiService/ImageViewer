@@ -49,6 +49,8 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         // Fullscreen cursor auto-hide restarts its 2 s idle timer on every movement (R11).
         moveMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .keyDown, .leftMouseDown, .scrollWheel]) { [weak self] event in
             self?.refreshCursorHider()
+            // The menu bar belongs to no window, and a fast pointer gets there without touching the top edge (`019` T197).
+            if event.type == .mouseMoved { self?.coordinator.front.model?.followTopChrome() }
             guard let model = self?.coordinator.model(for: event.window) else { return event }
             // FR-005: a key other than the confirming `←`/`→`, or a click, disarms the boundary hint.
             if event.type == .leftMouseDown {
