@@ -162,4 +162,48 @@ struct FullscreenTopChromeTests {
             }
         }
     }
+    @Test("The toolbar comes over the picture, which keeps its size; the thumbnails make room as before", arguments: [BrowserViewMode.singleImage, .browser])
+    func pictureKeepsItsSize(mode: BrowserViewMode) async throws {
+        try await inFullscreen { model, _ in
+            model.viewMode = mode
+            model.readTopChrome = { model.topChrome }
+            let hosted = Hosted(MainViewerView(model: model), size: CGSize(width: 1_280, height: 700))
+            defer { hosted.window.close() }
+            await hosted.layout()
+            let hidden = model.canvasViewportSize
+            try #require(hidden.height > 0 && !model.shouldShowTopChrome)
+            model.topChrome.isPointerAtTop = true
+            await hosted.layout()
+            let shown = model.canvasViewportSize
+            #expect(mode == .singleImage ? shown == hidden : shown.height <= hidden.height - UnifiedToolbarView.height, "\(hidden) \(shown)")
+        }
+    }
+    @Test("The lock indicator, with the Info HUD below it, goes below the toolbar, also when the title bar is down, and back up again")
+    func statusStaysReadable() async throws {
+        try await inFullscreen { model, _ in
+            model.toggleZoomLock()
+            model.readTopChrome = { model.topChrome }
+            let hosted = Hosted(MainViewerView(model: model), size: CGSize(width: 1_280, height: 700))
+            defer { hosted.window.close() }
+            try await AccessibilityTree.enabled {
+                let (lock, button) = (try #require(model.viewLockIndicatorText), model.localized("toolbar.sidebar"))
+                /// The top of the indicator and the bottom of the toolbar button, on the screen, where up is more.
+                @MainActor func edges() async throws -> (status: CGFloat, button: CGFloat?) {
+                    await hosted.layout()
+                    let elements = AccessibilityTree.elements(in: hosted.host)
+                    let status = elements.first { $0.label == lock }?.frame
+                    return (try #require(status).maxY, elements.first { $0.label == button }?.frame?.minY)
+                }
+                let alone = try await edges()
+                #expect(alone.button == nil)
+                for covered in [0, 32] as [CGFloat] {
+                    model.topChrome = .init(isPointerAtTop: true, covered: covered)
+                    let shown = try await edges()
+                    #expect(shown.status < (try #require(shown.button)), "\(covered): \(shown)")
+                }
+                model.topChrome = .init()
+                #expect(try await edges().status == alone.status)
+            }
+        }
+    }
 }

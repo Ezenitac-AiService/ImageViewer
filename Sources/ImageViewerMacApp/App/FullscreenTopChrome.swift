@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// What macOS puts over the top of a fullscreen window. With the pointer at the top of the screen the menu bar comes,
 /// which takes the pointer out of the window on a display with a notch, and then the title bar moves down over the
@@ -57,5 +58,29 @@ extension MacViewerModel {
         let now = isFullscreen && !isTabHidden ? readTopChrome() : nil
         if topChrome != now ?? .init() { topChrome = now ?? .init() }
         return now != nil && shouldShowTopChrome
+    }
+}
+
+/// Gives the bars at the top less room than they are high. The rest of them lies over what comes below.
+struct TopChromeLayout: Layout {
+    enum Room: Equatable {
+        case all, none
+        case without(CGFloat)
+    }
+
+    var room: Room
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard var size = subviews.first?.sizeThatFits(proposal) else { return .zero }
+        switch room {
+        case .all: break
+        case .none: size.height = 0
+        case .without(let covered): size.height = max(0, size.height - covered)
+        }
+        return size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: proposal)
     }
 }
