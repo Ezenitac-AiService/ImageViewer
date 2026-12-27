@@ -443,7 +443,10 @@ extension WindowCoordinator {
         }
         for tab in tabs where !fronts.contains(where: { $0.windowID == tab.windowID }) { rememberClosed(tab.place) }
         pending.remaining.removeAll(where: isGivenUp)
-        guard pending.remaining.isEmpty else { return pendingDeferredTabs = pending }
+        guard pending.remaining.isEmpty else {
+            pendingDeferredTabs = pending
+            return
+        }
         pending.surfaceObserver?.cancel()
         pending.fallbackTask?.cancel()
         pending.dripTask?.cancel()
