@@ -40,6 +40,11 @@ final class WindowFixture {
         #expect(NSApplication.shared.sendAction(try #require(button.action), to: button.target, from: button))
     }
 
+    /// Close Window (`⇧⌘W`): the item of macOS sends this action to the window, not `performClose:`.
+    func chooseCloseWindow(of window: NSWindow) {
+        #expect(NSApplication.shared.sendAction(Selector(("performCloseTabbedWindowGroup:")), to: window, from: nil))
+    }
+
     /// Waits until the front tab of each window shows its location: it opens once that location has answered (T114).
     func shown() async -> Bool {
         await waitUntil { self.coordinator.sessions.allSatisfy { $0.isTabHidden || $0.madeFor == nil } }

@@ -98,7 +98,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2
 - The folder tree in the sidebar did not change when a folder or archive was created, moved, sent to the Trash, or restored.
 - The window body stayed blank when a folder or file was opened while the app was not running.
 - Renaming a video turned it into an image entry.
-- Cancelling the question whether to move a video to the Trash left the view without the video.
+- The view stayed without the video when moving it to the Trash was cancelled or refused.
 - Wheel zoom from Actual Size (`⌘1`) made the image jump, and the zoom lock did not remember Actual Size or fit.
 - The language setting changed only error messages. Menus, tooltips, prompts, Settings, sizes and dates, and messages already on screen now follow it in every window at once, without a restart. What macOS itself shows keeps the system language: the Open panel, the Services submenu, and the window tiling, Writing Tools, AutoFill, dictation, and emoji items. Finder tag names saved to files also keep the system language.
 - The menu bar had two View menus. They are now one.

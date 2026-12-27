@@ -140,6 +140,8 @@ final class WindowCoordinator {
             for place in places.reversed() { openBackgroundTab(place, behind: controller) }
         }
         controller.onBeforePerformClose = { [weak self] in self?.preparePerformClose($0) }
+        controller.onBeforeWholeWindowCloses = { [weak self] in self?.giveUpWaitingTabs(of: $0) }
+        controller.onBeforeAllWindowsClose = { [weak self] in self?.giveUpAllWaiting() }
         controller.onClose = { [weak self] in self?.didClose($0, record: $1) }
         return controller
     }
@@ -332,11 +334,25 @@ final class WindowCoordinator {
     }
 }
 
-/// Lets the controller tell closing this tab from closing the whole window. AppKit's own `performClose` presses the red
-/// button, which closes the whole window here, so it is not used (`019` T188).
+/// Lets the controller tell closing this tab from closing the whole window or all windows. AppKit's own `performClose`
+/// presses the red button, which closes the whole window here, so it is not used (`019` T188).
 class ViewerWindow: NSWindow {
+    private var controller: ViewerWindowController? { delegate as? ViewerWindowController }
+
     override func performClose(_ sender: Any?) {
-        guard let controller = delegate as? ViewerWindowController else { return super.performClose(sender) }
-        controller.performClose(sender)
+        guard let controller else { return super.performClose(sender) }
+        controller.performClose()
+    }
+
+    /// The action of the item Close Window (`⇧⌘W`) that macOS adds. Its own one does not know the tabs still to come.
+    @objc(performCloseTabbedWindowGroup:) func closeWithAllTabs(_ sender: Any?) {
+        controller?.closeWholeWindow()
+    }
+
+    /// Close All (`⌥⌘W`) reaches the front window before the app, which closes all windows but does not know what is
+    /// still to come.
+    @objc func closeAll(_ sender: Any?) {
+        controller?.onBeforeAllWindowsClose()
+        NSApplication.shared.sendAction(#selector(closeAll(_:)), to: NSApplication.shared, from: sender)
     }
 }

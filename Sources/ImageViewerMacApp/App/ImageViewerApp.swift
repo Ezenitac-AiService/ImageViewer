@@ -767,6 +767,7 @@ public final class MacViewerModel: ObservableObject {
         } else {
             videoController.teardown()
             executeMoveToTrash(target: captured, persistRememberChoice: false)
+            restoreTornDownVideoIfCurrent(captured.entryID)  // when nothing was moved
         }
     }
 
@@ -802,6 +803,7 @@ public final class MacViewerModel: ObservableObject {
         guard let state = trashConfirmation, !isTrashInFlight else { return }
         let persistSuppress = state.rememberChoice
         trashConfirmation = nil
+        defer { restoreTornDownVideoIfCurrent(state.entryID) }  // when nothing was moved
         guard !refuseWhileOthersWork() else { return }
         // Another file may have the name by now (Constitution VII).
         guard promptFiles.paths == [state.url.path], promptFiles.areAllPresent else {

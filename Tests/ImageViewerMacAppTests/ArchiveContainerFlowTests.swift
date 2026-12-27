@@ -667,6 +667,58 @@ struct ArchiveContainerFlowTests {
         #expect(model.diagnosticMessage == model.localized("error.archiveCorrupt"))
     }
 
+    @Test("A cancelled opening does not touch the video that is shown again meanwhile (T190)")
+    func cancelledOpeningKeepsPausedVideo() async throws {
+        let (tree, gate, model, _) = try waiting()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        _ = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        let index = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
+        model.selectEntry(at: index)
+        model.requestRename()
+        let archive = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+        let opening = Task { await model.openContainer(archive, origin: .user) }
+        #expect(await waitUntil { gate.waitingCount == 1 })
+        model.selectEntry(at: index == 0 ? 1 : 0)
+        model.selectEntry(at: index)
+        if model.videoController.isPlaying { model.videoController.togglePlayPause() }
+        let player = try #require(model.videoController.player)
+        model.cancelArchiveOpening()
+        #expect(model.videoController.player === player && !model.videoController.isPlaying)
+        gate.open()
+        _ = await opening.value
+    }
+
+    @Test("The video stays when Move to Trash is refused, without the question and after it (T190)", arguments: [false, true])
+    func refusedTrashKeepsVideo(asks: Bool) async throws {
+        let (tree, gate, model, trash) = try waiting()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        gate.open()
+        _ = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        model.selectEntry(at: try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" }))
+        model.settings.confirmBeforeTrash = asks
+        var opening: Task<Void, Never>?
+        if asks {
+            model.requestMoveToTrash()
+            #expect(model.trashConfirmation != nil)
+            #expect(model.context.fileLock.acquire(by: UUID()))  // another window works now
+            model.confirmMoveToTrash()
+        } else {
+            gate.close()
+            let archive = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
+            opening = Task { _ = await model.openContainer(archive, origin: .user) }
+            #expect(await waitUntil { gate.waitingCount == 1 })
+            model.requestMoveToTrash()
+        }
+        let message = model.diagnosticMessage
+        #expect(message != nil && trash.trashedNames.isEmpty)
+        #expect(model.session.currentEntry?.id == "clip.mp4" && model.videoController.player != nil)
+        model.cancelArchiveOpening()
+        gate.open()
+        await opening?.value
+    }
+
     enum EndOfOpening: CaseIterable, Sendable { case newFolderPrompt, trashPrompt, renamePrompt, failedFolder, nothingOpening }
 
     @Test("The video that Rename put away returns when a prompt or a failed opening ends the opening that followed (T190)",

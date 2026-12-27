@@ -24,15 +24,35 @@ struct ViewerWindowCloseTests {
         #expect(f.coordinator.controllers.count == tabs && f.coordinator.tabGroups.count == 1)
         #expect(host.window is ViewerWindow)
         let item = NSMenuItem(title: "", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        item.keyEquivalentModifierMask = action == .closeWindowItem ? [.command, .shift] : [.command]
         switch action {
         case .closeButton: try f.pressCloseButton(of: host.window)
-        case .closeWindowItem, .closeItem: host.window.performClose(item)
+        case .closeWindowItem: f.chooseCloseWindow(of: host.window)
+        case .closeItem: host.window.performClose(item)
         case .noSender: host.window.performClose(nil)
         }
         let closesAll = action == .closeButton || action == .closeWindowItem
         #expect(f.coordinator.controllers.count == (closesAll ? 0 : tabs - 1))
         #expect(!f.coordinator.controllers.contains { $0 === host })
+    }
+
+    @Test("After the whole window has closed, its tabs return in their order, the front one first (T188)", arguments: [false, true], [3, 12])
+    func wholeWindowReturnsInOrder(byButton: Bool, tabs: Int) async throws {
+        let f = try WindowFixture(makeWindow: WindowFixture.appWindow)
+        defer { f.cleanUp() }
+        let folders = try (0..<tabs).map { try GalleryFixtureBuilder.makeFolder("k\($0)", in: f.files.root) }
+        for folder in folders { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
+        f.coordinator.open([f.files.a])
+        f.coordinator.open([folders[0]])
+        let host = try #require(f.coordinator.controllers.last)
+        for folder in folders.dropFirst().reversed() {
+            f.coordinator.openBackgroundTab(.init(url: folder, kind: .folder, currentItemID: nil, viewMode: .singleImage, grant: nil), behind: host)
+        }
+        let hidden = f.coordinator.controllers.filter { $0 !== host && $0.model.isTabHidden }
+        #expect(hidden.count == tabs - 1)
+        if byButton { try f.pressCloseButton(of: host.window) } else { f.chooseCloseWindow(of: host.window) }
+        #expect(f.coordinator.controllers.count == 1)
+        #expect(hidden.allSatisfy { $0.model.isTabHidden }, "no hidden tab is shown on the way")
+        #expect(f.coordinator.closedTabs.records.map(\.url.lastPathComponent) == (0..<min(tabs, 10)).map { "k\($0)" })
     }
 
     @Test("The close button of a window with a running operation in one tab closes the others and waits for that one (T188)")
@@ -52,6 +72,65 @@ struct ViewerWindowCloseTests {
         organizer.release.signal()
         #expect(await waitUntil { f.coordinator.controllers.isEmpty })
         await batch.value
+    }
+
+    @Test("A press of the close button counts also when Close waits for an operation already (T188)")
+    func closeButtonAfterClose() async throws {
+        let organizer = BlockingOrganizer()
+        let f = try WindowFixture(organizer: organizer, makeWindow: WindowFixture.appWindow)
+        defer { f.cleanUp() }
+        let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
+        f.coordinator.open([f.files.a])
+        let host = try #require(f.coordinator.controllers.first)
+        // Stands for a waiting tab, which would come when only this tab closes.
+        var tabCloses = 0
+        host.onBeforePerformClose = { _ in tabCloses += 1 }
+        let items = host.model.browserItems.filter { $0.entry != nil }
+        let batch = Task { await host.model.copyItems(items, to: dest) }
+        #expect(await waitUntil { organizer.hasStarted })
+        host.window.performClose(nil)
+        try f.pressCloseButton(of: host.window)
+        #expect(f.coordinator.controllers.count == 1)
+        organizer.release.signal()
+        #expect(await waitUntil { f.coordinator.controllers.isEmpty })
+        await batch.value
+        #expect(tabCloses == 0)
+    }
+
+    @Test("A sheet in any tab keeps the whole window open (T188)")
+    func sheetKeepsWholeWindow() throws {
+        final class SheetWindow: ViewerWindow {
+            var openSheet: NSWindow?
+            override var attachedSheet: NSWindow? { openSheet }
+        }
+        let f = try WindowFixture(makeWindow: {
+            SheetWindow(contentRect: CGRect(x: -6000, y: -6000, width: 800, height: 600), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        })
+        defer { f.cleanUp() }
+        f.coordinator.open([f.files.a])
+        let host = try #require(f.coordinator.controllers.first)
+        f.coordinator.openBackgroundTab(try #require(host.model.place), behind: host)
+        let hidden = try #require(f.coordinator.controllers.last?.window as? SheetWindow)
+        hidden.openSheet = NSWindow()
+        try f.pressCloseButton(of: host.window)
+        #expect(f.coordinator.controllers.count == 2)
+        hidden.openSheet = nil
+        try f.pressCloseButton(of: host.window)
+        #expect(f.coordinator.controllers.isEmpty)
+    }
+
+    @Test("Only a click with Option on the close button asks for all windows, not the keys of VoiceOver (T188)")
+    func optionClickAsksForAllWindows() throws {
+        func click(_ flags: NSEvent.ModifierFlags) -> NSEvent? {
+            NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 0)
+        }
+        let space = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option], timestamp: 0, windowNumber: 0,
+                                     context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)
+        #expect(ViewerWindowController.asksForAllWindows(try #require(click(.option))))
+        #expect(!ViewerWindowController.asksForAllWindows(try #require(click([]))))
+        #expect(!ViewerWindowController.asksForAllWindows(try #require(space)))
+        #expect(!ViewerWindowController.asksForAllWindows(nil))
     }
 
     @Test("The last viewer window stays open while its operation runs, then closes")

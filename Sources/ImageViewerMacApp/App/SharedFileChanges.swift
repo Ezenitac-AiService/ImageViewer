@@ -487,10 +487,12 @@ extension MacViewerModel {
     }
 
     /// Shows the video again when an opening that closed its Rename prompt failed or was cancelled,
-    /// while keeping the diagnostic message of the failed opening (`T190`).
+    /// or Move to Trash was refused, and keeps the message about it. A video that plays or waits here again is left
+    /// alone (`T190`).
     func restoreTornDownVideoIfCurrent(_ videoID: String) {
         guard missingLocation == nil,
               viewMode == .singleImage,
+              videoController.player == nil,
               let entry = session.currentEntry,
               entry.mediaKind == .video,
               entry.id == videoID else { return }
@@ -506,8 +508,9 @@ extension MacViewerModel {
         if let opening = archiveOpening {
             archiveOpening = nil
             if let tornDownVideoID = opening.tornDownVideoID {
+                let wasAway = videoController.player == nil
                 restoreTornDownVideoIfCurrent(tornDownVideoID)
-                if videoController.isPlaying { videoController.togglePlayPause() }  // the prompt opens now
+                if wasAway, videoController.isPlaying { videoController.togglePlayPause() }  // the prompt opens now
             }
             diagnostic = .key("archive.opening.givenUp", name: opening.name)
         } else if wasMoving {

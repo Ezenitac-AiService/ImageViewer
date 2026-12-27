@@ -951,6 +951,33 @@ struct WindowRestoreTests {
         return expected
     }
 
+    @Test("Close All closes everything, also what is still to come (T188)", arguments: [[8], [1, 1, 1], [3, 1]], [false, true])
+    func closeAllWhileRestoring(tabs: [Int], midDrip: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        var saved: Set<String> = []
+        for (window, count) in tabs.enumerated() {
+            let folders = try (0..<count).map { try GalleryFixtureBuilder.makeFolder("w\(window)t\($0)", in: f.files.root) }
+            for folder in folders { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
+            f.coordinator.open([folders[0]])
+            let host = try #require(f.coordinator.controllers.last)
+            for folder in folders.dropFirst().reversed() { f.coordinator.openBackgroundTab(place(folder, mode: .singleImage), behind: host) }
+            saved.formUnion(folders.map(\.lastPathComponent))
+        }
+        f.coordinator.saveWindows()
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        let enough = midDrip ? 2 : 1
+        #expect(await waitUntil { next.controllers.count >= enough })
+        let window = try #require(next.controllers.first?.window)
+        #expect(window.tryToPerform(Selector(("closeAll:")), with: nil), "a viewer window takes the command before the app does")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(next.controllers.isEmpty && next.restoring == nil && next.pendingDeferredTabs == nil)
+        #expect(Set(next.closedTabs.records.map(\.url.lastPathComponent)) == saved)
+    }
+
     @Test(
         "Close button and Close Window menu close the whole 8-tab window pre-drip and mid-drip (T188)",
         arguments: ["closeButton", "closeWindowMenu"], [false, true]
@@ -958,7 +985,7 @@ struct WindowRestoreTests {
     func wholeWindowCloseActions(action: String, midDrip: Bool) async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        _ = try saveEightTabWindow(in: f, prefix: "wc\(midDrip ? "m" : "p")\(action.prefix(2))")
+        let savedNames = try saveEightTabWindow(in: f, prefix: "wc\(midDrip ? "m" : "p")\(action.prefix(2))")
 
         let next = nextRun(f)
         defer { close(next) }
@@ -972,11 +999,13 @@ struct WindowRestoreTests {
         if action == "closeButton" {
             try f.pressCloseButton(of: frontWindow)
         } else {
-            let menuItem = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-            menuItem.keyEquivalentModifierMask = [.command, .shift]
-            frontWindow.performClose(menuItem)
+            f.chooseCloseWindow(of: frontWindow)
         }
         #expect(next.controllers.isEmpty, "whole-window close (\(action), midDrip: \(midDrip)) must close all tabs without promoting")
+        let closed = next.closedTabs.records.map(\.url.lastPathComponent)
+        #expect(closed.first == savedNames.first && closed.sorted() == savedNames.sorted(), "the front tab returns first")
+        // Tabs that were already there come before those still to come.
+        if !midDrip { #expect(closed == savedNames) }
         #expect(next.pendingDeferredTabs == nil)
         #expect(next.front.hasClosedTabs)
     }

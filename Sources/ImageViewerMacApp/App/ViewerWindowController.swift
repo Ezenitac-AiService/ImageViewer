@@ -14,6 +14,10 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     var onFullscreenChange: (ViewerWindowController) -> Void = { _ in }
     /// Called before `performClose` closes this tab (e.g. `⌘W`), distinct from explicit `window.close()`.
     var onBeforePerformClose: (ViewerWindowController) -> Void = { _ in }
+    /// Called with all open tabs of a window before they close together.
+    var onBeforeWholeWindowCloses: ([ViewerWindowController]) -> Void = { _ in }
+    /// Called before all windows close.
+    var onBeforeAllWindowsClose: () -> Void = {}
     /// The record is taken before the session lets go of everything.
     var onClose: (ViewerWindowController, ClosedTabRecord?) -> Void = { _, _ in }
     var onTabsChange: () -> Void = {}
@@ -86,25 +90,41 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
 
     // MARK: Closing
 
-    /// The red button closes the window with all its tabs.
-    @objc private func closeButtonPressed(_ sender: NSButton) { closeWholeWindow() }
+    /// The red button closes the window with all its tabs, with `⌥` all windows, as macOS does.
+    @objc private func closeButtonPressed(_ sender: NSButton) {
+        if Self.asksForAllWindows(NSApp?.currentEvent), let window = window as? ViewerWindow {
+            window.closeAll(sender)
+        } else {
+            closeWholeWindow()
+        }
+    }
 
-    /// A menu item with `⇧` closes the window with all its tabs, everything else (`⌘W`) only this tab.
-    func performClose(_ sender: Any?) {
+    /// Only a click counts: VoiceOver presses the button with `⌃⌥Space`.
+    static func asksForAllWindows(_ event: NSEvent?) -> Bool {
+        event?.type == .leftMouseUp && event?.modifierFlags.contains(.option) == true
+    }
+
+    /// Closes only this tab (`⌘W`).
+    func performClose() {
         guard window.attachedSheet == nil else { return NSSound.beep() }
-        if let item = sender as? NSMenuItem, item.keyEquivalentModifierMask.contains(.shift) { return closeWholeWindow() }
         if windowShouldClose(window) { window.close() }
     }
 
-    /// Closes every tab. One with a running operation ends that first and closes afterwards.
-    private func closeWholeWindow() {
-        let tabs = window.tabGroup?.windows ?? []
-        for tab in tabs.isEmpty ? [window] : tabs {
-            guard let controller = tab.delegate as? ViewerWindowController else { continue }
-            controller.isClosingWholeWindow = true
-            defer { controller.isClosingWholeWindow = false }
-            if controller.windowShouldClose(tab) { tab.close() }
-        }
+    /// Closes every tab, also those still to come. One with a running operation ends that first and closes afterwards.
+    func closeWholeWindow() {
+        let front = window.tabGroup?.selectedWindow ?? window
+        let others = (window.tabGroup?.windows ?? []).filter { $0 !== front }
+        // The front tab closes last, as macOS does it: no hidden tab is shown on the way, and it is reopened first.
+        let tabs = others.reversed() + [front]
+        guard tabs.allSatisfy({ $0.attachedSheet == nil }) else { return NSSound.beep() }
+        let controllers = tabs.compactMap { $0.delegate as? ViewerWindowController }
+        onBeforeWholeWindowCloses(controllers)
+        for controller in controllers { controller.closeWithWholeWindow() }
+    }
+
+    private func closeWithWholeWindow() {
+        isClosingWholeWindow = true
+        if windowShouldClose(window) { window.close() }
     }
 
     /// A window that changes files ends its operation safely first and closes afterwards, so its
@@ -113,11 +133,14 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         if model.batchRunner.isRunning {
             guard !isEndingOperation else { return false }
             isEndingOperation = true
-            let wholeWindow = isClosingWholeWindow
             Task {
                 let ended = await model.endFileOperationsForQuit()
                 isEndingOperation = false
-                if ended { wholeWindow ? window.close() : window.performClose(nil) }
+                // The user may have asked for the whole window meanwhile.
+                let wholeWindow = isClosingWholeWindow
+                isClosingWholeWindow = false
+                guard ended else { return }
+                if wholeWindow { closeWithWholeWindow() } else { window.performClose(nil) }
             }
             return false
         }

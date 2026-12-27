@@ -393,6 +393,61 @@ extension WindowCoordinator {
         restoring = current
     }
 
+    /// A window closes with all its tabs: those still to come go to the closed tabs before the open ones, so that the
+    /// front tab is reopened first (`019` T188).
+    func giveUpWaitingTabs(of tabs: [ViewerWindowController]) {
+        if let pending = pendingDeferredTabs {
+            let ids = pending.windows.filter { $0.value.placed.contains { entry in tabs.contains { $0 === entry.controller } } }.keys
+            giveUpDeferredItems { ids.contains($0.windowID) }
+        }
+        guard var current = restoring else { return }
+        for index in current.windows.indices {
+            let window = current.windows[index]
+            let open = window.earlyPlaced + (window.host.map { [(index: $0.tab, controller: $0.controller)] } ?? [])
+            guard open.contains(where: { entry in tabs.contains { $0 === entry.controller } }) else { continue }
+            let handled = window.closedIndices.union(open.map(\.index))
+            for tab in window.places.indices.reversed() where !handled.contains(tab) {
+                guard let place = window.place(tab)?.place else { continue }
+                rememberClosed(place)
+                current.windows[index].closedIndices.insert(tab)
+            }
+        }
+        restoring = current
+    }
+
+    /// All windows close: everything still to come goes to the closed tabs (`019` T188).
+    func giveUpAllWaiting() {
+        placeRestored(isFinal: true)
+        giveUpDeferredItems { _ in true }
+    }
+
+    private func giveUpDeferredItems(where isGivenUp: (DeferredTabRestore.PendingItem) -> Bool) {
+        guard var pending = pendingDeferredTabs else { return }
+        // The last pushed is reopened first: the front window before the others, in each its front tab, then from the left.
+        var tabs: [DeferredTabRestore.PendingTab] = []
+        var fronts: [DeferredTabRestore.PendingWindow] = []
+        for item in pending.remaining where isGivenUp(item) {
+            switch item {
+            case .window(let window): fronts.append(window)
+            case .tab(let tab): tabs.append(tab)
+            }
+        }
+        tabs.sort { $0.index > $1.index }
+        for front in fronts.reversed() {
+            for tab in tabs where tab.windowID == front.windowID { rememberClosed(tab.place) }
+            rememberClosed(front.place)
+        }
+        for tab in tabs where !fronts.contains(where: { $0.windowID == tab.windowID }) { rememberClosed(tab.place) }
+        pending.remaining.removeAll(where: isGivenUp)
+        guard pending.remaining.isEmpty else { return pendingDeferredTabs = pending }
+        pending.surfaceObserver?.cancel()
+        pending.fallbackTask?.cancel()
+        pending.dripTask?.cancel()
+        resetPreShownTabBarIfNeeded(pending.didPreShowTabBar)
+        pendingDeferredTabs = nil
+        endLaunchIfRestored()
+    }
+
     /// Removes a closed controller from deferred-restore tracking; only remembers pending deferred tabs as closed when
     /// the last open tab of that restored window closes.
     func removeClosedControllerFromDeferredRestore(_ controller: ViewerWindowController) {
