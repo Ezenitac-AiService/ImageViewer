@@ -212,7 +212,6 @@ struct IsolatedDecoderClientTests {
         for request in requests { await #expect(throws: ViewerError.unsupportedFormat) { try await request() } }
         let shown = try #require(FileSnapshot(of: pipe))
         await #expect(throws: RecognitionError.imageChanged) { try await client.recognizeText(url: pipe, shown: shown, generationID: 1, source: .frame(0)) }
-        #expect(throws: ViewerError.unsupportedFormat) { try MagicByteSniffer.detect(url: pipe) }
         #expect(throws: ViewerError.unsupportedFormat) { try VideoMagicByteSniffer.detect(url: pipe) }
         #expect(counter.count == 0)
         #expect(try await client.decodeFrame(url: file, generationID: 2).metadata.pixelWidth == 8)

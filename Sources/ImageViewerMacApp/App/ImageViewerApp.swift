@@ -2,7 +2,6 @@ import AppKit
 import Combine
 import CoreGraphics
 import Foundation
-import ImageIO
 import ImageViewerCore
 import SwiftUI
 import UniformTypeIdentifiers

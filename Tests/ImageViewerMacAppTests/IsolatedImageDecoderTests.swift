@@ -6,11 +6,17 @@ import ImageViewerCore
 import Testing
 
 @testable import ImageViewerDecoderService
+@testable import ImageViewerMacApp
 
 /// What the helper answers for a picture file. Only the helper parses pictures (Constitution VII, `019` T193).
 @Suite("Decoding in the isolated helper")
 struct IsolatedImageDecoderTests {
     private let limits = ResourceLimits.default
+
+    /// The app and the helper allow only their picture formats before they start. The tests do it too, once in their process.
+    init() {
+        #expect(MacStartupAllowlist.enforce() == noErr)
+    }
 
     private func withFile(_ data: Data, _ body: (FileHandle) throws -> Void) throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("iv-helper-\(UUID().uuidString).png")
@@ -75,13 +81,52 @@ struct IsolatedImageDecoderTests {
         }
     }
 
-    @Test("An SVG that is called .png is refused before ImageIO reads it")
-    func disguisedSVG() throws {
-        try withFile(Data("<svg xmlns='http://www.w3.org/2000/svg'><rect width='10' height='10'/></svg>".utf8)) { handle in
-            let inspected = inspect(handle)
-            #expect(inspected.metadata == nil && inspected.error == .spoofedOrScriptablePayload)
-            let decoded = decode(handle)
-            #expect(decoded.surface == nil && decoded.metadata == nil && decoded.error == .spoofedOrScriptablePayload)
+    /// Every request that reads a picture, from a file or from an entry of an archive.
+    enum Request: CaseIterable {
+        case metadata, frame, thumbnail, text, codes
+        case archiveEntry, archiveThumbnail, archiveText, archiveCodes
+    }
+
+    @Test("An SVG that is called .png is refused before ImageIO reads it", arguments: Request.allCases)
+    func disguisedSVG(request: Request) throws {
+        let svg = Data("<svg xmlns='http://www.w3.org/2000/svg'><rect width='10' height='10'/></svg>".utf8)
+        let isInArchive = [.archiveEntry, .archiveThumbnail, .archiveText, .archiveCodes].contains(request)
+        try withFile(isInArchive ? GalleryFixtureBuilder.zip(entries: [("evil.png", svg)]) : svg) { handle in
+            let entry = isInArchive
+                ? try JSONEncoder().encode(ZipArchiveReader.indexArchive(fileHandle: handle, maxEntries: 10, sortMode: .windowsCompatible).entries[0]) : nil
+            // The refusal comes before the call returns.
+            var answers: [(hasContent: Bool, code: Int?)] = []
+            let picture: (IOSurface?, Data?, NSNumber?) -> Void = { answers.append(($0 != nil || $1 != nil, $2?.intValue)) }
+            let data: (Data?, NSNumber?) -> Void = { answers.append(($0 != nil, $1?.intValue)) }
+            let (decoder, pixels, bytes, output) = (IsolatedImageDecoder(), limits.maxPixelCount, limits.maxCompressedFileBytes, limits.maxAnimationStreamBytes)
+            switch request {
+            case .metadata:
+                decoder.inspectMetadata(generationID: 7, fileHandle: handle, maxPixelCount: pixels, maxCompressedBytes: bytes, reply: data)
+            case .frame:
+                decoder.decodeFrame(
+                    generationID: 7, fileHandle: handle, frameIndex: 0, maxPixelCount: pixels, maxCompressedBytes: bytes, maxOutputBytes: output, reply: picture)
+            case .thumbnail:
+                decoder.decodeThumbnail(
+                    generationID: 7, fileHandle: handle, maxPixelSize: 180, maxCompressedBytes: bytes, maxOutputBytes: output, reply: picture)
+            case .archiveEntry:
+                decoder.decodeArchiveEntry(
+                    generationID: 7, fileHandle: handle, descriptorData: try #require(entry), passwordData: nil, frameIndex: 0,
+                    maxPixelCount: pixels, maxOutputBytes: output, reply: picture)
+            case .archiveThumbnail:
+                decoder.decodeArchiveThumbnail(
+                    generationID: 7, fileHandle: handle, descriptorData: try #require(entry), passwordData: nil, maxPixelSize: 180,
+                    maxOutputBytes: output, reply: picture)
+            case .text, .archiveText:
+                decoder.recognizeText(
+                    generationID: 7, fileHandle: handle, frameIndex: 0, descriptorData: entry, passwordData: nil,
+                    maxPixelCount: pixels, maxCompressedBytes: bytes, reply: data)
+            case .codes, .archiveCodes:
+                decoder.readQRCodes(
+                    generationID: 7, fileHandle: handle, frameIndex: 0, descriptorData: entry, passwordData: nil,
+                    maxPixelCount: pixels, maxCompressedBytes: bytes, reply: data)
+            }
+            #expect(answers.count == 1 && answers.first?.hasContent == false)
+            #expect(answers.first?.code == ViewerError.spoofedOrScriptablePayload.rawValue)
         }
     }
 

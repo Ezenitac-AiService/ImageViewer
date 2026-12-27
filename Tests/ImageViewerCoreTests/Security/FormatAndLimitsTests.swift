@@ -41,14 +41,10 @@ struct FormatAndLimitsTests {
         #expect(defaults.defaultMinFrameDelaySeconds == 0.1)
     }
 
-    @Test("Overflow-safe dimension and byte calculation rejects wraparound bombs")
+    @Test("Overflow-safe dimension calculation rejects wraparound bombs")
     func overflowSafeMath() throws {
-        let bytes = try OverflowMath.rgbaByteCount(width: 100, height: 200)
-        #expect(bytes == 80_000)
+        #expect(try OverflowMath.pixelCount(width: 100, height: 200) == 20_000)
 
-        #expect(throws: ViewerError.arithmeticOverflow) {
-            _ = try OverflowMath.rgbaByteCount(width: Int.max, height: 2)
-        }
         #expect(throws: ViewerError.arithmeticOverflow) {
             _ = try OverflowMath.pixelCount(width: Int.max, height: 2)
         }

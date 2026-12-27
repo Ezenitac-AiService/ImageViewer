@@ -323,12 +323,21 @@ def check_target_devices(root: pathlib.Path) -> list[str]:
 ENTITLEMENTS = ("packaging/macos/ImageViewer.entitlements", "packaging/macos/DecoderService.entitlements")
 VISION_IMPORT_RE = re.compile(r"(?:^|;)\s*(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:\w+\s+)?Vision(?:Kit)?\b")
 # Calls that parse a picture (019 T193, Constitution VII). `NSImage(cgImage:)` and others for a decoded picture do not match.
+# A net against mistakes: a type alias or `CIFilter(imageURL:)`, for example, passes, so a review still looks for them.
+PICTURE_TYPE = r"\b(?:NSImage|CIImage|NSBitmapImageRep|NSImageRep)\b"
+PICTURE_SOURCE = r"\(\s*(?:contentsOf|contentsOfFile|byReferencing|byReferencingFile|data|dataIgnoringOrientation|pasteboard)\s*:"
 PICTURE_PARSING_RE = re.compile(
     r"\bCGImageSourceCreate(?:WithURL|WithDataProvider|WithData|Incremental)\b"
-    r"|\b(?:NSImage|CIImage|NSBitmapImageRep)(?:\.init)?\s*\(\s*(?:contentsOf|contentsOfFile|byReferencing|byReferencingFile|data|dataIgnoringOrientation)\s*:"
-    r"|\bCGImage(?:\.init)?\s*\(\s*(?:jpeg|png)DataProviderSource\s*:"
+    r"|\bCGAnimateImage(?:AtURL|Data)WithBlock\b"
+    rf"|{PICTURE_TYPE}(?:\s*\.\s*init)?\s*{PICTURE_SOURCE}"
+    rf"|:\s*{PICTURE_TYPE}[?!]?\s*=\s*\.init\s*{PICTURE_SOURCE}"
+    rf"|{PICTURE_TYPE}\s*\.\s*imageReps\s*\("
+    r"|\bCGImage(?:\s*\.\s*init)?\s*\(\s*(?:jpeg|png)DataProviderSource\s*:"
+    r"|\bnewTextures?\s*\(\s*(?:URLs?|data)\s*:"
+    r"|\bCIRAWFilter\b"
 )
-LINE_COMMENT_RE = re.compile(r"(?m)^[ \t]*//.*$")
+# The space before keeps the `//` of an address in a text.
+LINE_COMMENT_RE = re.compile(r"(?m)(?:^|(?<=\s))//.*$")
 
 
 def check_recognition_boundary(root: pathlib.Path) -> list[str]:

@@ -2,7 +2,6 @@ import AppKit
 import CoreGraphics
 import Foundation
 import IOSurface
-import ImageIO
 import ImageViewerCore
 import MetalKit
 import SwiftUI
