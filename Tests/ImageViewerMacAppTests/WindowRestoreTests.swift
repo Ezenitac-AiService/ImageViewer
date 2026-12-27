@@ -1024,6 +1024,90 @@ struct WindowRestoreTests {
         if isVisible == true { fresh.frontController?.window.toggleTabBar(nil) }
     }
 
+    @Test("The notice waits for ⌘W of the first tab, and for a window that ends its operation while the locations answer (T188)",
+          arguments: [false, true])
+    func noticeNotOnClosingTab(whileChecking: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let folders = try (0..<3).map { try GalleryFixtureBuilder.makeFolder("q\($0)", in: f.files.root) }
+        for folder in folders { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
+        f.coordinator.open([folders[0]])
+        let first = try #require(f.coordinator.controllers.last)
+        for folder in folders.dropFirst().reversed() { f.coordinator.openBackgroundTab(place(folder, mode: .singleImage), behind: first) }
+        f.coordinator.saveWindows()
+        try FileManager.default.removeItem(at: folders[2])
+        let volume = SilentVolume(whileChecking ? ["q1"] : [])
+        let next = nextRun(f, locations: volume.access)
+        defer { volume.answer(); close(next) }
+        if whileChecking { next.open([f.files.b]) }
+        next.finishLaunching()
+        #expect(await waitUntil { whileChecking ? next.controllers.count == 2 : next.pendingDeferredTabs != nil })
+        let host = try #require(next.controllers.first { $0.model.place?.url.lastPathComponent == "q0" })
+        if whileChecking {
+            #expect(next.restoring != nil)
+            host.onBecomeKey(host)
+            let release = DispatchSemaphore(value: 0)
+            let batch = Task {
+                _ = await host.model.batchRunner.run(
+                    kind: .copy, items: [0], name: { "\($0)" },
+                    perform: { item -> Int in
+                        release.wait()
+                        return item
+                    },
+                    rollback: { _ in }
+                )
+            }
+            #expect(await waitUntil { host.model.batchRunner.isRunning })
+            try f.pressCloseButton(of: host.window)
+            volume.answer()
+            #expect(await waitUntil { next.restoring == nil })
+            #expect(host.model.gallery.notice?.kind != .tabsNotRestored)
+            release.signal()
+            await batch.value
+            #expect(await waitUntil { next.controllers.count == 1 })
+        } else {
+            #expect(next.controllers.count == 1 && next.pendingDeferredTabs?.remaining.count == 1)
+            host.window.performClose(nil)
+        }
+        #expect(names(next) == [[whileChecking ? "B" : "q1"]])
+        #expect(await waitUntil(timeout: .seconds(5)) { next.controllers.first?.model.gallery.notice?.kind == .tabsNotRestored })
+    }
+
+    @Test("After Close All the notice comes in the window that stays because of its operation (T188)")
+    func noticeAfterCloseAll() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let saved = try saveEightTabWindow(in: f, prefix: "ca")
+        try FileManager.default.removeItem(at: f.files.root.appendingPathComponent(saved[3]))
+        let next = nextRun(f)
+        defer { close(next) }
+        next.open([f.files.b])
+        next.finishLaunching()
+        #expect(await waitUntil { next.pendingDeferredTabs != nil && next.controllers.count >= 4 })
+        let staying = try #require(next.controllers.first { $0.model.place?.url.lastPathComponent == "B" })
+        let restored = try #require(next.controllers.first { $0 !== staying })
+        restored.onBecomeKey(restored)
+        let release = DispatchSemaphore(value: 0)
+        let batch = Task {
+            _ = await staying.model.batchRunner.run(
+                kind: .copy, items: [0], name: { "\($0)" },
+                perform: { item -> Int in
+                    release.wait()
+                    return item
+                },
+                rollback: { _ in throw FileOrganizationError.permissionDenied }
+            )
+        }
+        #expect(await waitUntil { staying.model.batchRunner.isRunning })
+        #expect(restored.window.tryToPerform(#selector(ViewerWindow.closeAll(_:)), with: nil))
+        #expect(await waitUntil { next.controllers.count == 1 })
+        release.signal()
+        await batch.value
+        #expect(await waitUntil(timeout: .seconds(5)) { staying.model.gallery.notice?.kind == .tabsNotRestored })
+        #expect(names(next) == [["B"]])
+    }
+
     @Test("The notice comes also when a file operation cannot be ended and its window stays (T188)")
     func noticeWhenWindowStays() async throws {
         let f = try WindowFixture()

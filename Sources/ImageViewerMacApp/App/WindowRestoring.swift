@@ -102,12 +102,12 @@ extension WindowCoordinator {
         endLaunchIfRestored()
     }
 
-    /// Not called while a window closes: the notice would go to that one. `endLaunchAfterClosing` calls it.
+    /// The notice waits until no window is about to close, or it could go to that one (`T188`). `didClose` asks again.
     func endLaunchIfRestored() {
         guard hasLaunched, restoring == nil else { return }
         openEmptyWindowIfNeeded()
         guard pendingDeferredTabs == nil else { return }
-        guard notRestoredCount > 0, let model = front.model else { return }
+        guard notRestoredCount > 0, !controllers.contains(where: \.isAboutToClose), let model = front.model else { return }
         model.gallery.post(.tabsNotRestored, .tabsNotRestored(notRestoredCount))
         notRestoredCount = 0
     }
@@ -320,7 +320,6 @@ extension WindowCoordinator {
                 pending.dripTask?.cancel()
                 resetPreShownTabBarIfNeeded(pending.didPreShowTabBar)
                 pendingDeferredTabs = nil
-                endLaunchIfRestored()
             } else {
                 pendingDeferredTabs = pending
             }

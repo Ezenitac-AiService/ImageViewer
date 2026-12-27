@@ -29,11 +29,13 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         didSet { applyLevel() }
     }
     /// The window closes with all its tabs, so no waiting tab takes the place of this one.
-    private(set) var isClosingWholeWindow = false
+    private var isClosingWholeWindow = false
     /// The tab group at the last look, which tells who joined whom.
     weak var knownTabGroup: NSWindowTabGroup?
     private var titleUpdates: AnyCancellable?
     private var isEndingOperation = false
+    /// It closes in this step, or once its running operation has ended.
+    var isAboutToClose: Bool { isClosingWholeWindow || isEndingOperation }
 
     init(model: MacViewerModel, window: NSWindow, allowsTabs: Bool = false) {
         self.model = model

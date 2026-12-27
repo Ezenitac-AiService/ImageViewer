@@ -141,7 +141,7 @@ final class WindowCoordinator {
         }
         controller.onBeforePerformClose = { [weak self] in self?.preparePerformClose($0) }
         controller.onBeforeWholeWindowCloses = { [weak self] in self?.giveUpWaitingTabs(of: $0) }
-        controller.onStaysOpen = { [weak self] in self?.endLaunchAfterClosing() }
+        controller.onStaysOpen = { [weak self] in self?.endLaunchIfRestored() }
         controller.onBeforeAllWindowsClose = { [weak self] in self?.giveUpAllWaiting() }
         controller.onClose = { [weak self] in self?.didClose($0, record: $1) }
         return controller
@@ -320,18 +320,12 @@ final class WindowCoordinator {
         controllers.removeAll { $0 === controller }
         defer {
             updateVisibility()
-            endLaunchAfterClosing()
+            if !controllers.isEmpty { endLaunchIfRestored() }
         }
         guard front.model === controller.model else { return }
         // AppKit makes the next window key a moment later; menus must not describe a closed one.
         let next = NSApp?.orderedWindows.lazy.compactMap { window in self.controllers.first { $0.window === window } }.first
         setFront((next ?? controllers.last)?.model)
-    }
-
-    /// Not while other tabs of the same window still close: the notice about tabs not restored would go to one of them.
-    private func endLaunchAfterClosing() {
-        guard !controllers.isEmpty, !controllers.contains(where: \.isClosingWholeWindow) else { return }
-        endLaunchIfRestored()
     }
 
     static func standardWindow() -> NSWindow {
