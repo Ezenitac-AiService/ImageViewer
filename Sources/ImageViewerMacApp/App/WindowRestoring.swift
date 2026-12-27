@@ -2,8 +2,18 @@ import AppKit
 import Combine
 import ImageViewerCore
 
-/// Background tabs from a restored run waiting to be created asynchronously after the front image renders (`019` T178).
+/// Background tabs and non-front windows from a restored run waiting to be created asynchronously after the front
+/// image renders (`019` T178, T181, T182).
 struct DeferredTabRestore {
+    struct PendingWindow {
+        let windowID: UUID
+        let front: Int
+        let place: ClosedTabRecord
+        let isKnown: Bool
+        let isMultiTab: Bool
+        let behindWindowID: UUID?
+    }
+
     struct PendingTab {
         let windowID: UUID
         let front: Int
@@ -11,12 +21,24 @@ struct DeferredTabRestore {
         let place: ClosedTabRecord
     }
 
+    enum PendingItem {
+        case window(PendingWindow)
+        case tab(PendingTab)
+
+        var windowID: UUID {
+            switch self {
+            case .window(let window): window.windowID
+            case .tab(let tab): tab.windowID
+            }
+        }
+    }
+
     struct RestoredWindowState {
         var placed: [(index: Int, controller: ViewerWindowController)]
     }
 
     var windows: [UUID: RestoredWindowState]
-    var remaining: [PendingTab]
+    var remaining: [PendingItem]
     var didPreShowTabBar = false
     var surfaceObserver: AnyCancellable?
     var fallbackTask: Task<Void, Never>?
@@ -34,6 +56,8 @@ struct RestoringWindows {
         var host: (controller: ViewerWindowController, tab: Int)?
         /// Tabs promoted before `deferTabs(for:)` ran (e.g. `⌘W` during location checks).
         var earlyPlaced: [(index: Int, controller: ViewerWindowController)] = []
+        /// Indices closed before `deferTabs(for:)` ran so they are neither resurrected nor duplicated in `closedTabs`.
+        var closedIndices: Set<Int> = []
 
         /// The tab to show and what is known about it: the saved front tab, or the nearest one that is not gone. It
         /// waits for no other location. `nil` while that is open, or when no tab is left.
@@ -209,23 +233,25 @@ extension WindowCoordinator {
         guard isFinal || !current.isInFirstStep else { return }
         current.isInFirstStep = false
         restoring = current
-        // The front window comes last and stays in front.
-        for index in current.windows.indices.reversed() where current.windows[index].host == nil {
-            let window = current.windows[index]
-            guard let front = window.front(isFinal: isFinal), let shown = window.place(front) else { continue }
-            let model = openWindow(behind: neighbor(ofWindow: index, in: current))
-            guard let host = controllers.last else { continue }
-            if allowsTabs, !current.didPreShowTabBar,
-                window.places.indices.filter({ window.place($0) != nil }).count >= 2,
-                host.window.tabGroup?.isTabBarVisible == false
-            {
-                host.window.toggleTabBar(nil)
-                current.didPreShowTabBar = true
+        // Open only the frontmost ready window synchronously so a single main-actor turn creates at most one
+        // `NSHostingView` (`<= 100 ms`). Remaining windows and background tabs are created one per yield.
+        if !current.windows.contains(where: { $0.host != nil }) {
+            for index in current.windows.indices {
+                let window = current.windows[index]
+                guard let front = window.front(isFinal: isFinal), let shown = window.place(front) else { continue }
+                let model = openWindow(behind: neighbor(ofWindow: index, in: current))
+                guard let host = controllers.last else { continue }
+                let isMultiTab = window.places.indices.filter({ window.place($0) != nil }).count >= 2
+                if allowsTabs, isMultiTab, !current.didPreShowTabBar, host.window.tabGroup?.isTabBarVisible == false {
+                    host.window.toggleTabBar(nil)
+                    current.didPreShowTabBar = true
+                }
+                model.madeFor = shown.place
+                if shown.isKnown { model.showPlace(shown.place) } else { model.openMadeForPlace() }
+                current.windows[index].host = (host, front)
+                restoring = current
+                break
             }
-            model.madeFor = shown.place
-            if shown.isKnown { model.showPlace(shown.place) } else { model.openMadeForPlace() }
-            current.windows[index].host = (host, front)
-            restoring = current
         }
         if isFinal {
             let didPreShowTabBar = current.didPreShowTabBar
@@ -239,7 +265,8 @@ extension WindowCoordinator {
         endLaunchIfRestored()
     }
 
-    /// Synchronously creates any background tabs still waiting to be restored, canceling pending observers and tasks.
+    /// Synchronously creates any background tabs and non-front windows still waiting to be restored, canceling
+    /// pending observers and tasks.
     func flushDeferredTabsSynchronously() {
         guard var pending = pendingDeferredTabs else { return }
         pendingDeferredTabs = nil
@@ -247,50 +274,73 @@ extension WindowCoordinator {
         pending.fallbackTask?.cancel()
         pending.dripTask?.cancel()
         for item in pending.remaining {
-            let controller = addDeferredTab(item, into: &pending.windows)
+            let controller = addDeferredItem(item, into: &pending.windows, didPreShowTabBar: &pending.didPreShowTabBar)
             if pending.didPreShowTabBar, let controller, (controller.window.tabGroup?.windows.count ?? 0) >= 2 {
                 controller.window.toggleTabBar(nil)
                 pending.didPreShowTabBar = false
             }
         }
-        if pending.didPreShowTabBar, let host = controllers.first, host.window.tabGroup?.isTabBarVisible == true {
-            host.window.toggleTabBar(nil)
+        resetPreShownTabBarIfNeeded(pending.didPreShowTabBar)
+    }
+
+    /// Clears AppKit's process-wide `NSWindowTabbingShoudShowTabBarKey-viewer` flag if we toggled it on during restore.
+    private func resetPreShownTabBarIfNeeded(_ didPreShowTabBar: Bool) {
+        guard didPreShowTabBar else { return }
+        if let multiHost = controllers.first(where: { ($0.window.tabGroup?.windows.count ?? 0) >= 2 }) {
+            multiHost.window.toggleTabBar(nil)
+        } else if let visibleHost = controllers.first(where: { $0.window.tabGroup?.isTabBarVisible == true }) {
+            visibleHost.window.toggleTabBar(nil)
         }
     }
 
     /// For `⌘W` / `performClose` when only 1 tab is currently placed for a restored window that still has pending
     /// deferred tabs, promotes 1 pending tab into the window's tab group before closing so the remaining tabs survive.
     func preparePerformClose(_ controller: ViewerWindowController) {
-        if let event = NSApp?.currentEvent, event.type == .keyDown, event.modifierFlags.contains(.shift) {
+        if let event = NSApp?.currentEvent, event.type == .keyDown,
+            event.modifierFlags.contains([.command, .shift]),
+            event.charactersIgnoringModifiers?.lowercased() == "w"
+        {
             return
         }
         guard (controller.window.tabGroup?.windows.count ?? 1) <= 1 else { return }
         if var pending = pendingDeferredTabs,
             let windowID = pending.windows.first(where: { $0.value.placed.contains { $0.controller === controller } })?.key,
             let nextIndex = pending.remaining.enumerated()
-                .filter({ $0.element.windowID == windowID })
-                .min(by: { abs($0.element.index - $0.element.front) < abs($1.element.index - $1.element.front) })?.offset
+                .compactMap({ offset, item -> (offset: Int, distance: Int)? in
+                    guard case .tab(let tab) = item, tab.windowID == windowID else { return nil }
+                    return (offset, abs(tab.index - tab.front))
+                })
+                .min(by: { $0.distance < $1.distance })?.offset,
+            case .tab(let item) = pending.remaining[nextIndex]
         {
-            let item = pending.remaining.remove(at: nextIndex)
-            addDeferredTab(item, into: &pending.windows)
-            pendingDeferredTabs = pending
+            pending.remaining.remove(at: nextIndex)
+            let promoted = addDeferredTab(item, into: &pending.windows)
+            if pending.didPreShowTabBar, let promoted, (promoted.window.tabGroup?.windows.count ?? 0) >= 2 {
+                promoted.window.toggleTabBar(nil)
+                pending.didPreShowTabBar = false
+            }
             if pending.remaining.isEmpty {
                 pending.surfaceObserver?.cancel()
                 pending.fallbackTask?.cancel()
                 pending.dripTask?.cancel()
+                resetPreShownTabBarIfNeeded(pending.didPreShowTabBar)
                 pendingDeferredTabs = nil
                 endLaunchIfRestored()
+            } else {
+                pendingDeferredTabs = pending
             }
             return
         }
         guard var current = restoring,
-            let wIndex = current.windows.firstIndex(where: { $0.host?.controller === controller }),
+            let wIndex = current.windows.firstIndex(where: {
+                $0.host?.controller === controller || $0.earlyPlaced.contains { $0.controller === controller }
+            }),
             let front = current.windows[wIndex].host?.tab
         else { return }
         let window = current.windows[wIndex]
-        let alreadyPlaced = Set([front] + window.earlyPlaced.map(\.index))
+        let alreadyHandled = Set([front] + window.earlyPlaced.map(\.index)).union(window.closedIndices)
         guard let nextTab = window.places.indices
-            .filter({ !alreadyPlaced.contains($0) && window.place($0) != nil })
+            .filter({ !alreadyHandled.contains($0) && window.place($0) != nil })
             .min(by: { abs($0 - front) < abs($1 - front) }),
             let shown = window.place(nextTab)
         else { return }
@@ -319,14 +369,18 @@ extension WindowCoordinator {
                 pending.windows.removeValue(forKey: windowID)
                 let orphaned = pending.remaining.filter { $0.windowID == windowID }
                 pending.remaining.removeAll { $0.windowID == windowID }
-                for item in orphaned { rememberClosed(item.place) }
+                for item in orphaned {
+                    if case .tab(let tab) = item { rememberClosed(tab.place) }
+                }
             }
             if !affected.isEmpty {
                 if pending.remaining.isEmpty {
                     pending.surfaceObserver?.cancel()
                     pending.fallbackTask?.cancel()
                     pending.dripTask?.cancel()
+                    resetPreShownTabBarIfNeeded(pending.didPreShowTabBar)
                     pendingDeferredTabs = nil
+                    endLaunchIfRestored()
                 } else {
                     pendingDeferredTabs = pending
                 }
@@ -335,6 +389,14 @@ extension WindowCoordinator {
         if var current = restoring {
             var changed = false
             for index in current.windows.indices {
+                if let host = current.windows[index].host, host.controller === controller {
+                    current.windows[index].closedIndices.insert(host.tab)
+                    changed = true
+                }
+                for entry in current.windows[index].earlyPlaced where entry.controller === controller {
+                    current.windows[index].closedIndices.insert(entry.index)
+                    changed = true
+                }
                 let before = current.windows[index].earlyPlaced.count
                 current.windows[index].earlyPlaced.removeAll { $0.controller === controller }
                 if current.windows[index].earlyPlaced.count != before { changed = true }
@@ -344,36 +406,57 @@ extension WindowCoordinator {
     }
 
     private func deferTabs(for windows: [RestoringWindows.Window], didPreShowTabBar: Bool = false) {
-        var remaining: [DeferredTabRestore.PendingTab] = []
+        var remainingWindows: [DeferredTabRestore.PendingItem] = []
+        var remainingTabs: [DeferredTabRestore.PendingItem] = []
         var windowStates: [UUID: DeferredTabRestore.RestoredWindowState] = [:]
         var anyMultiTabHost: ViewerWindowController?
         var anySingleTabHost: ViewerWindowController?
+        var previousWindowID: UUID?
         for window in windows {
             let tabs = window.places.indices.compactMap { index in window.place(index).map { (index, $0.place) } }
             notRestoredCount = SavedWindowList.omitted(notRestoredCount, and: window.places.count - tabs.count)
-            guard let (host, front) = window.host else { continue }
-            let placed = ([(index: front, controller: host)] + window.earlyPlaced)
-                .filter { entry in controllers.contains { $0 === entry.controller } }
-            if tabs.count >= 2 { anyMultiTabHost = anyMultiTabHost ?? host } else { anySingleTabHost = anySingleTabHost ?? host }
-            let placedIndices = Set(placed.map(\.index))
-            guard !placed.isEmpty else {
-                // The user has closed the whole window meanwhile.
-                for (index, tab) in tabs where !placedIndices.contains(index) && index != front { rememberClosed(tab) }
-                continue
+            guard let front = window.host?.tab ?? window.front(isFinal: true) else { continue }
+            guard let shownFront = window.place(front) else { continue }
+            let placed: [(index: Int, controller: ViewerWindowController)]
+            let placedIndices: Set<Int>
+            if let host = window.host?.controller {
+                placed = ([(index: front, controller: host)] + window.earlyPlaced)
+                    .filter { entry in controllers.contains { $0 === entry.controller } }
+                if tabs.count >= 2 { anyMultiTabHost = anyMultiTabHost ?? host } else { anySingleTabHost = anySingleTabHost ?? host }
+                placedIndices = Set(placed.map(\.index)).union(window.closedIndices)
+                guard !placed.isEmpty else {
+                    // The user has closed the whole window meanwhile.
+                    for (index, tab) in tabs where !placedIndices.contains(index) && index != front { rememberClosed(tab) }
+                    continue
+                }
+            } else {
+                // Non-front window deferred from `placeRestored` to stay within the `100 ms` main-actor limit.
+                remainingWindows.append(.window(.init(
+                    windowID: window.id,
+                    front: front,
+                    place: shownFront.place,
+                    isKnown: shownFront.isKnown,
+                    isMultiTab: tabs.count >= 2,
+                    behindWindowID: previousWindowID
+                )))
+                placed = []
+                placedIndices = Set([front]).union(window.closedIndices)
             }
             var hasPending = false
             for (index, tab) in tabs where index < front && !placedIndices.contains(index) {
-                remaining.append(.init(windowID: window.id, front: front, index: index, place: tab))
+                remainingTabs.append(.tab(.init(windowID: window.id, front: front, index: index, place: tab)))
                 hasPending = true
             }
             for (index, tab) in tabs.reversed() where index > front && !placedIndices.contains(index) {
-                remaining.append(.init(windowID: window.id, front: front, index: index, place: tab))
+                remainingTabs.append(.tab(.init(windowID: window.id, front: front, index: index, place: tab)))
                 hasPending = true
             }
-            if hasPending {
+            if hasPending || window.host == nil || windows.contains(where: { $0.host == nil }) {
                 windowStates[window.id] = .init(placed: placed)
             }
+            previousWindowID = window.id
         }
+        let remaining = remainingWindows + remainingTabs
         guard !remaining.isEmpty else {
             // AppKit remembers `toggleTabBar(nil)` process-wide; restore it once no pending deferred tab remains.
             if didPreShowTabBar, let host = anyMultiTabHost ?? anySingleTabHost ?? controllers.first {
@@ -417,7 +500,7 @@ extension WindowCoordinator {
             await Task.yield()
             while let self, !Task.isCancelled, var state = self.pendingDeferredTabs, !state.remaining.isEmpty {
                 let next = state.remaining.removeFirst()
-                let controller = self.addDeferredTab(next, into: &state.windows)
+                let controller = self.addDeferredItem(next, into: &state.windows, didPreShowTabBar: &state.didPreShowTabBar)
                 if state.didPreShowTabBar, let controller, (controller.window.tabGroup?.windows.count ?? 0) >= 2 {
                     controller.window.toggleTabBar(nil)
                     state.didPreShowTabBar = false
@@ -426,9 +509,42 @@ extension WindowCoordinator {
                 await Task.yield()
             }
             if self?.pendingDeferredTabs?.remaining.isEmpty == true {
+                let didPreShowTabBar = self?.pendingDeferredTabs?.didPreShowTabBar ?? false
+                self?.resetPreShownTabBarIfNeeded(didPreShowTabBar)
                 self?.pendingDeferredTabs = nil
                 self?.endLaunchIfRestored()
             }
+        }
+    }
+
+    @discardableResult
+    private func addDeferredItem(
+        _ item: DeferredTabRestore.PendingItem,
+        into windows: inout [UUID: DeferredTabRestore.RestoredWindowState],
+        didPreShowTabBar: inout Bool
+    ) -> ViewerWindowController? {
+        switch item {
+        case .window(let pending):
+            let neighbor: ViewerWindowController? = pending.behindWindowID
+                .flatMap { windows[$0]?.placed.first?.controller }
+                .flatMap { candidate -> ViewerWindowController? in
+                    controllers.contains { $0 === candidate } ? candidate : nil
+                }
+            let model = openWindow(behind: neighbor)
+            guard let host = controllers.last else { return nil }
+            if allowsTabs, pending.isMultiTab, !didPreShowTabBar, host.window.tabGroup?.isTabBarVisible == false {
+                host.window.toggleTabBar(nil)
+                didPreShowTabBar = true
+            } else if allowsTabs, !pending.isMultiTab, didPreShowTabBar, host.window.tabGroup?.isTabBarVisible == true {
+                host.window.toggleTabBar(nil)
+                didPreShowTabBar = false
+            }
+            model.madeFor = pending.place
+            if pending.isKnown { model.showPlace(pending.place) } else { model.openMadeForPlace() }
+            windows[pending.windowID] = .init(placed: [(index: pending.front, controller: host)])
+            return host
+        case .tab(let tab):
+            return addDeferredTab(tab, into: &windows)
         }
     }
 
