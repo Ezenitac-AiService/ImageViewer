@@ -468,7 +468,20 @@ extension MacViewerModel {
 
     /// Closes every open prompt without doing anything: the window starts to show something else, or
     /// its location is gone. A prompt never acts on files of another location (Constitution VII).
-    func closeFilePrompts() {
+    /// Returns the ID of the current video whose player was torn down by an open Rename prompt, if any,
+    /// so a failed or cancelled opening can show it again (`T190`).
+    @discardableResult
+    func closeFilePrompts() -> String? {
+        let tornDownVideoID: String? =
+            if isRenamePresented,
+               viewMode == .singleImage,
+               let entry = session.currentEntry,
+               entry.mediaKind == .video,
+               renameTarget?.id == entry.id {
+                entry.id
+            } else {
+                nil
+            }
         trashConfirmation = nil
         batchTrashConfirmation = nil
         newFolderPrompt = nil
@@ -477,6 +490,18 @@ extension MacViewerModel {
         cancelRename(reloadVideo: false)
         if pendingEncryptedArchiveURL != nil { clearActiveArchivePassword() }
         gallery.giveUpLooks()
+        return tornDownVideoID
+    }
+
+    /// Shows the video again when an opening that closed its Rename prompt failed or was cancelled,
+    /// while keeping the diagnostic message of the failed opening (`T190`).
+    func restoreTornDownVideoIfCurrent(_ videoID: String) {
+        guard missingLocation == nil,
+              viewMode == .singleImage,
+              let entry = session.currentEntry,
+              entry.mediaKind == .video,
+              entry.id == videoID else { return }
+        scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true)
     }
 
     /// Every prompt calls this before it opens, except the first question for the password of an archive that has just

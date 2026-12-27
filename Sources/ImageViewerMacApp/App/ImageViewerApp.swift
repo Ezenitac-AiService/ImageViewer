@@ -486,7 +486,7 @@ public final class MacViewerModel: ObservableObject {
         selectedItemID: String? = nil
     ) -> Bool {
         guard !refuseWhileBatchRuns() else { return false }
-        closeFilePrompts()
+        let tornDownVideoID = closeFilePrompts()
         archiveOpening = nil  // the last opening wins
         gallery.arbiter.disarm()
         // Beside the old access, which stays when the folder cannot be read (`019` T105).
@@ -545,6 +545,7 @@ public final class MacViewerModel: ObservableObject {
             return true
         } catch {
             diagnostic = .error(.sandboxAccessDenied)
+            if let tornDownVideoID { restoreTornDownVideoIfCurrent(tornDownVideoID) }
             return false
         }
     }
