@@ -10,13 +10,14 @@ A fast, secure native Apple Silicon macOS viewer for images, comic archives, and
 
 ## Key Features
 
-- **Adaptive Browser & Navigation**: Single-file/folder open, drag and drop, Grid & Waterfall (Masonry) browser (`⌘G`), previous/next sibling folder jump (`⌥←`/`⌥→` and mouse side buttons), optional recursive subfolder browsing (off by default), and persistent bottom thumbnail strip (`⌥⌘T`).
+- **Adaptive Browser & Navigation**: Single-file/folder open, drag and drop, Grid, `Justified`, and Waterfall (Masonry) browser (`⌘G`), live filter (`⌘F`), previous/next sibling folder jump (`⌥←`/`⌥→` and mouse side buttons), optional recursive subfolder browsing (off by default), and persistent bottom thumbnail strip (`⌥⌘T`).
+- **Two-Page Spread View (`020`)**: Supports Single Page, Two-Page Spread, and Auto When Wide with LTR/RTL reading direction and Odd+Even or Shift pairing (`⌥⌘P`). Wide landscape images, animations, and videos display solo, and state is kept per tab.
 - **Tabs & Windows**: Open folders, archives, and images in tabs or independent windows, reopen closed tabs (`⌘⇧T`), and restore windows and tabs at the next start (off by default). Each window can stay on top.
-- **Text Recognition & QR Codes**: Select and copy Korean and English text in images (`⇧⌘E`) and read QR codes (`⇧⌘K`), all on your Mac.
-- **Read-Only Archive Viewer**: Stream images directly from `.zip` / `.cbz` archives with no temp extraction (encrypted archive support, Korean/Japanese filename encoding fallback, and natural filename sorting).
+- **Text Recognition & QR Codes**: Select and copy Korean and English text in images (`⇧⌘E`) and read QR codes (`⇧⌘K`). On animated images (folders and archives), recognition reads the currently displayed frame—all on your Mac.
+- **Read-Only Archive Viewer**: Stream still and animated images (`GIF`, `WebP`, etc.) directly from `.zip` / `.cbz` archives with no temp extraction (encrypted archive support, Korean/Japanese filename encoding fallback, and natural filename sorting).
 - **Extended Formats, HDR/EDR & Video**: Supports `JXL`, `EXR`, `PSD`, `DDS`, and `HDR/Radiance` with HDR/EDR high-dynamic-range display, plus native `.mp4`/`.mov`/`.m4v` thumbnails and inline playback.
-- **Finder Integration & Color Tags**: Reveal in Finder, copy file/image (PNG), extension-preserving rename, atomic same-volume move/copy, 7-color Finder tags with OR filtering, Move to Trash (`Delete`/`⌘⌫`), and unified undo (`⌘Z`).
-- **Viewing Controls & Localization**: EXIF auto-orientation and view rotation, zoom/pan, slideshow transitions, Info HUD (`⌘I`), immersive fullscreen (`⌃⌘F`), and bilingual `ko`/`en` UI (**Language** in Settings applies without a restart; windows and menu items that macOS itself shows, such as the Open panel, keep the system language).
+- **Finder Integration & Color Tags**: Reveal in Finder, copy file/image (PNG), extension-preserving rename, atomic same-volume move/copy, Create Folder, 7-color Finder tags with OR filtering, Move to Trash (`Delete`/`⌘⌫`), and unified undo (`⌘Z`).
+- **Viewing Controls & Localization**: EXIF auto-orientation and view rotation, rotation/zoom locks (`⌥⌘R`/`⌥⌘Z`), zoom/pan, slideshow transitions, Info HUD (`⌘I`), immersive fullscreen (`⌃⌘F`), and bilingual `ko`/`en` UI (**Language** in Settings applies without a restart; windows and menu items that macOS itself shows, such as the Open panel, keep the system language).
 
 ![Concept preview of ImageViewer showing translucent glass cards and a waterfall gallery window](docs/assets/web-hero.png)
 <sub>The image above is a design concept preview for this project.</sub>
@@ -28,16 +29,18 @@ See [Capabilities](docs/CAPABILITIES.en.md) for the complete supported-format ma
 | Category | Shortcut | Action |
 | :--- | :--- | :--- |
 | **Navigation** | `⌘G` | Toggle single image / Grid & Waterfall browser |
+| **Navigation** | `⌘F` | Live browser filter (name, tags, type) |
 | **Navigation** | `←` / `→` | Previous / next media item |
 | **Navigation** | `⌥←` / `⌥→` | Previous / next sibling folder (mouse side buttons supported) |
 | **View** | `Space` | Play/pause video or toggle image slideshow |
 | **View** | `⌘L` / `⌘I` | Toggle sidebar / Info HUD |
 | **View** | `⌥⌘T` | Cycle bottom thumbnail strip mode |
+| **View** | `⌥⌘P` | Shift two-page spread pairing by one page |
 | **View** | `⌘R` / `⇧⌘R` | Rotate view clockwise / counter-clockwise |
 | **View** | `⌃⌘F` | Toggle immersive fullscreen |
 | **Recognize** | `⇧⌘E` / `⇧⌘K` | Recognize text / read QR codes (on the Mac only) |
 | **Organize** | `Delete` / `⌘⌫` | Move to Trash (confirmation supported) |
-| **Organize** | `⌘Z` | Undo last action (Trash, Rename, or Move) |
+| **Organize** | `⌘Z` | Undo last action (Trash, Rename, Move, Copy, or New Folder) |
 
 ## Getting Started
 
@@ -67,16 +70,16 @@ open dist/ImageViewer.app
 
 ## Security & Architecture
 
-- **Zero external dependencies**: Built exclusively with Apple system frameworks (`SwiftUI`, `AppKit`, `Metal`, `ImageIO`, `AVFoundation`).
+- **Zero external dependencies**: Built exclusively with Apple system frameworks (`SwiftUI`, `AppKit`, `Metal`, `ImageIO`, `AVFoundation`, `Vision`).
 - **No network entitlement**: Processes local files only, with zero telemetry and no bundled auto-updater.
 - **Isolated decoding**: Untrusted images and archives decode inside a separate read-only XPC helper (`DecoderService.xpc`).
 
 <details>
 <summary>Technical Architecture & Security Details</summary>
 
-- **Least-privilege App Sandbox (`v4.4.0`)**: `user-selected.read-write` is restricted to explicit user-initiated actions (Move to Trash, Rename, same-volume Move/Copy, and Finder color tag writes); permanent unlinking and silent background edits are prohibited. No network entitlement is granted beyond `bookmarks.app-scope`.
+- **Least-privilege App Sandbox (`v4.4.0`)**: `user-selected.read-write` is restricted to explicit user-initiated actions (Move to Trash, Rename, same-volume Move/Copy, Create Folder, and Finder color tag writes); permanent unlinking and silent background edits are prohibited. No network entitlement is granted beyond `bookmarks.app-scope`.
 - **`DecoderService.xpc` isolation**: Runs in a standalone minimal sandbox (`app-sandbox` only, no `inherit`) with zero-CPU-copy `IOSurface` handoff, kernel-attribute cross-validation, a `15s` timeout, and `0` same-file retries.
-- **`ImageIO` defense in depth**: One-shot `CGImageSourceSetAllowableTypes` with concrete leaf UTIs only, `kCGImageSourceShouldCache: false`, `512 MB` compressed cap, `150 MP` default pixel cap, and disguised scriptable/document rejection (`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`).
+- **`ImageIO` defense in depth**: One-shot `CGImageSourceSetAllowableTypes` with concrete leaf UTIs only, `kCGImageSourceShouldCache: false`, `512 MB` compressed cap, `150 MP` default pixel cap, disguised scriptable/document rejection (`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`), and `O_NOFOLLOW` symlink rejection for directly opened images and videos.
 - **Settings persistence**: Atomic bounded JSON at `Application Support/ImageViewer/settings.json` (`<= 64 KB`, symlink-rejected).
 
 </details>
@@ -98,7 +101,8 @@ python3 packaging/verify/local-check.py
   - [Capabilities](docs/CAPABILITIES.en.md) — supported formats, feature tiers, and exclusions
   - [First Launch Guide](docs/FIRST_LAUNCH.en.md) — opening files, archives, videos, and folder permissions
   - [Security Policy](SECURITY.en.md) — App Sandbox (`v4.4.0`), `DecoderService.xpc` isolation, and reporting
-  - [Changelog](CHANGELOG.en.md) — release history and `008`–`016` feature updates
+  - [Changelog](CHANGELOG.en.md) — release history and feature updates
+  - [Roadmap](docs/ROADMAP.en.md) — merged milestones, planned work, and technical notes
   - [Contributing](CONTRIBUTING.en.md) — development and pull request guidelines
 
 ## License & Upstream Courtesy
