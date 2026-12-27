@@ -30,6 +30,7 @@ Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2
 - The error of a damaged picture that was deleted in another tab stayed over the next picture.
 - In fullscreen no message could be seen while the toolbar was hidden. The text is also easier to read, a button closes the message, and VoiceOver reads it.
 - In fullscreen the toolbar disappeared when the pointer went up to the menu bar. It now moves down with the menu bar and the title bar of the window, stays visible, and can be used. It lies over the picture, which no longer gets smaller each time the toolbar comes.
+- The app could hang when a keyboard shortcut was pressed and had to be forced to quit. `2.0.0-alpha.1` has this fault too.
 - A tab that waits for its location did not say what it waits for. It now names the location on screen and for VoiceOver.
 - Paths with Korean letters or spaces could appear whole in a message, and a file name with characters that turn the order of the text around looked like another name.
 - A damaged list of saved windows and tabs could end the app at every start or hold it for a long time.

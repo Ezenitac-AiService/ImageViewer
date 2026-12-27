@@ -92,8 +92,10 @@ final class StandardMenuTranslator {
     private func retitle(_ item: NSMenuItem, key: String) {
         let shown = newTitle(for: item, current: item.title, key: key)
         if item.title != shown { item.title = shown }
-        // SwiftUI overrides the title that VoiceOver reads; only another override replaces it.
-        if item.accessibilityTitle() != shown { _ = item.accessibilitySetOverrideValue(shown, forAttribute: .title) }
+        // SwiftUI overrides the title that VoiceOver reads; only another override replaces it. It is set without
+        // looking at the old one: `accessibilityTitle()` makes macOS fill the menu, and when the notification comes
+        // while macOS changes the key equivalents, that waits for a lock of this same thread forever (`019` T199).
+        _ = item.accessibilitySetOverrideValue(shown, forAttribute: .title)
     }
 
     private func newTitle(for target: AnyObject, current: String, key: String) -> String {

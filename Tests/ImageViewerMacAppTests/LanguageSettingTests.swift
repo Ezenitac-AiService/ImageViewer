@@ -245,6 +245,36 @@ struct LanguageSettingTests {
         withExtendedLifetime(translator) {}
     }
 
+    /// AppKit posts a change of a menu while it holds the lock of its key equivalents. Whoever makes it fill a menu
+    /// in the answer waits for that lock forever (`019` T199). This counts the fillings instead of hanging.
+    @Test("Translating a menu never makes macOS fill it again", arguments: [AppLocale.system, .en, .ko])
+    func translatingFillsNoMenu(locale: AppLocale) async throws {
+        let filler = MenuFiller()
+        let bar = NSMenu()
+        for (title, action) in [("Viewer", "hide:"), ("편집", "paste:")] {
+            let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            menu.addItem(NSMenuItem(title: title, action: Selector((action)), keyEquivalent: "v"))
+            menu.delegate = filler
+            top.submenu = menu
+            bar.addItem(top)
+        }
+        let edit = try #require(bar.items[1].submenu)
+        let translator = StandardMenuTranslator(locale: Just(locale).eraseToAnyPublisher(), menuBar: { bar }, appName: "Viewer")
+        #expect(filler.count == 0)
+        let copy = NSMenuItem(title: "복사하기", action: Selector(("copy:")), keyEquivalent: "c")
+        _ = copy.accessibilitySetOverrideValue("SwiftUI", forAttribute: .title)
+        edit.addItem(copy)
+        edit.items[0].keyEquivalent = "b"
+        #expect(filler.count == 0)
+        _ = copy.accessibilitySetOverrideValue("SwiftUI", forAttribute: .title)  // later, and without a notification
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(filler.count == 0)
+        #expect(copy.accessibilityTitle() == copy.title)
+        #expect(filler.count > 0)  // reading the title for VoiceOver is what fills a menu
+        withExtendedLifetime(translator) {}
+    }
+
     /// Guards the ways a text could stop following the setting.
     @Test("No source stores a finished message or formats without the language")
     func sources() throws {
@@ -269,6 +299,13 @@ struct LanguageSettingTests {
         // Without a window `model` is a placeholder that does not know the language setting.
         #expect(!source.contains("model.localized("))
     }
+}
+
+/// Counts how often macOS asks for the items of a menu.
+@MainActor
+private final class MenuFiller: NSObject, NSMenuDelegate {
+    private(set) var count = 0
+    func menuNeedsUpdate(_ menu: NSMenu) { count += 1 }
 }
 
 /// A view in a real window that is never shown.
