@@ -1,5 +1,21 @@
 import AppKit
+import Combine
 import ImageViewerCore
+
+/// Background tabs from a restored run waiting to be created asynchronously after the front image renders (`019` T178).
+struct DeferredTabRestore {
+    struct PendingTab {
+        let host: ViewerWindowController
+        let front: Int
+        let index: Int
+        let place: ClosedTabRecord
+    }
+
+    var remaining: [PendingTab]
+    var surfaceObserver: AnyCancellable?
+    var fallbackTask: Task<Void, Never>?
+    var dripTask: Task<Void, Never>?
+}
 
 /// The windows and tabs of the last run while their locations are checked (`019` data-model §3).
 struct RestoringWindows {
@@ -68,6 +84,7 @@ extension WindowCoordinator {
             return
         }
         placeRestored(isFinal: true)  // a quit right after the start
+        flushDeferredTabsSynchronously()
         var grants: [Data] = []
         var known: [String: Int] = [:]
         // Nothing here may ask a volume on the main actor: one that does not answer would hold the end of the app (T173).
@@ -193,7 +210,7 @@ extension WindowCoordinator {
         }
         if isFinal {
             restoring = nil
-            for window in current.windows { addTabs(of: window) }
+            deferTabs(for: current.windows)
         }
         updateVisibility()
         let opens = waitingOpens
@@ -202,17 +219,86 @@ extension WindowCoordinator {
         endLaunchIfRestored()
     }
 
-    private func addTabs(of window: RestoringWindows.Window) {
-        let tabs = window.places.indices.compactMap { index in window.place(index).map { (index, $0.place) } }
-        notRestoredCount = SavedWindowList.omitted(notRestoredCount, and: window.places.count - tabs.count)
-        guard let (host, front) = window.host else { return }
-        guard controllers.contains(where: { $0 === host }) else {
-            // The user has closed the window meanwhile.
-            for (index, tab) in tabs where index != front { rememberClosed(tab) }
+    /// Synchronously creates any background tabs still waiting to be restored, canceling pending observers and tasks.
+    func flushDeferredTabsSynchronously() {
+        guard let pending = pendingDeferredTabs else { return }
+        pendingDeferredTabs = nil
+        pending.surfaceObserver?.cancel()
+        pending.fallbackTask?.cancel()
+        pending.dripTask?.cancel()
+        for item in pending.remaining { addDeferredTab(item) }
+    }
+
+    private func deferTabs(for windows: [RestoringWindows.Window]) {
+        var remaining: [DeferredTabRestore.PendingTab] = []
+        for window in windows {
+            let tabs = window.places.indices.compactMap { index in window.place(index).map { (index, $0.place) } }
+            notRestoredCount = SavedWindowList.omitted(notRestoredCount, and: window.places.count - tabs.count)
+            guard let (host, front) = window.host else { continue }
+            guard controllers.contains(where: { $0 === host }) else {
+                // The user has closed the window meanwhile.
+                for (index, tab) in tabs where index != front { rememberClosed(tab) }
+                continue
+            }
+            for (index, tab) in tabs where index < front {
+                remaining.append(.init(host: host, front: front, index: index, place: tab))
+            }
+            for (index, tab) in tabs.reversed() where index > front {
+                remaining.append(.init(host: host, front: front, index: index, place: tab))
+            }
+        }
+        guard !remaining.isEmpty else { return }
+        pendingDeferredTabs = DeferredTabRestore(remaining: remaining)
+        let model = front.model
+        let shouldStartNow = model?.currentSurface != nil
+            || model?.viewMode != .singleImage
+            || (model?.madeFor == nil && model?.session.entries.isEmpty == true)
+        if shouldStartNow {
+            startDeferredTabDrip()
             return
         }
-        for (index, tab) in tabs where index < front { _ = addTab(tab, behind: host, ordered: .below) }
-        for (index, tab) in tabs.reversed() where index > front { _ = addTab(tab, behind: host) }
+        pendingDeferredTabs?.surfaceObserver = model?.$currentSurface
+            .first { $0 != nil }
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.startDeferredTabDrip()
+                }
+            }
+        pendingDeferredTabs?.fallbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            self?.startDeferredTabDrip()
+        }
+    }
+
+    private func startDeferredTabDrip() {
+        guard pendingDeferredTabs != nil, pendingDeferredTabs?.dripTask == nil else { return }
+        pendingDeferredTabs?.surfaceObserver?.cancel()
+        pendingDeferredTabs?.surfaceObserver = nil
+        pendingDeferredTabs?.fallbackTask?.cancel()
+        pendingDeferredTabs?.fallbackTask = nil
+        pendingDeferredTabs?.dripTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            while let self, !Task.isCancelled, var state = self.pendingDeferredTabs, !state.remaining.isEmpty {
+                let next = state.remaining.removeFirst()
+                self.pendingDeferredTabs = state
+                self.addDeferredTab(next)
+                await Task.yield()
+            }
+            if self?.pendingDeferredTabs?.remaining.isEmpty == true {
+                self?.pendingDeferredTabs = nil
+            }
+        }
+    }
+
+    private func addDeferredTab(_ item: DeferredTabRestore.PendingTab) {
+        guard controllers.contains(where: { $0 === item.host }) else {
+            // The user has closed the window meanwhile.
+            rememberClosed(item.place)
+            return
+        }
+        let ordering: NSWindow.OrderingMode = item.index < item.front ? .below : .above
+        _ = addTab(item.place, behind: item.host, ordered: ordering)
     }
 
     /// The window that a late one belongs behind: the restored one before it, or what the user has opened meanwhile.

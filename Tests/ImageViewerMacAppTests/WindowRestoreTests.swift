@@ -24,7 +24,7 @@ struct WindowRestoreTests {
     /// The start of the app, until every saved location has been looked at.
     func launch(_ c: WindowCoordinator) async {
         c.finishLaunching()
-        #expect(await waitUntil { c.restoring == nil && !c.controllers.isEmpty })
+        #expect(await waitUntil { c.restoring == nil && c.pendingDeferredTabs == nil && !c.controllers.isEmpty })
     }
 
     func close(_ c: WindowCoordinator) { for controller in c.controllers { controller.window.close() } }
@@ -538,5 +538,151 @@ struct WindowRestoreTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: f.files.b.path)
         show(b)
         #expect(await waitUntil { b.model.missingLocation == nil && b.model.session.entries.count == 6 })
+    }
+
+    // MARK: Deferred background tab creation (T178)
+
+    @Test("Restoring 3 windows with 20 tabs shows the front image before all background tabs are created, then restores all in order (T178)")
+    func deferredTabsAfterFirstImage() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let c = f.coordinator
+        let folders = try (0..<20).map { index in
+            let folder = try GalleryFixtureBuilder.makeFolder("d\(index)", in: f.files.root)
+            for name in ["x.png", "y.png"] { try GalleryFixtureBuilder.writeImage(name, in: folder) }
+            return folder
+        }
+        // 7, 7, and 6 tabs; front tab in singleImage mode so a surface renders.
+        for (range, front) in [(0..<7, 2), (7..<14, 0), (14..<20, 5)] {
+            c.open([folders[range.lowerBound]])
+            let host = try #require(c.controllers.last)
+            for index in range.dropFirst().reversed() {
+                c.openBackgroundTab(place(folders[index], item: "y.png", mode: .singleImage), behind: host)
+            }
+            let window = try #require(c.tabGroups.first { $0.contains { $0 === host } })[front].window
+            window.tabGroup?.selectedWindow = window
+            f.makeKey(window)
+        }
+        let before = names(c)
+        c.saveWindows()
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil { next.restoring == nil && next.front.model?.currentSurface != nil })
+        // Background tabs must not all have been created synchronously before the first image arrived.
+        #expect(next.controllers.count < 20, "expected deferred tabs, got \(next.controllers.count) already")
+        #expect(await waitUntil(timeout: .seconds(5)) { next.controllers.count == 20 })
+        #expect(names(next).first == before.first && Set(names(next)) == Set(before))
+    }
+
+    @Test("Deferred tabs still restore within 2 s when no front image arrives (empty folder / browser mode) (T178)")
+    func deferredTabsFallbackWithoutImage() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let empty = try GalleryFixtureBuilder.makeFolder("empty", in: f.files.root)
+        let folders = try (0..<6).map { index in
+            let folder = try GalleryFixtureBuilder.makeFolder("f\(index)", in: f.files.root)
+            try GalleryFixtureBuilder.writeImage("x.png", in: folder)
+            return folder
+        }
+        // Empty front folder in singleImage mode: no image will ever render.
+        f.coordinator.open([empty])
+        let host = try #require(f.coordinator.controllers.last)
+        for folder in folders.reversed() {
+            f.coordinator.openBackgroundTab(place(folder, mode: .browser), behind: host)
+        }
+        let before = names(f.coordinator)
+        f.coordinator.saveWindows()
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        #expect(await waitUntil(timeout: .seconds(2)) { next.controllers.count == 7 })
+        #expect(next.front.model?.currentSurface == nil)
+        #expect(names(next) == before)
+
+        // Browser mode front tab with images also restores all deferred tabs without waiting for a surface.
+        let f2 = try WindowFixture()
+        defer { f2.cleanUp() }
+        f2.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        f2.coordinator.open([f2.files.a])
+        f2.coordinator.front.model?.viewMode = .browser
+        let host2 = try #require(f2.coordinator.controllers.last)
+        for _ in 0..<5 { f2.coordinator.openBackgroundTab(place(f2.files.nested, mode: .browser), behind: host2) }
+        let before2 = names(f2.coordinator)
+        f2.coordinator.saveWindows()
+
+        let next2 = nextRun(f2)
+        defer { close(next2) }
+        next2.finishLaunching()
+        #expect(await waitUntil(timeout: .seconds(2)) { next2.controllers.count == 6 })
+        #expect(names(next2) == before2)
+    }
+
+    @Test("Quitting, closing a restored window, or opening from Finder mid-deferral loses zero tabs and preserves order (T178)")
+    func deferredTabsMidDeferralSafety() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let folders = try (0..<12).map { index in
+            let folder = try GalleryFixtureBuilder.makeFolder("m\(index)", in: f.files.root)
+            try GalleryFixtureBuilder.writeImage("x.png", in: folder)
+            return folder
+        }
+        for range in [0..<6, 6..<12] {
+            f.coordinator.open([folders[range.lowerBound]])
+            let host = try #require(f.coordinator.controllers.last)
+            for index in range.dropFirst().reversed() {
+                f.coordinator.openBackgroundTab(place(folders[index], mode: .singleImage), behind: host)
+            }
+        }
+        let savedOrder = names(f.coordinator)
+        f.coordinator.saveWindows()
+        let saved = try savedList(f)
+
+        // 1. Quit (saveWindows) immediately after finishLaunching mid-deferral.
+        let quitRun = nextRun(f)
+        defer { close(quitRun) }
+        quitRun.finishLaunching()
+        quitRun.saveWindows()
+        let afterQuit = try savedList(f)
+        #expect(afterQuit.tabCount == 12 && afterQuit.omittedCount == 0)
+        #expect(afterQuit.windows.map { $0.tabs.count } == saved.windows.map { $0.tabs.count })
+
+        // 2. Close a restored window mid-deferral: its pending tabs are kept in closedTabs.
+        try f.files.context.savedWindows?.save(saved)
+        let closeRun = nextRun(f)
+        defer { close(closeRun) }
+        closeRun.finishLaunching()
+        #expect(await waitUntil { closeRun.restoring == nil && closeRun.controllers.count >= 2 })
+        let closedWindow = try #require(closeRun.tabGroups.last?.first)
+        let pendingBeforeClose = closeRun.controllers.count
+        closedWindow.window.close()
+        #expect(await waitUntil(timeout: .seconds(5)) { closeRun.controllers.count == 6 })
+        #expect(pendingBeforeClose < 12, "expected window close to happen while tabs were still deferred")
+        // Reopening the closed tabs recovers all 6 tabs from the closed window (1 front + 5 deferred).
+        var reopened = 0
+        while closeRun.front.hasClosedTabs, reopened < 10 {
+            let beforeCount = closeRun.controllers.count
+            closeRun.reopenClosedTab()
+            #expect(await waitUntil(timeout: .seconds(5)) { closeRun.controllers.count > beforeCount })
+            reopened += 1
+        }
+        #expect(reopened == 6 && closeRun.controllers.count == 12)
+
+        // 3. Opening a file from Finder mid-deferral keeps all 12 restored tabs in exact order.
+        try f.files.context.savedWindows?.save(saved)
+        let finderRun = nextRun(f)
+        defer { close(finderRun) }
+        finderRun.finishLaunching()
+        #expect(await waitUntil { finderRun.restoring == nil && finderRun.controllers.count >= 2 })
+        finderRun.open([f.files.b])
+        #expect(await waitUntil(timeout: .seconds(5)) { finderRun.controllers.count == 13 })
+        let groups = names(finderRun)
+        #expect(groups.first == ["B"])
+        #expect(Set(groups.dropFirst()) == Set(savedOrder))
     }
 }

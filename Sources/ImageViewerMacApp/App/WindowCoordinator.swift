@@ -20,6 +20,8 @@ final class WindowCoordinator {
     var hasRestored = false
     /// The tabs of the last run whose locations are still being checked.
     var restoring: RestoringWindows?
+    /// Background tabs from the last run waiting to be created after the front image renders (`019` T178).
+    var pendingDeferredTabs: DeferredTabRestore?
     /// Items from Finder that came before the first restored windows were there.
     var waitingOpens: [[URL]] = []
     var hasLaunched = false
