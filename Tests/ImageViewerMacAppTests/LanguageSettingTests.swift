@@ -233,15 +233,47 @@ struct LanguageSettingTests {
         #expect(edit.title == "Edit")
         // SwiftUI makes new items each time a menu opens; they must be right before it is drawn.
         edit.submenu?.removeItem(at: 0)
-        let cut = NSMenuItem(title: "오려두기", action: Selector(("cut:")), keyEquivalent: "x")
+        let cut = SpokenItem(title: "오려두기", action: Selector(("cut:")), keyEquivalent: "x")
         _ = cut.accessibilitySetOverrideValue("오려두기", forAttribute: .title)  // as SwiftUI does, for VoiceOver
         edit.submenu?.insertItem(cut, at: 0)
-        #expect(cut.title == "Cut" && cut.accessibilityTitle() == "Cut")
+        #expect(cut.title == "Cut" && cut.spokenTitle == "Cut")
 
         locale.send(.system)
         #expect(edit.title == "편집" && app.submenu?.items.map(\.title) == ["Viewer 가리기", "Viewer 종료"])
         #expect(edit.submenu?.items.map(\.title) == ["오려두기", "붙여넣기", "이모지 및 기호"])
-        #expect(cut.accessibilityTitle() == "오려두기")
+        #expect(cut.spokenTitle == "오려두기")
+        withExtendedLifetime(translator) {}
+    }
+
+    /// AppKit posts a change of a menu while it holds the lock of its key equivalents. Whoever makes it fill a menu
+    /// in the answer waits for that lock forever (`019` T199). This counts the fillings instead of hanging.
+    @Test("Translating a menu never makes macOS fill it again", arguments: [AppLocale.system, .en, .ko])
+    func translatingFillsNoMenu(locale: AppLocale) async throws {
+        let filler = MenuFiller()
+        let bar = NSMenu()
+        for (title, action) in [("Viewer", "hide:"), ("편집", "paste:")] {
+            let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            menu.addItem(NSMenuItem(title: title, action: Selector((action)), keyEquivalent: "v"))
+            menu.delegate = filler
+            top.submenu = menu
+            bar.addItem(top)
+        }
+        let edit = try #require(bar.items[1].submenu)
+        let translator = StandardMenuTranslator(locale: Just(locale).eraseToAnyPublisher(), menuBar: { bar }, appName: "Viewer")
+        #expect(filler.count == 0)
+        let copy = SpokenItem(title: "복사하기", action: Selector(("copy:")), keyEquivalent: "c")
+        _ = copy.accessibilitySetOverrideValue("SwiftUI", forAttribute: .title)
+        edit.addItem(copy)
+        edit.items[0].keyEquivalent = "b"
+        #expect(filler.count == 0)
+        #expect(copy.spokenTitle == copy.title)
+        _ = copy.accessibilitySetOverrideValue("SwiftUI", forAttribute: .title)  // later, and without a notification
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(filler.count == 0)
+        #expect(copy.spokenTitle == copy.title)
+        _ = copy.accessibilityTitle()
+        #expect(filler.count > 0)  // reading the title for VoiceOver is what fills a menu
         withExtendedLifetime(translator) {}
     }
 
@@ -268,6 +300,24 @@ struct LanguageSettingTests {
         #expect(!source.contains("menu.title.view"))
         // Without a window `model` is a placeholder that does not know the language setting.
         #expect(!source.contains("model.localized("))
+    }
+}
+
+/// Counts how often macOS asks for the items of a menu.
+@MainActor
+private final class MenuFiller: NSObject, NSMenuDelegate {
+    private(set) var count = 0
+    func menuNeedsUpdate(_ menu: NSMenu) { count += 1 }
+}
+
+/// Remembers the title set for VoiceOver. `accessibilityTitle()` does not give it back for an item made here, though it
+/// does for the items of SwiftUI.
+@MainActor
+private final class SpokenItem: NSMenuItem {
+    private(set) var spokenTitle: String?
+    override func accessibilitySetOverrideValue(_ value: Any?, forAttribute attribute: NSAccessibility.Attribute) -> Bool {
+        if attribute == .title { spokenTitle = value as? String }
+        return super.accessibilitySetOverrideValue(value, forAttribute: attribute)
     }
 }
 
