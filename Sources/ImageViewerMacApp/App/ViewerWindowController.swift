@@ -23,7 +23,8 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     /// The record is taken before the session lets go of everything.
     var onClose: (ViewerWindowController, ClosedTabRecord?) -> Void = { _, _ in }
     var onTabsChange: () -> Void = {}
-    static let tabbingIdentifier = "viewer"
+    /// macOS remembers under this name, for all processes of the app, whether the tab bar is shown. Only the tests change it.
+    static var tabbingIdentifier = "viewer"
     /// "Always on Top" (FR-022). The coordinator keeps all tabs of a window the same.
     var isAlwaysOnTop = false {
         didSet { applyLevel() }

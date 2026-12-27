@@ -28,6 +28,7 @@ final class WindowFixture {
     /// The window that the app itself makes, off screen (`019` T188).
     static func appWindow() -> NSWindow {
         _ = PasswordAutoFill.isOff
+        _ = OwnTabBarSetting.isOn
         let window = WindowCoordinator.standardWindow()
         window.setFrameOrigin(CGPoint(x: -6000, y: -6000))
         return window
@@ -71,8 +72,19 @@ final class WindowFixture {
 final class OffscreenWindow: ViewerWindow {
     convenience init() {
         _ = PasswordAutoFill.isOff
+        _ = OwnTabBarSetting.isOn
         self.init(contentRect: CGRect(x: -6000, y: -6000, width: 700, height: 480),
                   styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
     }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
+/// The full run starts several test processes side by side, and all share the defaults of the runner. A tab bar that one of them shows
+/// for a moment appeared in the windows of another one, so each process has a name of its own (`019` T192).
+@MainActor
+enum OwnTabBarSetting {
+    static let isOn: Bool = {
+        ViewerWindowController.tabbingIdentifier = "viewer-test-\(ProcessInfo.processInfo.processIdentifier)"
+        return true
+    }()
 }
