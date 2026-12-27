@@ -5,8 +5,9 @@ import Foundation
 public enum OrdinaryFile {
     /// Throws `unsupportedFormat` for anything that is no ordinary file, and `sandboxAccessDenied` when it cannot be opened.
     public static func open(_ url: URL) throws -> FileHandle {
-        let descriptor = Foundation.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        let descriptor = Foundation.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
         guard descriptor >= 0 else {
+            if errno == ELOOP { throw ViewerError.symlinkRejected }
             // A socket cannot be opened at all.
             throw errno == ENXIO || errno == EOPNOTSUPP ? ViewerError.unsupportedFormat : .sandboxAccessDenied
         }

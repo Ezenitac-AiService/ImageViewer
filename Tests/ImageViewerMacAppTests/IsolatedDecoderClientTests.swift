@@ -166,6 +166,31 @@ struct IsolatedDecoderClientTests {
         return (dir, file)
     }
 
+    @Test("OrdinaryFile rejects symlinks with O_NOFOLLOW and FileSnapshot captures device and inode (T151 F11)")
+    func ordinaryFileRejectsSymlinkAndSnapshotHasIdentity() throws {
+        let (dir, file) = try makeTempFile(name: "real.png")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let link = dir.appendingPathComponent("link.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        #expect(throws: ViewerError.symlinkRejected) { _ = try OrdinaryFile.open(link) }
+
+        let handle = try OrdinaryFile.open(file)
+        defer { try? handle.close() }
+        let handleSnap = try #require(FileSnapshot(of: handle))
+        let urlSnap = try #require(FileSnapshot(of: file))
+        #expect(handleSnap == urlSnap)
+        #expect(handleSnap.inode != 0)
+        #expect(handleSnap.device == urlSnap.device)
+
+        let linkSnap = try #require(FileSnapshot(of: link))
+        #expect(linkSnap != urlSnap, "FileSnapshot(of: url) uses lstat so symlink identity differs from target")
+    }
+
+    @Test("LiveNSXPCTransport enforces a 32 MiB cap on archive index replies (T151 F13)")
+    func archiveIndexByteCap() {
+        #expect(LiveNSXPCTransport.maxArchiveIndexBytes == 32 * 1_024 * 1_024)
+    }
+
     @Test("A pipe is no picture: every request refuses it at once, and the next picture is decoded (T171)", .timeLimit(.minutes(1)))
     func pipe() async throws {
         let (dir, file) = try makeTempFile(name: "a.png")
