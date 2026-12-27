@@ -102,8 +102,7 @@ extension MacViewerModel {
     public func setPageLayoutMode(_ mode: PageLayoutMode) {
         guard !shortcutContext.hasBlockingFocus else { return }
         guard viewOptions.pageLayoutMode != mode else { return }
-        viewOptions.pageLayoutMode = mode
-        persistSpreadDefaults()
+        applySpreadSetting { $0.pageLayoutMode = mode }
         syncSpreadPartnerDecode()
         announceActiveSpread()
     }
@@ -111,8 +110,7 @@ extension MacViewerModel {
     public func setReadingDirection(_ direction: ReadingDirection) {
         guard !shortcutContext.hasBlockingFocus else { return }
         guard viewOptions.readingDirection != direction else { return }
-        viewOptions.readingDirection = direction
-        persistSpreadDefaults()
+        applySpreadSetting { $0.readingDirection = direction }
         syncSpreadPartnerDecode()
         announceActiveSpread()
     }
@@ -120,8 +118,7 @@ extension MacViewerModel {
     public func setSpreadPairingOffset(_ offset: SpreadPairingOffset) {
         guard !shortcutContext.hasBlockingFocus else { return }
         guard viewOptions.spreadPairingOffset != offset else { return }
-        viewOptions.spreadPairingOffset = offset
-        persistSpreadDefaults()
+        applySpreadSetting { $0.spreadPairingOffset = offset }
         syncSpreadPartnerDecode()
         announceActiveSpread()
     }
@@ -130,19 +127,21 @@ extension MacViewerModel {
     public func shiftPagePairing() {
         guard !shortcutContext.hasBlockingFocus else { return }
         let next = viewOptions.spreadPairingOffset.toggled
-        viewOptions.spreadPairingOffset = next
-        persistSpreadDefaults()
+        applySpreadSetting { $0.spreadPairingOffset = next }
         syncSpreadPartnerDecode()
         let noticeKey = next == .oddEven ? "spread.notice.shiftedOddEven" : "spread.notice.shiftedEvenOdd"
         gallery.post(.pagePairing, .key(noticeKey), after: spreadVoiceOverLabel.isEmpty ? nil : spreadVoiceOverLabel)
     }
 
-    private func persistSpreadDefaults() {
+    private func applySpreadSetting(_ mutate: (inout AppSettings) -> Void) {
         var updated = settings
-        updated.pageLayoutMode = viewOptions.pageLayoutMode
-        updated.readingDirection = viewOptions.readingDirection
-        updated.spreadPairingOffset = viewOptions.spreadPairingOffset
+        mutate(&updated)
         settings = updated
+        do {
+            try context.settings.save()
+        } catch {
+            diagnostic = .settingsError(error)
+        }
     }
 
     /// Maps `←`/`→` through the active `ReadingDirection` (`FR-008`).
