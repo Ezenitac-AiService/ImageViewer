@@ -70,13 +70,23 @@ public final class MacViewerModel: ObservableObject {
             if !isFullscreen {
                 isTopHovering = false
                 isTopToolbarHovering = false
+                topChrome = .init()
+            } else {
+                followTopChrome()  // a new tab gets here with the pointer in the tab bar
             }
         }
     }
-    @Published public var isTopHovering: Bool = false
+    @Published public var isTopHovering: Bool = false {
+        didSet { if isTopHovering != oldValue { followTopChrome() } }
+    }
     @Published public var isTopToolbarHovering: Bool = false
+    /// Kept by `followTopChrome` while the toolbar is shown in fullscreen.
+    @Published var topChrome = FullscreenTopChrome()
+    var topChromeTask: Task<Void, Never>?
+    /// Tests set their own.
+    lazy var readTopChrome: @MainActor () -> FullscreenTopChrome? = { [weak self] in FullscreenTopChrome(window: self?.window) }
     public var shouldShowTopChrome: Bool {
-        !isFullscreen || isTopHovering || isTopToolbarHovering
+        !isFullscreen || isTopHovering || isTopToolbarHovering || topChrome.isPointerAtTop || topChrome.covered > 0
     }
     @Published public var isBottomHovering: Bool = false
     @Published public var isDropTargeted: Bool = false
@@ -1710,6 +1720,9 @@ public struct ImageViewerApp: App {
 /// and IINA-style auto-hiding top chrome during fullscreen.
 public struct MainViewerView: View {
     @ObservedObject var model: MacViewerModel
+    @State private var topChromeHeight: CGFloat = 0
+    /// In fullscreen the bars lie over the picture, which must not show through their text.
+    private var barBackground: Color { model.isFullscreen ? Color(nsColor: .windowBackgroundColor) : .clear }
 
     public var body: some View {
         HStack(spacing: 0) {
@@ -1722,34 +1735,46 @@ public struct MainViewerView: View {
             VStack(spacing: 0) {
                 let showTopChrome = model.shouldShowTopChrome
                 if showTopChrome {
-                    VStack(spacing: 0) {
-                        UnifiedToolbarView(model: model)
-                        Divider()
-                        if model.isFilterBarVisible {
-                            FilterBarView(model: model)
+                    // In fullscreen it comes and goes, so it lies over the picture, which keeps its place and size (`019` T197).
+                    TopChromeLayout(room: !model.isFullscreen ? .all : model.viewMode == .singleImage ? .none : .without(model.topChrome.covered)) {
+                        VStack(spacing: 0) {
+                            UnifiedToolbarView(model: model)
                             Divider()
-                        }
-                        if case .singleFile = model.session.accessMode {
-                            HStack {
-                                Text(model.localized("banner.singleFile"))
-                                    .font(.callout)
-                                Spacer()
-                                Button(model.localized("menu.grantFolder")) {
-                                    model.grantParentFolderFromPanel()
-                                }
+                            if model.isFilterBarVisible {
+                                FilterBarView(model: model)
+                                Divider()
                             }
-                            .padding(8)
-                            .background(Color.accentColor.opacity(0.12))
+                            if case .singleFile = model.session.accessMode {
+                                HStack {
+                                    Text(model.localized("banner.singleFile"))
+                                        .font(.callout)
+                                    Spacer()
+                                    Button(model.localized("menu.grantFolder")) {
+                                        model.grantParentFolderFromPanel()
+                                    }
+                                }
+                                .padding(8)
+                                .background(Color.accentColor.opacity(0.12))
+                                .background(barBackground)
+                            }
+                            if let diagnostic = model.diagnosticMessage {
+                                MessageBarView(model: model, text: diagnostic, floats: false)
+                                    .background(barBackground)
+                            }
                         }
-                        if let diagnostic = model.diagnosticMessage {
-                            MessageBarView(model: model, text: diagnostic, floats: false)
+                        // Down by what the title bar covers.
+                        .padding(.top, model.topChrome.covered)
+                        .background(alignment: .top) {
+                            Rectangle().fill(.bar).frame(height: model.topChrome.covered)
                         }
+                        .onHover { hovering in
+                            if model.isFullscreen {
+                                model.isTopToolbarHovering = hovering
+                            }
+                        }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topChromeHeight = $0 }
                     }
-                    .onHover { hovering in
-                        if model.isFullscreen {
-                            model.isTopToolbarHovering = hovering
-                        }
-                    }
+                    .zIndex(1)
                 }
 
                 ZStack(alignment: .topTrailing) {
@@ -1838,6 +1863,8 @@ public struct MainViewerView: View {
                     }
 
                     CanvasOverlayColumn(model: model, showsMessage: !showTopChrome)
+                        // Not under the toolbar, which lies over the picture here.
+                        .padding(.top, showTopChrome && model.isFullscreen && model.viewMode == .singleImage ? topChromeHeight : 0)
 
                     GeometryReader { proxy in
                         Color.clear
@@ -1907,7 +1934,7 @@ public struct MainViewerView: View {
                 // 12 pt top-edge hover zone anchored at y = 0 in fullscreen (`FR-002`, `T036`, `O4`).
                 if model.isFullscreen {
                     Color.clear
-                        .frame(height: 12)
+                        .frame(height: FullscreenTopChrome.hoverHeight)
                         .contentShape(Rectangle())
                         .onHover { hovering in
                             model.isTopHovering = hovering

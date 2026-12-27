@@ -11,6 +11,13 @@ enum AccessibilityTree {
         let role: NSAccessibility.Role?
         /// What a text shows.
         @MainActor var text: String? { AccessibilityTree.value(of: #selector(NSAccessibilityProtocol.accessibilityValue), in: object) as? String }
+        /// In the coordinates of the screen.
+        @MainActor var frame: CGRect? {
+            let message = #selector(NSAccessibilityElementProtocol.accessibilityFrame)
+            guard object.responds(to: message) else { return nil }
+            typealias Frame = @convention(c) (NSObject, Selector) -> CGRect
+            return unsafeBitCast(object.method(for: message), to: Frame.self)(object, message)
+        }
         /// Presses it as VoiceOver does.
         @MainActor func press() -> Bool {
             let message = #selector(NSAccessibilityProtocol.accessibilityPerformPress)
