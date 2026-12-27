@@ -13,7 +13,7 @@ import Testing
 struct IsolatedImageDecoderTests {
     private let limits = ResourceLimits.default
 
-    /// The app and the helper allow only their picture formats before they start. The tests do it too, once in their process.
+    /// The app and the helper allow only their picture formats before they start. The tests do it too, once in the process of this target.
     init() {
         #expect(MacStartupAllowlist.enforce() == noErr)
     }
@@ -87,7 +87,7 @@ struct IsolatedImageDecoderTests {
         case archiveEntry, archiveThumbnail, archiveText, archiveCodes
     }
 
-    @Test("An SVG that is called .png is refused before ImageIO reads it", arguments: Request.allCases)
+    @Test("An SVG that is called .png is refused as a disguised file", arguments: Request.allCases)
     func disguisedSVG(request: Request) throws {
         let svg = Data("<svg xmlns='http://www.w3.org/2000/svg'><rect width='10' height='10'/></svg>".utf8)
         let isInArchive = [.archiveEntry, .archiveThumbnail, .archiveText, .archiveCodes].contains(request)

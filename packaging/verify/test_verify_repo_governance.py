@@ -298,7 +298,8 @@ class PlatformBaselineTests(unittest.TestCase):
                     self.assertTrue(len(errors) == 1 and "Player.swift:2" in errors[0], errors)
 
     def test_detects_a_picture_read_through_an_inferred_type(self) -> None:
-        for line in ("let picture: NSImage = .init(contentsOf: url)", "let picture: CIImage? = .init(data: data)"):
+        for line in ("let picture: NSImage = .init(contentsOf: url)", "let picture: CIImage? = .init(data: data)", "let picture: NSImage? = try .init(data: data)",
+                     "let picture: NSImage? = try? .init(contentsOf: url)", "let picture: NSImage = try await .init(data: data)"):
             with self.subTest(line=line), tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp)
                 self._write_entitlements(root)

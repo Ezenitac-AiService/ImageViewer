@@ -330,7 +330,7 @@ PICTURE_PARSING_RE = re.compile(
     r"\bCGImageSourceCreate(?:WithURL|WithDataProvider|WithData|Incremental)\b"
     r"|\bCGAnimateImage(?:AtURL|Data)WithBlock\b"
     rf"|{PICTURE_TYPE}(?:\s*\.\s*init)?\s*{PICTURE_SOURCE}"
-    rf"|:\s*{PICTURE_TYPE}[?!]?\s*=\s*\.init\s*{PICTURE_SOURCE}"
+    rf"|:\s*{PICTURE_TYPE}[?!]?\s*=\s*(?:try[?!]?\s+)?(?:await\s+)?\.init\s*{PICTURE_SOURCE}"
     rf"|{PICTURE_TYPE}\s*\.\s*imageReps\s*\("
     r"|\bCGImage(?:\s*\.\s*init)?\s*\(\s*(?:jpeg|png)DataProviderSource\s*:"
     r"|\bnewTextures?\s*\(\s*(?:URLs?|data)\s*:"

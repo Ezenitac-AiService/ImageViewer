@@ -6,6 +6,10 @@ import Testing
 
 @Suite("018 EXIF camera fields (T072, contract C9)")
 struct CameraMetadataTests {
+    init() {
+        #expect(ImageIOTestBootstrap.status == noErr)
+    }
+
     @Test("Untrusted values are bounded, sanitized, or dropped")
     func parsing() throws {
         let camera = try #require(CameraMetadata.parse(
