@@ -111,6 +111,45 @@ struct SpreadFlowTests {
         #expect(tabB.viewOptions.spreadPairingOffset == .oddEven)
     }
 
+    @Test("Spread menu changes update defaults and persist to SettingsStore while preserving tab isolation (O7)")
+    func spreadMenuChangesPersistAndUpdateDefaults() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("spread-persist-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = SettingsStore(fileURL: dir.appendingPathComponent("settings.json"))
+        let context = ViewerAppContext(settingsStore: store)
+        let tab1 = MacViewerModel(context: context)
+        let tab2 = MacViewerModel(context: context)
+
+        tab2.setPageLayoutMode(.twoPage)
+        #expect(context.settings.settings.pageLayoutMode == .twoPage)
+        #expect(store.load().settings.pageLayoutMode == .twoPage)
+
+        tab2.setReadingDirection(.rightToLeft)
+        #expect(context.settings.settings.readingDirection == .rightToLeft)
+        #expect(store.load().settings.readingDirection == .rightToLeft)
+
+        tab2.setSpreadPairingOffset(.shiftedEvenOdd)
+        #expect(context.settings.settings.spreadPairingOffset == .shiftedEvenOdd)
+        #expect(store.load().settings.spreadPairingOffset == .shiftedEvenOdd)
+
+        tab2.shiftPagePairing()
+        #expect(tab2.viewOptions.spreadPairingOffset == .oddEven)
+        #expect(context.settings.settings.spreadPairingOffset == .oddEven)
+        #expect(store.load().settings.spreadPairingOffset == .oddEven)
+
+        // Tab 1's own viewOptions stay unchanged.
+        #expect(tab1.viewOptions.pageLayoutMode == .single)
+        #expect(tab1.viewOptions.readingDirection == .leftToRight)
+        #expect(tab1.viewOptions.spreadPairingOffset == .oddEven)
+
+        // A newly opened tab 3 inherits tab 2's latest defaults.
+        let tab3 = MacViewerModel(context: context)
+        #expect(tab3.viewOptions.pageLayoutMode == .twoPage)
+        #expect(tab3.viewOptions.readingDirection == .rightToLeft)
+        #expect(tab3.viewOptions.spreadPairingOffset == .oddEven)
+    }
+
     @Test("SpreadCanvasView fittedSizes preserves shared height and aspect ratio")
     func fittedSizesMath() {
         let fitted = SpreadCanvasView.fittedSizes(

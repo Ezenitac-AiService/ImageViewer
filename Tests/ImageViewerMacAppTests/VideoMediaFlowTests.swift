@@ -77,4 +77,38 @@ struct VideoMediaFlowTests {
         #expect(host.bounds.width == 640)
         #expect(host.bounds.height == 360)
     }
+
+    @MainActor
+    @Test("Cancelling rename reloads active video instead of leaving it torn down (O2)")
+    func cancelRenameReloadsActiveVideo() throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let videoURL = dir.appendingPathComponent("clip.mp4")
+        let ftypHeader = Data([
+            0x00, 0x00, 0x00, 0x18,
+            0x66, 0x74, 0x79, 0x70, // "ftyp"
+            0x69, 0x73, 0x6F, 0x6D, // "isom"
+            0x00, 0x00, 0x02, 0x00,
+            0x69, 0x73, 0x6F, 0x6D,
+            0x69, 0x73, 0x6F, 0x32,
+        ])
+        try ftypHeader.write(to: videoURL)
+
+        let model = MacViewerModel(settingsStore: SettingsStore(fileURL: dir.appendingPathComponent("settings.json")))
+        model.openSelectedURL(videoURL, acquireSecurityScope: false)
+        #expect(model.session.currentEntry?.mediaKind == .video)
+        #expect(model.videoController.activeURL == videoURL)
+        #expect(model.videoController.player != nil)
+
+        model.requestRename()
+        #expect(model.isRenamePresented)
+        #expect(model.videoController.player == nil)
+        #expect(model.videoController.activeURL == nil)
+
+        model.cancelRename()
+        #expect(!model.isRenamePresented)
+        #expect(model.videoController.activeURL == videoURL)
+        #expect(model.videoController.player != nil)
+    }
 }

@@ -264,6 +264,20 @@ public final class ThumbnailCoordinator: ObservableObject {
         states.removeValue(forKey: entryID)
     }
 
+    /// Removes `.failedPlaceholder` entries so callers can re-request them (e.g. after archive unlock, `O8`).
+    @discardableResult
+    public func clearFailedStates() -> [String] {
+        let failedIDs = states.compactMap { id, state in
+            state == .failedPlaceholder ? id : nil
+        }
+        guard !failedIDs.isEmpty else { return [] }
+        let failedSet = Set(failedIDs)
+        cache.removeValues(forEntryIDs: failedSet)
+        browserCache.removeValues(forEntryIDs: failedSet)
+        states = states.filter { !failedSet.contains($0.key) }
+        return failedIDs
+    }
+
     /// Triggers bounded idle lookahead (`±6`, local volumes only, max `1` concurrent at `.utility`).
     public func scheduleIdlePrefetch(entries: [ImageEntry], currentIndex: Int?) {
         prefetchTask?.cancel()

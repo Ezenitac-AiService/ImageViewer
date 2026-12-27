@@ -66,8 +66,19 @@ public final class MacViewerModel: ObservableObject {
         get { diagnostic?.text(in: settings.locale) }
         set { diagnostic = newValue.map(LocalizedMessage.verbatim) }
     }
-    @Published public var isFullscreen: Bool = false
+    @Published public var isFullscreen: Bool = false {
+        didSet {
+            if !isFullscreen {
+                isTopHovering = false
+                isTopToolbarHovering = false
+            }
+        }
+    }
     @Published public var isTopHovering: Bool = false
+    @Published public var isTopToolbarHovering: Bool = false
+    public var shouldShowTopChrome: Bool {
+        !isFullscreen || isTopHovering || isTopToolbarHovering
+    }
     @Published public var isBottomHovering: Bool = false
     @Published public var isDropTargeted: Bool = false
     @Published public var viewMode: BrowserViewMode = .singleImage {
@@ -237,7 +248,7 @@ public final class MacViewerModel: ObservableObject {
         if case .archive = session.accessMode { return true }
         return false
     }
-    public let thumbnailCoordinator = ThumbnailCoordinator()
+    public let thumbnailCoordinator: ThumbnailCoordinator
     public let videoController = VideoPlayerController()
     /// `017` container / history / boundary state (`GalleryNavigationModel.swift`).
     public let gallery: GalleryNavigationModel
@@ -319,8 +330,10 @@ public final class MacViewerModel: ObservableObject {
         fileOrganizer: FileOrganizing = SystemFileOrganizer(),
         finderTagOperator: FinderTagging = SystemFinderTagOperator(),
         clipboardPresenter: ClipboardAndFinderPresenting? = nil,
-        archiveQualifier: ArchiveQualifying? = nil
+        archiveQualifier: ArchiveQualifying? = nil,
+        thumbnailCoordinator: ThumbnailCoordinator = ThumbnailCoordinator()
     ) {
+        self.thumbnailCoordinator = thumbnailCoordinator
         self.gallery = GalleryNavigationModel(
             qualifier: archiveQualifier ?? XPCArchiveQualifier(client: isolatedDecoderClient)
         )
@@ -705,6 +718,12 @@ public final class MacViewerModel: ObservableObject {
         if let first = session.currentEntry {
             scheduleDecode(url: first.url, isSlideshowAdvance: false)
         }
+        let failedIDs = Set(thumbnailCoordinator.clearFailedStates())
+        if !failedIDs.isEmpty {
+            for entry in session.entries where failedIDs.contains(entry.id) {
+                thumbnailCoordinator.requestThumbnail(for: entry)
+            }
+        }
     }
 
     public func cancelArchivePasswordPrompt() {
@@ -1053,9 +1072,16 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func cancelRename() {
+        let cancelledTarget = renameTarget
         isRenamePresented = false
         renameTarget = nil
         renameFailure = nil
+        if viewMode == .singleImage,
+           let entry = session.currentEntry,
+           entry.mediaKind == .video,
+           cancelledTarget?.id == entry.id || cancelledTarget == nil {
+            scheduleDecode(url: entry.url, isSlideshowAdvance: false)
+        }
     }
 
     public func confirmRename() {
@@ -1285,9 +1311,15 @@ public final class MacViewerModel: ObservableObject {
             }
         } catch let err as TrashDeletionError {
             diagnostic = .trash(err)
+            if let entry = session.entries.first(where: { $0.id == target.entryID }) {
+                thumbnailCoordinator.requestThumbnail(for: entry)
+            }
             resumePicture()
         } catch {
             diagnostic = .key("error.trashFailed")
+            if let entry = session.entries.first(where: { $0.id == target.entryID }) {
+                thumbnailCoordinator.requestThumbnail(for: entry)
+            }
             resumePicture()
         }
     }
@@ -1678,28 +1710,35 @@ public struct MainViewerView: View {
             }
 
             VStack(spacing: 0) {
-                let showTopChrome = !model.isFullscreen || model.isTopHovering
+                let showTopChrome = model.shouldShowTopChrome
                 if showTopChrome {
-                    UnifiedToolbarView(model: model)
-                    Divider()
-                    if model.isFilterBarVisible {
-                        FilterBarView(model: model)
+                    VStack(spacing: 0) {
+                        UnifiedToolbarView(model: model)
                         Divider()
-                    }
-                    if case .singleFile = model.session.accessMode {
-                        HStack {
-                            Text(model.localized("banner.singleFile"))
-                                .font(.callout)
-                            Spacer()
-                            Button(model.localized("menu.grantFolder")) {
-                                model.grantParentFolderFromPanel()
-                            }
+                        if model.isFilterBarVisible {
+                            FilterBarView(model: model)
+                            Divider()
                         }
-                        .padding(8)
-                        .background(Color.accentColor.opacity(0.12))
+                        if case .singleFile = model.session.accessMode {
+                            HStack {
+                                Text(model.localized("banner.singleFile"))
+                                    .font(.callout)
+                                Spacer()
+                                Button(model.localized("menu.grantFolder")) {
+                                    model.grantParentFolderFromPanel()
+                                }
+                            }
+                            .padding(8)
+                            .background(Color.accentColor.opacity(0.12))
+                        }
+                        if let diagnostic = model.diagnosticMessage {
+                            MessageBarView(model: model, text: diagnostic, floats: false)
+                        }
                     }
-                    if let diagnostic = model.diagnosticMessage {
-                        MessageBarView(model: model, text: diagnostic, floats: false)
+                    .onHover { hovering in
+                        if model.isFullscreen {
+                            model.isTopToolbarHovering = hovering
+                        }
                     }
                 }
 
@@ -1822,19 +1861,6 @@ public struct MainViewerView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
 
-                    // 12 pt top-edge hover zone revealing fullscreen chrome cleanly (`FR-002`, `T036`).
-                    if model.isFullscreen {
-                        VStack {
-                            Color.clear
-                                .frame(height: 12)
-                                .contentShape(Rectangle())
-                                .onHover { hovering in
-                                    model.isTopHovering = hovering
-                                }
-                            Spacer(minLength: 0)
-                        }
-                    }
-
                     // 12 pt bottom-edge hover zone revealing thumbnail strip in `autoHide` mode (`010-thumbnail-strip`).
                     if model.settings.thumbnailStripMode == .autoHide {
                         VStack {
@@ -1865,6 +1891,17 @@ public struct MainViewerView: View {
                 if showStrip && !model.session.entries.isEmpty {
                     Divider()
                     ThumbnailStripView(model: model, coordinator: model.thumbnailCoordinator)
+                }
+            }
+            .overlay(alignment: .top) {
+                // 12 pt top-edge hover zone anchored at y = 0 in fullscreen (`FR-002`, `T036`, `O4`).
+                if model.isFullscreen {
+                    Color.clear
+                        .frame(height: 12)
+                        .contentShape(Rectangle())
+                        .onHover { hovering in
+                            model.isTopHovering = hovering
+                        }
                 }
             }
         }

@@ -61,12 +61,16 @@ struct ShortScroll<Content: View>: View {
 
 /// The question itself, without the state of a window.
 struct AddressQuestion: View {
+    enum ChoiceButton: Hashable { case cancel, open }
+
     let host: String
     let address: String
     let isOpenFocused: Bool
     let text: (String) -> String
     let cancel: () -> Void
     let open: () -> Void
+
+    @AccessibilityFocusState private var focusedButton: ChoiceButton?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -93,14 +97,18 @@ struct AddressQuestion: View {
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.cancelAction)  // also when the question has lost the focus
                     .overlay(mark(!isOpenFocused))
+                    .accessibilityFocused($focusedButton, equals: .cancel)
                 Button(text("qr.confirm.open"), action: open)
                     .buttonStyle(.bordered)
                     .overlay(mark(isOpenFocused))
+                    .accessibilityFocused($focusedButton, equals: .open)
             }
         }
         .padding(20)
         .frame(width: 420)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .onAppear { focusedButton = isOpenFocused ? .open : .cancel }
+        .onChange(of: isOpenFocused) { _, isOpen in focusedButton = isOpen ? .open : .cancel }
     }
 
     private func mark(_ isShown: Bool) -> some View {
