@@ -59,6 +59,19 @@ final class OffscreenWindow: NSWindow {
     /// stops the test runner's main run loop, and the runner then exits with status 0 before the
     /// other tests.
     override func performClose(_ sender: Any?) {
+        let controller = delegate as? ViewerWindowController
+        let wholeWindow =
+            (controller?.isClosingWholeWindow ?? false)
+            || ViewerWindowController.isWholeWindowClose(sender: sender, in: self)
+        controller?.isClosingWholeWindow = wholeWindow
+        defer { controller?.isClosingWholeWindow = false }
+        if wholeWindow, let group = tabGroup, group.windows.count >= 2 {
+            let members = Array(group.windows)
+            if !members.contains(where: { ($0.delegate as? ViewerWindowController)?.model.batchRunner.isRunning == true }) {
+                for member in members { member.close() }
+                return
+            }
+        }
         if delegate?.windowShouldClose?(self) ?? true { close() }
     }
 }

@@ -323,7 +323,32 @@ final class WindowCoordinator {
     }
 
     static func standardWindow() -> NSWindow {
-        NSWindow(contentRect: CGRect(origin: .zero, size: defaultContentSize),
-                 styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        ViewerWindow(
+            contentRect: CGRect(origin: .zero, size: defaultContentSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+    }
+}
+
+/// Distinguishes whole-window close (red close button, Close Window menu, `⇧⌘W`) from closing the front tab (`⌘W`)
+/// by sender instead of inspecting `NSApp?.currentEvent` (`019` T188).
+final class ViewerWindow: NSWindow {
+    override func performClose(_ sender: Any?) {
+        let controller = delegate as? ViewerWindowController
+        let wholeWindow =
+            (controller?.isClosingWholeWindow ?? false)
+            || ViewerWindowController.isWholeWindowClose(sender: sender, in: self)
+        controller?.isClosingWholeWindow = wholeWindow
+        defer { controller?.isClosingWholeWindow = false }
+        if wholeWindow, let group = tabGroup, group.windows.count >= 2 {
+            let members = Array(group.windows)
+            if !members.contains(where: { ($0.delegate as? ViewerWindowController)?.model.batchRunner.isRunning == true }) {
+                for member in members { member.close() }
+                return
+            }
+        }
+        super.performClose(sender)
     }
 }

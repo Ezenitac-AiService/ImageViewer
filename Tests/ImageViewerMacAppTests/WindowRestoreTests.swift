@@ -931,4 +931,85 @@ struct WindowRestoreTests {
         #expect(await waitUntil(timeout: .seconds(5)) { next.pendingDeferredTabs == nil && next.controllers.count == 2 })
         #expect(next.front.model?.place?.url.lastPathComponent == "finder")
     }
+
+    // MARK: Whole-window close vs close-tab by sender (T188)
+
+    private func saveEightTabWindow(in f: WindowFixture, prefix: String) throws -> [String] {
+        f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
+        let folders = try (0..<8).map { index in
+            let folder = try GalleryFixtureBuilder.makeFolder("\(prefix)\(index)", in: f.files.root)
+            try GalleryFixtureBuilder.writeImage("x.png", in: folder)
+            return folder
+        }
+        f.coordinator.open([folders[0]])
+        let host = try #require(f.coordinator.controllers.last)
+        for index in (1..<8).reversed() {
+            f.coordinator.openBackgroundTab(place(folders[index], mode: .singleImage), behind: host)
+        }
+        let expected = names(f.coordinator)[0]
+        f.coordinator.saveWindows()
+        return expected
+    }
+
+    @Test(
+        "Close button and Close Window menu close the whole 8-tab window pre-drip and mid-drip (T188)",
+        arguments: ["closeButton", "closeWindowMenu"], [false, true]
+    )
+    func wholeWindowCloseActions(action: String, midDrip: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        _ = try saveEightTabWindow(in: f, prefix: "wc\(midDrip ? "m" : "p")\(action.prefix(2))")
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        if midDrip {
+            #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil && next.controllers.count >= 2 && next.controllers.count < 8 })
+        } else {
+            #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil && next.controllers.count == 1 })
+        }
+        let frontWindow = try #require(next.frontController?.window)
+        if action == "closeButton" {
+            let button = try #require(frontWindow.standardWindowButton(.closeButton))
+            button.performClick(nil)
+        } else {
+            let menuItem = NSMenuItem(title: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+            menuItem.keyEquivalentModifierMask = [.command, .shift]
+            frontWindow.performClose(menuItem)
+        }
+        #expect(next.controllers.isEmpty, "whole-window close (\(action), midDrip: \(midDrip)) must close all tabs without promoting")
+        #expect(next.pendingDeferredTabs == nil)
+        #expect(next.front.hasClosedTabs)
+    }
+
+    @Test(
+        "Close Tab menu and performClose(nil) close only the front tab on an 8-tab restored window (T188)",
+        arguments: ["closeTabMenu", "nilSender"], [false, true]
+    )
+    func closeTabActionsPreserveRemainingTabs(action: String, midDrip: Bool) async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let savedNames = try saveEightTabWindow(in: f, prefix: "ct\(midDrip ? "m" : "p")\(action.prefix(2))")
+        let expected = Array(savedNames.dropFirst())
+
+        let next = nextRun(f)
+        defer { close(next) }
+        next.finishLaunching()
+        if midDrip {
+            #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil && next.controllers.count >= 2 && next.controllers.count < 8 })
+        } else {
+            #expect(await waitUntil(timeout: .seconds(5)) { next.restoring == nil && next.controllers.count == 1 })
+        }
+        let frontWindow = try #require(next.frontController?.window)
+        if action == "closeTabMenu" {
+            let menuItem = NSMenuItem(title: "Close Tab", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+            menuItem.keyEquivalentModifierMask = [.command]
+            frontWindow.performClose(menuItem)
+        } else {
+            frontWindow.performClose(nil)
+        }
+        #expect(await waitUntil(timeout: .seconds(5)) { next.pendingDeferredTabs == nil && next.controllers.count == 7 })
+        #expect(next.tabGroups.count == 1)
+        #expect(names(next) == [expected])
+    }
 }

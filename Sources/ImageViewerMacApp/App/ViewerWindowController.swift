@@ -22,6 +22,8 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     var isAlwaysOnTop = false {
         didSet { applyLevel() }
     }
+    /// Set during `performClose(_:)` when the sender requests closing the whole window (close button or `⇧⌘W`).
+    var isClosingWholeWindow = false
     /// The tab group at the last look, which tells who joined whom.
     weak var knownTabGroup: NSWindowTabGroup?
     private var titleUpdates: AnyCancellable?
@@ -40,6 +42,10 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         window.collectionBehavior.insert([.managed, .fullScreenPrimary])  // also at the floating level
         window.contentMinSize = Self.minContentSize
         window.delegate = self
+        if let closeButton = window.standardWindowButton(.closeButton) {
+            closeButton.target = self
+            closeButton.action = #selector(closeButtonPressed(_:))
+        }
         titleUpdates = model.$session.combineLatest(model.$viewMode, model.$madeFor)
             .map { Self.title(for: $0, viewMode: $1, madeFor: $2) }
             .removeDuplicates()
@@ -80,20 +86,42 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
 
     // MARK: Closing
 
+    @objc private func closeButtonPressed(_ sender: NSButton) {
+        window.performClose(sender)
+    }
+
+    /// True when `sender` represents closing the whole window rather than the front tab (`019` T188).
+    static func isWholeWindowClose(sender: Any?, in window: NSWindow) -> Bool {
+        if let button = sender as? NSButton, button === window.standardWindowButton(.closeButton) {
+            return true
+        }
+        if let item = sender as? NSMenuItem, item.keyEquivalentModifierMask.contains(.shift) {
+            return true
+        }
+        return false
+    }
+
     /// A window that changes files ends its operation safely first and closes afterwards, so its
     /// progress and messages stay visible (`018` T099).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if model.batchRunner.isRunning {
             guard !isEndingOperation else { return false }
             isEndingOperation = true
+            let wholeWindow = isClosingWholeWindow
             Task {
                 let ended = await model.endFileOperationsForQuit()
                 isEndingOperation = false
-                if ended { window.performClose(nil) }
+                if ended {
+                    isClosingWholeWindow = wholeWindow
+                    defer { isClosingWholeWindow = false }
+                    window.performClose(nil)
+                }
             }
             return false
         }
-        onBeforePerformClose(self)
+        if !isClosingWholeWindow {
+            onBeforePerformClose(self)
+        }
         return true
     }
 

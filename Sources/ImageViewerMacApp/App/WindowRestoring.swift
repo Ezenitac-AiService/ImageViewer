@@ -296,12 +296,6 @@ extension WindowCoordinator {
     /// For `⌘W` / `performClose` when only 1 tab is currently placed for a restored window that still has pending
     /// deferred tabs, promotes 1 pending tab into the window's tab group before closing so the remaining tabs survive.
     func preparePerformClose(_ controller: ViewerWindowController) {
-        if let event = NSApp?.currentEvent, event.type == .keyDown,
-            event.modifierFlags.contains([.command, .shift]),
-            event.charactersIgnoringModifiers?.lowercased() == "w"
-        {
-            return
-        }
         guard (controller.window.tabGroup?.windows.count ?? 1) <= 1 else { return }
         if var pending = pendingDeferredTabs,
             let windowID = pending.windows.first(where: { $0.value.placed.contains { $0.controller === controller } })?.key,
