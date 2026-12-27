@@ -44,8 +44,8 @@ extension FullscreenTopChrome {
 }
 
 extension MacViewerModel {
-    /// Called when the pointer moves. The title bar also moves while the pointer rests, and nothing reports that, so
-    /// this goes on looking for as long as the toolbar is shown.
+    /// Called when the pointer moves and when a tab comes to the front. The title bar also moves while the pointer
+    /// rests, and nothing reports that, so this goes on looking for as long as the toolbar is shown.
     func followTopChrome() {
         guard topChromeTask == nil, updateTopChrome() else { return }
         topChromeTask = Task { [weak self] in

@@ -162,6 +162,7 @@ struct FullscreenTopChromeTests {
             }
         }
     }
+
     @Test("The toolbar comes over the picture, which keeps its size; the thumbnails make room as before", arguments: [BrowserViewMode.singleImage, .browser])
     func pictureKeepsItsSize(mode: BrowserViewMode) async throws {
         try await inFullscreen { model, _ in
@@ -178,6 +179,7 @@ struct FullscreenTopChromeTests {
             #expect(mode == .singleImage ? shown == hidden : shown.height <= hidden.height - UnifiedToolbarView.height, "\(hidden) \(shown)")
         }
     }
+
     @Test("The lock indicator, with the Info HUD below it, goes below the toolbar, also when the title bar is down, and back up again")
     func statusStaysReadable() async throws {
         try await inFullscreen { model, _ in
@@ -205,5 +207,76 @@ struct FullscreenTopChromeTests {
                 #expect(try await edges().status == alone.status)
             }
         }
+    }
+    @Test("Nothing of the picture shows through the bars over it: a message and the banner of a single file", arguments: [NSAppearance.Name.aqua, .darkAqua], [true, false])
+    func barsAreOpaque(appearance: NSAppearance.Name, isMessage: Bool) async throws {
+        try await inFullscreen { model, f in
+            if isMessage {
+                model.diagnostic = .verbatim(String(repeating: "The file could not be moved to the Trash. ", count: 40))
+            } else {
+                model.openSingleFile(url: f.a.appendingPathComponent(SessionFixture.names[0]))
+                await model.decodeTask?.value
+                guard case .singleFile = model.session.accessMode else { Issue.record("no single file"); return }
+            }
+            model.isTabHidden = true  // draws nothing in place of the picture, so that the backdrop stands for it
+            model.topChrome.isPointerAtTop = true
+            /// The bars below the toolbar, each of which is at least `28 pt` high.
+            @MainActor func bars(over backdrop: Color) async throws -> [Double] {
+                let hosted = Hosted(MainViewerView(model: model).background(backdrop), size: CGSize(width: 900, height: 600))
+                defer { hosted.window.close() }
+                hosted.window.appearance = NSAppearance(named: appearance)
+                await hosted.layout()
+                let picture = try Rendered(hosted.host)
+                let row = picture.columns * picture.scale
+                return Array(picture.values[(Int(UnifiedToolbarView.height) + 2) * row..<(Int(UnifiedToolbarView.height) + 28) * row])
+            }
+            let (white, black) = (try await bars(over: .white), try await bars(over: .black))
+            let difference = zip(white, black).map { abs($0 - $1) }.max() ?? 1
+            #expect(difference < 0.01, "\(difference)")
+        }
+    }
+
+    @Test("A moved pointer is followed in the front session, any other event is not; so is one that comes into the hover zone")
+    func startsWithPointer() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let model = f.coordinator.openWindow()
+        model.isFullscreen = true
+        model.readTopChrome = { .init(isPointerAtTop: true) }
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+        }
+        f.delegate.followPointer(try event(.leftMouseDown))
+        #expect(!model.shouldShowTopChrome)
+        f.delegate.followPointer(try event(.mouseMoved))
+        #expect(model.topChrome.isPointerAtTop && model.topChromeTask != nil)
+
+        model.isFullscreen = false
+        #expect(await waitUntil { model.topChromeTask == nil })
+        model.readTopChrome = { .init() }
+        model.isFullscreen = true
+        model.readTopChrome = { .init(isPointerAtTop: true) }
+        model.isTopHovering = true
+        #expect(model.topChrome.isPointerAtTop && model.topChromeTask != nil)
+        model.isFullscreen = false
+    }
+
+    @Test("A tab chosen under the title bar has its toolbar at once, also a new one, which gets into fullscreen later")
+    func chosenTab() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let model = f.coordinator.openWindow()
+        model.isFullscreen = true
+        model.readTopChrome = { .init(covered: 32) }
+        model.hideTab()
+        #expect(!model.shouldShowTopChrome)
+        f.coordinator.updateVisibility()
+        #expect(!model.isTabHidden && model.topChrome.covered == 32 && model.shouldShowTopChrome)
+
+        model.isFullscreen = false
+        #expect(await waitUntil { model.topChromeTask == nil })
+        model.isFullscreen = true
+        #expect(model.topChrome.covered == 32 && model.shouldShowTopChrome)
+        model.isFullscreen = false
     }
 }

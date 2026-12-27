@@ -71,10 +71,14 @@ public final class MacViewerModel: ObservableObject {
                 isTopHovering = false
                 isTopToolbarHovering = false
                 topChrome = .init()
+            } else {
+                followTopChrome()  // a new tab gets here with the pointer in the tab bar
             }
         }
     }
-    @Published public var isTopHovering: Bool = false
+    @Published public var isTopHovering: Bool = false {
+        didSet { if isTopHovering != oldValue { followTopChrome() } }
+    }
     @Published public var isTopToolbarHovering: Bool = false
     /// Kept by `followTopChrome` while the toolbar is shown in fullscreen.
     @Published var topChrome = FullscreenTopChrome()
@@ -1717,6 +1721,8 @@ public struct ImageViewerApp: App {
 public struct MainViewerView: View {
     @ObservedObject var model: MacViewerModel
     @State private var topChromeHeight: CGFloat = 0
+    /// In fullscreen the bars lie over the picture, which must not show through their text.
+    private var barBackground: Color { model.isFullscreen ? Color(nsColor: .windowBackgroundColor) : .clear }
 
     public var body: some View {
         HStack(spacing: 0) {
@@ -1749,9 +1755,11 @@ public struct MainViewerView: View {
                                 }
                                 .padding(8)
                                 .background(Color.accentColor.opacity(0.12))
+                                .background(barBackground)
                             }
                             if let diagnostic = model.diagnosticMessage {
                                 MessageBarView(model: model, text: diagnostic, floats: false)
+                                    .background(barBackground)
                             }
                         }
                         // Down by what the title bar covers.
@@ -1930,7 +1938,6 @@ public struct MainViewerView: View {
                         .contentShape(Rectangle())
                         .onHover { hovering in
                             model.isTopHovering = hovering
-                            model.followTopChrome()
                         }
                 }
             }

@@ -158,6 +158,7 @@ final class WindowCoordinator {
         for controller in controllers where isFront(controller) {
             controller.loadContentIfNeeded()
             controller.model.showTab()
+            controller.model.followTopChrome()  // the title bar can be down over the tab, with the pointer at rest (`019` T197)
         }
     }
 
