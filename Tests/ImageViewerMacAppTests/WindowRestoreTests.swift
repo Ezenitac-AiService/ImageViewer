@@ -787,6 +787,11 @@ struct WindowRestoreTests {
         #expect(await waitUntil(timeout: .seconds(5)) { next.pendingDeferredTabs == nil && next.controllers.count == 6 })
         #expect(frontWindow.tabGroup?.isTabBarVisible == true)
         #expect(frontWindow.contentView?.frame.height == heightBeforeDrip)
+        // Fresh single-tab window opened afterwards must not inherit the pre-shown tab bar flag.
+        let fresh = nextRun(f)
+        defer { close(fresh) }
+        fresh.open([f.files.a])
+        #expect(fresh.frontController?.window.tabGroup?.isTabBarVisible == false)
     }
 
     @Test("Single-tab restored window keeps tab bar hidden before first image and after restore completes (T182)")

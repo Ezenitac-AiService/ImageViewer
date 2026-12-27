@@ -276,7 +276,7 @@ extension WindowCoordinator {
         for item in pending.remaining {
             let controller = addDeferredItem(item, into: &pending.windows, didPreShowTabBar: &pending.didPreShowTabBar)
             if pending.didPreShowTabBar, let controller, (controller.window.tabGroup?.windows.count ?? 0) >= 2 {
-                controller.window.toggleTabBar(nil)
+                (controller.window.tabGroup?.selectedWindow ?? controller.window).toggleTabBar(nil)
                 pending.didPreShowTabBar = false
             }
         }
@@ -287,9 +287,9 @@ extension WindowCoordinator {
     private func resetPreShownTabBarIfNeeded(_ didPreShowTabBar: Bool) {
         guard didPreShowTabBar else { return }
         if let multiHost = controllers.first(where: { ($0.window.tabGroup?.windows.count ?? 0) >= 2 }) {
-            multiHost.window.toggleTabBar(nil)
+            (multiHost.window.tabGroup?.selectedWindow ?? multiHost.window).toggleTabBar(nil)
         } else if let visibleHost = controllers.first(where: { $0.window.tabGroup?.isTabBarVisible == true }) {
-            visibleHost.window.toggleTabBar(nil)
+            (visibleHost.window.tabGroup?.selectedWindow ?? visibleHost.window).toggleTabBar(nil)
         }
     }
 
@@ -316,7 +316,7 @@ extension WindowCoordinator {
             pending.remaining.remove(at: nextIndex)
             let promoted = addDeferredTab(item, into: &pending.windows)
             if pending.didPreShowTabBar, let promoted, (promoted.window.tabGroup?.windows.count ?? 0) >= 2 {
-                promoted.window.toggleTabBar(nil)
+                (promoted.window.tabGroup?.selectedWindow ?? promoted.window).toggleTabBar(nil)
                 pending.didPreShowTabBar = false
             }
             if pending.remaining.isEmpty {
@@ -502,7 +502,7 @@ extension WindowCoordinator {
                 let next = state.remaining.removeFirst()
                 let controller = self.addDeferredItem(next, into: &state.windows, didPreShowTabBar: &state.didPreShowTabBar)
                 if state.didPreShowTabBar, let controller, (controller.window.tabGroup?.windows.count ?? 0) >= 2 {
-                    controller.window.toggleTabBar(nil)
+                    (controller.window.tabGroup?.selectedWindow ?? controller.window).toggleTabBar(nil)
                     state.didPreShowTabBar = false
                 }
                 self.pendingDeferredTabs = state
