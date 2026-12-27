@@ -279,6 +279,29 @@ class PlatformBaselineTests(unittest.TestCase):
             _write(root, "Sources/ImageViewerMacApp/App/Note.swift", "// import Vision only in the helper\nimport VisionaryThing\nlet revision = 1\n")
             self.assertEqual(self.verifier.check_recognition_boundary(root), [])
 
+    def test_detects_pictures_read_outside_the_decoder_service(self) -> None:
+        """019 T193, Constitution VII: the app never parses a picture in its own process."""
+        calls = ("CGImageSourceCreateWithURL(url as CFURL, nil)", "CGImageSourceCreateWithData(data, nil)", "CGImageSourceCreateIncremental(nil)",
+                 "NSImage(contentsOf: url)", "NSImage(\n    data: data)", "NSImage.init(contentsOfFile: path)", "CIImage(contentsOf: url)", "NSBitmapImageRep(data: data)",
+                 "CGImage(jpegDataProviderSource: p, decode: nil)", "CGImage(pngDataProviderSource: p, decode: nil)")
+        for folder in ("ImageViewerMacApp/Rendering", "ImageViewerCore/Media"):
+            for call in calls:
+                with self.subTest(folder=folder, call=call), tempfile.TemporaryDirectory() as tmp:
+                    root = pathlib.Path(tmp)
+                    self._write_entitlements(root)
+                    _write(root, f"Sources/{folder}/Player.swift", f"import AppKit\nlet picture = {call}\n")
+                    errors = self.verifier.check_recognition_boundary(root)
+                    self.assertTrue(len(errors) == 1 and "Player.swift:2" in errors[0], errors)
+
+    def test_accepts_pictures_read_in_the_decoder_service(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self._write_entitlements(root)
+            _write(root, "Sources/ImageViewerDecoderService/Decoder.swift", "let source = CGImageSourceCreateWithData(data, nil)\n")
+            _write(root, "Sources/ImageViewerMacApp/App/Shown.swift", "// CGImageSourceCreateWithURL(url) only in the helper\nlet a = NSImage(cgImage: picture, size: .zero)\n"
+                   "let b = NSBitmapImageRep(cgImage: picture)\nlet c = CGImageSourceSetAllowableTypes(types)\nlet d = NSImage(systemSymbolName: name, accessibilityDescription: nil)\n")
+            self.assertEqual(self.verifier.check_recognition_boundary(root), [])
+
     def test_the_repository_itself_passes_the_recognition_boundary(self) -> None:
         self.assertEqual(self.verifier.check_recognition_boundary(pathlib.Path(__file__).resolve().parents[2]), [])
 

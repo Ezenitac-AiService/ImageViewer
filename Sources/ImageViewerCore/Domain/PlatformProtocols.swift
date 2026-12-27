@@ -25,12 +25,6 @@ public struct SettingsLoadResult: Equatable, Sendable {
     }
 }
 
-/// Inspects and safely decodes validated raster/animated inputs.
-public protocol ImageDecoding: Sendable {
-    func inspectMetadata(url: URL, limits: ResourceLimits) throws -> ImageMetadata
-    func decodeFrame(url: URL, index: Int, maxPixelSize: Int?, limits: ResourceLimits) throws -> DecodedImageFrame
-}
-
 /// Manages macOS App Sandbox Security-Scoped Bookmarks for parent folders.
 public protocol FolderBookmarkStoring: Sendable {
     func createBookmark(for folderURL: URL) throws -> Data

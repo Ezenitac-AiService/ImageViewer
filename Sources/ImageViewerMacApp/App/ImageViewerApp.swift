@@ -272,7 +272,6 @@ public final class MacViewerModel: ObservableObject {
     var settingsStore: SettingsPersisting { context.settings.store }
     let bookmarkStore: FolderBookmarkStoring
     private let enumerator: DirectoryEnumerating
-    private let decoder: ImageDecoding
     let filePanel: FilePanelPresenting?
     let generationCoordinator = GenerationCoordinator()
     let isolatedDecoderClient: IsolatedDecoderClient
@@ -281,7 +280,6 @@ public final class MacViewerModel: ObservableObject {
     let finderTagOperator: FinderTagging
     let clipboardPresenter: ClipboardAndFinderPresenting
     var addressOpener: any WebAddressOpening = SystemWebAddressOpener()
-    private let animationPlayer = AnimationPlayer()
     /// Set while this window's folder or archive no longer exists.
     @Published public internal(set) var missingLocation: MissingLocation?
     /// Canonical path of the listed folder, kept because a removed folder cannot be resolved.
@@ -323,7 +321,6 @@ public final class MacViewerModel: ObservableObject {
         settingsStore: @autoclosure () -> SettingsPersisting = SettingsStore(fileURL: SettingsStore.defaultContainerURL()),
         bookmarkStore: FolderBookmarkStoring = MacBookmarkStore(),
         enumerator: DirectoryEnumerating = DirectoryEnumerator(),
-        decoder: ImageDecoding = ImageIODecoder(),
         filePanel: FilePanelPresenting? = nil,
         isolatedDecoderClient: IsolatedDecoderClient = IsolatedDecoderClient(),
         trashOperator: TrashFileOperator = SystemTrashFileOperator(),
@@ -340,7 +337,6 @@ public final class MacViewerModel: ObservableObject {
         self.scanCoordinator = ContainerScanCoordinator(client: isolatedDecoderClient)
         self.bookmarkStore = bookmarkStore
         self.enumerator = enumerator
-        self.decoder = decoder
         self.filePanel = filePanel
         self.isolatedDecoderClient = isolatedDecoderClient
         self.trashOperator = trashOperator
@@ -1514,14 +1510,12 @@ public final class MacViewerModel: ObservableObject {
         videoController.teardown()
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
         let coordinator = self.generationCoordinator
-        let player = self.animationPlayer
         let decoderClient = self.isolatedDecoderClient
         let configuredEffect = settings.slideshowTransitionEffect
         let activeEntryDescriptor = session.currentEntry?.archiveDescriptor
         let archivePassword = activeArchivePassword
 
         decodeTask = Task { [weak self] in
-            await player.stop()
             let token = await coordinator.advance()
             do {
                 // Route decoding through the standalone sandboxed XPC helper (`FR-001`, `FR-007`).
