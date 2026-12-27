@@ -115,7 +115,10 @@ public struct SavedWindowList: Equatable, Sendable, Codable {
         var result = self
         result.omittedCount = Self.omitted(omittedCount, and: 0)
         result.windows = windows.compactMap { window in
-            let kept = window.tabs.indices.filter { grants.indices.contains(window.tabs[$0].grantIndex) }
+            let kept = window.tabs.indices.filter {
+                let tab = window.tabs[$0]
+                return grants.indices.contains(tab.grantIndex) && Self.parts(of: tab) != nil
+            }
             result.omittedCount = Self.omitted(result.omittedCount, and: window.tabs.count - kept.count)
             guard !kept.isEmpty else { return nil }
             let front = kept.lastIndex { $0 <= max(0, window.frontTab) } ?? 0
@@ -142,6 +145,13 @@ public struct SavedWindowList: Equatable, Sendable, Codable {
     /// symlink, or is not inside `root`, counts as not found (CWE-22). This can take any time on a network volume.
     public static func resolve(_ tab: Tab, root: URL) -> (url: URL?, state: LocationState) {
         guard let parts = parts(of: tab) else { return (nil, .notFound) }
+        if parts.isEmpty {
+            do {
+                try PathGuard.rejectSymlink(at: root)
+            } catch {
+                return (nil, .notFound)
+            }
+        }
         var url = root
         for part in parts {
             url.appendPathComponent(part, isDirectory: false)
@@ -171,8 +181,19 @@ public struct SavedWindowListStore: Sendable {
     private var isSymlink: Bool { type == .typeSymbolicLink }
 
     public func load() -> SavedWindowList {
-        guard type == .typeRegular, let size = try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber,
-              size.intValue <= SavedWindowList.maxBytes, let data = try? Data(contentsOf: fileURL), data.count <= SavedWindowList.maxBytes,
+        let descriptor = Foundation.open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return .empty }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_size >= 0,
+              info.st_size <= SavedWindowList.maxBytes else {
+            close(descriptor)
+            return .empty
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        guard let data = try? handle.read(upToCount: SavedWindowList.maxBytes + 1),
+              data.count <= SavedWindowList.maxBytes,
               let list = try? JSONDecoder().decode(SavedWindowList.self, from: data) else { return .empty }
         return list.validated() ?? .empty
     }

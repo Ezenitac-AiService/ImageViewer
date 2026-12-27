@@ -101,6 +101,7 @@ public struct IsolatedDecodedFrame: @unchecked Sendable {
 /// Live `NSXPCConnection`-backed transport to the embedded `DecoderService.xpc` helper.
 public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable {
     public static let serviceName = "com.ezenitac.imageviewer.DecoderService"
+    public static let maxArchiveIndexBytes = 32 * 1_024 * 1_024
 
     private let lock = NSLock()
     private var connection: NSXPCConnection?
@@ -337,7 +338,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
                     continuation.resume(throwing: err)
                     return
                 }
-                guard let data,
+                guard let data, data.count <= Self.maxArchiveIndexBytes,
                       let decoded = try? JSONDecoder().decode(ArchiveIndexResult.self, from: data) else {
                     continuation.resume(throwing: ViewerError.decodeFailed)
                     return
