@@ -49,12 +49,14 @@
 
 ## 3. Planned / Deferred Milestones
 
-1. **`020-release-hardening` — Signing, Notarization & Manual Acceptance**
+> Renumbered from `020-release-hardening` and `021-perf-harness` to `024` and `025` to avoid colliding with merged `020-two-page-spread-view` and `021-archive-gif-and-webp-webm`, while keeping `022`/`023` reserved for WebM and Korean subtitles.
+
+1. **`024-release-hardening` — Signing, Notarization & Manual Acceptance** (formerly `020-release-hardening`)
    - Developer ID signing & Apple notarization (persistent cross-rebuild bookmarks)
    - Physical HDR/EDR hardware brightness verification
    - Real `JXL`/`EXR`/`PSD`/`DDS`/`HDR`/video fixture visual verification
    - Manual desktop checks: Finder `Reveal`, sandboxed `NSOpenPanel`, cross-app `Cmd+V`, `AXUIElement`/VoiceOver
-2. **`021-perf-harness` — Apple Silicon Benchmark Harness**
+2. **`025-perf-harness` — Apple Silicon Benchmark Harness** (formerly `021-perf-harness`)
    - Automated measurement for 10,000-file first image `<= 1 s`, control latency `<= 100 ms`, memory target `<= 470 MB`
 3. **Deferred / `Unavailable` Formats**
    - `.7z`, `.rar` extended archives (requires GPLv3/security audit & dependency decision)

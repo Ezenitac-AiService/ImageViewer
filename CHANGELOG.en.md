@@ -8,6 +8,9 @@ All notable changes to this project are documented in this file.
 
 Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-26 under Constitution `v6.1.0`–`v8.0.0`.
 
+### Added
+- **Two-page spread view (`020`)**: Supports Single Page, Two-Page Spread, and Auto When Wide modes. Offers all 4 combinations of Left-to-Right (LTR) / Right-to-Left (RTL) reading direction and Odd+Even (`1–2`, `3–4`) / Even+Odd (Cover `1`, `2–3`) pairing, with `⌥⌘P` to shift page pairing by one. Wide landscape images, animated images, and videos are shown solo, and spread state is kept independently per tab.
+
 ### Changed
 - **Needs `macOS 27.3` or later**: `macOS 27.0`–`27.2` are no longer supported, because the app opens images from strangers and Apple corrected vulnerabilities in reading images in 27.2 and 27.3. An update of `macOS` is recommended; without it you can keep `2.0.0-alpha.1`.
 - **Named target Macs**: The app is made for the MacBook Pro 14-inch (M5), the MacBook Air (M5), the MacBook Neo, and the Mac mini (M1), and is checked on the MacBook Pro and the Mac mini. The MacBook Neo is checked only when it is available. It is not checked on a MacBook Air or any other Mac with Apple Silicon.

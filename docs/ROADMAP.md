@@ -49,12 +49,14 @@
 
 ## 3. 계획된 / 미뤄진 마일스톤
 
-1. **`020-release-hardening` — 서명·공증 및 수동 수용 검증**
+> 병합된 `020-two-page-spread-view`·`021-archive-gif-and-webp-webm` 및 예약된 `022`/`023`(WebM·한국어 자막)과의 번호 충돌을 피하기 위해 기존 `020-release-hardening`·`021-perf-harness`를 각각 `024`·`025`로 재부여했습니다.
+
+1. **`024-release-hardening` — 서명·공증 및 수동 수용 검증** (구 `020-release-hardening`)
    - Developer ID 서명·Apple 공증 (ad-hoc 재빌드 시 북마크 초기화 해소)
    - 실제 HDR/EDR 디스플레이 밝기 출력 검증
    - 실제 `JXL`/`EXR`/`PSD`/`DDS`/`HDR`/동영상 샘플 파일 육안 디코딩/재생 확인
    - Finder `Reveal`, `NSOpenPanel`, 타 앱 `Cmd+V`, `AXUIElement`/VoiceOver 수동 확인
-2. **`021-perf-harness` — Apple Silicon 실측 성능 하네스**
+2. **`025-perf-harness` — Apple Silicon 실측 성능 하네스** (구 `021-perf-harness`)
    - 10,000장 폴더 첫 이미지 `<= 1 s`, 제어 응답 `<= 100 ms`, 메모리 목표(`<= 470 MB`) 실측
 3. **보류 / `Unavailable` 포맷**
    - `.7z`, `.rar` 확장 압축 포맷 (GPLv3 호환성·보안 감사 및 외부 의존성 결정 선행 필요)
