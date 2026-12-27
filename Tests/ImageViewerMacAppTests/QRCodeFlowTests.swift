@@ -177,6 +177,26 @@ struct QRCodeFlowTests {
         #expect(await waitUntil { model.gallery.notice?.text == model.localized("qr.openFailed") })
     }
 
+    @Test("Toggling the address choice announces the newly selected button to VoiceOver with high priority")
+    func toggleAddressChoiceAnnounces() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await showing(f, "https://example.com")
+        var announcements: [(String, AccessibilityAnnouncer.Priority)] = []
+        model.gallery.announce = { text, priority in announcements.append((text, priority)) }
+
+        model.toggleAddressChoice()
+        #expect(announcements.isEmpty)
+
+        model.askToOpenChosenCode()
+        try #require(model.addressConfirmation != nil)
+        model.toggleAddressChoice()
+        model.toggleAddressChoice()
+        try #require(announcements.count == 2)
+        #expect(announcements[0].0 == model.localized("qr.confirm.open") && announcements[0].1 == .high)
+        #expect(announcements[1].0 == model.localized("qr.confirm.cancel") && announcements[1].1 == .high)
+    }
+
     @Test("The address goes to the default browser by name, never to the app of the site; no browser and a refusal are failures")
     func defaultBrowser() async throws {
         let (address, browser) = (try #require(URL(string: "https://numbers.apple.com/a?b=c")), URL(fileURLWithPath: "/Applications/Browser.app"))

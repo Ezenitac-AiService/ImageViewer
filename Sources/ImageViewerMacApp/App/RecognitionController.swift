@@ -228,7 +228,12 @@ extension MacViewerModel {
 
     func cancelOpeningAddress() { addressConfirmation = nil }
 
-    func toggleAddressChoice() { addressConfirmation?.isOpenFocused.toggle() }
+    func toggleAddressChoice() {
+        addressConfirmation?.isOpenFocused.toggle()
+        if let isOpen = addressConfirmation?.isOpenFocused {
+            gallery.announce(localized(isOpen ? "qr.confirm.open" : "qr.confirm.cancel"), .high)
+        }
+    }
 
     /// `Return`: the marked button, which is Cancel at first.
     func activateAddressChoice() {
