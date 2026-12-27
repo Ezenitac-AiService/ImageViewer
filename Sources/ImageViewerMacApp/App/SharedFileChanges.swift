@@ -260,7 +260,7 @@ extension MacViewerModel {
         guard isRenamePresented, let target = renameTarget else { return }
         let path = FolderChange.path(of: target.url)
         if change.removes(path) {
-            cancelRename()
+            cancelRename(reloadVideo: false)
             diagnostic = .key("error.trashMissing")
         } else if let renamed = change.renamed[path] {
             let name = URL(fileURLWithPath: renamed).lastPathComponent
@@ -439,7 +439,7 @@ extension MacViewerModel {
 
     private func applyListing(_ entries: [ImageEntry]) {
         if isRenamePresented, let target = renameTarget, !entries.contains(where: { $0.url.path == target.url.path }) {
-            cancelRename()
+            cancelRename(reloadVideo: false)
             diagnostic = .key("error.notListed")
         }
         guard entries != session.entries else { return }
@@ -474,7 +474,7 @@ extension MacViewerModel {
         newFolderPrompt = nil
         promptFiles = WatchedFiles()
         cancelOpeningAddress()
-        cancelRename()
+        cancelRename(reloadVideo: false)
         if pendingEncryptedArchiveURL != nil { clearActiveArchivePassword() }
         gallery.giveUpLooks()
     }

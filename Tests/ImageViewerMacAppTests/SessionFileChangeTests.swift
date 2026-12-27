@@ -1924,6 +1924,33 @@ struct SessionFileChangeTests {
         #expect(await waitUntil { !two.scanCoordinator.isReadingCaptureDates })
         #expect(dates.askedCount == 6 + 2 + 1)
     }
+
+    @Test("Trashing a video or its folder from another tab while Rename is open does not reload the removed video (T183)", arguments: [false, true])
+    func trashVideoOrFolderWhileRenameOpenDoesNotReloadVideo(trashFolder: Bool) async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let videoURL = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: f.a)
+
+        let one = await f.session(showing: trashFolder ? f.root : f.a)
+        let two = await f.session(showing: f.a)
+        let videoIndex = try #require(two.session.entries.firstIndex { $0.id == "clip.mp4" })
+        two.selectEntry(at: videoIndex)
+        #expect(two.session.currentEntry?.mediaKind == .video)
+        #expect(two.videoController.player != nil)
+
+        two.requestRename()
+        #expect(two.isRenamePresented)
+        #expect(two.videoController.player == nil)
+
+        let change = trashFolder
+            ? MacViewerModel.makeChange(directories: [f.root], removed: [f.a], added: [], changesContainers: true, origin: one.id, undoes: nil)
+            : MacViewerModel.makeChange(directories: [f.a], removed: [videoURL], added: [], changesContainers: false, origin: one.id, undoes: nil)
+        two.receive(change)
+
+        #expect(!two.isRenamePresented)
+        #expect(two.videoController.player == nil)
+        #expect(two.videoController.activeURL == nil)
+    }
 }
 
 extension Bundle {
