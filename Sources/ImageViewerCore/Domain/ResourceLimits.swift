@@ -55,15 +55,6 @@ public enum OverflowMath {
         return product
     }
 
-    public static func rgbaByteCount(width: Int, height: Int) throws -> Int64 {
-        let pixels = try pixelCount(width: width, height: height)
-        let (bytes, overflow) = pixels.multipliedReportingOverflow(by: 4)
-        if overflow || bytes < 0 {
-            throw ViewerError.arithmeticOverflow
-        }
-        return bytes
-    }
-
     public static func validatePixelCount(width: Int, height: Int, limit: Int64) throws {
         let pixels = try pixelCount(width: width, height: height)
         if pixels > limit {

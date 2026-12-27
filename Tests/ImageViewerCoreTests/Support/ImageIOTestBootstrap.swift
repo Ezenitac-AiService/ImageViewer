@@ -1,17 +1,8 @@
 import Foundation
-import ImageIO
 import ImageViewerCore
 
-/// Process-wide one-shot bootstrap for `CGImageSourceSetAllowableTypes(_:)`.
-/// Apple restricts this API to a single effective invocation per process, so all
-/// ImageIO tests share this synchronized bootstrap instead of mutating per test case.
+/// The picture formats that the app allows, set once for this process: macOS takes them only once, and every test target
+/// runs in a process of its own. Suites that read a picture with ImageIO expect `noErr` before they start.
 enum ImageIOTestBootstrap {
-    private static let status: OSStatus = {
-        let status = FormatAllowlist.configureProcessWide()
-        return status
-    }()
-
-    static func ensureConfigured() -> OSStatus {
-        status
-    }
+    static let status: OSStatus = FormatAllowlist.configureProcessWide()
 }

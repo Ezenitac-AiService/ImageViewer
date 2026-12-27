@@ -114,35 +114,3 @@ public struct ImageMetadata: Equatable, Sendable {
         self.exifOrientation = exifOrientation
     }
 }
-
-/// Metadata and pixel dimensions for a single decoded frame.
-public struct DecodedImageFrame: Equatable, Sendable {
-    public let generation: UInt64
-    public let frameIndex: Int
-    public let frameCount: Int
-    public let durationSeconds: Double
-    public let pixelWidth: Int
-    public let pixelHeight: Int
-    public let estimatedBytes: Int64
-    public let orientationApplied: Bool
-
-    public init(
-        generation: UInt64,
-        frameIndex: Int,
-        frameCount: Int,
-        durationSeconds: Double,
-        pixelWidth: Int,
-        pixelHeight: Int,
-        estimatedBytes: Int64,
-        orientationApplied: Bool
-    ) {
-        self.generation = generation
-        self.frameIndex = frameIndex
-        self.frameCount = frameCount
-        self.durationSeconds = durationSeconds
-        self.pixelWidth = pixelWidth
-        self.pixelHeight = pixelHeight
-        self.estimatedBytes = estimatedBytes
-        self.orientationApplied = orientationApplied
-    }
-}

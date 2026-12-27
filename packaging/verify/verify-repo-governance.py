@@ -322,6 +322,22 @@ def check_target_devices(root: pathlib.Path) -> list[str]:
 
 ENTITLEMENTS = ("packaging/macos/ImageViewer.entitlements", "packaging/macos/DecoderService.entitlements")
 VISION_IMPORT_RE = re.compile(r"(?:^|;)\s*(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:\w+\s+)?Vision(?:Kit)?\b")
+# Calls that parse a picture (019 T193, Constitution VII). `NSImage(cgImage:)` and others for a decoded picture do not match.
+# A net against mistakes: a type alias or `CIFilter(imageURL:)`, for example, passes, so a review still looks for them.
+PICTURE_TYPE = r"\b(?:NSImage|CIImage|NSBitmapImageRep|NSImageRep)\b"
+PICTURE_SOURCE = r"\(\s*(?:contentsOf|contentsOfFile|byReferencing|byReferencingFile|data|dataIgnoringOrientation|pasteboard)\s*:"
+PICTURE_PARSING_RE = re.compile(
+    r"\bCGImageSourceCreate(?:WithURL|WithDataProvider|WithData|Incremental)\b"
+    r"|\bCGAnimateImage(?:AtURL|Data)WithBlock\b"
+    rf"|{PICTURE_TYPE}(?:\s*\.\s*init)?\s*{PICTURE_SOURCE}"
+    rf"|:\s*{PICTURE_TYPE}[?!]?\s*=\s*(?:try[?!]?\s+)?(?:await\s+)?\.init\s*{PICTURE_SOURCE}"
+    rf"|{PICTURE_TYPE}\s*\.\s*imageReps\s*\("
+    r"|\bCGImage(?:\s*\.\s*init)?\s*\(\s*(?:jpeg|png)DataProviderSource\s*:"
+    r"|\bnewTextures?\s*\(\s*(?:URLs?|data)\s*:"
+    r"|\bCIRAWFilter\b"
+)
+# The space before keeps the `//` of an address in a text.
+LINE_COMMENT_RE = re.compile(r"(?m)(?:^|(?<=\s))//.*$")
 
 
 def check_recognition_boundary(root: pathlib.Path) -> list[str]:
@@ -339,9 +355,12 @@ def check_recognition_boundary(root: pathlib.Path) -> list[str]:
         rel = path.relative_to(root)
         if rel.parts[1] == "ImageViewerDecoderService":
             continue
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        text = path.read_text(encoding="utf-8")
+        for lineno, line in enumerate(text.splitlines(), start=1):
             if VISION_IMPORT_RE.search(line):
                 errors.append(f"{rel}:{lineno} imports Vision outside Sources/ImageViewerDecoderService")
+        code = LINE_COMMENT_RE.sub("", text)
+        errors.extend(f"{rel}:{code.count(chr(10), 0, call.start()) + 1} parses a picture outside Sources/ImageViewerDecoderService" for call in PICTURE_PARSING_RE.finditer(code))
     return errors
 
 

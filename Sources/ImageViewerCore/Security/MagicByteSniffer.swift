@@ -5,13 +5,6 @@ import Foundation
 public enum MagicByteSniffer {
     public static let sniffLength = 64
 
-    public static func detect(url: URL) throws -> ImageFormat {
-        let handle = try OrdinaryFile.open(url)
-        defer { try? handle.close() }
-        let data = try handle.read(upToCount: sniffLength) ?? Data()
-        return try detect(leadingBytes: data)
-    }
-
     public static func detect(leadingBytes data: Data) throws -> ImageFormat {
         guard !data.isEmpty else {
             throw ViewerError.unsupportedFormat

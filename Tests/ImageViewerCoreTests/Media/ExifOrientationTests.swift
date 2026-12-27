@@ -8,6 +8,10 @@ import UniformTypeIdentifiers
 /// The picture has to be shown the way macOS shows it, for each of the eight orientations a camera can store.
 @Suite("EXIF orientation agrees with macOS")
 struct ExifOrientationTests {
+    init() {
+        #expect(ImageIOTestBootstrap.status == noErr)
+    }
+
     private static let side = (width: 60, height: 40)
 
     /// Four corners of different colors, so that every turn and every mirror image differs.
