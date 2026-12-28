@@ -43,6 +43,79 @@ public actor ArchiveQualificationCache {
     }
 }
 
+/// Result of searching for an adjacent qualifying container (`027` T018).
+/// Distinguishes found, nothing qualifying, and unreadable list/folder/archive.
+public enum SiblingSearchResult: Equatable, Sendable {
+    case found(ContainerLocation)
+    case none
+    /// Nothing qualifying was found, and at least one directory listing, candidate folder,
+    /// or archive could not be read. `name` is the display name of the first unreadable place.
+    case unreadable(name: String)
+}
+
+/// Direct child entry returned by `SiblingDirectoryListing` (`027` T018).
+public struct SiblingChildEntry: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case folder
+        case archive
+        case image
+        case video
+        case other
+    }
+
+    public let url: URL
+    public let name: String
+    public let kind: Kind
+
+    public init(url: URL, name: String, kind: Kind) {
+        self.url = url
+        self.name = name
+        self.kind = kind
+    }
+}
+
+/// Narrow boundary for listing a folder's direct children during sibling search (`027` T018).
+/// Production: `PlaceReaderSiblingListing` in `ImageViewerMacApp` (via `FileReaderService.xpc`).
+public protocol SiblingDirectoryListing: Sendable {
+    func listDirectChildren(of folder: URL, sortMode: NaturalSortMode) async throws -> [SiblingChildEntry]
+}
+
+/// Default direct `FileManager` listing for Core callers and tests.
+/// Throws instead of swallowing read errors so callers can report `error.placeUnread`.
+public struct FileManagerSiblingDirectoryListing: SiblingDirectoryListing {
+    public init() {}
+
+    public func listDirectChildren(of folder: URL, sortMode: NaturalSortMode) async throws -> [SiblingChildEntry] {
+        let keys: [URLResourceKey] = [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey]
+        let children = try FileManager.default.contentsOfDirectory(
+            at: folder,
+            includingPropertiesForKeys: keys,
+            options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
+        )
+        let entries: [SiblingChildEntry] = children.compactMap { url in
+            guard let values = try? url.resourceValues(forKeys: Set(keys)),
+                  values.isSymbolicLink != true else { return nil }
+            let name = url.lastPathComponent
+            if values.isDirectory == true {
+                return SiblingChildEntry(url: url, name: name, kind: .folder)
+            }
+            guard values.isRegularFile == true else { return nil }
+            let ext = url.pathExtension.lowercased()
+            if DirectoryEnumerator.archiveExtensions.contains(ext) {
+                return SiblingChildEntry(url: url, name: name, kind: .archive)
+            }
+            if DirectoryEnumerator.videoExtensions.contains(ext) {
+                return SiblingChildEntry(url: url, name: name, kind: .video)
+            }
+            if DirectoryEnumerator.candidateExtensions.contains(ext) {
+                return SiblingChildEntry(url: url, name: name, kind: .image)
+            }
+            return nil
+        }
+        return NaturalFilenameComparator.sorted(entries, mode: sortMode) { $0.name }
+    }
+}
+
 /// Mixed folder + `.zip`/`.cbz` sibling traversal (`017`, R2, FR-006; data-model §4 `SiblingContainerNavigator`).
 /// Never lists anything at or above the authorized root and never follows symlinks (CWE-22).
 public struct SiblingContainerNavigator: Sendable {
@@ -60,22 +133,88 @@ public struct SiblingContainerNavigator: Sendable {
         direction: FolderNavigationDirection,
         naturalSortMode: NaturalSortMode
     ) async -> ContainerLocation? {
-        let candidates = Self.siblingCandidates(of: location, root: root, sortMode: naturalSortMode)
-        guard let currentIndex = candidates.firstIndex(where: { $0.url.path == location.url.path }) else { return nil }
+        switch await searchAdjacent(
+            from: location,
+            root: root,
+            direction: direction,
+            naturalSortMode: naturalSortMode
+        ) {
+        case .found(let target): return target
+        case .none, .unreadable: return nil
+        }
+    }
+
+    /// Searches for the next/previous qualifying container, distinguishing `.found`, `.none`, and `.unreadable`.
+    /// Unreadable archives (`.transientFailure`) and unreadable folders are skipped and never cached as corrupt.
+    public func searchAdjacent(
+        from location: ContainerLocation,
+        root: URL,
+        direction: FolderNavigationDirection,
+        naturalSortMode: NaturalSortMode,
+        listing: SiblingDirectoryListing = FileManagerSiblingDirectoryListing()
+    ) async -> SiblingSearchResult {
+        let canonicalRoot = ContainerLocation.canonicalize(root)
+        let normalizedLocationPath = ContainerLocation.normalizeCanonicalPath(location.url.path)
+        if case .folder = location, normalizedLocationPath == canonicalRoot.path { return .none }
+        guard let parent = location.parentFolderURL,
+              ContainerLocation.isInside(parent, root: canonicalRoot) else { return .none }
+
+        let rawChildren: [SiblingChildEntry]
+        do {
+            rawChildren = try await listing.listDirectChildren(of: parent, sortMode: naturalSortMode)
+        } catch {
+            return .unreadable(name: parent.lastPathComponent)
+        }
+
+        let candidates: [ContainerLocation] = NaturalFilenameComparator.sorted(
+            rawChildren.compactMap { entry -> ContainerLocation? in
+                switch entry.kind {
+                case .folder:
+                    return ContainerLocation.canonicalFolder(entry.url, canonicalRoot: canonicalRoot)
+                        ?? ContainerLocation.folder(entry.url, authorizedRoot: canonicalRoot)
+                case .archive:
+                    return ContainerLocation.canonicalArchive(entry.url, canonicalRoot: canonicalRoot)
+                        ?? ContainerLocation.archive(entry.url, authorizedRoot: canonicalRoot)
+                case .image, .video, .other:
+                    return nil
+                }
+            },
+            mode: naturalSortMode
+        ) { $0.url.lastPathComponent }
+
+        guard let currentIndex = candidates.firstIndex(where: {
+            ContainerLocation.normalizeCanonicalPath($0.url.path) == normalizedLocationPath
+        }) else { return .none }
 
         let step = direction == .next ? 1 : -1
         var index = currentIndex + step
+        var firstUnreadableName: String?
+
         while index >= 0 && index < candidates.count {
             let candidate = candidates[index]
             switch candidate {
             case .folder(let url):
-                if Self.folderQualifies(url) { return candidate }
+                do {
+                    let children = try await listing.listDirectChildren(of: url, sortMode: naturalSortMode)
+                    if children.contains(where: { $0.kind == .image || $0.kind == .video }) {
+                        return .found(candidate)
+                    }
+                } catch {
+                    if firstUnreadableName == nil { firstUnreadableName = url.lastPathComponent }
+                }
             case .archive(let url, _):
-                if await cache.qualify(url, using: qualifier).qualifies { return candidate }
+                let verdict = await cache.qualify(url, using: qualifier)
+                if verdict.qualifies { return .found(candidate) }
+                if verdict == .transientFailure && firstUnreadableName == nil {
+                    firstUnreadableName = url.lastPathComponent
+                }
             }
             index += step
         }
-        return nil
+        if let name = firstUnreadableName {
+            return .unreadable(name: name)
+        }
+        return .none
     }
 
     /// Direct children of the container's parent folder that could be jump targets, in natural order.

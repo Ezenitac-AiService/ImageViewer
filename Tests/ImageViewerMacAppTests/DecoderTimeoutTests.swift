@@ -114,7 +114,7 @@ struct DecoderTimeoutTests {
         }
     }
 
-    @Test("Every request times out and invalidates the helper", arguments: Operation.allCases)
+    @Test("Every request times out while keeping the silent connection open until the helper answers (T024)", arguments: Operation.allCases)
     func silentHelperTimesOut(operation: Operation) async throws {
         let url = try makeFile()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -123,7 +123,13 @@ struct DecoderTimeoutTests {
 
         let error = await outcome(of: Task { try await operation.run(client, url) }, on: transport)
         #expect(error as? ViewerError == .helperTimedOut)
-        #expect(transport.invalidateCount == 1)
+        // Connection stays open until the stand-in helper answers.
+        #expect(transport.invalidateCount == 0)
+        #expect(transport.pendingCount == 1)
+
+        // When the stand-in answers, the retired connection closes immediately.
+        transport.failPending()
+        try await waitUntil("retired connection closed after helper answer") { transport.invalidateCount == 1 }
         #expect(transport.pendingCount == 0)
     }
 
@@ -148,7 +154,7 @@ struct DecoderTimeoutTests {
         await #expect(throws: ViewerError.helperCrashed) { try await other.value }
     }
 
-    @Test("A cancelled request to a helper that never replies still ends at the timeout")
+    @Test("A cancelled request to a helper that never replies still ends at the timeout and closes when answered (T024)")
     func cancelledRequestStillTimesOut() async throws {
         let url = try makeFile()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -160,6 +166,12 @@ struct DecoderTimeoutTests {
 
         let error = await outcome(of: request, on: transport)
         #expect(error as? ViewerError == .helperTimedOut)
-        #expect(transport.invalidateCount == 1)
+        // Connection stays open until the stand-in helper answers.
+        #expect(transport.invalidateCount == 0)
+        #expect(transport.pendingCount == 1)
+
+        transport.failPending()
+        try await waitUntil("retired connection closed after helper answer") { transport.invalidateCount == 1 }
+        #expect(transport.pendingCount == 0)
     }
 }

@@ -54,6 +54,42 @@ class LimitsLaunchTests(unittest.TestCase):
             records = sorted((project.root / limits.RECORDS).glob("*.md"), key=lambda path: len(path.name))
             self.assertEqual([path.read_text(encoding="utf-8").splitlines()[0] for path in records], ["# Mac mini (M1): PASS", "# Mac mini (M1): FAIL"])
 
+    def test_real_caffeinate_ends_after_sigkill_via_limits_check(self) -> None:
+        import signal
+        import sys
+        import time
+
+        code = (
+            "import importlib.util, pathlib, sys, time\n"
+            f"sys.path.insert(0, {str(ROOT / 'packaging/verify')!r})\n"
+            "import release_parts as parts\n"
+            "limits = parts.load('limits-check')\n"
+            "with limits.local.keep_display_on() as proc:\n"
+            "    print(proc.pid, flush=True)\n"
+            "    time.sleep(60)\n"
+        )
+        child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        try:
+            caffeinate_pid = int(child.stdout.readline().strip())
+            os.kill(caffeinate_pid, 0)
+            os.kill(child.pid, signal.SIGKILL)
+            child.wait(timeout=10)
+            for _ in range(100):
+                try:
+                    os.kill(caffeinate_pid, 0)
+                    time.sleep(0.05)
+                except ProcessLookupError:
+                    break
+            else:
+                os.kill(caffeinate_pid, signal.SIGKILL)
+                self.fail("caffeinate did not exit after SIGKILL of watched process")
+        finally:
+            if child.stdout is not None:
+                child.stdout.close()
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
 
 if __name__ == "__main__":
     unittest.main()

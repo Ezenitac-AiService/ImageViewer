@@ -86,6 +86,10 @@ import IOSurface
         maxCompressedBytes: Int64,
         reply: @escaping (Data?, NSNumber?) -> Void
     )
+
+    /// Ends all recognitions running on this connection and replies only after they have returned
+    /// (`027` R7, T025). Messages on one XPC connection are serial, so the reply proves the reading stopped.
+    func endRecognitions(reply: @escaping () -> Void)
 }
 
 /// Single shared `NSXPCInterface` factory ensuring client and helper register identical

@@ -88,4 +88,101 @@ struct SiblingContainerNavigatorTests {
         #expect(!ArchiveQualification.empty.qualifies)
         #expect(!ArchiveQualification.transientFailure.isCacheable)
     }
+
+    @Test("027 T018: unreadable archive is skipped, not cached, and found on next jump once readable")
+    func unreadableArchiveSkippedAndRetried() async throws {
+        final class SwitchableQualifier: ArchiveQualifying, @unchecked Sendable {
+            private let lock = NSLock()
+            private var unreadable: Set<String>
+            private var calls: [String: Int] = [:]
+
+            init(unreadable: Set<String>) { self.unreadable = unreadable }
+            func setReadable(_ path: String) { lock.withLock { _ = unreadable.remove(path) } }
+            func callCount(for url: URL) -> Int { lock.withLock { calls[url.path] ?? 0 } }
+
+            func qualify(archiveURL: URL) async -> ArchiveQualification {
+                let isUnreadable = lock.withLock {
+                    calls[archiveURL.path, default: 0] += 1
+                    return unreadable.contains(archiveURL.path)
+                }
+                return isUnreadable ? .transientFailure : .hasImages
+            }
+        }
+
+        let t = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: t.root) }
+        let qualifier = SwitchableQualifier(unreadable: [ContainerLocation.canonicalize(t.archiveB).path, t.archiveB.path])
+        let nav = SiblingContainerNavigator(qualifier: qualifier)
+
+        // First jump skips unreadable B.zip and lands on C.cbz; B.zip is NOT cached.
+        let first = await nav.searchAdjacent(from: folder(t.folderA, t.root), root: t.root, direction: .next, naturalSortMode: .windowsCompatible)
+        #expect(first == .found(archive(t.archiveC, t.root)))
+        #expect(await nav.cache.verdict(for: t.archiveB) == nil)
+
+        // Once B.zip becomes readable, the next jump finds B.zip.
+        qualifier.setReadable(ContainerLocation.canonicalize(t.archiveB).path)
+        qualifier.setReadable(t.archiveB.path)
+        let second = await nav.searchAdjacent(from: folder(t.folderA, t.root), root: t.root, direction: .next, naturalSortMode: .windowsCompatible)
+        #expect(second == .found(archive(t.archiveB, t.root)))
+    }
+
+    @Test("027 T018: unreadable parent listing returns unreadable instead of none")
+    func unreadableParentReturnsUnreadable() async throws {
+        struct FailingListing: SiblingDirectoryListing {
+            func listDirectChildren(of folder: URL, sortMode: NaturalSortMode) async throws -> [SiblingChildEntry] {
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+
+        let t = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: t.root) }
+        let nav = SiblingContainerNavigator(qualifier: InProcessArchiveQualifier())
+        let result = await nav.searchAdjacent(
+            from: folder(t.folderA, t.root),
+            root: t.root,
+            direction: .next,
+            naturalSortMode: .windowsCompatible,
+            listing: FailingListing()
+        )
+        #expect(result == .unreadable(name: t.parent.lastPathComponent))
+    }
+
+    @Test("027 T018: unreadable candidate folder with nothing else returns unreadable with its name")
+    func unreadableCandidateFolderReturnsUnreadable() async throws {
+        struct SelectiveFailingListing: SiblingDirectoryListing {
+            let parent: URL
+            let badFolder: URL
+            let children: [SiblingChildEntry]
+
+            func listDirectChildren(of folder: URL, sortMode: NaturalSortMode) async throws -> [SiblingChildEntry] {
+                if ContainerLocation.normalizeCanonicalPath(folder.path) == ContainerLocation.normalizeCanonicalPath(badFolder.path) {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                if ContainerLocation.normalizeCanonicalPath(folder.path) == ContainerLocation.normalizeCanonicalPath(parent.path) {
+                    return children
+                }
+                return []
+            }
+        }
+
+        let t = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: t.root) }
+        let listing = SelectiveFailingListing(
+            parent: t.parent,
+            badFolder: t.folderF,
+            children: [
+                SiblingChildEntry(url: ContainerLocation.canonicalize(t.folderA), name: t.folderA.lastPathComponent, kind: .folder),
+                SiblingChildEntry(url: ContainerLocation.canonicalize(t.folderF), name: t.folderF.lastPathComponent, kind: .folder)
+            ]
+        )
+        let nav = SiblingContainerNavigator(qualifier: InProcessArchiveQualifier())
+        let result = await nav.searchAdjacent(
+            from: folder(t.folderA, t.root),
+            root: t.root,
+            direction: .next,
+            naturalSortMode: .windowsCompatible,
+            listing: listing
+        )
+        #expect(result == .unreadable(name: t.folderF.lastPathComponent))
+    }
 }

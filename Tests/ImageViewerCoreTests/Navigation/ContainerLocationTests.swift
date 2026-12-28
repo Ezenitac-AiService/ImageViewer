@@ -77,4 +77,47 @@ struct ContainerLocationTests {
         #expect(!location.displayName.contains("\u{1B}"))
         #expect(location.displayName.contains("name"))
     }
+
+    @Test("Canonical-path constructors match disk-backed results without touching the disk (027 T007)")
+    func canonicalConstructorsMatchDiskFree() throws {
+        // Non-existent paths prove no disk resolution occurs.
+        let root = URL(fileURLWithPath: "/nonexistent/Photos", isDirectory: false)
+        let child = URL(fileURLWithPath: "/nonexistent/Photos/Comics", isDirectory: false)
+        let zip = URL(fileURLWithPath: "/nonexistent/Photos/Comics/Vol1.cbz", isDirectory: false)
+        let evil = URL(fileURLWithPath: "/nonexistent/Photos-evil/a", isDirectory: false)
+        let outside = URL(fileURLWithPath: "/nonexistent/Other", isDirectory: false)
+
+        let rootLoc = try #require(ContainerLocation.canonicalFolder(root, canonicalRoot: root))
+        let childLoc = try #require(ContainerLocation.canonicalFolder(child, canonicalRoot: root))
+        let zipLoc = try #require(ContainerLocation.canonicalArchive(zip, canonicalRoot: root))
+
+        #expect(ContainerLocation.canonicalFolder(evil, canonicalRoot: root) == nil)
+        #expect(ContainerLocation.canonicalFolder(outside, canonicalRoot: root) == nil)
+        #expect(ContainerLocation.canonicalArchive(evil.appendingPathComponent("a.zip"), canonicalRoot: root) == nil)
+        #expect(ContainerLocation.isCanonicalPath(evil.path, insideCanonicalRoot: root.path) == false)
+        #expect(ContainerLocation.isCanonicalPath(child.path, insideCanonicalRoot: root.path) == true)
+
+        #expect(childLoc.canonicalParent(canonicalRoot: root) == rootLoc)
+        #expect(rootLoc.canonicalParent(canonicalRoot: root) == nil)
+        #expect(zipLoc.canonicalParent(canonicalRoot: root) == childLoc)
+
+        let crumbs = zipLoc.canonicalBreadcrumb(canonicalRoot: root)
+        let unlocked = crumbs.filter { !$0.isLocked }
+        #expect(unlocked.map(\.name) == ["Photos", "Comics", "Vol1.cbz"])
+        #expect(crumbs.last?.isCurrent == true)
+        #expect(unlocked.first?.location == rootLoc)
+        #expect(crumbs.filter(\.isLocked).allSatisfy { $0.location == nil })
+    }
+
+    @Test("Symlink escaping authorized root is still rejected via disk canonicalization (CWE-22)")
+    func symlinkEscapeStillRejected() throws {
+        let base = try GalleryFixtureBuilder.makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let root = try GalleryFixtureBuilder.makeFolder("root", in: base)
+        let outside = try GalleryFixtureBuilder.makeFolder("outside", in: base)
+        let link = root.appendingPathComponent("escape")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+
+        #expect(ContainerLocation.folder(link, authorizedRoot: root) == nil)
+    }
 }

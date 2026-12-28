@@ -28,6 +28,8 @@ struct TabFlowTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
+        #expect(await f.shown())
         let first = try #require(c.controllers.first)
         let b = try #require(c.openBackgroundTab(place(f.files.b, item: "img003.png")))
         c.openBackgroundTab(place(f.files.nested))
@@ -52,8 +54,11 @@ struct TabFlowTests {
         c.newTab()
         #expect(tabs(f) == ["-", "-"])
         c.openInFrontWindow(f.files.a)
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.front.model?.currentFolderURL == f.files.a })
+        #expect(await f.shown())
         c.front.model?.selectEntry(at: 2)
         c.newTab()
+        #expect(await f.shown())
         #expect(tabs(f) == ["-", "A", "A"])
         #expect(await f.shown())
         #expect(c.front.model === c.tabGroups[0][2].model)
@@ -68,6 +73,7 @@ struct TabFlowTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
         let home = try #require(c.controllers.first)
         let archive = try #require(c.openTab(ClosedTabRecord(location: .archive(ContainerLocation.canonicalize(f.files.archive), parentFolder: ContainerLocation.canonicalize(f.files.a)),
                                                              currentItemID: nil, viewMode: .singleImage)))
@@ -79,6 +85,7 @@ struct TabFlowTests {
         let file = f.files.b.appendingPathComponent("img002.png")
         let single = try #require(c.openTab(nil))
         single.model.openSelectedURL(file, acquireSecurityScope: false)
+        #expect(await waitUntil { single.model.session.accessMode == .singleFile(url: ContainerLocation.canonicalize(file)) })
         for controller in [archive, b, single] { controller.window.close() }
         #expect(c.controllers.count == 1 && c.closedTabs.records.count == 3)
 
@@ -102,6 +109,7 @@ struct TabFlowTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
         let gone = try GalleryFixtureBuilder.makeFolder("gone", in: f.files.root)
         for folder in [f.files.b, gone] { c.openTab(place(folder))?.window.close() }
         try FileManager.default.removeItem(at: gone)
@@ -120,6 +128,7 @@ struct TabFlowTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
         let folder = ContainerLocation.canonicalize(f.files.b)
         let archive = ContainerLocation.canonicalize(f.files.archive)
         let file = ContainerLocation.canonicalize(f.files.a).appendingPathComponent("img002.png")
@@ -149,9 +158,10 @@ struct TabFlowTests {
         defer { volume.answer() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await f.shown())
         for folder in [f.files.nested, f.files.b] {
             let tab = try #require(c.openTab(place(folder)))
-            #expect(await waitUntil { tab.model.madeFor == nil })
+            #expect(await waitUntil { tab.model.madeFor == nil && tab.model.archiveOpening == nil })
             tab.window.close()
         }
         volume.silence(["B"])
@@ -175,6 +185,8 @@ struct TabFlowTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
+        #expect(await f.shown())
         c.openBackgroundTab(place(f.files.b))
         c.openBackgroundTab(place(f.files.nested))
         for controller in c.tabGroups[0] { controller.window.close() }
@@ -191,6 +203,8 @@ struct TabFlowTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
+        #expect(await f.shown())
         let model = try #require(c.front.model)
         model.openArchive(url: f.files.archive)
         #expect(model.isOpeningArchive && model.place?.url.lastPathComponent == "A")
@@ -205,6 +219,7 @@ struct TabFlowTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
         let controller = try #require(c.controllers.first)
         #expect(await waitUntil { controller.window.title == "A — img001.png" })
         controller.model.viewMode = .browser
@@ -219,6 +234,7 @@ struct TabFlowTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
         for index in 1..<10 { c.openTab(place(index % 2 == 0 ? f.files.a : f.files.b, item: SessionFixture.names[index % 6], mode: .singleImage)) }
         let all = c.controllers
         for (index, controller) in all.enumerated() {
@@ -242,11 +258,13 @@ struct TabFlowTests {
     }
 
     @Test("Windows that the system joins as tabs keep their own sessions (\"Prefer tabs\" set to \"Always\")")
-    func joinedBySystem() throws {
+    func joinedBySystem() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 2 })
+        #expect(await f.shown())
         #expect(NSWindow.allowsAutomaticWindowTabbing)
         #expect(c.controllers.allSatisfy { $0.window.tabbingMode == .automatic && $0.window.tabbingIdentifier == ViewerWindowController.tabbingIdentifier })
         let (a, b) = (c.controllers[0], c.controllers[1])
@@ -261,10 +279,11 @@ struct TabFlowTests {
     }
 
     @Test("Without tabs a new tab is a window of its own")
-    func withoutTabs() throws {
+    func withoutTabs() async throws {
         let f = try WindowFixture(allowsTabs: false)
         defer { f.cleanUp() }
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         f.coordinator.newTab()
         #expect(f.coordinator.tabGroups.map(\.count) == [1, 1])
     }

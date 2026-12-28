@@ -89,6 +89,7 @@ def _write_compliant_baseline(root: pathlib.Path) -> None:
     plist = "<dict>\n    <key>LSMinimumSystemVersion</key>\n    <string>27.3</string>\n</dict>\n"
     _write(root, "packaging/macos/Info.plist.in", plist)
     _write(root, "packaging/macos/DecoderService.Info.plist.in", plist)
+    _write(root, "packaging/macos/FileReaderService.Info.plist.in", plist)
     _write(root, "README.md", "- **지원**: Apple Silicon(`arm64`), **macOS 27.3 이상**. `macOS 27.2` 이하는 지원하지 않습니다.\n")
     _write(root, "README.en.md", "- **Supported**: Apple Silicon (`arm64`), **macOS 27.3+**. `macOS 27.2` and earlier, and macOS 27.0–27.2, are excluded.\n")
     _write(root, "Sources/App/Feature.swift", "if #available(macOS 27.4, *) { newerAPI() }\nif #available(macOS 28, *) { newerAPI() }\n")
@@ -231,8 +232,8 @@ class PlatformBaselineTests(unittest.TestCase):
         self.assertEqual([name for name in self.verifier.MACS_NAMED_IN if not (root / name).is_file()], [])
         self.assertEqual(self.verifier.check_target_devices(root) + self.verifier.check_platform_baseline(root), [])
 
-    def _write_entitlements(self, root: pathlib.Path, app: str = "", helper: str = "") -> None:
-        for name, extra in (("ImageViewer", app), ("DecoderService", helper)):
+    def _write_entitlements(self, root: pathlib.Path, app: str = "", helper: str = "", reader: str = "") -> None:
+        for name, extra in (("ImageViewer", app), ("DecoderService", helper), ("FileReaderService", reader)):
             _write(
                 root,
                 f"packaging/macos/{name}.entitlements",
@@ -702,6 +703,49 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(broken.returncode, 1)
             self.assertIn("macos-latest", broken.stderr)
             self.assertIn("test_b.py:2 can skip itself", broken.stderr)
+
+
+class FileReaderBoundaryTests(unittest.TestCase):
+    """027 T060: FileReaderService.xpc and DiskReading.swift stay strictly read-only with app-sandbox alone."""
+
+    def setUp(self) -> None:
+        self.verifier = load_verifier()
+
+    def test_refuses_write_move_delete_and_extra_entitlements(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(
+                root,
+                "packaging/macos/FileReaderService.entitlements",
+                '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+                '<key>com.apple.security.app-sandbox</key><true/>'
+                '<key>com.apple.security.files.user-selected.read-write</key><true/>'
+                '</dict></plist>',
+            )
+            _write(root, "Sources/ImageViewerFileReaderService/main.swift", 'try Data().write(to: url)\n')
+            _write(root, "Sources/ImageViewerCore/IPC/DiskReading.swift", 'try FileManager.default.removeItem(at: url)\n')
+            errors = self.verifier.check_file_reader_boundary(root)
+            joined = "\n".join(errors)
+            self.assertIn("FileReaderService.entitlements", joined)
+            self.assertIn("Sources/ImageViewerFileReaderService/main.swift", joined)
+            self.assertIn("Sources/ImageViewerCore/IPC/DiskReading.swift", joined)
+
+    def test_accepts_sandbox_only_and_read_only_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(
+                root,
+                "packaging/macos/FileReaderService.entitlements",
+                '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+                '<key>com.apple.security.app-sandbox</key><true/>'
+                '</dict></plist>',
+            )
+            _write(root, "Sources/ImageViewerFileReaderService/main.swift", 'let fd = Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)\n')
+            _write(root, "Sources/ImageViewerCore/IPC/DiskReading.swift", 'let x = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)\n')
+            self.assertEqual(self.verifier.check_file_reader_boundary(root), [])
+
+    def test_plist_baselines_include_file_reader_service(self) -> None:
+        self.assertIn("packaging/macos/FileReaderService.Info.plist.in", self.verifier.BASELINE_PLIST_TEMPLATES)
 
 
 if __name__ == "__main__":

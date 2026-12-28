@@ -12,8 +12,10 @@ struct AlwaysOnTopTests {
     private let onTop: Set<Int> = [NSWindow.Level.floating.rawValue]
     private let normal: Set<Int> = [NSWindow.Level.normal.rawValue]
 
-    private func twoWindows(_ f: WindowFixture) -> (first: ViewerWindowController, second: ViewerWindowController) {
+    private func twoWindows(_ f: WindowFixture) async -> (first: ViewerWindowController, second: ViewerWindowController) {
         f.coordinator.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 2 })
+        #expect(await f.shown())
         for controller in f.coordinator.controllers { f.coordinator.openBackgroundTab(controller.model.place!, behind: controller) }
         return (f.coordinator.controllers[0], f.coordinator.controllers[1])
     }
@@ -23,13 +25,13 @@ struct AlwaysOnTopTests {
     }
 
     @Test("It applies to every tab of the front window only, with a check mark, and turns off again")
-    func perWindow() throws {
+    func perWindow() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
         c.toggleAlwaysOnTop()
         #expect(!c.front.isAlwaysOnTop)
-        let (first, second) = twoWindows(f)
+        let (first, second) = await twoWindows(f)
         #expect(c.controllers.allSatisfy { $0.window.level == .normal && $0.window.collectionBehavior.contains(.fullScreenPrimary) })
         f.makeKey(first.window)
         c.toggleAlwaysOnTop()
@@ -48,6 +50,8 @@ struct AlwaysOnTopTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
+        #expect(await f.shown())
         c.toggleAlwaysOnTop()
         c.newTab()
         c.front.model?.window?.close()
@@ -55,15 +59,16 @@ struct AlwaysOnTopTests {
         c.openBackgroundTab(try #require(c.front.model?.place))
         #expect(c.tabGroups.count == 1 && c.tabGroups[0].count == 3 && levels(c.controllers) == onTop && c.front.isAlwaysOnTop)
         c.open([f.files.b])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 4 })
         #expect(c.front.model?.window?.level == .normal && !c.front.isAlwaysOnTop)
     }
 
     @Test("A tab dragged out keeps the state, and a tab that joins a window takes its state", arguments: [true, false])
-    func dragging(startsOnTop: Bool) throws {
+    func dragging(startsOnTop: Bool) async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
-        let (first, second) = twoWindows(f)
+        let (first, second) = await twoWindows(f)
         f.makeKey(startsOnTop ? first.window : second.window)
         c.toggleAlwaysOnTop()
         let moved = try #require(group(of: first, c).last)
@@ -77,11 +82,13 @@ struct AlwaysOnTopTests {
     }
 
     @Test("The window that is joined decides, also when both had one tab and the new tab comes first", arguments: [true, false], [true, false])
-    func joinedFromTheLeft(joinerIsOnTop: Bool, targetHasTabs: Bool) throws {
+    func joinedFromTheLeft(joinerIsOnTop: Bool, targetHasTabs: Bool) async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 2 })
+        #expect(await f.shown())
         let (target, joiner) = (c.controllers[0], c.controllers[1])
         if targetHasTabs { c.openBackgroundTab(try #require(target.model.place), behind: target) }
         f.makeKey(joinerIsOnTop ? joiner.window : target.window)
@@ -96,11 +103,11 @@ struct AlwaysOnTopTests {
     }
 
     @Test("It is still there after fullscreen")
-    func fullscreen() throws {
+    func fullscreen() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
-        let (first, _) = twoWindows(f)
+        let (first, _) = await twoWindows(f)
         f.makeKey(first.window)
         c.toggleAlwaysOnTop()
         for tab in group(of: first, c) { tab.window.level = .normal }  // what AppKit may leave behind

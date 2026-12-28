@@ -20,7 +20,7 @@ extension MacViewerModel {
         }
         for (_, entry) in filteredEntries {
             let info = scanCoordinator.info(for: entry.id)
-            let name = entry.archiveDescriptor != nil ? URL(fileURLWithPath: entry.id).lastPathComponent : (info?.name ?? entry.id)
+            let name = entry.archiveDescriptor != nil ? (entry.id as NSString).lastPathComponent : (info?.name ?? entry.id)
             items.append(BrowserItem(
                 id: entry.id,
                 kind: entry.mediaKind == .video ? .video : .image,
@@ -89,17 +89,27 @@ extension MacViewerModel {
         browserSelectedID = nil
         switch item.kind {
         case .folder:
-            if let root = authorizedParentRootURL, let location = ContainerLocation.folder(item.url, authorizedRoot: root) {
-                await openContainer(location, origin: .user)
-            } else {
-                openFolder(url: item.url, persistBookmark: false, acquireSecurityScope: false)
+            if let root = authorizedParentRootURL {
+                let canonicalRoot = shownPlace?.root
+                    ?? URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(root.path), isDirectory: true)
+                let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(item.url.path), isDirectory: true)
+                if let location = ContainerLocation.canonicalFolder(canonicalURL, canonicalRoot: canonicalRoot) {
+                    await openContainer(location, origin: .user)
+                    return
+                }
             }
+            openFolder(url: item.url, persistBookmark: false, acquireSecurityScope: false)
         case .archive:
-            if let root = authorizedParentRootURL, let location = ContainerLocation.archive(item.url, authorizedRoot: root) {
-                await openContainer(location, origin: .user)
-            } else {
-                await loadArchive(url: item.url, acquireSecurityScope: false, authorizedRoot: nil)
+            if let root = authorizedParentRootURL {
+                let canonicalRoot = shownPlace?.root
+                    ?? URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(root.path), isDirectory: true)
+                let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(item.url.path), isDirectory: false)
+                if let location = ContainerLocation.canonicalArchive(canonicalURL, canonicalRoot: canonicalRoot) {
+                    await openContainer(location, origin: .user)
+                    return
+                }
             }
+            await loadArchive(url: item.url, acquireSecurityScope: false, authorizedRoot: nil)
         case .image, .video:
             if let index = session.entries.firstIndex(where: { $0.id == item.id }) {
                 openEntryFromBrowser(at: index)
@@ -155,8 +165,8 @@ extension MacViewerModel {
         let previewChanged = updated.folderPreviewStyle != settings.folderPreviewStyle
         settings = updated
         saveSettings()
-        if previewChanged, case .folder(let url, _) = session.accessMode {
-            scanCoordinator.scan(folder: url, sortMode: updated.naturalSortMode, previewStyle: updated.folderPreviewStyle)
+        if previewChanged, case .folder = session.accessMode {
+            relistCurrentFolder()
         }
     }
 }
@@ -172,7 +182,7 @@ extension MacViewerModel {
             return BrowserItem(
                 id: entry.id,
                 kind: entry.mediaKind == .video ? .video : .image,
-                name: info?.name ?? URL(fileURLWithPath: entry.id).lastPathComponent,
+                name: info?.name ?? (entry.id as NSString).lastPathComponent,
                 url: entry.url,
                 fileSize: info?.fileSize ?? entry.fileSizeBytes,
                 modifiedAt: info?.modifiedAt,
@@ -230,8 +240,8 @@ extension MacViewerModel {
     public func setNameSortMode(_ mode: NaturalSortMode) {
         browserSelection.clear()  // `018` C6: a sort change clears the selection.
         updateGallerySettings { $0.naturalSortMode = mode }
-        if case .folder(let url, _) = session.accessMode {
-            scanCoordinator.scan(folder: url, sortMode: mode, previewStyle: settings.folderPreviewStyle)
+        if case .folder = session.accessMode {
+            relistCurrentFolder()
         }
         applyBrowserSort()
         startCaptureDateLoadingIfNeeded()

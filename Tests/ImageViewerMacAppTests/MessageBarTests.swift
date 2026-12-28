@@ -38,7 +38,7 @@ struct MessageBarTests {
     /// Shows the first picture of folder A.
     private func showing(_ f: SessionFixture, at index: Int = 0, organizer: FileOrganizing = SystemFileOrganizer()) async -> MacViewerModel {
         let model = session(f, organizer: organizer)
-        model.openFolder(url: f.a, persistBookmark: false)
+        await model.openFolderAndWait(url: f.a, persistBookmark: false)
         await model.decodeTask?.value
         if index > 0 { await open(index, in: model) }
         return model
@@ -258,7 +258,7 @@ struct MessageBarTests {
         let f = try fixture()
         defer { f.cleanUp() }
         try Data("{".utf8).write(to: f.root.appendingPathComponent("broken.json"))
-        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: f.root.appendingPathComponent("broken.json")))
+        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: f.root.appendingPathComponent("broken.json")), locationAccess: .direct)
         var said: [String] = []
         for _ in 0..<2 {
             let model = MacViewerModel(context: context, trashOperator: f.trash, clipboardPresenter: RevealRecorder())
@@ -380,7 +380,7 @@ struct MessageBarTests {
         defer { f.cleanUp() }
         try Data("no picture".utf8).write(to: f.nested.appendingPathComponent("inner.png"))
         let model = session(f)
-        model.openFolder(url: f.nested, persistBookmark: false)
+        await model.openFolderAndWait(url: f.nested, persistBookmark: false)
         await model.decodeTask?.value
         #expect(model.diagnosticMessage == pictureError(model))
         if hasFileMessage { model.toggleColorTag(.red) }
@@ -401,6 +401,7 @@ struct MessageBarTests {
         let index = try #require(model.session.entries.firstIndex { $0.mediaKind == .video })
         try #require(index == 1)
         if userOpens { model.selectEntry(at: index) } else { model.nextImage(isSlideshowAdvance: true) }
+        #expect(await waitUntil { !model.videoController.isChecking })
         #expect(model.session.currentEntry?.mediaKind == .video && model.diagnosticMessage == (userOpens ? nil : message))
         model.endSession()
     }

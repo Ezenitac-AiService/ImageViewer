@@ -14,7 +14,7 @@ extension SessionFixture {
         case .emptyFolder:
             let empty = root.appendingPathComponent("empty", isDirectory: true)
             try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
-            #expect(model.openFolder(url: empty, persistBookmark: false, acquireSecurityScope: false))
+            #expect(await model.openFolderAndWait(url: empty, persistBookmark: false, acquireSecurityScope: false))
         case .encryptedArchive:
             model.openArchive(url: try zip(["img001.png"], password: "pass 1"))
             #expect(await waitUntil { model.isArchivePasswordPresented })

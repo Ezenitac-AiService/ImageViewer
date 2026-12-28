@@ -123,7 +123,7 @@ struct SelectionConvergenceTests {
         await model.browserClick(folderItem, command: false, shift: false)
         await model.browserClick(folderItem, command: true, shift: false)
         #expect(model.browserSelection.ids == items.map(\.id))
-        model.openFolder(url: tree.nested, persistBookmark: false)
+        await model.openFolderAndWait(url: tree.nested, persistBookmark: false)
         #expect(model.currentFolderURL?.lastPathComponent == "work")
         #expect(model.viewMode == .browser)
         model.requestNewFolderFromSelection(items)

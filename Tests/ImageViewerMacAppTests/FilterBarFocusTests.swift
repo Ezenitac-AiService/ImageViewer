@@ -75,7 +75,7 @@ struct FilterBarFocusTests {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let model = GalleryTestModel.make(settingsDir: tree.root)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
         let entry = try #require(model.session.entries.first)
         let window = TestWindow(contentRect: CGRect(x: -4000, y: -4000, width: 640, height: 400),
                                 styleMask: [.titled], backing: .buffered, defer: false)
@@ -103,7 +103,7 @@ struct FilterBarFocusTests {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let model = GalleryTestModel.make(settingsDir: tree.root)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
         model.viewMode = .browser
         func tagItems() throws -> [NSMenuItem] {
             let item = try #require(model.browserItems.first)

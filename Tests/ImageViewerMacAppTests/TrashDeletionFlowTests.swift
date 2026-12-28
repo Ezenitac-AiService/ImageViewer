@@ -50,7 +50,7 @@ private func makeTempFolderWithImages(_ names: [String]) throws -> (URL, [URL]) 
 struct TrashDeletionFlowTests {
     @MainActor
     @Test("Default Cancel focus, Remember-my-choice ignored on Cancel, persisted on Move to Trash, and C1/E1 guards")
-    func trashConfirmationFlowAndGuards() throws {
+    func trashConfirmationFlowAndGuards() async throws {
         let (dir, _) = try makeTempFolderWithImages(["a.png", "b.png"])
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -58,8 +58,8 @@ struct TrashDeletionFlowTests {
         let store = SettingsStore(fileURL: settingsURL)
         let trashedDest = dir.appendingPathComponent(".trashed-a.png")
         let op = StubTrashOperator(trashResult: .success(trashedDest))
-        let model = MacViewerModel(settingsStore: store, trashOperator: op)
-        model.openFolder(url: dir, persistBookmark: false)
+        let model = MacViewerModel(context: ViewerAppContext(settingsStore: store, locationAccess: .direct), trashOperator: op)
+        await model.openFolderAndWait(url: dir, persistBookmark: false)
         #expect(model.session.entries.count == 2)
 
         // Start slideshow, then request Move to Trash -> slideshow must stop immediately (`E1`).
@@ -103,14 +103,14 @@ struct TrashDeletionFlowTests {
 
     @MainActor
     @Test("Unsupported volume (R1), Undo collision (R2), and singleFile Undo guidance (S3) fail closed")
-    func trashNegativeAndFailurePaths() throws {
+    func trashNegativeAndFailurePaths() async throws {
         let (dir, urls) = try makeTempFolderWithImages(["one.png", "two.png"])
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let store = SettingsStore(fileURL: dir.appendingPathComponent("settings.json"))
         let op = StubTrashOperator(trashResult: .failure(.trashUnsupportedOnVolume))
-        let model = MacViewerModel(settingsStore: store, trashOperator: op)
-        model.openFolder(url: dir, persistBookmark: false)
+        let model = MacViewerModel(context: ViewerAppContext(settingsStore: store, locationAccess: .direct), trashOperator: op)
+        await model.openFolderAndWait(url: dir, persistBookmark: false)
         model.updateSettings(maxPixelMegapixels: 150, slideshowIntervalSeconds: 3.0, locale: .en, confirmBeforeTrash: false)
 
         model.requestMoveToTrash()
@@ -176,14 +176,14 @@ struct TrashDeletionFlowTests {
 
     @MainActor
     @Test("Failed move to Trash re-requests purged thumbnail instead of leaving spinner state (O3)")
-    func failedTrashMoveRecoversThumbnailState() throws {
+    func failedTrashMoveRecoversThumbnailState() async throws {
         let (dir, _) = try makeTempFolderWithImages(["one.png", "two.png"])
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let store = SettingsStore(fileURL: dir.appendingPathComponent("settings.json"))
         let op = StubTrashOperator(trashResult: .failure(.permissionDenied))
-        let model = MacViewerModel(settingsStore: store, trashOperator: op)
-        model.openFolder(url: dir, persistBookmark: false)
+        let model = MacViewerModel(context: ViewerAppContext(settingsStore: store, locationAccess: .direct), trashOperator: op)
+        await model.openFolderAndWait(url: dir, persistBookmark: false)
         model.updateSettings(maxPixelMegapixels: 150, slideshowIntervalSeconds: 3.0, locale: .en, confirmBeforeTrash: false)
 
         let entry = try #require(model.session.currentEntry)

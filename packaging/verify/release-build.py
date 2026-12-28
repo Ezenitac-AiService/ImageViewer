@@ -315,11 +315,17 @@ def add_records(root: pathlib.Path, project: str, tag: str, folder: pathlib.Path
             if new:
                 gh(root, "release", "upload", tag, *new, "--repo", project)
             # Again, because somebody may have published it or added a file meanwhile. In the moment between this and the change GitHub would still
-            # take the text, so the user is asked not to publish now. The text goes to the number of this draft and says nothing about its state.
-            need_files(need_draft(root, project, tag), complete)
-            gh(root, "api", "-X", "PATCH", f"repos/{project}/releases/{draft['id']}", "-F", f"body=@{temporary / NOTES}")
+            # take the text, so the user is asked not to publish now. The text goes to the number of this draft and sends tag_name so GitHub does
+            # not replace it with untagged-..., while saying nothing about draft or prerelease state (US2, T036).
+            before_patch = need_draft(root, project, tag)
+            need_files(before_patch, complete)
+            was_prerelease = before_patch.get("prerelease")
+            gh(root, "api", "-X", "PATCH", f"repos/{project}/releases/{before_patch['id']}",
+               "-F", f"body=@{temporary / NOTES}", "-F", f"tag_name={tag}")
             draft = need_draft(root, project, tag)
             need_files(draft, complete)
+            if draft.get("prerelease") != was_prerelease:
+                raise Refused("the pre-release mark of the draft changed")
             if not same_text(draft.get("body"), (temporary / NOTES).read_text(encoding="utf-8")):
                 raise Refused("the text of the draft is not the one that was sent")
         except (Refused, local.GitHubError) as error:

@@ -63,7 +63,7 @@ struct FullscreenTopChromeTests {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
         let model = MacViewerModel(context: f.context)
-        model.openFolder(url: f.a, persistBookmark: false)
+        await model.openFolderAndWait(url: f.a, persistBookmark: false)
         await model.decodeTask?.value
         model.isFullscreen = true
         try await body(model, f)

@@ -34,6 +34,41 @@ public enum ContainerLocation: Hashable, Sendable {
         return .archive(canonical, parentFolder: parent)
     }
 
+    // MARK: - Disk-free construction from already-canonical paths (027 T008, R5)
+
+    /// Pure string normalization (no filesystem call): strips trailing slash except for `/`.
+    public static func normalizeCanonicalPath(_ path: String) -> String {
+        var result = URL(fileURLWithPath: path, isDirectory: false).standardized.path
+        if result.count > 1, result.hasSuffix("/") { result.removeLast() }
+        return result
+    }
+
+    /// Delimiter-aware containment check over already-canonical paths without touching the disk.
+    public static func isCanonicalPath(_ path: String, insideCanonicalRoot rootPath: String) -> Bool {
+        let normalizedPath = normalizeCanonicalPath(path)
+        let normalizedRoot = normalizeCanonicalPath(rootPath)
+        if normalizedPath == normalizedRoot { return true }
+        let prefix = normalizedRoot.hasSuffix("/") ? normalizedRoot : normalizedRoot + "/"
+        return normalizedPath.hasPrefix(prefix)
+    }
+
+    /// Builds a folder location from already-canonical URLs without touching the disk.
+    public static func canonicalFolder(_ canonicalURL: URL, canonicalRoot: URL) -> ContainerLocation? {
+        let path = normalizeCanonicalPath(canonicalURL.path)
+        guard isCanonicalPath(path, insideCanonicalRoot: canonicalRoot.path) else { return nil }
+        return .folder(URL(fileURLWithPath: path, isDirectory: false))
+    }
+
+    /// Builds an archive location from already-canonical URLs without touching the disk.
+    public static func canonicalArchive(_ canonicalURL: URL, canonicalRoot: URL) -> ContainerLocation? {
+        let path = normalizeCanonicalPath(canonicalURL.path)
+        let url = URL(fileURLWithPath: path, isDirectory: false)
+        guard DirectoryEnumerator.archiveExtensions.contains(url.pathExtension.lowercased()) else { return nil }
+        let parentPath = normalizeCanonicalPath(url.deletingLastPathComponent().path)
+        guard isCanonicalPath(parentPath, insideCanonicalRoot: canonicalRoot.path) else { return nil }
+        return .archive(url, parentFolder: URL(fileURLWithPath: parentPath, isDirectory: false))
+    }
+
     /// Symlink-resolved, standardized, and without a trailing slash, so equal paths compare equal.
     public static func canonicalize(_ url: URL) -> URL {
         URL(fileURLWithPath: url.resolvingSymlinksInPath().standardizedFileURL.path, isDirectory: false)
@@ -113,6 +148,54 @@ public enum ContainerLocation: Hashable, Sendable {
         while let current = cursor, current.isInside(root: root) {
             chain.append(current)
             cursor = current.parent(authorizedRoot: root)
+        }
+        for (index, location) in chain.reversed().enumerated() {
+            segments.append(BreadcrumbSegment(
+                name: location.displayName,
+                location: location,
+                isLocked: false,
+                isCurrent: index == chain.count - 1
+            ))
+        }
+        return segments
+    }
+
+    /// Disk-free Go Up target using already-canonical paths (`027` T008, R5).
+    public func canonicalParent(canonicalRoot: URL) -> ContainerLocation? {
+        let rootPath = Self.normalizeCanonicalPath(canonicalRoot.path)
+        switch self {
+        case .archive(_, let parent):
+            return Self.canonicalFolder(parent, canonicalRoot: URL(fileURLWithPath: rootPath, isDirectory: false))
+        case .folder(let url):
+            let currentPath = Self.normalizeCanonicalPath(url.path)
+            guard currentPath != rootPath else { return nil }
+            let parentPath = Self.normalizeCanonicalPath(url.deletingLastPathComponent().path)
+            guard parentPath != currentPath else { return nil }
+            return Self.canonicalFolder(
+                URL(fileURLWithPath: parentPath, isDirectory: false),
+                canonicalRoot: URL(fileURLWithPath: rootPath, isDirectory: false)
+            )
+        }
+    }
+
+    /// Disk-free breadcrumb segments using already-canonical paths (`027` T008, R5).
+    public func canonicalBreadcrumb(canonicalRoot: URL) -> [BreadcrumbSegment] {
+        let root = URL(fileURLWithPath: Self.normalizeCanonicalPath(canonicalRoot.path), isDirectory: false)
+        var segments: [BreadcrumbSegment] = []
+
+        let rootComponents = root.pathComponents.filter { $0 != "/" }
+        for name in rootComponents.dropLast() {
+            segments.append(BreadcrumbSegment(name: LogRedactor.sanitize(name), location: nil, isLocked: true, isCurrent: false))
+        }
+
+        var chain: [ContainerLocation] = []
+        var cursor: ContainerLocation? = self
+        while let current = cursor, Self.isCanonicalPath(current.url.path, insideCanonicalRoot: root.path) {
+            if case .archive(_, let parent) = current, !Self.isCanonicalPath(parent.path, insideCanonicalRoot: root.path) {
+                break
+            }
+            chain.append(current)
+            cursor = current.canonicalParent(canonicalRoot: root)
         }
         for (index, location) in chain.reversed().enumerated() {
             segments.append(BreadcrumbSegment(

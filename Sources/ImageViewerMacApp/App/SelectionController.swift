@@ -134,7 +134,7 @@ extension MacViewerModel {
 
     private func askBeforeTrashing(_ items: [BrowserItem]) {
         makeWayForPrompt()
-        promptFiles = WatchedFiles(items.map(\.url))
+        promptFiles = WatchedFiles(items.map(\.url), knownFolders: knownCanonicalFolders)
         batchTrashConfirmation = BatchTrashConfirmation(
             itemIDs: items.map(\.id),
             sampleNames: items.prefix(3).map { LogRedactor.sanitize($0.name) }
@@ -317,7 +317,8 @@ extension MacViewerModel {
         entryTags = mediaTags
         scanCoordinator.updateContainerTags(containerTags)
         diagnostic = failed ? .key("error.tagFailed") : nil
-        let change = Self.makeChange(directories: [], removed: [], added: [], tags: written, changesContainers: false, origin: id, undoes: nil)
+        let change = Self.makeChange(directories: [], removed: [], added: [], tags: written, changesContainers: false, origin: id, undoes: nil,
+                                     knownFolders: knownCanonicalFolders)
         applyOwnChange(change)
         await tellOthers(change)
         batchRunner.finish()
@@ -340,8 +341,9 @@ extension MacViewerModel {
     /// already know and asks for a volume once per distinct folder. Cards are never symlinks when
     /// they are listed; `confirmNewFolder` checks again off the main actor (T081).
     public func groupValidation(for items: [BrowserItem]) -> GroupIntoFolderPlan.Validation {
-        let parent = currentFolderURL
-        let folderVolume = parent.flatMap(Self.volumeID(of:))
+        let parent = shownPlace?.url ?? currentFolderURL
+        let volumesTable = mountedVolumes
+        let folderVolume = parent.flatMap { Self.volumeID(of: $0, using: volumesTable) }
         var volumes: [String: String?] = [:]
         if let parent { volumes[parent.path] = folderVolume }
         let planItems = items.map { item in
@@ -350,7 +352,7 @@ extension MacViewerModel {
             if let known = volumes[folder.path] {
                 volume = known
             } else {
-                volume = Self.volumeID(of: folder)
+                volume = Self.volumeID(of: folder, using: volumesTable)
                 volumes[folder.path] = volume
             }
             return GroupIntoFolderPlan.Item(url: item.url, kind: item.kind, isSymlink: false, volumeID: volume)
@@ -358,7 +360,7 @@ extension MacViewerModel {
         return GroupIntoFolderPlan.validate(
             items: planItems,
             isInsideArchive: isArchiveSession,
-            isFolderWritable: parent.map { FileManager.default.isWritableFile(atPath: $0.path) } ?? false,
+            isFolderWritable: shownPlace?.isWritable ?? false,
             folderVolumeID: folderVolume
         )
     }
@@ -371,7 +373,7 @@ extension MacViewerModel {
         guard !isBrowserInputBlocked, !refuseWhileOthersWork(), groupValidation(for: items) == .ok, let parent = currentFolderURL else { return }
         let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [])
         makeWayForPrompt()
-        promptFiles = WatchedFiles(items.map(\.url))
+        promptFiles = WatchedFiles(items.map(\.url), knownFolders: knownCanonicalFolders)
         newFolderPrompt = NewFolderPromptState(
             name: GroupIntoFolderPlan.uniqueFolderName(base: localized("group.defaultName"), existing: existing),
             error: nil,
@@ -412,7 +414,10 @@ extension MacViewerModel {
         guard newFolderPrompt != nil, promptFiles.paths == paths, !batchRunner.isRunning else { return nil }
         newFolderPrompt = nil
         // Another window may have moved some of the files while the prompt was open (`019`).
-        guard promptFiles.areAllPresent, Set(entries.map(\.entry.url.path)) == Set(paths) else {
+        var canonical = CanonicalPaths(knownFolders: knownCanonicalFolders)
+        let canonicalPromptPaths = Set(paths.map { canonical.path(ofPath: $0) })
+        guard promptFiles.areAllPresent,
+              Set(entries.map { canonical.path(of: $0.entry.url) }) == canonicalPromptPaths else {
             diagnostic = .key(promptFiles.areAllPresent ? "error.notListed" : "error.trashMissing")
             return nil
         }
@@ -617,9 +622,9 @@ extension MacViewerModel {
         await scanCoordinator.rescan(folder: folder, sortMode: settings.naturalSortMode, previewStyle: settings.folderPreviewStyle)
     }
 
-    static func volumeID(of url: URL) -> String? {
-        guard let value = try? url.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier else { return nil }
-        return String(describing: value)
+    static func volumeID(of url: URL, using volumes: MountedVolumes) -> String? {
+        guard let volume = volumes.volume(for: url) else { return nil }
+        return "\(volume.fsID.val0):\(volume.fsID.val1)"
     }
 
     // MARK: Show Info (C9)
@@ -636,7 +641,9 @@ extension MacViewerModel {
         )
         selectionInfo = summary
         let folders = items.filter { $0.kind == .folder }.map(\.url)
-        let root = authorizedParentRootURL ?? currentFolderURL
+        let root = shownPlace?.root ?? authorizedParentRootURL ?? currentFolderURL
+        let placeReader = context.placeReader
+        let bookmark = (activePlaceAccess ?? activeAccess?.placeAccess)?.forReader
         let single = items.count == 1 && items[0].kind == .image ? items[0] : nil
         guard !folders.isEmpty || single != nil else { return }
         selectionInfoTask = Task { @MainActor [weak self] in
@@ -652,7 +659,7 @@ extension MacViewerModel {
             }
             guard !folders.isEmpty, let root else { return }
             do {
-                let result = try await FolderSizeCalculator.sum(folders, root: root)
+                let result = try await FolderSizeCalculator.sum(folders, root: root, using: placeReader, bookmark: bookmark)
                 guard !Task.isCancelled else { return }
                 summary.updateFolderBytes(.complete(result.bytes), isPartial: result.isPartial)
             } catch is CancellationError {
@@ -665,14 +672,14 @@ extension MacViewerModel {
         }
     }
 
-    /// Metadata of one image, always parsed in `DecoderService.xpc`. An archive image goes through the
-    /// existing archive-entry decode path (T088).
+    /// Metadata of one image, always parsed in `DecoderService.xpc` on the background client (`027` T025).
+    /// An archive image goes through the existing archive-entry decode path (T088).
     private func inspectForInfo(_ entry: ImageEntry) async -> DecodedFrameMetadata? {
         guard let descriptor = entry.archiveDescriptor else {
-            return try? await isolatedDecoderClient.inspectMetadata(url: entry.url, generationID: 0)
+            return try? await backgroundDecoderClient.inspectMetadata(url: entry.url, generationID: 0)
         }
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
-        return try? await isolatedDecoderClient.decodeArchiveEntry(
+        return try? await backgroundDecoderClient.decodeArchiveEntry(
             url: entry.url, generationID: 0, descriptor: descriptor, passwordData: activeArchivePassword, limits: limits
         ).metadata
     }

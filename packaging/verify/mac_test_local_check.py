@@ -194,5 +194,46 @@ class LintTests(unittest.TestCase):
             self.assertFalse(self.lint().ok)
 
 
+class RealCaffeinateTests(unittest.TestCase):
+    """US2 (T037): real caffeinate -w ends when its watched process receives SIGKILL."""
+
+    def test_real_caffeinate_ends_after_sigkill(self) -> None:
+        import signal
+        import subprocess
+        import sys
+        import time
+
+        code = (
+            "import importlib.util, pathlib, sys, time\n"
+            f"spec = importlib.util.spec_from_file_location('lc', {str(pathlib.Path(__file__).with_name('local-check.py'))!r})\n"
+            "lc = importlib.util.module_from_spec(spec); sys.modules['lc'] = lc; spec.loader.exec_module(lc)\n"
+            "with lc.keep_display_on() as proc:\n"
+            "    print(proc.pid, flush=True)\n"
+            "    time.sleep(60)\n"
+        )
+        child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        try:
+            assert child.stdout is not None
+            caffeinate_pid = int(child.stdout.readline().strip())
+            os.kill(caffeinate_pid, 0)
+            os.kill(child.pid, signal.SIGKILL)
+            child.wait(timeout=10)
+            for _ in range(100):
+                try:
+                    os.kill(caffeinate_pid, 0)
+                    time.sleep(0.05)
+                except ProcessLookupError:
+                    break
+            else:
+                os.kill(caffeinate_pid, signal.SIGKILL)
+                self.fail("caffeinate did not exit after SIGKILL of watched process")
+        finally:
+            if child.stdout is not None:
+                child.stdout.close()
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+
 if __name__ == "__main__":
     unittest.main()

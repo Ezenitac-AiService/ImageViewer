@@ -168,10 +168,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                 )
                 let encoded = try JSONEncoder().encode(result)
                 reply(encoded, nil)
-            } catch let err as ArchiveError {
-                reply(nil, NSNumber(value: Self.mapArchiveError(err).rawValue))
             } catch {
-                reply(nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                reply(nil, NSNumber(value: Self.mapError(error).rawValue))
             }
         }
     }
@@ -217,12 +215,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                 }
                 let encoded = try JSONEncoder().encode(envelope)
                 reply(surface as IOSurface, encoded, nil)
-            } catch let err as ArchiveError {
-                reply(nil, nil, NSNumber(value: Self.mapArchiveError(err).rawValue))
-            } catch let err as ViewerError {
-                reply(nil, nil, NSNumber(value: err.rawValue))
             } catch {
-                reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                reply(nil, nil, NSNumber(value: Self.mapError(error).rawValue))
             }
         }
     }
@@ -295,12 +289,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                 }
                 let encoded = try JSONEncoder().encode(envelope)
                 reply(surface as IOSurface, encoded, nil)
-            } catch let err as ArchiveError {
-                reply(nil, nil, NSNumber(value: Self.mapArchiveError(err).rawValue))
-            } catch let err as ViewerError {
-                reply(nil, nil, NSNumber(value: err.rawValue))
             } catch {
-                reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                reply(nil, nil, NSNumber(value: Self.mapError(error).rawValue))
             }
         }
     }
@@ -311,6 +301,15 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
 
     /// Ends what is still running. Called when the connection is closed: nobody waits for the result any more.
     func cancelRecognitions() { recognitions.cancelAll() }
+
+    /// Cancels all recognitions on this connection and replies only after every running task has returned
+    /// (`027` R7, T025).
+    public func endRecognitions(reply: @escaping () -> Void) {
+        let answer = EndRecognitionsAnswer(reply: reply)
+        recognitions.cancelAllAndWait {
+            answer.reply()
+        }
+    }
 
     public func recognizeText(
         generationID: UInt64,
@@ -361,10 +360,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                     answer.reply(nil, NSNumber(value: (error as? ViewerError ?? .decodeFailed).rawValue))
                 }
             }
-        } catch let error as ArchiveError {
-            reply(nil, NSNumber(value: Self.mapArchiveError(error).rawValue))
         } catch {
-            reply(nil, NSNumber(value: (error as? ViewerError ?? .decodeFailed).rawValue))
+            reply(nil, NSNumber(value: Self.mapError(error).rawValue))
         }
     }
 
@@ -382,6 +379,20 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         return UncheckedImage(value: try decodeCGImageAndEnvelope(data: data, format: format, generationID: 0, frameIndex: max(0, frameIndex), limits: limits).0)
     }
 
+    static func mapError(_ error: any Error) -> ViewerError {
+        if let viewerError = error as? ViewerError {
+            return viewerError
+        }
+        if let archiveError = error as? ArchiveError {
+            return mapArchiveError(archiveError)
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain {
+            return .fileReadFailed
+        }
+        return .decodeFailed
+    }
+
     private static func mapArchiveError(_ error: ArchiveError) -> ViewerError {
         switch error {
         case .zipBombExceeded, .tooManyEntries:
@@ -393,14 +404,20 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
 
     private func readBoundedData(from handle: FileHandle, maxBytes: Int64) throws -> Data {
         let cap = max(1, min(maxBytes, ResourceLimits.defaultMaxCompressedBytes))
-        try handle.seek(toOffset: 0)
-        guard let chunk = try handle.read(upToCount: Int(cap) + 1) else {
-            throw ViewerError.decodeFailed
+        do {
+            try handle.seek(toOffset: 0)
+            guard let chunk = try handle.read(upToCount: Int(cap) + 1) else {
+                throw ViewerError.decodeFailed
+            }
+            if Int64(chunk.count) > cap {
+                throw ViewerError.fileTooLarge
+            }
+            return chunk
+        } catch let err as ViewerError {
+            throw err
+        } catch {
+            throw ViewerError.fileReadFailed
         }
-        if Int64(chunk.count) > cap {
-            throw ViewerError.fileTooLarge
-        }
-        return chunk
     }
 
     private func inspectEnvelope(
@@ -597,6 +614,9 @@ private struct UncheckedImage: @unchecked Sendable { let value: CGImage }
 /// The reply block of an XPC call may be called from any thread, once.
 private struct RecognitionAnswer: @unchecked Sendable { let reply: (Data?, NSNumber?) -> Void }
 
+/// The reply block of `endRecognitions` may be called from any thread, once.
+private struct EndRecognitionsAnswer: @unchecked Sendable { let reply: () -> Void }
+
 /// The recognitions of one connection.
 private final class RunningRecognitions: @unchecked Sendable {
     private let lock = NSLock()
@@ -615,4 +635,22 @@ private final class RunningRecognitions: @unchecked Sendable {
     private func end(_ id: UUID) { lock.withLock { tasks[id] = nil } }
 
     func cancelAll() { lock.withLock { for task in tasks.values { task.cancel() } } }
+
+    func cancelAllAndWait(completion: @escaping @Sendable () -> Void) {
+        let running = lock.withLock {
+            let values = Array(tasks.values)
+            for task in values { task.cancel() }
+            return values
+        }
+        guard !running.isEmpty else {
+            completion()
+            return
+        }
+        Task.detached(priority: .userInitiated) {
+            for task in running {
+                await task.value
+            }
+            completion()
+        }
+    }
 }

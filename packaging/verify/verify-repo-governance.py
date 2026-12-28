@@ -79,6 +79,7 @@ BASELINE = tuple(map(int, BASELINE_MIN_OS.split(".")))
 BASELINE_PLIST_TEMPLATES = (
     "packaging/macos/Info.plist.in",
     "packaging/macos/DecoderService.Info.plist.in",
+    "packaging/macos/FileReaderService.Info.plist.in",
 )
 PACKAGE_PLATFORMS_RE = re.compile(r"\bplatforms:\s*\[(.*?)\]", re.DOTALL)
 # Claims that an older version is *supported*, also an older 27. Statements that it is excluded ("macOS 27.2 이하",
@@ -320,7 +321,57 @@ def check_target_devices(root: pathlib.Path) -> list[str]:
     return errors
 
 
-ENTITLEMENTS = ("packaging/macos/ImageViewer.entitlements", "packaging/macos/DecoderService.entitlements")
+ENTITLEMENTS = (
+    "packaging/macos/ImageViewer.entitlements",
+    "packaging/macos/DecoderService.entitlements",
+    "packaging/macos/FileReaderService.entitlements",
+)
+FILE_READER_FORBIDDEN_RE = re.compile(
+    r"\bwrite\s*\(\s*to\s*:"
+    r"|\bcreateFile\s*\("
+    r"|\bcreateDirectory\s*\("
+    r"|\bremoveItem\s*\("
+    r"|\bmoveItem\s*\("
+    r"|\bcopyItem\s*\("
+    r"|\btrashItem\s*\("
+    r"|\bunlink\s*\("
+    r"|\brename\s*\("
+    r"|\bO_WRONLY\b"
+    r"|\bO_RDWR\b"
+    r"|\bO_CREAT\b"
+    r"|\bO_TRUNC\b"
+)
+
+
+def check_file_reader_boundary(root: pathlib.Path) -> list[str]:
+    """027 R3, T060: FileReaderService.xpc has app-sandbox alone and zero write/move/delete/image-parse/Vision calls."""
+    errors: list[str] = []
+    ent_rel = "packaging/macos/FileReaderService.entitlements"
+    try:
+        with (root / ent_rel).open("rb") as file:
+            rights = plistlib.load(file)
+    except (OSError, ValueError, plistlib.InvalidFileException) as error:
+        errors.append(f"{ent_rel} cannot be read: {type(error).__name__}")
+    else:
+        if rights != {"com.apple.security.app-sandbox": True}:
+            errors.append(f"{ent_rel} must contain only com.apple.security.app-sandbox = true, got {sorted(rights)}")
+    targets: list[pathlib.Path] = []
+    service_dir = root / "Sources/ImageViewerFileReaderService"
+    if service_dir.is_dir():
+        targets.extend(sorted(service_dir.rglob("*.swift")))
+    disk_reading = root / "Sources/ImageViewerCore/IPC/DiskReading.swift"
+    if disk_reading.is_file():
+        targets.append(disk_reading)
+    for path in targets:
+        rel = path.relative_to(root)
+        text = path.read_text(encoding="utf-8")
+        code = LINE_COMMENT_RE.sub("", text)
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if VISION_IMPORT_RE.search(line):
+                errors.append(f"{rel}:{lineno} imports Vision in read-only file reader")
+        errors.extend(f"{rel}:{code.count(chr(10), 0, m.start()) + 1} parses a picture in read-only file reader" for m in PICTURE_PARSING_RE.finditer(code))
+        errors.extend(f"{rel}:{code.count(chr(10), 0, m.start()) + 1} writes/moves/deletes in read-only file reader ({m.group(0)})" for m in FILE_READER_FORBIDDEN_RE.finditer(code))
+    return errors
 VISION_IMPORT_RE = re.compile(r"(?:^|;)\s*(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:\w+\s+)?Vision(?:Kit)?\b")
 # Calls that parse a picture (019 T193, Constitution VII). `NSImage(cgImage:)` and others for a decoded picture do not match.
 # A net against mistakes: a type alias or `CIFilter(imageURL:)`, for example, passes, so a review still looks for them.
@@ -582,6 +633,7 @@ def run_all(root: pathlib.Path) -> list[str]:
     errors.extend(check_platform_baseline(root))
     errors.extend(check_target_devices(root))
     errors.extend(check_recognition_boundary(root))
+    errors.extend(check_file_reader_boundary(root))
     errors.extend(check_division_of_checks(root))
     errors.extend(check_tests_of_the_checks(root))
     return errors

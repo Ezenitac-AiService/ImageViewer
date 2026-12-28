@@ -118,6 +118,54 @@ for xpc_forbidden in \
   fi
 done
 
+# Verify embedded standalone-sandboxed FileReaderService XPC helper (027 R3, T060).
+READER_PATH="${APP_PATH}/Contents/XPCServices/FileReaderService.xpc"
+READER_BIN="${READER_PATH}/Contents/MacOS/ImageViewerFileReaderService"
+READER_PLIST="${READER_PATH}/Contents/Info.plist"
+
+[[ -x "${READER_BIN}" ]] || { echo "FAIL: missing FileReaderService executable ${READER_BIN}" >&2; exit 1; }
+[[ -f "${READER_PLIST}" ]] || { echo "FAIL: missing FileReaderService Info.plist ${READER_PLIST}" >&2; exit 1; }
+
+READER_ARCHS="$(lipo -archs "${READER_BIN}")"
+if [[ "${READER_ARCHS}" != "arm64" ]]; then
+  echo "FAIL: expected arm64-only FileReaderService, got '${READER_ARCHS}'" >&2
+  exit 1
+fi
+
+READER_MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "${READER_PLIST}")"
+if [[ "${READER_MIN_OS}" != "${EXPECTED_MIN_OS}" ]]; then
+  echo "FAIL: expected FileReaderService LSMinimumSystemVersion ${EXPECTED_MIN_OS}, got '${READER_MIN_OS}'" >&2
+  exit 1
+fi
+
+READER_NON_SYSTEM_DYLIBS="$(otool -L "${READER_BIN}" | tail -n +2 | awk '{print $1}' | grep -vE '^(/System/Library/|/usr/lib/|@rpath/|@executable_path/)' || true)"
+if [[ -n "${READER_NON_SYSTEM_DYLIBS}" ]]; then
+  echo "FAIL: non-system dynamic libraries linked in FileReaderService:" >&2
+  echo "${READER_NON_SYSTEM_DYLIBS}" >&2
+  exit 1
+fi
+
+READER_ENTS="$(codesign -d --entitlements :- "${READER_PATH}" 2>/dev/null)"
+if ! grep -q "com.apple.security.app-sandbox" <<< "${READER_ENTS}"; then
+  echo "FAIL: FileReaderService missing required com.apple.security.app-sandbox entitlement" >&2
+  exit 1
+fi
+
+for reader_forbidden in \
+  "com.apple.security.inherit" \
+  "com.apple.security.files.user-selected.read-only" \
+  "com.apple.security.files.user-selected.read-write" \
+  "com.apple.security.files.bookmarks.app-scope" \
+  "com.apple.security.network.client" \
+  "com.apple.security.network.server" \
+  "com.apple.security.cs.disable-library-validation" \
+  "com.apple.security.cs.allow-jit"; do
+  if grep -q "${reader_forbidden}" <<< "${READER_ENTS}"; then
+    echo "FAIL: forbidden entitlement present on FileReaderService: ${reader_forbidden}" >&2
+    exit 1
+  fi
+done
+
 # No file names a folder of the Mac that built the app, because the name of the user account is one of them (019 T165).
 APP_ABS="$(cd "${APP_PATH}" && pwd -P)"
 LOCAL_PATHS=("/Users/" "/var/folders/" "/private/tmp/")

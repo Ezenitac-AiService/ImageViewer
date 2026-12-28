@@ -43,7 +43,7 @@ struct MacViewerModelTests {
 
     @Test("Rotation and zoom reset to defaults on image switch")
     @MainActor
-    func rotationAndZoomResetOnSwitch() throws {
+    func rotationAndZoomResetOnSwitch() async throws {
         let (dir, settingsURL) = makeTempSettings()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -52,8 +52,8 @@ struct MacViewerModelTests {
         try pngHeader.write(to: dir.appendingPathComponent("a.png"))
         try pngHeader.write(to: dir.appendingPathComponent("b.png"))
 
-        let model = MacViewerModel(settingsStore: SettingsStore(fileURL: settingsURL))
-        model.openFolder(url: dir, persistBookmark: false)
+        let model = MacViewerModel(context: ViewerAppContext(settingsStore: SettingsStore(fileURL: settingsURL), locationAccess: .direct))
+        await model.openFolderAndWait(url: dir, persistBookmark: false)
         model.zoomBy(factor: 2.5)
         model.rotateClockwise()
         #expect(model.session.zoomScale > 1.0)
@@ -143,7 +143,7 @@ struct MacViewerModelTests {
 
     @Test("Multi-item drop opens the first valid local file and ignores earlier invalid URLs (T037)")
     @MainActor
-    func multiItemDropFirstValidLocalFile() throws {
+    func multiItemDropFirstValidLocalFile() async throws {
         let (dir, settingsURL) = makeTempSettings()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -152,14 +152,14 @@ struct MacViewerModelTests {
         let pngHeader = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
         try pngHeader.write(to: validFile)
 
-        let model = MacViewerModel(settingsStore: SettingsStore(fileURL: settingsURL))
+        let model = MacViewerModel(context: ViewerAppContext(settingsStore: SettingsStore(fileURL: settingsURL), locationAccess: .direct))
         let accepted = model.handleDroppedURLs([
             URL(string: "https://example.com/blocked.png")!,
             dir.appendingPathComponent("nonexistent.png"),
             validFile,
         ])
         #expect(accepted)
-        #expect(model.session.currentEntry?.id == "valid.png")
+        #expect(await waitUntil { model.session.currentEntry?.id == "valid.png" })
         if case .singleFile = model.session.accessMode {
             // Expected single-file mode.
         } else {

@@ -159,13 +159,16 @@ enum SelectionTestModel {
                      metadata: DecodedFrameMetadata? = nil) async -> MacViewerModel {
         let client = IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport(metadata: metadata) })
         let model = MacViewerModel(
-            settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
+            context: ViewerAppContext(
+                settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
+                locationAccess: .direct
+            ),
             isolatedDecoderClient: client,
             trashOperator: trash,
             fileOrganizer: organizer,
             clipboardPresenter: clipboard
         )
-        model.openFolder(url: tree.folder, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: tree.folder, persistBookmark: false, acquireSecurityScope: false)
         await model.scanCoordinator.waitUntilIdle()
         await model.decodeTask?.value  // its message can come at any time and would replace the one of a test (`019` T154)
         model.viewMode = .browser

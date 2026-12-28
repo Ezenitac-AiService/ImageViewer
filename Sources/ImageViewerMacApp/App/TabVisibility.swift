@@ -30,9 +30,8 @@ extension MacViewerModel {
         var state = HiddenTabState()
         state.hadSlideshow = session.isSlideshowActive
         stopSlideshow()
-        if videoController.player != nil {
-            state.video = videoController.position.map { ($0, videoController.isPlaying) }
-            videoController.teardown()
+        if videoController.player != nil || videoController.isChecking || videoController.hasPendingVideo {
+            state.video = videoController.deferForHide()
         }
         decodeTask?.cancel()
         clearSpreadPartner()
@@ -58,14 +57,23 @@ extension MacViewerModel {
         whileHidden = HiddenTabState()
         thumbnailCoordinator.resume()
         scanCoordinator.resume()
+        if archiveOpening?.isWaitingAnnouncementPending == true, let notice = archiveOpeningNotice {
+            archiveOpening?.isWaitingAnnouncementPending = false
+            gallery.announce(notice, .low)
+        }
+        announcePendingRefreshIfNeeded()
         guard madeFor == nil else { return openMadeForPlace() }
         if missingLocation != nil { return reopenReturnedLocation() }
         catchUpWithFolder()
         guard let entry = session.currentEntry else { return }
         // Actual size counts pixels, and the small picture has fewer.
         if session.transform.fitMode != .actualSize { currentImage = state.preview }
-        scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true, isNewImage: false)
-        if let video = state.video { videoController.resume(at: video.position, playing: video.isPlaying && !hasOpenPrompt) }
+        if entry.mediaKind == .video, let video = state.video, videoController.hasPendingVideo(for: entry.url) {
+            videoController.revealFromHide(at: video.position, playing: video.isPlaying && !hasOpenPrompt)
+        } else {
+            scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true, isNewImage: false)
+            if let video = state.video { videoController.resume(at: video.position, playing: video.isPlaying && !hasOpenPrompt) }
+        }
         if state.hadSlideshow, !session.isSlideshowActive { toggleSlideshow() }
         if state.wasReadingCaptureDates { startCaptureDateLoadingIfNeeded() }
     }

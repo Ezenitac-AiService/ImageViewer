@@ -11,7 +11,38 @@ import UniformTypeIdentifiers
 /// Info HUD, sidebar, and live slideshow transitions (`008-core-viewer-ux`).
 @MainActor
 public final class MacViewerModel: ObservableObject {
-    @Published public var session: ViewerSession
+    @Published public var session: ViewerSession {
+        didSet { syncShownPlaceForArchiveTransition(from: oldValue.accessMode) }
+    }
+
+    /// Keeps `shownPlace` consistent when `ArchiveOpeningController` switches `session.accessMode`
+    /// to `.archive` without directly updating `shownPlace` (`027` T009).
+    private func syncShownPlaceForArchiveTransition(from previousMode: AccessMode) {
+        guard case .archive(let url, _) = session.accessMode, let shown = shownPlace else { return }
+        let normalized = ContainerLocation.normalizeCanonicalPath(url.path)
+        guard shown.path != normalized else { return }
+        let parent = ContainerLocation.normalizeCanonicalPath(url.deletingLastPathComponent().path)
+        if case .folder = previousMode, shown.path == parent {
+            shownPlace = ShownPlace(
+                url: URL(fileURLWithPath: FolderChange.join(shown.path, url.lastPathComponent), isDirectory: false),
+                root: shown.root,
+                isWritable: false
+            )
+        } else if case .archive = previousMode {
+            let shownParent = ContainerLocation.normalizeCanonicalPath(shown.url.deletingLastPathComponent().path)
+            if shownParent == parent {
+                shownPlace = ShownPlace(
+                    url: URL(fileURLWithPath: FolderChange.join(shownParent, url.lastPathComponent), isDirectory: false),
+                    root: shown.root,
+                    isWritable: false
+                )
+            } else {
+                shownPlace = nil
+            }
+        } else {
+            shownPlace = nil
+        }
+    }
     /// Identifies this window or tab for the file-operation lock and change notices (`019`).
     public let id = UUID()
     /// What this window shares with the others (`019`).
@@ -197,7 +228,7 @@ public final class MacViewerModel: ObservableObject {
             } else if let cached = foldedNameCache[entry.id] ?? scanCoordinator.info(for: entry.id)?.searchKey {
                 key = cached
             } else {
-                key = BrowserItem.foldedSearchKey(URL(fileURLWithPath: entry.id).lastPathComponent)
+                key = BrowserItem.foldedSearchKey((entry.id as NSString).lastPathComponent)
                 foldedNameCache[entry.id] = key
             }
             let matches = filter.matchesMedia(searchKey: key, isVideo: entry.mediaKind == .video, tags: fileTags(entry.id))
@@ -238,8 +269,25 @@ public final class MacViewerModel: ObservableObject {
     var promptFiles = WatchedFiles()
     /// The files of a batch are in place, but the list does not show it yet.
     var isFinishingOperation = false
-    /// The archive that is being read while the window still shows something else (`019` T105).
+    /// The archive or folder that is being read while the window still shows something else (`019` T105, `027` T014).
     @Published var archiveOpening: ArchiveOpening?
+    /// Waiting notice for a picture or video whose decode takes longer than `1 s` (`027` T055).
+    @Published var decodeWaiting: DecodeWaitingNotice?
+    var decodeNoticeTask: Task<Void, Never>?
+    /// Waiting notice for the secondary spread page (`027` T055). Shown picture always takes priority.
+    @Published var spreadPartnerWaiting: DecodeWaitingNotice?
+    var spreadPartnerNoticeTask: Task<Void, Never>?
+    /// Refresh waiting notice text (`027` T023/T055). Shown only when no opening or decode waiting notice is visible.
+    @Published var refreshWaitingNotice: String?
+    /// In-flight folder opening task, awaited by tests and helpers (`027` T013, T014).
+    var folderOpeningTask: Task<OpeningOutcome, Never>?
+    /// Generation token for external choices (`openSelectedURL`, `handleDroppedURLs`, `WindowCoordinator.open`).
+    /// Ends earlier waiting immediately before kind lookup finishes (SC-002, `027` T017).
+    var externalChoiceID = UUID()
+    /// Generation token for async `takeAccess` calls so superseded starts stay balanced (`027` T017).
+    private var accessRequestID = UUID()
+    /// Keeps a restored tab's place while `showPlace` reads its folder asynchronously (`027` T014).
+    var pendingRestoredPlace: ClosedTabRecord?
     var lostDetails: [LostDetails] = []
     /// The recursive mode the list still shows after the setting changed during a file operation.
     var deferredRecursiveListing: Bool?
@@ -280,10 +328,11 @@ public final class MacViewerModel: ObservableObject {
 
     var settingsStore: SettingsPersisting { context.settings.store }
     let bookmarkStore: FolderBookmarkStoring
-    private let enumerator: DirectoryEnumerating
     let filePanel: FilePanelPresenting?
     let generationCoordinator = GenerationCoordinator()
     let isolatedDecoderClient: IsolatedDecoderClient
+    let backgroundDecoderClient: IsolatedDecoderClient
+    let archiveDecoderClient: IsolatedDecoderClient
     let trashOperator: TrashFileOperator
     let fileOrganizer: FileOrganizing
     let finderTagOperator: FinderTagging
@@ -291,8 +340,12 @@ public final class MacViewerModel: ObservableObject {
     var addressOpener: any WebAddressOpening = SystemWebAddressOpener()
     /// Set while this window's folder or archive no longer exists.
     @Published public internal(set) var missingLocation: MissingLocation?
+    /// Cached canonical location and writability of what this window shows (`027` T009).
+    @Published public var shownPlace: ShownPlace?
+    /// Cached mount table (`getfsstat` + `MNT_NOWAIT`) for disk-free volume identity checks (`027` T009).
+    var mountedVolumes = MountedVolumes()
     /// Canonical path of the listed folder, kept because a removed folder cannot be resolved.
-    private(set) var listedRootPath: String?
+    var listedRootPath: String? { shownPlace?.path }
     var relistTask: Task<Void, Never>?
     var relistRequests = 0
     private var fileLockForwarder: AnyCancellable?
@@ -329,9 +382,10 @@ public final class MacViewerModel: ObservableObject {
         context: ViewerAppContext? = nil,
         settingsStore: @autoclosure () -> SettingsPersisting = SettingsStore(fileURL: SettingsStore.defaultContainerURL()),
         bookmarkStore: FolderBookmarkStoring = MacBookmarkStore(),
-        enumerator: DirectoryEnumerating = DirectoryEnumerator(),
         filePanel: FilePanelPresenting? = nil,
-        isolatedDecoderClient: IsolatedDecoderClient = IsolatedDecoderClient(),
+        isolatedDecoderClient: IsolatedDecoderClient? = nil,
+        backgroundDecoderClient: IsolatedDecoderClient? = nil,
+        archiveDecoderClient: IsolatedDecoderClient? = nil,
         trashOperator: TrashFileOperator = SystemTrashFileOperator(),
         fileOrganizer: FileOrganizing = SystemFileOrganizer(),
         finderTagOperator: FinderTagging = SystemFinderTagOperator(),
@@ -339,27 +393,41 @@ public final class MacViewerModel: ObservableObject {
         archiveQualifier: ArchiveQualifying? = nil,
         thumbnailCoordinator: ThumbnailCoordinator = ThumbnailCoordinator()
     ) {
-        self.thumbnailCoordinator = thumbnailCoordinator
-        self.gallery = GalleryNavigationModel(
-            qualifier: archiveQualifier ?? XPCArchiveQualifier(client: isolatedDecoderClient)
+        let context = context ?? ViewerAppContext(settingsStore: settingsStore())
+        let interactiveClient = isolatedDecoderClient ?? IsolatedDecoderClient(
+            placeReader: context.placeReader,
+            readingClass: .chosen
         )
-        self.scanCoordinator = ContainerScanCoordinator(client: isolatedDecoderClient)
+        let backgroundClient = backgroundDecoderClient ?? isolatedDecoderClient ?? IsolatedDecoderClient(
+            placeReader: context.placeReader,
+            readingClass: .background
+        )
+        let archiveClient = archiveDecoderClient ?? isolatedDecoderClient ?? IsolatedDecoderClient(
+            placeReader: context.placeReader,
+            readingClass: .chosen
+        )
+        self.thumbnailCoordinator = thumbnailCoordinator
+        self.thumbnailCoordinator.configure(placeReader: context.placeReader, bookmark: nil)
+        self.gallery = GalleryNavigationModel(
+            qualifier: archiveQualifier ?? XPCArchiveQualifier(client: archiveClient)
+        )
+        self.scanCoordinator = ContainerScanCoordinator(client: backgroundClient, placeReader: context.placeReader)
         self.bookmarkStore = bookmarkStore
-        self.enumerator = enumerator
         self.filePanel = filePanel
-        self.isolatedDecoderClient = isolatedDecoderClient
+        self.isolatedDecoderClient = interactiveClient
+        self.backgroundDecoderClient = backgroundClient
+        self.archiveDecoderClient = archiveClient
         self.trashOperator = trashOperator
         self.fileOrganizer = fileOrganizer
         self.finderTagOperator = finderTagOperator
         self.clipboardPresenter = clipboardPresenter ?? SystemClipboardAndFinderPresenter()
-        let context = context ?? ViewerAppContext(settingsStore: settingsStore())
         let settings = context.settings.settings
         self.context = context
         self.viewOptions = SessionViewOptions(defaults: settings)
         self.hasPendingZoomClampNotice = context.settings.takeZoomClampNotice()
         self.gallery.locale = settings.locale
         self.session = ViewerSession(
-            accessMode: .folder(rootURL: URL(fileURLWithPath: "/"), bookmarkState: .none),
+            accessMode: .folder(rootURL: URL(fileURLWithPath: "/", isDirectory: true), bookmarkState: .none),
             slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
             localePreference: settings.locale
         )
@@ -389,16 +457,52 @@ public final class MacViewerModel: ObservableObject {
         args.filter { !$0.hasPrefix("-psn_") }
     }
 
-    public func openSelectedURL(_ url: URL, acquireSecurityScope: Bool = true) {
-        var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+    /// Extension-only fallback when the volume has not reported an item's kind within `200 ms` (`027` FR-005).
+    /// Names with archive, video, or image endings never count as folders while the kind is unknown.
+    public static func fallbackItemKind(for url: URL) -> DiskItemKind {
+        let ext = url.pathExtension.lowercased()
+        if DirectoryEnumerator.archiveExtensions.contains(ext) {
+            return .archive
+        }
+        if DirectoryEnumerator.videoExtensions.contains(ext) {
+            return .video
+        }
+        if DirectoryEnumerator.candidateExtensions.contains(ext) {
+            return .image
+        }
+        return .folder
+    }
+
+    /// Opens an item whose kind has already been looked up (or fallen back by name) (`027` T017).
+    func openResolvedURL(_ url: URL, kind: DiskItemKind, acquireSecurityScope: Bool) {
+        switch kind {
+        case .folder:
             openFolder(url: url, persistBookmark: true, acquireSecurityScope: acquireSecurityScope)
-        } else if DirectoryEnumerator.archiveExtensions.contains(url.pathExtension.lowercased()) {
+        case .archive:
             openArchive(url: url, acquireSecurityScope: acquireSecurityScope)
-        } else if DirectoryEnumerator.videoExtensions.contains(url.pathExtension.lowercased()) {
+        case .video:
             openSingleVideo(url: url, acquireSecurityScope: acquireSecurityScope)
-        } else {
+        case .image, .unsupported:
             openSingleFile(url: url, acquireSecurityScope: acquireSecurityScope)
+        }
+    }
+
+    public func openSelectedURL(_ url: URL, acquireSecurityScope: Bool = true) {
+        // SC-002: any choice from outside ends earlier waiting immediately before its own kind is known.
+        cancelActiveOpening()
+        let choiceID = UUID()
+        externalChoiceID = choiceID
+        let access = context.placeReader.access
+        Task { @MainActor [weak self] in
+            let results = await lookUpExternalItems([url], access: access)
+            guard let self, self.externalChoiceID == choiceID else { return }
+            let kind: DiskItemKind = switch results.first {
+            case .exists(let foundKind, _):
+                foundKind
+            case .missing, .unknown, nil:
+                Self.fallbackItemKind(for: url)
+            }
+            self.openResolvedURL(url, kind: kind, acquireSecurityScope: acquireSecurityScope)
         }
     }
 
@@ -412,13 +516,19 @@ public final class MacViewerModel: ObservableObject {
     public func openSingleVideo(url: URL, acquireSecurityScope: Bool = false, keepsAccess: Bool = false) {
         guard !refuseWhileBatchRuns() else { return }
         closeFilePrompts()
-        archiveOpening = nil  // the last opening wins
+        cancelActiveOpening()  // the last opening wins
         stopSlideshow()
         videoController.teardown()
         // A file that returns keeps its access: a renamed URL could not claim it again.
-        if !keepsAccess { takeAccess(to: acquireSecurityScope ? url : nil) }
+        if !keepsAccess {
+            takeAccess(to: acquireSecurityScope ? url : nil)
+            activePlaceAccess = nil
+        }
+        if activePlaceAccess == nil { retainSingleFilePlaceAccess(for: url) }
         leavePlace()
         forgetDetails()
+        let parent = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.deletingLastPathComponent().path), isDirectory: true)
+        shownPlace = ShownPlace(url: parent, root: parent, isWritable: false)
         session = ViewerSession(
             accessMode: .singleFile(url: url),
             entries: [ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 0, mediaKind: .video)],
@@ -435,13 +545,23 @@ public final class MacViewerModel: ObservableObject {
         showNoPicture()
         setUndoableAction(nil)
         pictureWillLoad(session.currentEntry, opensByUser: true)
-        let isPlayable = videoController.load(
+        videoController.load(
             url: url,
-            autoplay: settings.videoAutoplayEnabled,
+            autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
             muted: settings.videoMutedByDefault,
-            loop: settings.videoLoopEnabled
-        )
-        pictureDidLoad(error: isPlayable ? nil : .key("error.videoUnsupported"), opensByUser: true)
+            loop: settings.videoLoopEnabled,
+            placeReader: context.placeReader,
+            bookmark: (activePlaceAccess ?? activeAccess?.placeAccess)?.forReader,
+            isHidden: isTabHidden
+        ) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                self.pictureDidLoad(error: nil, opensByUser: true)
+            case .failure(let error):
+                self.pictureDidLoad(error: VideoPlayerController.errorMessage(for: error), opensByUser: true)
+            }
+        }
     }
 
     public func toggleSpaceAction() {
@@ -456,13 +576,19 @@ public final class MacViewerModel: ObservableObject {
     public func openSingleFile(url: URL, acquireSecurityScope: Bool = false, keepsAccess: Bool = false) {
         guard !refuseWhileBatchRuns() else { return }
         closeFilePrompts()
-        archiveOpening = nil  // the last opening wins
+        cancelActiveOpening()  // the last opening wins
         stopSlideshow()
         videoController.teardown()
         // A file that returns keeps its access: a renamed URL could not claim it again.
-        if !keepsAccess { takeAccess(to: acquireSecurityScope ? url : nil) }
+        if !keepsAccess {
+            takeAccess(to: acquireSecurityScope ? url : nil)
+            activePlaceAccess = nil
+        }
+        if activePlaceAccess == nil { retainSingleFilePlaceAccess(for: url) }
         leavePlace()
         forgetDetails()
+        let parent = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.deletingLastPathComponent().path), isDirectory: true)
+        shownPlace = ShownPlace(url: parent, root: parent, isWritable: false)
         session = ViewerSession(
             accessMode: .singleFile(url: url),
             entries: [ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 0)],
@@ -480,7 +606,27 @@ public final class MacViewerModel: ObservableObject {
         scheduleDecode(url: url, isSlideshowAdvance: false)
     }
 
-    /// Returns whether the folder is shown. A folder that cannot be read changes nothing.
+    /// Creates and retains `PlaceAccess` off the main actor for a single file or video tab
+    /// so quitting saves its bookmark without calling `createBookmark` during quit (`027` T058).
+    private func retainSingleFilePlaceAccess(for url: URL) {
+        let readerAccess = context.placeReader.access
+        let store = bookmarkStore
+        let access = activeAccess
+        Task { @MainActor [weak self] in
+            guard let placeAccess = try? await PlaceAccess.make(
+                for: url,
+                createPlain: { try readerAccess.plainBookmark($0) },
+                createSaved: { try store.createBookmark(for: $0) }
+            ) else { return }
+            guard let self, case .singleFile(let current) = self.session.accessMode, current == url else { return }
+            access?.setPlaceAccess(placeAccess)
+            self.activePlaceAccess = placeAccess
+        }
+    }
+
+    /// Starts opening `url` asynchronously via `PlaceReader` (`027` T014).
+    /// Returns whether the opening was started (false only if refused while a batch runs).
+    /// Until reading finishes, the window keeps its shown content, access, history, and saved bookmark.
     @discardableResult
     public func openFolder(
         url: URL,
@@ -490,93 +636,56 @@ public final class MacViewerModel: ObservableObject {
         landing: BoundaryLandingPosition = .first,
         selectedItemID: String? = nil
     ) -> Bool {
-        guard !refuseWhileBatchRuns() else { return false }
-        let tornDownVideoID = closeFilePrompts()
-        archiveOpening = nil  // the last opening wins
-        gallery.arbiter.disarm()
-        // Beside the old access, which stays when the folder cannot be read (`019` T105).
-        let access = authorizedParentRoot == nil && acquireSecurityScope ? context.access.grant(for: url) : nil
-        do {
-            var entries: [ImageEntry]
-            if let dirEnum = enumerator as? DirectoryEnumerator {
-                entries = try dirEnum.enumerateImages(
-                    in: url,
-                    sortMode: settings.naturalSortMode,
-                    recursive: settings.recursiveSubfoldersEnabled
-                )
-            } else {
-                entries = try enumerator.enumerateImages(in: url)
-            }
-            stopSlideshow()
-            videoController.teardown()
-            if authorizedParentRoot == nil {
-                replaceAccess(with: access)
-                context.locations.forgetBookmark(of: url)
-            }
-            authorizedParentRootURL = authorizedParentRoot ?? url
-            gallery.pendingRestore = nil
-            gallery.pendingPush = nil
-            forgetDetails()
-            var bookmarkState: BookmarkState = .none
-            if persistBookmark, let bookmark = try? bookmarkStore.createBookmark(for: url) {
-                settings.lastFolderBookmarkData = bookmark
-                try? context.settings.save()
-                bookmarkState = .active
-            }
-            browserSelectedID = nil
-            browserSelection.clear()
-            scanCoordinator.scan(folder: url, sortMode: settings.naturalSortMode, previewStyle: settings.folderPreviewStyle)
-            entries = sortedForBrowser(entries)  // FR-002 Sort, before choosing the landing entry
-            session = ViewerSession(
-                accessMode: .folder(rootURL: url, bookmarkState: bookmarkState),
-                entries: entries,
-                currentIndex: landingIndex(in: entries, landing: landing, selectedItemID: selectedItemID),
-                slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
-                localePreference: settings.locale,
-                isSidebarVisible: session.isSidebarVisible
+        guard let id = beginPlaceOpening(url: url, kind: .folder) else { return false }
+        let task = Task { @MainActor [weak self] () -> OpeningOutcome in
+            guard let self else { return .givenUp }
+            return await self.readFolder(
+                id,
+                url: url,
+                persistBookmark: persistBookmark,
+                acquireSecurityScope: acquireSecurityScope,
+                authorizedParentRoot: authorizedParentRoot,
+                landing: landing,
+                selectedItemID: selectedItemID
             )
-            leavePlace()
-            listedRootPath = ContainerLocation.canonicalize(url).path
-            thumbnailCoordinator.resetForNewSession()
-            startCaptureDateLoadingIfNeeded()
-            clearActiveArchivePassword()
-            setUndoableAction(nil)
-            if let first = session.currentEntry {
-                scheduleDecode(url: first.url, isSlideshowAdvance: false)
-            } else {
-                showNoPicture()
-                diagnostic = nil  // an image does this once it is decoded (`019` T130)
-            }
-            return true
-        } catch {
-            diagnostic = .error(.sandboxAccessDenied)
-            if let tornDownVideoID { restoreTornDownVideoIfCurrent(tornDownVideoID) }
-            return false
         }
+        folderOpeningTask = task
+        return true
     }
 
-    /// Handles dropped URLs strictly: local `isFileURL` only, capped at 64 items,
-    /// opening the first existing valid item (`FR-003`, `T037`).
+    /// Handles dropped URLs strictly: local `isFileURL` only, capped at 64 items.
+    /// Looks at up to `8` items at a time for at most `200 ms` together off the main actor,
+    /// opening the first existing or unanswered item and skipping missing ones (`FR-003`, `027` C1/T017).
     public func handleDroppedURLs(_ urls: [URL]) -> Bool {
-        for candidate in urls.prefix(64) {
-            guard candidate.isFileURL else { continue }
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir) else {
-                continue
-            }
-            if isDir.boolValue {
-                openFolder(url: candidate, persistBookmark: true, acquireSecurityScope: true)
-            } else if DirectoryEnumerator.archiveExtensions.contains(candidate.pathExtension.lowercased()) {
-                openArchive(url: candidate, acquireSecurityScope: true)
-            } else if DirectoryEnumerator.videoExtensions.contains(candidate.pathExtension.lowercased()) {
-                openSingleVideo(url: candidate, acquireSecurityScope: true)
-            } else {
-                openSingleFile(url: candidate, acquireSecurityScope: true)
-            }
-            return true
+        let capped = Array(urls.prefix(64).filter(\.isFileURL))
+        guard !capped.isEmpty else {
+            diagnostic = .error(.unsupportedFormat)
+            return false
         }
-        diagnostic = .error(.unsupportedFormat)
-        return false
+        // SC-002: a choice from outside ends earlier waiting immediately before its own kind is known.
+        cancelActiveOpening()
+        let choiceID = UUID()
+        externalChoiceID = choiceID
+        let access = context.placeReader.access
+        Task { @MainActor [weak self] in
+            let results = await lookUpExternalItems(capped, access: access)
+            guard let self, self.externalChoiceID == choiceID else { return }
+            for (index, candidate) in capped.enumerated() {
+                switch results[index] {
+                case .missing:
+                    continue
+                case .exists(let kind, _):
+                    self.openResolvedURL(candidate, kind: kind, acquireSecurityScope: true)
+                    return
+                case .unknown:
+                    let fallback = Self.fallbackItemKind(for: candidate)
+                    self.openResolvedURL(candidate, kind: fallback, acquireSecurityScope: true)
+                    return
+                }
+            }
+            self.diagnostic = .error(.unsupportedFormat)
+        }
+        return true
     }
 
     public func grantParentFolderFromPanel() {
@@ -767,7 +876,7 @@ public final class MacViewerModel: ObservableObject {
         if settings.confirmBeforeTrash {
             makeWayForPrompt()
             videoController.teardown()
-            promptFiles = WatchedFiles([entry.url])
+            promptFiles = WatchedFiles([entry.url], knownFolders: knownCanonicalFolders)
             trashConfirmation = captured
         } else {
             videoController.teardown()
@@ -927,7 +1036,7 @@ public final class MacViewerModel: ObservableObject {
             added: returned, changesContainers: action.affectsContainers, undoes: operation
         )
         removeLeftEntries(change)
-        var canonical = CanonicalPaths()
+        var canonical = CanonicalPaths(knownFolders: knownCanonicalFolders)
         session.insertRestoredEntries(restored.filter { covers($0.entry.url, &canonical) })
         startCaptureDateLoadingIfNeeded()
         undoFiles = WatchedFiles()  // the step is used up
@@ -972,7 +1081,7 @@ public final class MacViewerModel: ObservableObject {
 
     /// Shows a file that Undo put back, unless the list no longer covers it (`019` T097).
     private func showRestored(_ entry: ImageEntry, at index: Int) {
-        var canonical = CanonicalPaths()
+        var canonical = CanonicalPaths(knownFolders: knownCanonicalFolders)
         guard covers(entry.url, &canonical) else { return }
         decodeTask?.cancel()
         session.insertRestoredEntry(entry, at: min(index, session.entries.count))
@@ -1261,7 +1370,7 @@ public final class MacViewerModel: ObservableObject {
                            retaining access: FolderAccessGrant? = nil) {
         lastUndoableAction = action
         undoOperation = operation
-        undoFiles = files ?? WatchedFiles(action?.presentURLs ?? [])
+        undoFiles = files ?? WatchedFiles(action?.presentURLs ?? [], knownFolders: knownCanonicalFolders)
         isUndoListRecursive = isRecursiveEffective
         undoDestinationAccess = access
     }
@@ -1285,7 +1394,8 @@ public final class MacViewerModel: ObservableObject {
         switch session.accessMode {
         case .singleFile(let authorizedURL):
             isSingleFile = true
-            guard target.url.standardizedFileURL == authorizedURL.standardizedFileURL,
+            guard ContainerLocation.normalizeCanonicalPath(target.url.path)
+                    == ContainerLocation.normalizeCanonicalPath(authorizedURL.path),
                   (try? PathGuard.rejectSymlink(at: target.url)) != nil else {
                 diagnostic = .key("error.trashOutsideRoot")
                 return
@@ -1301,7 +1411,8 @@ public final class MacViewerModel: ObservableObject {
             return
         }
         // The subfolder option may have taken it out of the list meanwhile (`019` T097).
-        guard session.entries.contains(where: { $0.url.path == target.url.path }) else {
+        let targetCanonicalPath = ContainerLocation.canonicalize(target.url).path
+        guard session.entries.contains(where: { $0.url.path == target.url.path || ContainerLocation.canonicalize($0.url).path == targetCanonicalPath }) else {
             diagnostic = .key("error.notListed")
             return
         }
@@ -1500,21 +1611,40 @@ public final class MacViewerModel: ObservableObject {
         isPictureOfCurrentItem = false
         endRecognition()
         decodeTask?.cancel()
+        endDecodeWaitingNotice(isPartner: false)
         clearSpreadPartner()
         waitingPasswordURL = nil
         if isNewImage { applyViewLocksForNewImage() }
         guard !isTabHidden else { return whileHidden.forgetItem() }  // decoded when the tab is shown
+        let decodeNoticeName = session.currentEntry?.id ?? url.lastPathComponent
+        let decodeNoticeID = beginDecodeWaitingNotice(
+            name: decodeNoticeName,
+            isSlideshowAdvance: isSlideshowAdvance,
+            isPartner: false
+        )
         if session.currentEntry?.mediaKind == .video {
             currentImage = nil
             currentSurface = nil
             currentInfo = nil
-            let isPlayable = videoController.load(
+            videoController.load(
                 url: url,
                 autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
                 muted: settings.videoMutedByDefault,
-                loop: settings.videoLoopEnabled
-            )
-            return pictureDidLoad(error: isPlayable ? nil : .key("error.videoUnsupported"), opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
+                loop: settings.videoLoopEnabled,
+                placeReader: context.placeReader,
+                bookmark: (activePlaceAccess ?? activeAccess?.placeAccess)?.forReader,
+                isHidden: isTabHidden
+            ) { [weak self] result in
+                guard let self else { return }
+                self.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
+                switch result {
+                case .success:
+                    self.pictureDidLoad(error: nil, opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
+                case .failure(let error):
+                    self.pictureDidLoad(error: VideoPlayerController.errorMessage(for: error), opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
+                }
+            }
+            return
         }
         videoController.teardown()
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
@@ -1543,11 +1673,16 @@ public final class MacViewerModel: ObservableObject {
                         url: url,
                         generationID: token,
                         frameIndex: 0,
-                        limits: limits
+                        limits: limits,
+                        opensByUser: opensByUser
                     )
                 }
 
-                guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
+                guard await coordinator.isCurrent(token), !Task.isCancelled else {
+                    self?.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
+                    return
+                }
+                self?.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
 
                 let meta = frame.metadata.imageMetadata
 
@@ -1634,8 +1769,10 @@ public final class MacViewerModel: ObservableObject {
                     }
                 }
             } catch is CancellationError {
+                self?.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
                 return
             } catch let err as ViewerError {
+                self?.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 self?.currentImage = nil
                 self?.currentSurface = nil
@@ -1647,6 +1784,7 @@ public final class MacViewerModel: ObservableObject {
                     self?.pictureDidLoad(error: .error(err), opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
                 }
             } catch {
+                self?.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 self?.currentImage = nil
                 self?.currentSurface = nil
@@ -1656,10 +1794,12 @@ public final class MacViewerModel: ObservableObject {
         }
     }
 
-    /// Ends everything this window runs or holds when it closes, and when the app quits (`019`).
+    /// Ends everything this window runs or holds when it closes, and when the app quits (`019`, `027` T025).
     func endSession() {
         endRecognition()
-        archiveOpening = nil
+        cancelActiveOpening()
+        endDecodeWaitingNotice(isPartner: false)
+        endDecodeWaitingNotice(isPartner: true)
         stopSlideshow()
         videoController.teardown()
         decodeTask?.cancel()
@@ -1675,8 +1815,17 @@ public final class MacViewerModel: ObservableObject {
         }
         context.settings.unregister(self)
         releaseActiveSecurityScope()
-        let client = isolatedDecoderClient
-        Task { await client.invalidate() }
+        var seen = Set<ObjectIdentifier>()
+        let uniqueClients = [isolatedDecoderClient, backgroundDecoderClient, archiveDecoderClient].filter {
+            seen.insert(ObjectIdentifier($0)).inserted
+        }
+        let thumbnails = thumbnailCoordinator
+        Task {
+            for client in uniqueClients {
+                await client.endSession()
+            }
+            await thumbnails.endSession()
+        }
     }
 
     public func releaseActiveSecurityScope() {
@@ -1684,11 +1833,25 @@ public final class MacViewerModel: ObservableObject {
         undoDestinationAccess = nil
     }
 
-    /// Replaces this window's folder access. The new one starts first, so opening the same folder
-    /// again never loses access in between.
+    /// Replaces this window's folder access off the main actor. The new one starts first, so opening
+    /// the same folder again never loses access in between, and starts/stops stay balanced (`027` T017).
     private func takeAccess(to url: URL?) {
-        if let url { context.locations.forgetBookmark(of: url) }
-        replaceAccess(with: url.flatMap(context.access.grant(for:)))
+        let requestID = UUID()
+        accessRequestID = requestID
+        guard let url else {
+            releaseActiveSecurityScope()
+            return
+        }
+        context.locations.forgetBookmark(
+            of: url,
+            canonicalPath: shownPlace?.path ?? ContainerLocation.normalizeCanonicalPath(url.path)
+        )
+        let registry = context.access
+        Task { @MainActor [weak self] in
+            let grant = await registry.grantAsync(for: url)
+            guard let self, self.accessRequestID == requestID else { return }
+            self.replaceAccess(with: grant)
+        }
     }
 
     func replaceAccess(with access: FolderAccessGrant?) {
@@ -1781,7 +1944,11 @@ public struct MainViewerView: View {
                     if let missing = model.missingLocation {
                         MissingLocationView(model: model, location: missing)
                     } else if let waiting = model.waitingText {
-                        WaitingPlaceView(text: waiting)
+                        WaitingPlaceView(
+                            text: waiting,
+                            cancelTitle: model.localized("batch.cancel"),
+                            onCancel: { model.cancelWaitingForPlace() }
+                        )
                     } else if model.viewMode == .browser {
                         ThumbnailBrowserView(model: model, coordinator: model.thumbnailCoordinator)
                     } else if model.isTabHidden {
@@ -1892,8 +2059,14 @@ public struct MainViewerView: View {
 
                     GalleryNoticeOverlay(gallery: model.gallery)
 
-                    if let notice = model.archiveOpeningNotice {
-                        ArchiveOpeningNotice(text: notice, cancelTitle: model.localized("batch.cancel")) { model.cancelArchiveOpening() }
+                    if let notice = model.archiveOpeningNotice ?? model.folderRefreshNotice {
+                        ArchiveOpeningNotice(text: notice, cancelTitle: model.localized("batch.cancel")) {
+                            if model.archiveOpeningNotice != nil {
+                                model.cancelActiveWaitingNotice()
+                            } else {
+                                model.cancelFolderRefresh()
+                            }
+                        }
                             .padding(.bottom, 72)  // above the brief notices
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
@@ -1973,17 +2146,18 @@ public struct MainViewerView: View {
             let capped = Array(providers.prefix(64))
             guard !capped.isEmpty else { return false }
             Task { @MainActor in
+                var urls: [URL] = []
                 for provider in capped {
                     let url: URL? = await withCheckedContinuation { continuation in
                         _ = provider.loadObject(ofClass: URL.self) { loadedURL, _ in
                             continuation.resume(returning: loadedURL)
                         }
                     }
-                    if let url, model.handleDroppedURLs([url]) {
-                        return
+                    if let url {
+                        urls.append(url)
                     }
                 }
-                _ = model.handleDroppedURLs([])
+                _ = model.handleDroppedURLs(urls)
             }
             return true
         }

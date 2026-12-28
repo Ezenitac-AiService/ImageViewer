@@ -4,7 +4,7 @@
 
 ![ImageViewer app icon and horizontal banner on a dark slate-indigo background](docs/assets/github-banner.png)
 
-`macOS 27.3+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.2`
+`macOS 27.3+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.3`
 
 A fast, secure native Apple Silicon macOS viewer for images, comic archives, and videos.
 
@@ -72,13 +72,13 @@ open dist/ImageViewer.app
 
 - **Zero external dependencies**: Built exclusively with Apple system frameworks (`SwiftUI`, `AppKit`, `Metal`, `ImageIO`, `AVFoundation`, `Vision`).
 - **No network entitlement**: Processes local files only, with zero telemetry and no bundled auto-updater.
-- **Isolated decoding**: Untrusted images and archives decode inside a separate read-only XPC helper (`DecoderService.xpc`).
+- **Isolated decoding and reading**: Untrusted images and archives decode inside a separate read-only XPC helper (`DecoderService.xpc`), and folder listings and file reads run in a separate read-only XPC process (`FileReaderService.xpc`).
 
 <details>
 <summary>Technical Architecture & Security Details</summary>
 
 - **Least-privilege App Sandbox (`v4.4.0`)**: `user-selected.read-write` is restricted to explicit user-initiated actions (Move to Trash, Rename, same-volume Move/Copy, Create Folder, and Finder color tag writes); permanent unlinking and silent background edits are prohibited. No network entitlement is granted beyond `bookmarks.app-scope`.
-- **`DecoderService.xpc` isolation**: Runs in a standalone minimal sandbox (`app-sandbox` only, no `inherit`) with zero-CPU-copy `IOSurface` handoff, kernel-attribute cross-validation, a `15s` timeout, and `0` same-file retries.
+- **`DecoderService.xpc` & `FileReaderService.xpc` isolation**: Both run in standalone minimal sandboxes (`app-sandbox` only, no `inherit`). `DecoderService.xpc` uses zero-CPU-copy `IOSurface` handoff, kernel-attribute cross-validation, a `15s` timeout, and `0` same-file retries; `FileReaderService.xpc` bounds folder reads on silent volumes to `30s` so the app stays responsive.
 - **`ImageIO` defense in depth**: One-shot `CGImageSourceSetAllowableTypes` with concrete leaf UTIs only, `kCGImageSourceShouldCache: false`, `512 MB` compressed cap, `150 MP` default pixel cap, disguised scriptable/document rejection (`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`), and `O_NOFOLLOW` symlink rejection for directly opened images and videos.
 - **Settings persistence**: Atomic bounded JSON at `Application Support/ImageViewer/settings.json` (`<= 64 KB`, symlink-rejected).
 

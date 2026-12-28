@@ -106,7 +106,7 @@ struct WebPSupportFlowTests {
         let model = MacViewerModel(context: f.context, isolatedDecoderClient: RecognitionFlowTransport.Desk().client(), trashOperator: f.trash)
         let names = WebPFixture.allCases.map { "\($0.rawValue).webp" }
         switch place {
-        case .folder: model.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: false)
+        case .folder: await model.openFolderAndWait(url: f.a, persistBookmark: false, acquireSecurityScope: false)
         case .archive: model.openArchive(url: try f.zip(names, password: nil))
         }
         #expect(await waitUntil { model.session.entries.filter { names.contains(Self.name(of: $0)) }.count == names.count })
@@ -148,7 +148,7 @@ struct WebPSupportFlowTests {
         let model = MacViewerModel(context: f.context, isolatedDecoderClient: RecognitionFlowTransport.Desk().client(), trashOperator: f.trash)
         defer { model.endSession() }
         switch place {
-        case .folder: model.openFolder(url: folder, persistBookmark: false, acquireSecurityScope: false)
+        case .folder: await model.openFolderAndWait(url: folder, persistBookmark: false, acquireSecurityScope: false)
         case .archive: model.openArchive(url: try GalleryFixtureBuilder.writeArchive("pages.zip", in: f.b, data: GalleryFixtureBuilder.zip(entries: pages)))
         }
         #expect(await waitUntil { model.session.entries.count == 4 })

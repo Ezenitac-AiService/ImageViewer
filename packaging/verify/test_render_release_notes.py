@@ -109,12 +109,37 @@ class ReleaseNotesTests(unittest.TestCase):
 
     def test_names_the_known_limit_of_a_volume_that_stops_answering(self) -> None:
         notes = self.render({})
-        for text in ("알려진 한계 / Known limit", "앱 전체가 멈춥니다", "the whole app stops until it answers"):
+        self.assertIn("알려진 한계 / Known limit", notes)
+        self.assertNotIn("앱 전체가 멈춥니다", notes)
+        self.assertNotIn("the whole app stops until it answers", notes)
+        for text in (
+            "30초",
+            "30 s",
+            "이름 변경",
+            "이동",
+            "휴지통",
+            "태그",
+            "새 폴더",
+            "Rename",
+            "Move",
+            "Trash",
+            "tags",
+            "new folder",
+            "AVFoundation",
+            "동영상",
+            "썸네일",
+            "길이",
+            "thumbnail",
+            "length",
+            "다시 시작",
+            "started again",
+        ):
             self.assertIn(text, notes)
 
     def test_does_not_announce_the_isolated_decoder_as_future_work(self) -> None:
         notes = self.render({})
-        self.assertIn("DecoderService.xpc", notes)
+        self.assertEqual(notes.count("DecoderService.xpc"), 2)
+        self.assertEqual(notes.count("FileReaderService.xpc"), 2)
         self.assertNotIn("예정", notes)
 
 

@@ -74,7 +74,7 @@ struct HiddenTabTests {
     private func session(_ f: SessionFixture, _ transport: CountingDecodeTransport, showing folder: URL) async -> MacViewerModel {
         let model = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { transport }),
                                    trashOperator: f.trash, clipboardPresenter: RevealRecorder())
-        model.openFolder(url: folder, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: folder, persistBookmark: false, acquireSecurityScope: false)
         await model.scanCoordinator.waitUntilIdle()
         return model
     }
@@ -167,14 +167,14 @@ struct HiddenTabTests {
         let clip = try await GalleryFixtureBuilder.writeClip("a.mp4", in: f.a, frames: 240)
         let model = f.session()
         model.openSingleVideo(url: clip)
-        let first = try #require(model.videoController.player)
+        let first = try #require(await model.waitForVideoPlayer() ? model.videoController.player : nil)
         #expect(await waitUntil { first.currentItem?.status == .readyToPlay })
         await first.seek(to: CMTime(seconds: 3, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         if !isPlaying { model.videoController.togglePlayPause() }
         model.hideTab()
         #expect(model.videoController.player == nil && first.rate == 0)
         model.showTab()
-        let second = try #require(model.videoController.player)
+        let second = try #require(await model.waitForVideoPlayer() ? model.videoController.player : nil)
         #expect(second !== first && model.videoController.isPlaying == isPlaying)
         #expect(await waitUntil { (second.currentItem?.currentTime().seconds ?? 0) >= 2.9 })
         if isPlaying { #expect(await waitUntil { second.rate > 0 }) } else { #expect(second.rate == 0) }
@@ -365,6 +365,8 @@ struct HiddenTabTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 2 })
+        #expect(await f.shown())
         let (a, b) = (c.controllers[0], c.controllers[1])
         #expect(!a.model.isTabHidden && !b.model.isTabHidden)
         a.window.addTabbedWindow(b.window, ordered: .above)

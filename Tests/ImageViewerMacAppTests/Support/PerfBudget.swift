@@ -15,6 +15,10 @@ enum PerfBudget {
         isSanitized ? budget * 10 : budget
     }
 
+    static func scaled(_ bytes: Int) -> Int {
+        isSanitized ? bytes * 10 : bytes
+    }
+
     /// Prints one measured value for the record of the local full run (`packaging/verify/local-check.py`).
     /// Call it before the check of the limit, so that a missed limit leaves its value as well.
     static func report(_ name: String, _ measured: Duration, limit: Duration, attempt: Int = 1) {

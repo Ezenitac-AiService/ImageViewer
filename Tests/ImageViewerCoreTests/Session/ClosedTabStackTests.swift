@@ -88,4 +88,37 @@ struct ClosedTabStackTests {
         let labels = Set(Mirror(reflecting: record("a")).children.compactMap(\.label))
         #expect(labels == ["location", "currentItemID", "viewMode", "grant", "openedAsSingleFile"])
     }
+
+    @Test("Peeking the newest record lets that exact record be removed later even after another tab closes (027 T021)")
+    func peekAndRemoveByID() throws {
+        var stack = ClosedTabStack()
+        #expect(stack.newestEntry == nil)
+        stack.push(record("first"))
+        stack.push(record("second"))
+
+        let peeked = try #require(stack.newestEntry)
+        #expect(peeked.record.location.url.lastPathComponent == "second")
+        // Peeking does not remove the record.
+        #expect(names(stack) == ["second", "first"])
+
+        // Another tab closes while the caller is looking at `second`.
+        stack.push(record("third"))
+        #expect(names(stack) == ["third", "second", "first"])
+
+        // Removing the peeked ID removes `second`, leaving `third` and `first` untouched.
+        let maybeRemoved = stack.remove(id: peeked.id)
+        let removed = try #require(maybeRemoved)
+        #expect(removed.location.url.lastPathComponent == "second")
+        #expect(names(stack) == ["third", "first"])
+        let secondRemove = stack.remove(id: peeked.id)
+        #expect(secondRemove == nil)
+
+        // Evicting a peeked record by exceeding the limit causes remove(id:) to return nil.
+        let third = try #require(stack.newestEntry)
+        for index in 1...ClosedTabStack.limit {
+            stack.push(record("overflow-\(index)"))
+        }
+        let afterEvict = stack.remove(id: third.id)
+        #expect(afterEvict == nil)
+    }
 }

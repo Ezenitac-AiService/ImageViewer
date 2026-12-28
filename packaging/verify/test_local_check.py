@@ -1304,5 +1304,67 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual((self.dist / self.checker.COMMIT_FILE).read_text(encoding="utf-8").strip(), full)
 
 
+class KeepDisplayOnTests(unittest.TestCase):
+    """US2 (T037): local-check.py keeps the display on with caffeinate -dimsu -w <pid>."""
+
+    def setUp(self) -> None:
+        self.checker = load_checker()
+
+    def test_starts_caffeinate_with_pid_and_ends_on_success_and_failure(self) -> None:
+        calls: List[Tuple[list, dict]] = []
+        terminated: List[bool] = []
+
+        class FakeProcess:
+            def __init__(self, args: list, **kwargs: object) -> None:
+                calls.append((list(args), dict(kwargs)))
+                self.pid = 4242
+
+            def poll(self) -> Optional[int]:
+                return None
+
+            def terminate(self) -> None:
+                terminated.append(True)
+
+            def wait(self, timeout: Optional[float] = None) -> int:
+                return 0
+
+        with mock.patch.object(subprocess, "Popen", side_effect=FakeProcess):
+            with self.checker.keep_display_on():
+                self.assertEqual(len(calls), 1)
+                args, kwargs = calls[0]
+                self.assertEqual(args, ["caffeinate", "-dimsu", "-w", str(os.getpid())])
+                self.assertTrue(kwargs.get("start_new_session"))
+        self.assertEqual(len(terminated), 1)
+
+        calls.clear()
+        terminated.clear()
+        with mock.patch.object(subprocess, "Popen", side_effect=FakeProcess):
+            with self.assertRaises(RuntimeError):
+                with self.checker.keep_display_on():
+                    raise RuntimeError("boom")
+        self.assertEqual(len(terminated), 1)
+
+    def test_exits_with_2_when_caffeinate_cannot_start(self) -> None:
+        with mock.patch.object(subprocess, "Popen", side_effect=FileNotFoundError("no caffeinate")):
+            with self.assertRaises(SystemExit) as ctx:
+                with self.checker.keep_display_on():
+                    self.fail("must not enter body")
+            self.assertEqual(ctx.exception.code, 2)
+
+    def test_documents_mode_does_not_start_caffeinate(self) -> None:
+        with mock.patch.object(self.checker, "keep_display_on") as keep, \
+             mock.patch.object(self.checker, "changed_files", return_value=[]), \
+             mock.patch.object(self.checker, "sign_documents", return_value=0), \
+             mock.patch("platform.system", return_value="Darwin"), \
+             mock.patch("platform.machine", return_value="arm64"), \
+             mock.patch.object(sys, "argv", ["local-check.py", "--documents"]):
+            self.assertEqual(self.checker.main(), 0)
+        keep.assert_not_called()
+
+    def test_help_names_what_is_not_covered(self) -> None:
+        self.assertIn("lid", self.checker.__doc__.lower())
+        self.assertIn("lock", self.checker.__doc__.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

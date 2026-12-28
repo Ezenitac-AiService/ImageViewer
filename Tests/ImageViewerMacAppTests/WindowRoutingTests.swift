@@ -17,16 +17,17 @@ struct WindowRoutingTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
-        #expect(c.controllers.count == 1)
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
         c.open([f.files.b])
-        #expect(c.controllers.count == 2)
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 2 })
+        #expect(await f.shown())
         #expect(c.controllers[0].model.currentFolderURL == f.files.a)
         #expect(c.controllers[1].model.currentFolderURL == f.files.b)
         #expect(c.front.model === c.controllers[1].model)
         c.open([f.files.a])
-        #expect(c.controllers.count == 3)
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 3 })
         c.open([f.files.archive, f.files.nested])
-        #expect(c.controllers.count == 5)
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 5 })
         #expect(c.controllers.allSatisfy(\.window.isVisible) && c.tabGroups.count == 5)
         for controller in c.controllers {
             #expect(!controller.window.title.contains("/"))
@@ -37,12 +38,12 @@ struct WindowRoutingTests {
     }
 
     @Test("At most 10 items open at once, and a notice gives the rest")
-    func openLimit() throws {
+    func openLimit() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let folders = try (1...13).map { try GalleryFixtureBuilder.makeFolder("many\($0)", in: f.files.root) }
         f.coordinator.open(folders)
-        #expect(f.coordinator.controllers.count == 10)
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 10 })
         let notices = f.coordinator.controllers.compactMap(\.model.gallery.notice)
         #expect(notices.count == 1)
         #expect(notices.first?.kind == .openLimit)
@@ -51,25 +52,29 @@ struct WindowRoutingTests {
     }
 
     @Test("With \"New Tab\" each item from Finder opens a tab in front, at most 10, and a window when there is none (T052)")
-    func opensTabs() throws {
+    func opensTabs() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
         f.files.context.settings.update { $0.finderOpenTarget = .newTab }
         c.open([f.files.a])
-        #expect(c.controllers.count == 1)
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
         c.open([f.files.b, f.files.nested])
-        #expect(c.tabGroups.map { $0.map(\.model.currentFolderURL?.lastPathComponent) } == [["A", "B", "nested"]])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 3 })
+        #expect(await f.shown())
+        #expect(await waitUntil { c.tabGroups.map { $0.map(\.model.currentFolderURL?.lastPathComponent) } == [["A", "B", "nested"]] })
         #expect(c.front.model?.currentFolderURL == f.files.nested && c.front.model?.isTabHidden == false)
         #expect(c.controllers[0].model.isTabHidden)
         c.open(try (1...13).map { try GalleryFixtureBuilder.makeFolder("many\($0)", in: f.files.root) })
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 13 })
         #expect(c.tabGroups.count == 1 && c.controllers.count == 13)
         #expect(c.front.model?.gallery.notice?.kind == .openLimit)
         c.openInFrontWindow(f.files.a)
+        #expect(await waitUntil { c.front.model?.currentFolderURL == f.files.a })
         #expect(c.controllers.count == 13)
         f.files.context.settings.update { $0.finderOpenTarget = .newWindow }
         c.open([f.files.b])
-        #expect(c.tabGroups.count == 2)
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.tabGroups.count == 2 })
     }
 
     @Test("New windows never cover each other exactly, and stay on the screen", arguments: [CGSize(width: 1000, height: 732), CGSize(width: 1400, height: 840)])
@@ -87,20 +92,20 @@ struct WindowRoutingTests {
     }
 
     @Test("Several images of one folder open one window, in single-file mode without their neighbors")
-    func images() throws {
+    func images() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let a = SessionFixture.names.map { f.files.a.appendingPathComponent($0) }
         f.coordinator.open([a[2], a[3], a[4], f.files.b.appendingPathComponent("img001.png")])
-        #expect(f.coordinator.controllers.count == 2)
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 2 })
         let model = f.coordinator.controllers[0].model
-        #expect(model.session.accessMode == .singleFile(url: a[2]))
+        #expect(await waitUntil { model.session.accessMode == .singleFile(url: a[2]) })
         #expect(model.entryNames == ["img003.png"])
         #expect(f.coordinator.controllers.allSatisfy { $0.model.gallery.notice == nil })
     }
 
     @Test("The app starts with the requested windows only, or with one empty window")
-    func launch() throws {
+    func launch() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         f.coordinator.openEmptyWindowIfNeeded()
@@ -112,30 +117,33 @@ struct WindowRoutingTests {
         defer { g.cleanUp() }
         g.delegate.application(NSApplication.shared, open: [g.files.a, g.files.b])
         g.coordinator.openEmptyWindowIfNeeded()
-        #expect(g.coordinator.controllers.count == 2)
+        #expect(await waitUntil { !g.coordinator.hasPendingExternalOpens && g.coordinator.controllers.count == 2 })
     }
 
     @Test("Open… replaces the front window's content, or opens a window when there is none")
-    func openPanel() throws {
+    func openPanel() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         f.coordinator.openInFrontWindow(f.files.a)
-        #expect(f.coordinator.controllers.count == 1)
+        #expect(await waitUntil { f.coordinator.controllers.count == 1 && f.coordinator.front.model?.currentFolderURL == f.files.a })
         f.coordinator.openInFrontWindow(f.files.b)
         #expect(f.coordinator.controllers.count == 1)
+        #expect(await waitUntil { f.coordinator.front.model?.currentFolderURL == f.files.b })
+        #expect(await f.shown())
         #expect(f.coordinator.front.model?.currentFolderURL == f.files.b)
     }
 
     // MARK: C2 — routing
 
     @Test("The front session follows the key viewer window, not Settings or a panel")
-    func frontSession() throws {
+    func frontSession() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
         #expect(c.front.model == nil)
         #expect(!c.front.hasWindow)
         c.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 2 })
         let (one, two) = (c.controllers[0], c.controllers[1])
         f.makeKey(one.window)
         #expect(c.front.model === one.model)
@@ -163,6 +171,8 @@ struct WindowRoutingTests {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         f.coordinator.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 2 })
+        #expect(await f.shown())
         let (one, two) = (f.coordinator.controllers[0], f.coordinator.controllers[1])
         for controller in [one, two] { controller.model.viewMode = .browser }
         func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow) throws -> NSEvent {
@@ -193,10 +203,12 @@ struct WindowRoutingTests {
     }
 
     @Test("Fullscreen belongs to one window")
-    func fullscreen() throws {
+    func fullscreen() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         f.coordinator.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 2 })
+        #expect(await f.shown())
         let (one, two) = (f.coordinator.controllers[0], f.coordinator.controllers[1])
         NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: one.window)
         #expect(one.model.isFullscreen && !two.model.isFullscreen)
@@ -207,10 +219,11 @@ struct WindowRoutingTests {
     }
 
     @Test("A window's content has the minimum size and does not resize the window")
-    func contentSize() throws {
+    func contentSize() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         let window = f.coordinator.controllers[0].window
         #expect(window.contentMinSize == CGSize(width: 640, height: 420))
         window.setContentSize(CGSize(width: 1100, height: 760))

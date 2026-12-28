@@ -29,7 +29,7 @@ struct QRCodeFlowTests {
     private func showing(_ f: SessionFixture, _ contents: String...) async -> MacViewerModel {
         let model = MacViewerModel(context: f.context, isolatedDecoderClient: desk.client(), trashOperator: f.trash, clipboardPresenter: clipboard)
         model.addressOpener = opener
-        model.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: f.a, persistBookmark: false, acquireSecurityScope: false)
         #expect(await waitUntil { model.currentSurface != nil })
         await read(model, contents)
         return model
@@ -407,6 +407,10 @@ struct QRCodeFlowTests {
         let model = await showing(f, "https://example.com")
         if isOpenBefore { await prompt.open(in: model) }
         #expect(model.handleDroppedURLs([damaged]))
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !model.isOpeningArchive && ContinuousClock.now < deadline {
+            await Task.yield()
+        }
         #expect(!model.hasOpenPrompt && model.isOpeningArchive)
         if isOpenBefore {
             #expect(await waitUntil { !model.isOpeningArchive })
@@ -464,10 +468,12 @@ struct QRCodeFlowTests {
         let model = f.session()
         model.settings.videoAutoplayEnabled = true
         model.openSingleVideo(url: clip)
+        _ = await model.waitForVideoPlayer()
         try #require(model.videoController.isPlaying)
         if hasPrompt { model.requestRename() }
         model.hideTab()
         model.showTab()
+        _ = await model.waitForVideoPlayer()
         #expect(model.hasOpenPrompt == hasPrompt && model.videoController.player != nil && model.videoController.isPlaying == !hasPrompt)
     }
 
@@ -480,6 +486,7 @@ struct QRCodeFlowTests {
         model.settings.videoAutoplayEnabled = true
         model.viewMode = .singleImage
         model.selectEntry(at: 0)
+        _ = await model.waitForVideoPlayer()
         try #require(model.session.currentEntry?.mediaKind == .video && model.videoController.isPlaying)
         let player = try #require(model.videoController.player)
         #expect(await waitUntil { player.currentItem?.status == .readyToPlay && player.rate > 0 })  // only then it has a position
@@ -488,6 +495,7 @@ struct QRCodeFlowTests {
         #expect(model.videoController.isPlaying)
         model.hideTab()
         model.showTab()
+        _ = await model.waitForVideoPlayer()
         #expect(model.hasOpenPrompt == hasPrompt && model.videoController.player != nil && model.videoController.isPlaying == !hasPrompt)
     }
 
@@ -610,6 +618,9 @@ struct QRCodeFlowTests {
         await Prompt.rename.open(in: model)
         model.renameBaseNameInput = "other"
         #expect(model.handleDroppedURLs([f.b]))
+        #expect(await waitUntil {
+            !model.hasOpenPrompt && model.session.entries.first?.url.deletingLastPathComponent().lastPathComponent == "B"
+        })
         await model.scanCoordinator.waitUntilIdle()
         #expect(!model.hasOpenPrompt && model.session.entries.first?.url.deletingLastPathComponent().lastPathComponent == "B")
         #expect(FileManager.default.fileExists(atPath: f.a.appendingPathComponent("img001.png").path))

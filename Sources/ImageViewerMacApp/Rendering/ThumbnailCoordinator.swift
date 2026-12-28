@@ -11,7 +11,7 @@ import ImageViewerCore
 /// - Owns a **separate** `IsolatedDecoderClient` connection (`T1`, `S1`).
 /// - Caps visible thumbnail requests at **max `2` concurrent** (`FR-005`).
 /// - Bounded idle lookahead prefetch (`±6` entries, **max `1` concurrent at `.utility`**)
-///   strictly when `volumeIsLocalKey == true` (`nil`/`false` = OFF, fail-closed `P1`).
+///   strictly when `MountedVolumes` marks the volume local (`nil`/`false` = OFF, fail-closed `P1`).
 /// - Separate `ThumbnailLRUCache` (`<= 64` entries / `<= 16 MB`) for the strip, and a separate
 ///   browser cache (`<= 512` / `<= 96 MB`) with bucketed sizes (`017`, research R4).
 /// - Safe `IOSurfaceLock(.readOnly)` pixel copy into owned `NSImage` (zero dangling pointers).
@@ -21,6 +21,9 @@ public final class ThumbnailCoordinator: ObservableObject {
     @Published public private(set) var states: [String: ThumbnailItemState] = [:]
 
     private let client: IsolatedDecoderClient
+    private let volumes: MountedVolumes
+    private var placeReader: PlaceReader?
+    private var rootBookmark: Data?
     private var cache = ThumbnailLRUCache<NSImage>(profile: .strip)
     private var browserCache = ThumbnailLRUCache<NSImage>(profile: .browser)
     /// Bumped by `resetForNewSession()`: cards that stay on screen must request again.
@@ -50,8 +53,19 @@ public final class ThumbnailCoordinator: ObservableObject {
     public var cachedCount: Int { cache.count }
     public var browserCachedCount: Int { browserCache.count }
 
-    public init(client: IsolatedDecoderClient = IsolatedDecoderClient(timeoutDuration: .seconds(10))) {
+    public init(
+        client: IsolatedDecoderClient = IsolatedDecoderClient(timeoutDuration: .seconds(10)),
+        volumes: MountedVolumes = MountedVolumes(),
+        placeReader: PlaceReader? = nil
+    ) {
         self.client = client
+        self.volumes = volumes
+        self.placeReader = placeReader
+    }
+
+    func configure(placeReader: PlaceReader, bookmark: Data?) {
+        self.placeReader = placeReader
+        self.rootBookmark = bookmark
     }
 
     /// Set while the tab is hidden: its cards stay in the view tree and would load again (`019` FR-011).
@@ -95,6 +109,12 @@ public final class ThumbnailCoordinator: ObservableObject {
             markCancelled(entryID)
         }
         inFlightTasks.removeAll()
+    }
+
+    /// Closes this coordinator's thumbnail client except any connection that still has an unanswered request (`027` R7, T025).
+    public func endSession() async {
+        cancelAll()
+        await client.endSession()
     }
 
     public func requestThumbnail(for entry: ImageEntry) {
@@ -291,7 +311,8 @@ public final class ThumbnailCoordinator: ObservableObject {
             return
         }
         let activeURL = entries[currentIndex].url
-        let isLocal = (try? activeURL.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal)
+        volumes.refresh()
+        let isLocal = volumes.volume(for: activeURL)?.isLocal
         guard ThumbnailPrefetchPolicy.shouldPrefetch(isLocalVolume: isLocal) else {
             return
         }
@@ -383,29 +404,36 @@ public final class ThumbnailCoordinator: ObservableObject {
     }
 
     /// Generates a bounded video preview thumbnail using the modern async `image(at:)` API
-    /// (avoiding `macOS 15`-deprecated synchronous `copyCGImage`, `016`, `V1`).
+    /// (avoiding `macOS 15`-deprecated synchronous `copyCGImage`, `016`, `V1`), checking the file
+    /// off the main actor via `PlaceReader` and bounding `AVFoundation` concurrency to `<= 8` (`027` R7, T027).
     private func generateVideoThumbnail(url: URL, entryID: String, generationID: UInt64, key: ThumbnailCacheKey, profile: ThumbnailCacheProfile) async {
-        guard url.isFileURL,
-              (try? PathGuard.rejectSymlink(at: url)) != nil,
-              (try? VideoMagicByteSniffer.detect(url: url)) != nil else {
+        let checkResult = await VideoReadingGate.checkVideoLeadingBytes(
+            url: url,
+            placeReader: placeReader,
+            bookmark: rootBookmark
+        )
+        guard isCurrent(entryID: entryID, generationID: generationID) else { return }
+        guard case .success = checkResult else {
             states[entryID] = .failedPlaceholder
             return
         }
-        let asset = AVURLAsset(url: url)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: key.maxPixelSize, height: key.maxPixelSize)
-        do {
-            let (cgImage, _) = try await generator.image(at: .zero)
-            guard isCurrent(entryID: entryID, generationID: generationID) else { return }
-            let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-            let byteEstimate = Int64(max(1, cgImage.bytesPerRow * cgImage.height))
-            store(nsImage, for: key, byteCount: byteEstimate, profile: profile)
-            images[entryID] = nsImage
-            states[entryID] = .ready
-        } catch {
-            guard isCurrent(entryID: entryID, generationID: generationID) else { return }
+        let maxSize = CGSize(width: key.maxPixelSize, height: key.maxPixelSize)
+        let cgImage: CGImage? = await VideoReadingGate.shared.run { () async -> CGImage? in
+            let asset = AVURLAsset(url: url)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = maxSize
+            return try? await generator.image(at: .zero).image
+        } ?? nil
+        guard isCurrent(entryID: entryID, generationID: generationID) else { return }
+        guard let cgImage else {
             states[entryID] = .failedPlaceholder
+            return
         }
+        let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        let byteEstimate = Int64(max(1, cgImage.bytesPerRow * cgImage.height))
+        store(nsImage, for: key, byteCount: byteEstimate, profile: profile)
+        images[entryID] = nsImage
+        states[entryID] = .ready
     }
 }

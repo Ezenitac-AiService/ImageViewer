@@ -1,5 +1,8 @@
 import AppKit
+import CoreVideo
 import Foundation
+import IOSurface
+import Synchronization
 import Testing
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
@@ -7,16 +10,16 @@ import Testing
 @Suite("017 Archive container flow (T020, contract C2)", .serialized)
 @MainActor
 struct ArchiveContainerFlowTests {
-    private func setUp() throws -> (GalleryFixtureBuilder.SiblingTree, MacViewerModel) {
+    private func setUp() async throws -> (GalleryFixtureBuilder.SiblingTree, MacViewerModel) {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         let model = GalleryTestModel.make(settingsDir: tree.root)
-        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        _ = await model.openFolderAndWait(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
         return (tree, model)
     }
 
     @Test("Scope policy keeps the lease for in-root archives and releases it otherwise (R1)")
-    func scopePolicy() throws {
-        let (tree, model) = try setUp()
+    func scopePolicy() async throws {
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         #expect(!SecurityScopePolicy.shouldReleaseScope(openingArchive: tree.archiveB, authorizedRoot: tree.parent))
         #expect(SecurityScopePolicy.shouldReleaseScope(openingArchive: tree.archiveB, authorizedRoot: nil))
@@ -28,7 +31,7 @@ struct ArchiveContainerFlowTests {
 
     @Test("Folder → archive → ⌘↑ keeps the authorized root and restores the selection (SC-001)")
     func enterArchiveAndGoUp() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         await model.openContainer(try #require(ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent)), origin: .user)
         model.selectEntry(at: 1)
@@ -53,7 +56,7 @@ struct ArchiveContainerFlowTests {
 
     @Test("Cancelling the password restores the previous location and pushes no history")
     func passwordCancelRestores() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         await model.openContainer(try #require(ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent)), origin: .user)
         let historyCount = model.gallery.history.entries.count
@@ -68,7 +71,7 @@ struct ArchiveContainerFlowTests {
 
     @Test("Archive entries reject Rename, Move, Trash and Tag")
     func archiveIsReadOnly() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         await model.openContainer(try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)), origin: .user)
         let readOnly = model.localized("error.archiveReadOnly")
@@ -87,7 +90,7 @@ struct ArchiveContainerFlowTests {
 
     @Test("Container jumps open the target's first image and show a notice naming it (FR-006)")
     func jumpOpensFirstImageWithNotice() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         await model.openContainer(try #require(ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent)), origin: .user)
         model.selectEntry(at: 1)
@@ -99,7 +102,7 @@ struct ArchiveContainerFlowTests {
 
     @Test("Boundary advance: hint first, advance on the second press; cancel on an encrypted target returns to the last image")
     func boundaryAdvanceIntoEncrypted() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         await model.openContainer(try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)), origin: .user)
         model.selectEntry(at: 2)  // last page
@@ -122,7 +125,7 @@ struct ArchiveContainerFlowTests {
 
     @Test("Previous at the first image advances to the previous container's last image")
     func boundaryBackwardLandsOnLast() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         await model.openContainer(try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)), origin: .user)
         model.selectEntry(at: 0)
@@ -134,17 +137,24 @@ struct ArchiveContainerFlowTests {
 
     enum NotOpened: CaseIterable, Sendable { case cancelled, damaged, overtaken, unreadable, operationEnding }
 
-    /// Lists folders as the app does, but takes the right to read `folder` away just before, as if that
-    /// happened between the look for the next folder and the opening.
-    private struct LockingEnumerator: DirectoryEnumerating {
-        let folder: URL?
-
-        func enumerateImages(in rootURL: URL) throws -> [ImageEntry] {
-            if let folder, folder.lastPathComponent == rootURL.lastPathComponent {
-                try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+    /// Lists folders as the reader does, but takes the right to read `folder` away on the `lockOnCall`-th
+    /// listing so the opening itself fails with `sandboxAccessDenied` right after the search succeeds (`027` T013, T018).
+    private static func lockingAccess(folder: URL?, lockOnCall: Int) -> LocationAccess {
+        let calls = Mutex<Int>(0)
+        var access = LocationAccess.direct
+        access.listFolder = { bookmark, targetPath, recursive, sortMode, completion in
+            if let folder, folder.lastPathComponent == URL(fileURLWithPath: targetPath, isDirectory: true).lastPathComponent {
+                let count = calls.withLock { c -> Int in
+                    c += 1
+                    return c
+                }
+                if count >= lockOnCall {
+                    try? FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+                }
             }
-            return try DirectoryEnumerator().enumerateImages(in: rootURL)
+            LocationAccess.direct.listFolder(bookmark, targetPath, recursive, sortMode, completion)
         }
+        return access
     }
 
     @Test("Nothing is said to be opened that is not shown, for the jump and the boundary (`019` T138)", arguments: NotOpened.allCases, [true, false])
@@ -156,13 +166,17 @@ struct ArchiveContainerFlowTests {
         }
         let (gate, pictures) = (ArchiveGate(), ArchiveGate())
         pictures.close()
-        let model = MacViewerModel(
+        let context = ViewerAppContext(
             settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
-            enumerator: LockingEnumerator(folder: reason == .unreadable ? tree.folderA : nil),
-            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) })
+            locationAccess: Self.lockingAccess(folder: reason == .unreadable ? tree.folderA : nil, lockOnCall: isJump ? 2 : 3)
+        )
+        let model = MacViewerModel(
+            context: context,
+            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
+            archiveDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) })
         )
         model.gallery.arbiter = BoundaryAdvanceArbiter(clock: ManualClock())
-        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        _ = await model.openFolderAndWait(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
         // B.zip lies after A, so an unreadable A is reached backwards.
         let direction: FolderNavigationDirection = reason == .unreadable ? .previous : .next
         let archive = ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)
@@ -194,10 +208,11 @@ struct ArchiveContainerFlowTests {
         if reason == .cancelled || reason == .overtaken {
             #expect(await waitUntil { gate.waitingCount > 0 })
             if reason == .cancelled { model.cancelArchiveOpening() }
-            else { model.openFolder(url: tree.folderF, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent) }
+            else { _ = model.openFolder(url: tree.folderF, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent) }
             gate.open()
         }
         await opening.value
+        _ = await model.folderOpeningTask?.value
 
         let other = try #require(ContainerLocation.folder(tree.folderF, authorizedRoot: tree.parent))
         let expected: ContainerLocation = reason == .overtaken ? other : start
@@ -227,7 +242,7 @@ struct ArchiveContainerFlowTests {
 
     /// Shows `A`. The next location with images is `B.zip`, or the folder `D` when `B.zip` is damaged; the archives in
     /// between are read only when `gate` lets them.
-    private func waiting(damaged: Bool = false, pictures: ArchiveGate = ArchiveGate()) throws -> (GalleryFixtureBuilder.SiblingTree, ArchiveGate, MacViewerModel, FolderTrashOperator) {
+    private func waiting(damaged: Bool = false, pictures: ArchiveGate = ArchiveGate()) async throws -> (GalleryFixtureBuilder.SiblingTree, ArchiveGate, MacViewerModel, FolderTrashOperator) {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         if damaged {
             try GalleryFixtureBuilder.corruptZip().write(to: tree.archiveB)
@@ -236,13 +251,19 @@ struct ArchiveContainerFlowTests {
         }
         let gate = ArchiveGate()
         let trash = FolderTrashOperator(trash: try GalleryFixtureBuilder.makeFolder("FakeTrash", in: tree.root))
-        let model = MacViewerModel(
+        let context = ViewerAppContext(
             settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
+            locationAccess: .direct
+        )
+        let model = MacViewerModel(
+            context: context,
             isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
-            trashOperator: trash
+            archiveDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
+            trashOperator: trash,
+            archiveQualifier: XPCArchiveQualifier(client: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }))
         )
         model.settings.containerBoundaryBehavior = .autoAdvance
-        model.openFolder(url: tree.folderA, persistBookmark: false, authorizedParentRoot: tree.parent)
+        _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, authorizedParentRoot: tree.parent)
         model.selectEntry(at: 1)
         gate.close()
         return (tree, gate, model, trash)
@@ -251,7 +272,7 @@ struct ArchiveContainerFlowTests {
     @Test("A move that waits for an archive is given up by a prompt, a file operation, and another folder, also when they are over by then",
           arguments: Waiting.allCases, Meanwhile.allCases)
     func waitingMove(waiting kind: Waiting, meanwhile: Meanwhile) async throws {
-        let (tree, gate, model, trash) = try waiting(damaged: true)
+        let (tree, gate, model, trash) = try await waiting(damaged: true)
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let start = try #require(model.currentContainer)
         let next = try #require(ContainerLocation.folder(tree.folderD, authorizedRoot: tree.parent))
@@ -304,7 +325,7 @@ struct ArchiveContainerFlowTests {
 
     @Test("A jump to an archive is given up by a prompt also while the archive is read a second time to be shown", arguments: [true, false])
     func waitingSecondReading(isJump: Bool) async throws {
-        let (tree, gate, model, _) = try waiting()
+        let (tree, gate, model, _) = try await waiting()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let start = model.currentContainer
         let move = Task { if isJump { await model.jumpContainer(.next) } else { await model.navigateItem(.next) } }
@@ -320,7 +341,7 @@ struct ArchiveContainerFlowTests {
 
     @Test("An archive opened during the look for the next one wins")
     func waitingAndLaterOpening() async throws {
-        let (tree, gate, model, _) = try waiting()
+        let (tree, gate, model, _) = try await waiting()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let move = Task { await model.jumpContainer(.next) }
         #expect(await waitUntil { gate.waitingCount == 1 })
@@ -336,7 +357,7 @@ struct ArchiveContainerFlowTests {
 
     @Test("A press at the last picture does nothing when another picture is shown by the time the next folder is found")
     func waitingAndOtherPicture() async throws {
-        let (tree, gate, model, _) = try waiting()
+        let (tree, gate, model, _) = try await waiting()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let start = model.currentContainer
         let press = Task { await model.navigateItem(.next) }
@@ -351,7 +372,7 @@ struct ArchiveContainerFlowTests {
 
     @Test("A press at the last picture that a prompt gives up says so only when it would have gone on", arguments: Press.allCases)
     func waitingHint(press: Press) async throws {
-        let (tree, gate, model, _) = try waiting()
+        let (tree, gate, model, _) = try await waiting()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let clock = ManualClock()
         model.gallery.arbiter = BoundaryAdvanceArbiter(clock: clock)
@@ -377,22 +398,23 @@ struct ArchiveContainerFlowTests {
         #expect(!model.gallery.arbiter.isArmed && model.isRenamePresented && model.currentContainer == start)
     }
 
-    @Test("A look that began while an archive was read ends when that archive appears")
+    @Test("A jump started while an archive is opening cancels the earlier opening (contract C1, `027` T018)")
     func waitingBehindOpening() async throws {
-        let (tree, gate, model, _) = try waiting()
+        let (tree, gate, model, _) = try await waiting()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let late = try GalleryFixtureBuilder.writeArchive("G.zip", in: tree.parent, data: GalleryFixtureBuilder.imageZip())
         let shown = try #require(ContainerLocation.archive(late, authorizedRoot: tree.parent))
+        let nextB = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
         let opening = Task { await model.openContainer(shown, origin: .user) }
         #expect(await waitUntil { gate.waitingCount == 1 && model.isOpeningArchive })
         let jump = Task { await model.jumpContainer(.next) }
-        #expect(await waitUntil { gate.waitingCount == 2 })
+        #expect(await waitUntil { gate.waitingCount == 2 && model.archiveOpening?.kind == .search })
         gate.openFirst()
         await opening.value
-        #expect(model.currentContainer == shown)
+        #expect(model.currentContainer != shown)
         gate.open()
         await jump.value
-        #expect(model.currentContainer == shown)
+        #expect(model.currentContainer == nextB)
     }
 
     enum OnItsWay: CaseIterable, Sendable { case returning, laterArchive, jump, emptyFolder, damaged, cancelled, vainJump, hint, hiddenTab, slideshow }
@@ -400,7 +422,7 @@ struct ArchiveContainerFlowTests {
     @Test("The password prompt that opens by itself gives up nothing: it waits for what is being opened, and comes when that shows nothing",
           arguments: OnItsWay.allCases)
     func passwordWaits(for kind: OnItsWay) async throws {
-        let (tree, gate, model, _) = try waiting()
+        let (tree, gate, model, _) = try await waiting()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let b = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
         let c = try #require(ContainerLocation.archive(tree.archiveC, authorizedRoot: tree.parent))
@@ -439,7 +461,7 @@ struct ArchiveContainerFlowTests {
             model.cancelArchiveOpening()
             #expect(model.isArchivePasswordPresented)  // at once, not when the reading ends
         }
-        if kind == .emptyFolder { model.openFolder(url: tree.folderD, persistBookmark: false, authorizedParentRoot: tree.parent) }
+        if kind == .emptyFolder { _ = await model.openFolderAndWait(url: tree.folderD, persistBookmark: false, authorizedParentRoot: tree.parent) }
         if kind == .hiddenTab { model.hideTab() }
         gate.open()
         await later.value
@@ -463,7 +485,7 @@ struct ArchiveContainerFlowTests {
     @Test("The password prompt does not come for a picture that is not the current one any more")
     func passwordOfOtherPicture() async throws {
         let pictures = ArchiveGate()
-        let (tree, gate, model, _) = try waiting(pictures: pictures)
+        let (tree, gate, model, _) = try await waiting(pictures: pictures)
         defer { try? FileManager.default.removeItem(at: tree.root) }
         gate.open()
         await model.openContainer(ContainerLocation.archive(tree.archiveC, authorizedRoot: tree.parent)!, origin: .user)
@@ -494,7 +516,7 @@ struct ArchiveContainerFlowTests {
                                    trashOperator: f.trash, clipboardPresenter: RevealRecorder())
         gate.close()
         pictures.close()
-        model.openFolder(url: f.a, persistBookmark: false)
+        _ = await model.openFolderAndWait(url: f.a, persistBookmark: false)
         #expect(await waitUntil { pictures.waitingCount == 1 })
         let opening = Task { await model.openContainer(ContainerLocation.archive(f.archive, authorizedRoot: f.a)!, origin: .user) }
         #expect(await waitUntil { model.isOpeningArchive })
@@ -523,7 +545,7 @@ struct ArchiveContainerFlowTests {
                                    trashOperator: f.trash, clipboardPresenter: RevealRecorder())
         gate.close()
         pictures.close()
-        model.openFolder(url: f.a, persistBookmark: false)
+        _ = await model.openFolderAndWait(url: f.a, persistBookmark: false)
         #expect(await waitUntil { pictures.waitingCount == 1 })
         let opening = Task { await model.openContainer(ContainerLocation.archive(f.archive, authorizedRoot: f.a)!, origin: .user) }
         #expect(await waitUntil { model.isOpeningArchive })
@@ -544,7 +566,7 @@ struct ArchiveContainerFlowTests {
 
     @Test("Side buttons follow mouseSideButtonAction (Q18)")
     func sideButtons() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         await model.openContainer(try #require(ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent)), origin: .user)
 
@@ -572,12 +594,13 @@ struct ArchiveContainerFlowTests {
 
     @Test("Cancelling an open Rename prompt on a video still reloads it (O2, T183)")
     func cancelOpenRenameReloadsVideo() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let videoURL = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+        _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
         let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
         model.selectEntry(at: videoIndex)
+        _ = await model.waitForVideoPlayer()
         #expect(model.session.currentEntry?.mediaKind == .video)
         #expect(model.videoController.player != nil)
 
@@ -586,6 +609,7 @@ struct ArchiveContainerFlowTests {
         #expect(model.videoController.player == nil)
 
         model.cancelRename()
+        _ = await model.waitForVideoPlayer()
         #expect(!model.isRenamePresented)
         #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
         #expect(model.videoController.player != nil)
@@ -593,15 +617,16 @@ struct ArchiveContainerFlowTests {
 
     @Test("Cancelling an archive open or failing to open an unreadable folder does not reload a playing video (O10, T183)")
     func closingPromptsDoesNotReloadPlayingVideo() async throws {
-        let (tree, gate, model, _) = try waiting()
+        let (tree, gate, model, _) = try await waiting()
         defer {
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tree.folderD.path)
             try? FileManager.default.removeItem(at: tree.root)
         }
         _ = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
         model.selectEntry(at: videoIndex)
+        _ = await model.waitForVideoPlayer()
         let originalPlayer = try #require(model.videoController.player)
 
         let archiveB = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
@@ -613,7 +638,7 @@ struct ArchiveContainerFlowTests {
         #expect(model.videoController.player === originalPlayer)
 
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: tree.folderD.path)
-        let opened = model.openFolder(url: tree.folderD, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        let opened = await model.openFolderAndWait(url: tree.folderD, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         if opened {
             // Running as root bypasses POSIX 000; skip only the unreadable assertion in that case.
             return
@@ -623,12 +648,13 @@ struct ArchiveContainerFlowTests {
 
     @Test("Failed folder open reloads video when it closed an open Rename prompt (T190)")
     func failedFolderOpenReloadsVideoAfterClosingRename() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let videoURL = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
         model.selectEntry(at: videoIndex)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.player != nil)
 
         model.requestRename()
@@ -636,22 +662,24 @@ struct ArchiveContainerFlowTests {
         #expect(model.videoController.player == nil)
 
         let missingFolder = tree.parent.appendingPathComponent("DoesNotExist")
-        let opened = model.openFolder(url: missingFolder, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        let opened = await model.openFolderAndWait(url: missingFolder, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         #expect(!opened)
         #expect(!model.isRenamePresented)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
         #expect(model.videoController.player != nil)
-        #expect(model.diagnosticMessage == LocalizedStrings.message(for: .sandboxAccessDenied, locale: model.settings.locale))
+        #expect(model.diagnosticMessage == String(format: model.localized("missing.notFound"), missingFolder.lastPathComponent))
     }
 
     @Test("Failed damaged archive open reloads video when it closed an open Rename prompt (T190)")
     func damagedArchiveOpenReloadsVideoAfterClosingRename() async throws {
-        let (tree, gate, model, _) = try waiting(damaged: true)
+        let (tree, gate, model, _) = try await waiting(damaged: true)
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let videoURL = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
         model.selectEntry(at: videoIndex)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.player != nil)
 
         model.requestRename()
@@ -662,6 +690,7 @@ struct ArchiveContainerFlowTests {
         gate.open()
         await model.openContainer(archiveB, origin: .user)
         #expect(!model.isRenamePresented)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
         #expect(model.videoController.player != nil)
         #expect(model.diagnosticMessage == model.localized("error.archiveCorrupt"))
@@ -669,10 +698,10 @@ struct ArchiveContainerFlowTests {
 
     @Test("A cancelled opening does not touch the video that is shown again meanwhile (T190)")
     func cancelledOpeningKeepsPausedVideo() async throws {
-        let (tree, gate, model, _) = try waiting()
+        let (tree, gate, model, _) = try await waiting()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         _ = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         let index = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
         model.selectEntry(at: index)
         model.requestRename()
@@ -681,6 +710,7 @@ struct ArchiveContainerFlowTests {
         #expect(await waitUntil { gate.waitingCount == 1 })
         model.selectEntry(at: index == 0 ? 1 : 0)
         model.selectEntry(at: index)
+        _ = await model.waitForVideoPlayer()
         if model.videoController.isPlaying { model.videoController.togglePlayPause() }
         let player = try #require(model.videoController.player)
         model.cancelArchiveOpening()
@@ -691,11 +721,11 @@ struct ArchiveContainerFlowTests {
 
     @Test("The video stays when Move to Trash is refused, without the question and after it (T190)", arguments: [false, true])
     func refusedTrashKeepsVideo(asks: Bool) async throws {
-        let (tree, gate, model, trash) = try waiting()
+        let (tree, gate, model, trash) = try await waiting()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         gate.open()
         _ = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         model.selectEntry(at: try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" }))
         model.settings.confirmBeforeTrash = asks
         var opening: Task<Void, Never>?
@@ -713,6 +743,7 @@ struct ArchiveContainerFlowTests {
         }
         let message = model.diagnosticMessage
         #expect(message != nil && trash.trashedNames.isEmpty)
+        _ = await model.waitForVideoPlayer()
         #expect(model.session.currentEntry?.id == "clip.mp4" && model.videoController.player != nil)
         model.cancelArchiveOpening()
         gate.open()
@@ -724,10 +755,10 @@ struct ArchiveContainerFlowTests {
     @Test("The video that Rename put away returns when a prompt or a failed opening ends the opening that followed (T190)",
           arguments: EndOfOpening.allCases)
     func videoReturnsAfterEndedOpening(by end: EndOfOpening) async throws {
-        let (tree, gate, model, _) = try waiting()
+        let (tree, gate, model, _) = try await waiting()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         _ = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         model.selectEntry(at: try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" }))
         var opening: Task<Void, Never>?
         if end != .nothingOpening {
@@ -750,9 +781,11 @@ struct ArchiveContainerFlowTests {
             #expect(model.isRenamePresented && model.videoController.player == nil)
             model.cancelRename()
         case .failedFolder:
-            #expect(!model.openFolder(url: tree.parent.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: false,
-                                      authorizedParentRoot: tree.parent))
+            #expect(!(await model.openFolderAndWait(url: tree.parent.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: false,
+                                                    authorizedParentRoot: tree.parent)))
         }
+        #expect(!model.isOpeningArchive)
+        _ = await model.waitForVideoPlayer()
         #expect(!model.isOpeningArchive && model.videoController.player != nil)
         gate.open()
         await opening?.value
@@ -761,12 +794,13 @@ struct ArchiveContainerFlowTests {
 
     @Test("Cancelling a slow archive open or password prompt reloads video when it closed Rename (T190)")
     func cancellingArchiveOpenReloadsVideoAfterClosingRename() async throws {
-        let (tree, gate, model, _) = try waiting()
+        let (tree, gate, model, _) = try await waiting()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let videoURL = try await GalleryFixtureBuilder.writeClip("clip.mp4", in: tree.folderA)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
         model.selectEntry(at: videoIndex)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.player != nil)
 
         // 1. Cancel slow archive open
@@ -781,6 +815,7 @@ struct ArchiveContainerFlowTests {
         gate.open()
         await opening.value
         #expect(!model.isRenamePresented)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
         #expect(model.videoController.player != nil)
 
@@ -794,9 +829,102 @@ struct ArchiveContainerFlowTests {
         #expect(model.isArchivePasswordPresented)
         await model.cancelArchivePasswordAndRestore()
         #expect(!model.isArchivePasswordPresented)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
         #expect(model.videoController.player != nil)
     }
+
+    @Test("InProcessArchiveTransport preserves fileReadFailed and corrupt archive stays decodeFailed (T057)")
+    func inProcessArchiveTransportPreservesReadError() async throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let transport = InProcessArchiveTransport()
+
+        let closedHandle = try FileHandle(forReadingFrom: tree.archiveB)
+        try closedHandle.close()
+        await #expect(throws: ViewerError.fileReadFailed) {
+            _ = try await transport.indexArchive(generationID: 1, fileHandle: closedHandle, maxEntries: 100, sortMode: .windowsCompatible)
+        }
+
+        try GalleryFixtureBuilder.corruptZip().write(to: tree.archiveB)
+        let corruptHandle = try FileHandle(forReadingFrom: tree.archiveB)
+        defer { try? corruptHandle.close() }
+        await #expect(throws: ViewerError.decodeFailed) {
+            _ = try await transport.indexArchive(generationID: 2, fileHandle: corruptHandle, maxEntries: 100, sortMode: .windowsCompatible)
+        }
+    }
+
+    @Test("Encrypted archive entry with wrong generation maps to helperCrashed and never prompts for password (T057)")
+    func encryptedArchiveWrongGenerationDoesNotPromptForPassword() async throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let client = IsolatedDecoderClient { WrongGenerationArchiveTransport() }
+        let context = ViewerAppContext(
+            settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
+            locationAccess: .direct
+        )
+        let model = MacViewerModel(
+            context: context,
+            isolatedDecoderClient: client
+        )
+        let desc = ArchiveEntryDescriptor(
+            id: "secret.png",
+            displayName: "secret.png",
+            localHeaderOffset: 0,
+            compressedSize: 10,
+            uncompressedSize: 10,
+            compressionMethod: 0,
+            generalPurposeFlags: 1,
+            crc32: 0
+        )
+        _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+        model.session = ViewerSession(
+            accessMode: model.session.accessMode,
+            entries: [ImageEntry(id: desc.id, url: tree.archiveC, detectedFormat: nil, fileSizeBytes: 10, archiveDescriptor: desc)],
+            currentIndex: 0
+        )
+        model.scheduleDecode(url: tree.archiveC, isSlideshowAdvance: false)
+        await model.decodeTask?.value
+
+        #expect(!model.isArchivePasswordPresented)
+        #expect(model.diagnosticMessage == LocalizedStrings.message(for: .helperCrashed, locale: model.settings.locale))
+    }
+}
+
+private final class WrongGenerationArchiveTransport: DecoderXPCTransport, @unchecked Sendable {
+    func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata {
+        throw ViewerError.helperUnavailable
+    }
+    func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        throw ViewerError.helperUnavailable
+    }
+    func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        throw ViewerError.helperUnavailable
+    }
+    func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult {
+        throw ViewerError.helperUnavailable
+    }
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        let props: [IOSurfacePropertyKey: Any] = [.width: 8, .height: 8, .pixelFormat: kCVPixelFormatType_32BGRA, .bytesPerElement: 4]
+        let surface = IOSurface(properties: props)!
+        let meta = DecodedFrameMetadata(
+            generationID: generationID &+ 99,
+            format: .png,
+            pixelWidth: 8,
+            pixelHeight: 8,
+            frameCount: 1,
+            fileSizeBytes: 64,
+            exifOrientation: .up,
+            frameDurationSeconds: 0.1,
+            colorSpace: ColorSpacePayload(canonicalName: "kCGColorSpaceSRGB", iccProfileData: nil),
+            declaredPixelFormat: .bgra8
+        )
+        return IsolatedDecodedFrame(surface: surface, metadata: meta)
+    }
+    func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        throw ViewerError.helperUnavailable
+    }
+    func invalidate() async {}
 }
 
 @Suite("017 Gallery key map (T027, Q18)")
@@ -816,7 +944,7 @@ struct BoundaryDisarmTests {
     private func armedAtEndOfB() async throws -> (GalleryFixtureBuilder.SiblingTree, MacViewerModel) {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         let model = GalleryTestModel.make(settingsDir: tree.root)
-        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        _ = await model.openFolderAndWait(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
         await model.openContainer(try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)), origin: .user)
         model.selectEntry(at: 2)
         await model.navigateItem(.next)

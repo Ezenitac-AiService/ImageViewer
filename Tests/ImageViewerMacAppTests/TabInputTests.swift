@@ -15,7 +15,9 @@ struct TabInputTests {
 
     private func browser(_ f: WindowFixture) async throws -> ViewerWindowController {
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         let controller = try #require(f.coordinator.controllers.first)
+        _ = await controller.model.folderOpeningTask?.value
         controller.model.viewMode = .browser
         await controller.model.scanCoordinator.waitUntilIdle()
         return controller
@@ -77,6 +79,7 @@ struct TabInputTests {
         model.openTreeNodeInNewTab(f.files.b, isArchive: false)  // outside the allowed folder
         #expect(names(f) == ["A", "book.cbz", "nested"])
         model.openFavoriteInNewTab(id: UUID())
+        #expect(await waitUntil { model.gallery.notice?.kind == .needsFolderAccess })
         #expect(names(f).count == 3 && model.gallery.notice?.kind == .needsFolderAccess)
         #expect(f.coordinator.front.model === model && model.currentFolderURL?.lastPathComponent == "A")
     }
@@ -154,6 +157,7 @@ struct TabInputTests {
             return canvases(controller.window.contentView)
         }
         c.open([f.files.a])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
         let first = try #require(c.controllers.first)
         #expect(await waitUntil { count(first) == 1 })
         c.newTab()

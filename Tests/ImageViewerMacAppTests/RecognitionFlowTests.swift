@@ -21,7 +21,7 @@ struct RecognitionFlowTests {
     /// A window that shows the first image of folder A.
     private func showing(_ f: SessionFixture) async -> MacViewerModel {
         let model = model(f)
-        model.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: false)
+        _ = await model.openFolderAndWait(url: f.a, persistBookmark: false, acquireSecurityScope: false)
         #expect(await waitUntil { model.currentSurface != nil })
         return model
     }
@@ -160,7 +160,7 @@ struct RecognitionFlowTests {
         case .browser: model.viewMode = .browser
         case .hidden: model.hideTab()
         case .closed: model.endSession()
-        case .otherFolder: model.openFolder(url: f.b, persistBookmark: false, acquireSecurityScope: false)
+        case .otherFolder: _ = await model.openFolderAndWait(url: f.b, persistBookmark: false, acquireSecurityScope: false)
         case .emptiedFolder:
             try FileManager.default.removeItem(at: f.a)
             f.session().publishChange(removed: [f.a], changesContainers: true)
@@ -169,17 +169,84 @@ struct RecognitionFlowTests {
         }
     }
 
+    private final class RecognitionEndTracker: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _endRecognitionsCount = 0
+        private var _endCount = 0
+        var endRecognitionsCount: Int { lock.withLock { _endRecognitionsCount } }
+        var endCount: Int { lock.withLock { _endCount } }
+        func recordEndRecognitions() { lock.withLock { _endRecognitionsCount += 1 } }
+        func recordEnd() { lock.withLock { _endCount += 1 } }
+    }
+
+    private final class TrackingRecognitionTransport: DecoderXPCTransport, @unchecked Sendable {
+        private let base: RecognitionFlowTransport
+        private let tracker: RecognitionEndTracker
+
+        init(base: RecognitionFlowTransport, tracker: RecognitionEndTracker) {
+            self.base = base
+            self.tracker = tracker
+        }
+
+        func recognizeText(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognitionReply {
+            try await base.recognizeText(generationID: generationID, fileHandle: fileHandle, source: source, limits: limits)
+        }
+        func readCodes(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognizedCodesReply {
+            try await base.readCodes(generationID: generationID, fileHandle: fileHandle, source: source, limits: limits)
+        }
+        func endRecognitions() async {
+            tracker.recordEndRecognitions()
+            await base.endRecognitions()
+        }
+        func invalidate() async { await base.invalidate() }
+        func end() async {
+            tracker.recordEnd()
+            await base.end()
+        }
+        func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+            try await base.decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, limits: limits)
+        }
+        func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+            try await base.decodeArchiveEntry(generationID: generationID, fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData, frameIndex: frameIndex, limits: limits)
+        }
+        func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+            try await base.decodeThumbnail(generationID: generationID, fileHandle: fileHandle, maxPixelSize: maxPixelSize, limits: limits)
+        }
+        func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+            try await base.decodeArchiveThumbnail(generationID: generationID, fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData, maxPixelSize: maxPixelSize, limits: limits)
+        }
+        func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata {
+            try await base.inspectMetadata(generationID: generationID, fileHandle: fileHandle, limits: limits)
+        }
+        func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult {
+            try await base.indexArchive(generationID: generationID, fileHandle: fileHandle, maxEntries: maxEntries, sortMode: sortMode)
+        }
+    }
+
     @Test("A running recognition stops when the image is left, and its late answer never appears", arguments: Ending.allCases)
     func leavingWhileRunning(ending: Ending) async throws {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
-        let model = await showing(f)
+        let tracker = RecognitionEndTracker()
+        let desk = self.desk
+        let model = MacViewerModel(
+            context: f.context,
+            isolatedDecoderClient: IsolatedDecoderClient {
+                TrackingRecognitionTransport(base: RecognitionFlowTransport(desk: desk), tracker: tracker)
+            },
+            trashOperator: f.trash,
+            clipboardPresenter: clipboard
+        )
+        _ = await model.openFolderAndWait(url: f.a, persistBookmark: false, acquireSecurityScope: false)
+        #expect(await waitUntil { model.currentSurface != nil })
         await start(model)
         let late = desk.questions[0]
         try await end(model, ending, f)
         #expect(model.recognition == .idle && model.recognitionNotice == nil)
-        #expect(await waitUntil { desk.closed == 1 }, "its connection is closed")
+        #expect(await waitUntil { tracker.endRecognitionsCount == 1 }, "endRecognitions is sent when leaving")
+        #expect(tracker.endCount == 0, "its connection stays open until the helper returns")
         late.answer(.success(.sample("too late")))
+        #expect(await waitUntil { tracker.endCount == 1 }, "its connection is closed after returning")
         try await Task.sleep(for: .milliseconds(40))
         #expect(model.recognition == .idle && model.gallery.notice?.kind != .recognition)
         #expect(!model.endRecognition(), "Esc has nothing to end any more")
@@ -201,7 +268,7 @@ struct RecognitionFlowTests {
         defer { f.cleanUp() }
         for decoded in [true, false] {
             let model = model(f)
-            model.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: false)
+            _ = await model.openFolderAndWait(url: f.a, persistBookmark: false, acquireSecurityScope: false)
             if decoded { #expect(await waitUntil { model.currentSurface != nil }) }
             try await f.openWithoutPicture(place, in: model)
             #expect(model.currentSurface == nil && model.currentImage == nil && model.currentInfo == nil && !model.canRecognize)
@@ -225,7 +292,7 @@ struct RecognitionFlowTests {
         model.recognitionDelays = .init(progress: .seconds(60), preparing: .seconds(90))
         if running { await start(model) } else { await result(model, "text") }
         let (before, picture) = (model.recognition, model.currentSurface?.metadata.generationID)
-        #expect(!model.openFolder(url: f.root.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: false))
+        #expect(!(await model.openFolderAndWait(url: f.root.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: false)))
         let damaged = f.b.appendingPathComponent("damaged.zip")
         try Data("not an archive".utf8).write(to: damaged)
         try Data("text".utf8).write(to: f.a.appendingPathComponent("note.txt"))
@@ -256,14 +323,14 @@ struct RecognitionFlowTests {
             #expect(await waitUntil { model.diagnosticMessage == model.localized("error.archiveCorrupt") })
         }
         await refuseArchive()
-        #expect(model.openFolder(url: empty, persistBookmark: false))
+        #expect(await model.openFolderAndWait(url: empty, persistBookmark: false))
         #expect(model.session.entries.isEmpty && model.diagnosticMessage == nil)
 
         await refuseArchive()
-        #expect(!model.openFolder(url: locked, persistBookmark: false))
+        #expect(!(await model.openFolderAndWait(url: locked, persistBookmark: false)))
         #expect(model.diagnosticMessage != nil && model.currentFolderURL?.lastPathComponent == "empty")
         // An old message is gone after that as well.
-        #expect(model.openFolder(url: empty, persistBookmark: false) && model.diagnosticMessage == nil)
+        #expect((await model.openFolderAndWait(url: empty, persistBookmark: false)) && model.diagnosticMessage == nil)
     }
 
     @Test("Zoom, pan, and rotation keep the result")
@@ -434,7 +501,7 @@ struct RecognitionFlowTests {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
         let model = model(f)
-        if inArchive { model.openArchive(url: try f.zip(["img001.png", "img002.png"])) } else { model.openFolder(url: f.a, persistBookmark: false) }
+        if inArchive { model.openArchive(url: try f.zip(["img001.png", "img002.png"])) } else { _ = await model.openFolderAndWait(url: f.a, persistBookmark: false) }
         #expect(await waitUntil { model.currentSurface != nil && model.canRecognize })
         let gate = ArchiveGate()
         gate.close()
@@ -556,6 +623,7 @@ struct RecognitionFlowTests {
         let delegate = ImageViewerAppDelegate()
         delegate.coordinator = WindowCoordinator(context: f.context, makeModel: { self.model(f) }, makeWindow: { OffscreenWindow() }, frameName: nil)
         delegate.coordinator.open([f.a])
+        #expect(await waitUntil { !delegate.coordinator.hasPendingExternalOpens && delegate.coordinator.controllers.count == 1 })
         let controller = try #require(delegate.coordinator.controllers.first)
         defer { controller.window.close() }
         let (model, window) = (controller.model, controller.window)

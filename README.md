@@ -4,7 +4,7 @@
 
 ![어두운 슬레이트 인디고 배경 위 ImageViewer 앱 아이콘과 가로형 배너](docs/assets/github-banner.png)
 
-`macOS 27.3+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.2`
+`macOS 27.3+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.3`
 
 빠르고 안전하게 사진·만화 압축 파일·동영상을 탐색하는 Apple Silicon macOS 네이티브 뷰어입니다.
 
@@ -72,13 +72,13 @@ open dist/ImageViewer.app
 
 - **외부 의존성 `0개`**: Apple 시스템 프레임워크(`SwiftUI`, `AppKit`, `Metal`, `ImageIO`, `AVFoundation`, `Vision`)만 사용합니다.
 - **네트워크 권한 없음**: 로컬 파일만 처리하며 외부 전송·자동 업데이터가 없습니다.
-- **격리 디코딩**: 외부 이미지·압축 파일은 별도 읽기 전용 XPC 프로세스(`DecoderService.xpc`)에서 처리합니다.
+- **격리 디코딩 및 읽기**: 외부 이미지·압축 파일은 별도 읽기 전용 XPC 프로세스(`DecoderService.xpc`)에서 해석하고, 폴더 목록과 파일 읽기는 쓰기 권한이 없는 별도 XPC 프로세스(`FileReaderService.xpc`)에서 처리합니다.
 
 <details>
 <summary>기술 아키텍처 및 보안 상세</summary>
 
 - **App Sandbox 최소 권한 (`v4.4.0`)**: `user-selected.read-write`는 사용자 명시 요청 작업(휴지통으로 이동, 이름 변경·동일 볼륨 이동·복사, 새 폴더 만들기, Finder 컬러 태그 쓰기)에만 사용하며 영구 삭제와 백그라운드 자동 수정은 금지합니다. `bookmarks.app-scope` 외에 네트워크 권한은 없습니다.
-- **`DecoderService.xpc` 격리**: 독립 최소 샌드박스(`app-sandbox` 단독, `inherit` 없음)로 동작하며 `IOSurface` 제로 CPU 복사, 커널 속성 교차 검증, `15s` 타임아웃, 동일 파일 `0`회 재시도를 적용합니다.
+- **`DecoderService.xpc`·`FileReaderService.xpc` 격리**: 두 프로세스 모두 독립 최소 샌드박스(`app-sandbox` 단독, `inherit` 없음)로 동작합니다. `DecoderService.xpc`는 `IOSurface` 제로 CPU 복사, 커널 속성 교차 검증, `15s` 타임아웃, 동일 파일 `0`회 재시도를 적용하고, `FileReaderService.xpc`는 응답 없는 볼륨의 폴더 읽기를 최대 `30s`로 제한해 앱이 멈추지 않도록 합니다.
 - **`ImageIO` 심층 방어**: 시작 시 `CGImageSourceSetAllowableTypes` 구체적 리프 UTI 1회 고정, `kCGImageSourceShouldCache: false`, 압축 바이트 상한(`512 MB`), 기본 픽셀 상한(`150 MP`), 스크립트/문서 위장 차단(`SVG`, `MVG`, `PDF`, `EPS`, `PS`, `HTML`), 직접 연 이미지·동영상의 심볼릭 링크 거부(`O_NOFOLLOW`)를 적용합니다.
 - **설정 저장소**: 컨테이너 내 `Application Support/ImageViewer/settings.json` (원자적 저장, `64 KB` 상한, 심볼릭 링크 거부).
 

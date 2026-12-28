@@ -1,6 +1,125 @@
 import AppKit
 import Combine
 import ImageViewerCore
+import Synchronization
+
+/// Result of a bounded `itemKind` lookup for an external entry point (`027` T017, C1).
+enum ExternalItemLookup: Sendable {
+    case exists(kind: DiskItemKind, canonicalPath: String)
+    case missing
+    case unknown
+}
+
+/// Checks up to `urls.count` items through `LocationAccess.itemKind`, at most `maxConcurrent` (`8`)
+/// at a time, sharing one `deadline` (`200 ms`). Unanswered or unstarted items stay `.unknown`
+/// and never block the main actor or Swift's shared thread pool (`027` T017, C1, R2).
+func lookUpExternalItems(
+    _ urls: [URL],
+    access: LocationAccess,
+    maxConcurrent: Int = 8,
+    deadline: Duration = .milliseconds(200)
+) async -> [ExternalItemLookup] {
+    guard !urls.isEmpty else { return [] }
+    struct State {
+        var results: [ExternalItemLookup]
+        var nextIndex = 0
+        var inFlight = 0
+        var finished = false
+        var continuation: CheckedContinuation<[ExternalItemLookup], Never>?
+    }
+    let state = Mutex(State(results: Array(repeating: .unknown, count: urls.count)))
+
+    @Sendable func launchNext() {
+        while true {
+            let next: (index: Int, url: URL)? = state.withLock { s in
+                guard !s.finished, s.inFlight < maxConcurrent, s.nextIndex < urls.count else { return nil }
+                let idx = s.nextIndex
+                s.nextIndex += 1
+                s.inFlight += 1
+                return (idx, urls[idx])
+            }
+            guard let (idx, url) = next else { break }
+
+            PlaceAccess.runBookmarkWork {
+                let complete: @Sendable (ExternalItemLookup) -> Void = { lookup in
+                    let cont: CheckedContinuation<[ExternalItemLookup], Never>? = state.withLock { s in
+                        s.results[idx] = lookup
+                        s.inFlight -= 1
+                        if !s.finished, s.inFlight == 0, s.nextIndex == urls.count {
+                            s.finished = true
+                            let c = s.continuation
+                            s.continuation = nil
+                            return c
+                        }
+                        return nil
+                    }
+                    if let cont {
+                        cont.resume(returning: state.withLock { $0.results })
+                    } else {
+                        launchNext()
+                    }
+                }
+
+                let bookmark: Data
+                do {
+                    bookmark = try access.plainBookmark(url)
+                } catch {
+                    let nsError = error as NSError
+                    let isMissing = nsError.domain == NSCocoaErrorDomain
+                        && (nsError.code == NSFileNoSuchFileError || nsError.code == NSFileReadNoSuchFileError)
+                    complete(isMissing ? .missing : .unknown)
+                    return
+                }
+
+                access.itemKind(bookmark, url.path) { result in
+                    switch result {
+                    case .success(let info):
+                        complete(.exists(kind: info.kind, canonicalPath: info.canonicalPath))
+                    case .failure(.notFound):
+                        complete(.missing)
+                    case .failure:
+                        complete(.unknown)
+                    }
+                }
+            }
+        }
+    }
+
+    return await withCheckedContinuation { continuation in
+        state.withLock { s in
+            s.continuation = continuation
+        }
+        launchNext()
+
+        let checkImmediate: CheckedContinuation<[ExternalItemLookup], Never>? = state.withLock { s in
+            if !s.finished, s.inFlight == 0, s.nextIndex == urls.count {
+                s.finished = true
+                let c = s.continuation
+                s.continuation = nil
+                return c
+            }
+            return nil
+        }
+        if let checkImmediate {
+            checkImmediate.resume(returning: state.withLock { $0.results })
+            return
+        }
+
+        Task {
+            try? await Task.sleep(for: deadline)
+            let cont: CheckedContinuation<[ExternalItemLookup], Never>? = state.withLock { s in
+                guard !s.finished else { return nil }
+                s.finished = true
+                let c = s.continuation
+                s.continuation = nil
+                return c
+            }
+            if let cont {
+                cont.resume(returning: state.withLock { $0.results })
+            }
+        }
+    }
+}
 
 /// Opens and tracks the viewer windows (`019` contracts C2 and C3, FR-003).
 @MainActor
@@ -24,8 +143,15 @@ final class WindowCoordinator {
     var pendingDeferredTabs: DeferredTabRestore?
     /// Items from Finder that came before the first restored windows were there.
     var waitingOpens: [[URL]] = []
+    /// Number of in-flight Finder `open(_:)` kind-lookup batches (`027` T017).
+    private var pendingExternalOpens = 0
+    var hasPendingExternalOpens: Bool { pendingExternalOpens > 0 }
+    /// Deferred empty-window creation while a Finder launch waits for its `200 ms` kind lookup (`027` T017).
+    private var wantsEmptyWindowIfNeeded = false
     var hasLaunched = false
     private(set) var reopening: Task<Void, Never>?
+    private var reopenGeneration: UInt64 = 0
+    private var activeReopenNotice: (model: MacViewerModel, openingID: UUID)?
     var notRestoredCount = 0
     /// The tabs closed in this run (FR-008).
     private(set) var closedTabs = ClosedTabStack() {
@@ -69,19 +195,34 @@ final class WindowCoordinator {
     // MARK: Opening
 
     /// Opens every folder and archive in its own window or tab, and the images of one folder in one.
+    /// Looks up item kinds through `PlaceReader` (at most `8` at a time, `200 ms` total) before
+    /// deduplicating and opening (`027` T017, C1, R2).
     func open(_ urls: [URL]) {
         restoreSavedWindows()  // what the user opens now comes to the front of it
         if restoring?.isInFirstStep == true { return waitingOpens.append(urls) }
-        let targets = Self.targets(in: urls)
-        for url in targets.prefix(Self.maxItemsPerRequest) {
-            let opensTab = context.settings.settings.finderOpenTarget == .newTab
-            let model = opensTab ? openTab(nil)?.model : openWindow()
-            model?.wasOpenedByMacOS = true
-            model?.openSelectedURL(url, acquireSecurityScope: true)
-        }
-        let left = targets.count - Self.maxItemsPerRequest
-        if left > 0, let model = front.model {
-            model.gallery.post(.openLimit, .openLimit(Self.maxItemsPerRequest, left: left))
+        let fileURLs = urls.filter(\.isFileURL)
+        guard !fileURLs.isEmpty else { return }
+        pendingExternalOpens += 1
+        let access = context.locations.access
+        Task { @MainActor [weak self] in
+            let resolved = await Self.resolveTargets(in: fileURLs, access: access)
+            guard let self else { return }
+            self.pendingExternalOpens -= 1
+            for target in resolved.prefix(Self.maxItemsPerRequest) {
+                let opensTab = self.context.settings.settings.finderOpenTarget == .newTab
+                let model = opensTab ? self.openTab(nil)?.model : self.openWindow()
+                model?.wasOpenedByMacOS = true
+                model?.openResolvedURL(target.url, kind: target.kind, acquireSecurityScope: true)
+            }
+            let left = resolved.count - Self.maxItemsPerRequest
+            if left > 0, let model = self.front.model {
+                model.gallery.post(.openLimit, .openLimit(Self.maxItemsPerRequest, left: left))
+            }
+            if self.wantsEmptyWindowIfNeeded, self.pendingExternalOpens == 0,
+               self.controllers.isEmpty, self.restoring == nil {
+                self.wantsEmptyWindowIfNeeded = false
+                self.openWindow()
+            }
         }
     }
 
@@ -91,18 +232,64 @@ final class WindowCoordinator {
     }
 
     func openEmptyWindowIfNeeded() {
-        if controllers.isEmpty, restoring == nil { openWindow() }
+        guard controllers.isEmpty, restoring == nil else { return }
+        if pendingExternalOpens > 0 {
+            wantsEmptyWindowIfNeeded = true
+            return
+        }
+        openWindow()
+    }
+
+    struct ResolvedTarget: Sendable {
+        let url: URL
+        let kind: DiskItemKind
+    }
+
+    /// Deduplicates `urls` using canonical paths from `LocationAccess.itemKind` (at most `8` at a time,
+    /// `200 ms` total), falling back to the extension and the path as given when unanswered (`027` T017, R2, FR-005).
+    static func resolveTargets(in urls: [URL], access: LocationAccess) async -> [ResolvedTarget] {
+        let fileURLs = urls.filter(\.isFileURL)
+        let lookups = await lookUpExternalItems(fileURLs, access: access)
+        var seen = Set<String>()
+        var targets: [ResolvedTarget] = []
+        for (url, lookup) in zip(fileURLs, lookups) {
+            let kind: DiskItemKind
+            let pathForKey: String
+            switch lookup {
+            case .exists(let foundKind, let canonicalPath):
+                kind = foundKind
+                pathForKey = canonicalPath
+            case .missing, .unknown:
+                kind = MacViewerModel.fallbackItemKind(for: url)
+                pathForKey = url.path
+            }
+            let isContainer = kind == .folder || kind == .archive
+            let key: String
+            if isContainer {
+                key = "container:" + ContainerLocation.normalizeCanonicalPath(pathForKey)
+            } else {
+                let parentPath = URL(filePath: pathForKey, directoryHint: .notDirectory).deletingLastPathComponent().path
+                key = "files:" + ContainerLocation.normalizeCanonicalPath(parentPath)
+            }
+            if seen.insert(key).inserted {
+                targets.append(ResolvedTarget(url: url, kind: kind))
+            }
+        }
+        return targets
     }
 
     static func targets(in urls: [URL]) -> [URL] {
         var seen = Set<String>()
         return urls.filter { url in
             guard url.isFileURL else { return false }
-            var isFolder: ObjCBool = false
-            let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder)
-            let isContainer = (exists && isFolder.boolValue) || DirectoryEnumerator.archiveExtensions.contains(url.pathExtension.lowercased())
-            let key = isContainer ? "container:" + url.standardizedFileURL.path
-                : "files:" + url.deletingLastPathComponent().standardizedFileURL.path
+            let kind = MacViewerModel.fallbackItemKind(for: url)
+            let isContainer = kind == .folder || kind == .archive
+            let key: String
+            if isContainer {
+                key = "container:" + ContainerLocation.normalizeCanonicalPath(url.path)
+            } else {
+                key = "files:" + ContainerLocation.normalizeCanonicalPath(url.deletingLastPathComponent().path)
+            }
             return seen.insert(key).inserted
         }
     }
@@ -139,8 +326,14 @@ final class WindowCoordinator {
             // Each one goes right behind this tab, so the last one first keeps their order.
             for place in places.reversed() { openBackgroundTab(place, behind: controller) }
         }
-        controller.onBeforePerformClose = { [weak self] in self?.preparePerformClose($0) }
-        controller.onBeforeWholeWindowCloses = { [weak self] in self?.giveUpWaitingTabs(of: $0) }
+        controller.onBeforePerformClose = { [weak self] in
+            self?.clearReopenNotice(on: [$0])
+            self?.preparePerformClose($0)
+        }
+        controller.onBeforeWholeWindowCloses = { [weak self] in
+            self?.clearReopenNotice(on: $0)
+            self?.giveUpWaitingTabs(of: $0)
+        }
         controller.onStaysOpen = { [weak self] in self?.endLaunchIfRestored() }
         controller.onBeforeAllWindowsClose = { [weak self] in self?.giveUpAllWaiting() }
         controller.onClose = { [weak self] in self?.didClose($0, record: $1) }
@@ -210,23 +403,122 @@ final class WindowCoordinator {
     func reopenClosedTab() {
         guard front.allowsTabCommands else { return }
         let before = reopening
+        let generation = reopenGeneration
         reopening = Task { [weak self] in
             await before?.value
-            await self?.reopenNewestClosedTab()
+            guard let self, self.reopenGeneration == generation else { return }
+            await self.reopenNewestClosedTab(generation: generation)
         }
     }
 
-    private func reopenNewestClosedTab() async {
-        guard front.allowsTabCommands, let record = closedTabs.takeNewest() else { return }
-        switch await context.locations.answer(for: record, connectsVolume: true, within: LocationChecks.shownLimit) {
+    private func clearReopenNotice(on closingControllers: [ViewerWindowController]) {
+        guard let active = activeReopenNotice,
+              closingControllers.contains(where: { $0.model === active.model }) else { return }
+        activeReopenNotice = nil
+        if active.model.archiveOpening?.id == active.openingID {
+            active.model.archiveOpening = nil
+        }
+    }
+
+    private func clearActiveReopenNotice(openingID: UUID) {
+        guard let active = activeReopenNotice, active.openingID == openingID else { return }
+        activeReopenNotice = nil
+        if active.model.archiveOpening?.id == openingID {
+            active.model.archiveOpening = nil
+        }
+    }
+
+    private func reopenNewestClosedTab(generation: UInt64) async {
+        guard front.allowsTabCommands, let entry = closedTabs.newestEntry else { return }
+        let entryID = entry.id
+        let record = entry.record
+        let openingID = UUID()
+        let name = LogRedactor.sanitize(record.url.lastPathComponent)
+
+        @MainActor
+        final class ReopenCancelState {
+            var isCancelled = false
+            var wake: (() -> Void)?
+        }
+        let cancelState = ReopenCancelState()
+
+        let noticeTask = Task { @MainActor [weak self] in
+            try? await MacViewerModel.openingNoticeClock.sleep(LocationChecks.announcedAfter)
+            guard !Task.isCancelled, !cancelState.isCancelled, let self,
+                  self.reopenGeneration == generation,
+                  let noticeModel = self.front.model,
+                  noticeModel.archiveOpening == nil else { return }
+            let opening = PlaceOpening(
+                id: openingID,
+                name: name,
+                kind: .search,
+                startedAt: MacViewerModel.openingNoticeClock.now(),
+                watch: FileWatch(path: FolderChange.path(of: record.url)),
+                isNoticeVisible: true,
+                isWaitingAnnouncementPending: noticeModel.isTabHidden,
+                cancelWait: { [weak self, weak noticeModel] in
+                    // Defer by one turn so a direct `window.close()` (which calls `endSession()` synchronously
+                    // before `didClose`) is distinguished from clicking Cancel (`027` T021).
+                    Task { @MainActor in
+                        guard let self, !cancelState.isCancelled,
+                              let noticeModel,
+                              self.controllers.contains(where: { $0.model === noticeModel }),
+                              noticeModel.archiveOpening == nil,
+                              !noticeModel.hasOpenPrompt else { return }
+                        cancelState.isCancelled = true
+                        self.reopenGeneration &+= 1
+                        self.clearActiveReopenNotice(openingID: openingID)
+                        cancelState.wake?()
+                    }
+                }
+            )
+            noticeModel.archiveOpening = opening
+            self.activeReopenNotice = (model: noticeModel, openingID: openingID)
+            if !noticeModel.isTabHidden, let text = noticeModel.archiveOpeningNotice {
+                noticeModel.gallery.announce(text, .low)
+            }
+        }
+
+        let answer: LocationChecks.Answer? = await withCheckedContinuation { continuation in
+            let resolved = Mutex<Bool>(false)
+            let finish: @Sendable (LocationChecks.Answer?) -> Void = { value in
+                let shouldResume = resolved.withLock { done -> Bool in
+                    guard !done else { return false }
+                    done = true
+                    return true
+                }
+                if shouldResume { continuation.resume(returning: value) }
+            }
+            cancelState.wake = { finish(nil) }
+            Task { @MainActor [weak self] in
+                guard let self else { finish(nil); return }
+                let result = await self.context.locations.answer(
+                    for: record,
+                    connectsVolume: true,
+                    within: LocationChecks.shownLimit
+                )
+                finish(result)
+            }
+        }
+
+        noticeTask.cancel()
+        clearActiveReopenNotice(openingID: openingID)
+
+        guard let answer, !cancelState.isCancelled, reopenGeneration == generation else {
+            return
+        }
+
+        switch answer {
         case .available(let place):
             // A prompt may have opened meanwhile.
-            guard front.allowsTabCommands else { return closedTabs.push(record) }
+            guard front.allowsTabCommands else { return }
+            closedTabs.remove(id: entryID)
             openTab(place)
         case .missing(let reason, _):
+            closedTabs.remove(id: entryID)
             if reason == .noAnswer { closedTabs.keepAsOldest(record) }
             let model = front.model ?? openWindow()
-            model.gallery.post(.closedTabUnavailable, .key(reason.textKey, name: LogRedactor.sanitize(record.url.lastPathComponent)))
+            model.gallery.post(.closedTabUnavailable, .key(reason.textKey, name: name))
         }
     }
 
