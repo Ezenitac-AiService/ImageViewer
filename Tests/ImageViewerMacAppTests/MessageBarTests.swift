@@ -401,6 +401,7 @@ struct MessageBarTests {
         let index = try #require(model.session.entries.firstIndex { $0.mediaKind == .video })
         try #require(index == 1)
         if userOpens { model.selectEntry(at: index) } else { model.nextImage(isSlideshowAdvance: true) }
+        #expect(await waitUntil { !model.videoController.isChecking })
         #expect(model.session.currentEntry?.mediaKind == .video && model.diagnosticMessage == (userOpens ? nil : message))
         model.endSession()
     }
