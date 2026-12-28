@@ -186,6 +186,11 @@ public final class PlaceReader: Sendable {
     public let volumes: MountedVolumes
     private let clock: Clock
     private let state = Mutex<State>(State())
+    private let workerPool = PlaceWorkerPool(
+        name: "PlaceReader",
+        maxWorkers: 4,
+        qualityOfService: .userInitiated
+    )
 
     init(
         access: LocationAccess = LocationAccess(),
@@ -196,9 +201,9 @@ public final class PlaceReader: Sendable {
         self.volumes = volumes
         self.clock = clock
         let table = self.volumes
-        Thread {
+        workerPool.submit {
             table.refresh()
-        }.start()
+        }
     }
 
     // MARK: - Helper standing-file bounds (027 R7, data-model)
@@ -598,9 +603,9 @@ public final class PlaceReader: Sendable {
                 let finish: @Sendable () -> Void = { [weak self] in
                     self?.completeActiveReading(id: id)
                 }
-                Thread {
+                self.workerPool.submit {
                     run(finish)
-                }.start()
+                }
             }
 
             if canStartLocked(s, volumeKey: volumeKey, isStartupDisk: isStartupDisk, folderPath: folderPath, readingClass: readingClass) {

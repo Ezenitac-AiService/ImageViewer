@@ -147,6 +147,7 @@ struct PlaceAccessTests {
         }
 
         #expect(weakPlaceAccess == nil)
+        #expect(await waitUntil { ended.withLock { $0 } == 1 && stopped.withLock { $0 } == 1 })
         #expect(ended.withLock { $0 } == 1)
         #expect(stopped.withLock { $0 } == 1)
     }

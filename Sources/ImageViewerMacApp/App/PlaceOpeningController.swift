@@ -629,7 +629,7 @@ extension MacViewerModel {
         let bookmarkRoot = authorizedRoot ?? url
         let store = bookmarkStore
         let archivePlaceAccess: PlaceAccess? = await withCheckedContinuation { continuation in
-            let thread = Thread {
+            PlaceAccess.runBookmarkWork {
                 guard let plain = try? readerAccess.plainBookmark(bookmarkRoot) else {
                     continuation.resume(returning: nil)
                     return
@@ -640,9 +640,6 @@ extension MacViewerModel {
                     continuation.resume(returning: built)
                 }
             }
-            thread.name = "Archive canonical path"
-            thread.qualityOfService = .userInitiated
-            thread.start()
         }
         guard archiveOpening?.id == id else { return .givenUp }
         let index: ArchiveIndexResult

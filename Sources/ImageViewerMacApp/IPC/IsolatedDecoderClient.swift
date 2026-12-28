@@ -610,6 +610,7 @@ public actor IsolatedDecoderClient {
         let canonicalFile: URL
         let isInteractive: Bool
         let isDecodeFrame: Bool
+        let isInspectMetadata: Bool
         let opensByUser: Bool
         let placeKey: String?
         let execute: @Sendable (DecoderXPCTransport, OpenedInput) async throws -> any Sendable
@@ -632,6 +633,7 @@ public actor IsolatedDecoderClient {
             canonicalFile: URL,
             isInteractive: Bool,
             isDecodeFrame: Bool,
+            isInspectMetadata: Bool,
             opensByUser: Bool,
             placeKey: String?,
             input: OpenedInput,
@@ -645,6 +647,7 @@ public actor IsolatedDecoderClient {
             self.canonicalFile = canonicalFile
             self.isInteractive = isInteractive
             self.isDecodeFrame = isDecodeFrame
+            self.isInspectMetadata = isInspectMetadata
             self.opensByUser = opensByUser
             self.placeKey = placeKey
             self.input = input
@@ -672,10 +675,14 @@ public actor IsolatedDecoderClient {
         let id: UInt64
         let transport: DecoderXPCTransport
         var active: QueuedCall?
+        /// Metadata-only `inspectMetadata` calls may run concurrently on the same slot (`T110`).
+        var activeMetadataCalls: [UInt64: QueuedCall] = [:]
         var waiting: [QueuedCall] = []
         var retired = false
         var hasEndedForRotation = false
         var isInvalidated = false
+
+        var hasActiveCalls: Bool { active != nil || !activeMetadataCalls.isEmpty }
 
         init(id: UInt64, transport: DecoderXPCTransport) {
             self.id = id
@@ -779,6 +786,12 @@ public actor IsolatedDecoderClient {
         return frame
     }
 
+    /// Slightly leads the standing timer on multi-hundred-millisecond delays so that
+    /// rotation + reopening the next file + sending it still completes within `standingDelay` (`027` C5).
+    private var effectiveStandingSleep: Duration {
+        standingDelay >= .milliseconds(500) ? standingDelay - .milliseconds(80) : standingDelay
+    }
+
     /// Metadata only (no pixels): used for the EXIF capture date sort (`017`, R7, contract C6).
     public func inspectMetadata(url: URL, generationID: UInt64, limits: ResourceLimits = .default) async throws -> DecodedFrameMetadata {
         let file = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.path), isDirectory: false)
@@ -787,6 +800,7 @@ public actor IsolatedDecoderClient {
             canonicalFile: file,
             isInteractive: false,
             isDecodeFrame: false,
+            isInspectMetadata: true,
             opensByUser: false
         ) { transport, input in
             try await transport.inspectMetadata(generationID: generationID, fileHandle: input.handle, limits: limits)
@@ -1130,6 +1144,14 @@ public actor IsolatedDecoderClient {
                 if active.standingElapsed {
                     placeReader?.markHelperFileAbandoned(id: active.standingID, for: active.url, placeKey: active.placeKey)
                 }
+            }
+            for metaCall in current.activeMetadataCalls.values {
+                metaCall.isAbandoned = true
+                if metaCall.standingElapsed {
+                    placeReader?.markHelperFileAbandoned(id: metaCall.standingID, for: metaCall.url, placeKey: metaCall.placeKey)
+                }
+            }
+            if current.hasActiveCalls {
                 retiringSlots.append(current)
                 slotsToInvalidate = []
             } else {
@@ -1141,7 +1163,7 @@ public actor IsolatedDecoderClient {
 
         var extraInvalidate: [ConnectionSlot] = []
         retiringSlots.removeAll { slot in
-            if slot.active == nil {
+            if !slot.hasActiveCalls {
                 extraInvalidate.append(slot)
                 return true
             }
@@ -1184,6 +1206,7 @@ public actor IsolatedDecoderClient {
         canonicalFile: URL,
         isInteractive: Bool,
         isDecodeFrame: Bool,
+        isInspectMetadata: Bool = false,
         opensByUser: Bool,
         operation: @escaping @Sendable (DecoderXPCTransport, OpenedInput) async throws -> T
     ) async throws -> T {
@@ -1212,6 +1235,7 @@ public actor IsolatedDecoderClient {
                     canonicalFile: canonicalFile,
                     isInteractive: isInteractive,
                     isDecodeFrame: isDecodeFrame,
+                    isInspectMetadata: isInspectMetadata,
                     opensByUser: opensByUser,
                     placeKey: placeKey,
                     input: input,
@@ -1251,6 +1275,10 @@ public actor IsolatedDecoderClient {
         }
 
         if let slot = activeSlot {
+            if call.isInspectMetadata {
+                startMetadataCall(call, on: slot)
+                return
+            }
             slot.waiting.append(call)
             if slot.active == nil {
                 pump(slot)
@@ -1267,8 +1295,61 @@ public actor IsolatedDecoderClient {
 
         let slot = spawnSlot()
         activeSlot = slot
-        slot.waiting.append(call)
-        pump(slot)
+        if call.isInspectMetadata {
+            startMetadataCall(call, on: slot)
+        } else {
+            slot.waiting.append(call)
+            pump(slot)
+        }
+    }
+
+    private func startMetadataCall(_ call: QueuedCall, on slot: ConnectionSlot) {
+        guard !slot.retired, !slot.isInvalidated else { return }
+        if call.isAbandoned {
+            call.releaseInput()
+            call.finish(.failure(CancellationError()))
+            return
+        }
+        if let reader = placeReader, !reader.canSendToHelper(for: call.url) {
+            call.releaseInput()
+            call.finish(.failure(ViewerError.fileReadFailed))
+            return
+        }
+        guard let input = call.input else {
+            call.finish(.failure(ViewerError.fileReadFailed))
+            return
+        }
+
+        slot.activeMetadataCalls[call.id] = call
+        call.startClock = ContinuousClock.now
+
+        let standingSleep = self.effectiveStandingSleep
+        let timeoutDuration = self.timeoutDuration
+        let callID = call.id
+        let slotID = slot.id
+
+        call.standingTimer = Task { [weak self] in
+            try? await Task.sleep(for: standingSleep)
+            guard !Task.isCancelled else { return }
+            await self?.onStandingDelayElapsed(callID: callID, slotID: slotID)
+        }
+
+        call.timeoutTimer = Task { [weak self] in
+            try? await Task.sleep(for: timeoutDuration)
+            guard !Task.isCancelled else { return }
+            await self?.onRequestTimedOut(callID: callID, slotID: slotID)
+        }
+
+        let transport = slot.transport
+        Task.detached { [weak self] in
+            let result: Result<any Sendable, Error>
+            do {
+                result = .success(try await call.execute(transport, input))
+            } catch {
+                result = .failure(error)
+            }
+            await self?.onActiveCallFinished(callID: callID, slotID: slotID, result: result)
+        }
     }
 
     private func spawnSlot() -> ConnectionSlot {
@@ -1307,13 +1388,13 @@ public actor IsolatedDecoderClient {
                 healthState = .decoding(generationID: call.id)
             }
 
-            let standingDelay = self.standingDelay
+            let standingSleep = self.effectiveStandingSleep
             let timeoutDuration = self.timeoutDuration
             let callID = call.id
             let slotID = slot.id
 
             call.standingTimer = Task { [weak self] in
-                try? await Task.sleep(for: standingDelay)
+                try? await Task.sleep(for: standingSleep)
                 guard !Task.isCancelled else { return }
                 await self?.onStandingDelayElapsed(callID: callID, slotID: slotID)
             }
@@ -1343,6 +1424,11 @@ public actor IsolatedDecoderClient {
         return retiringSlots.first { $0.id == id }
     }
 
+    private func activeCall(id callID: UInt64, in slot: ConnectionSlot) -> QueuedCall? {
+        if let active = slot.active, active.id == callID { return active }
+        return slot.activeMetadataCalls[callID]
+    }
+
     private func markCallerCancelled(callID: UInt64) {
         if let slot = activeSlot {
             if let idx = slot.waiting.firstIndex(where: { $0.id == callID }) {
@@ -1364,9 +1450,17 @@ public actor IsolatedDecoderClient {
                 }
                 return
             }
+            if let metaCall = slot.activeMetadataCalls[callID] {
+                metaCall.isAbandoned = true
+                metaCall.wasCallerCancelled = true
+                if metaCall.standingElapsed {
+                    placeReader?.markHelperFileAbandoned(id: metaCall.standingID, for: metaCall.url, placeKey: metaCall.placeKey)
+                }
+                return
+            }
         }
         for slot in retiringSlots {
-            if let active = slot.active, active.id == callID {
+            if let active = activeCall(id: callID, in: slot) {
                 active.isAbandoned = true
                 active.wasCallerCancelled = true
                 if active.standingElapsed {
@@ -1378,7 +1472,7 @@ public actor IsolatedDecoderClient {
     }
 
     private func onStandingDelayElapsed(callID: UInt64, slotID: UInt64) {
-        guard let slot = findSlot(id: slotID), let call = slot.active, call.id == callID else { return }
+        guard let slot = findSlot(id: slotID), let call = activeCall(id: callID, in: slot) else { return }
         call.standingElapsed = true
         placeReader?.markHelperFileGlobal(id: call.standingID, for: call.url, placeKey: call.placeKey)
         if call.isAbandoned {
@@ -1390,10 +1484,12 @@ public actor IsolatedDecoderClient {
     }
 
     private func onRequestTimedOut(callID: UInt64, slotID: UInt64) {
-        guard let slot = findSlot(id: slotID), let call = slot.active, call.id == callID, !call.isFinished else { return }
+        guard let slot = findSlot(id: slotID), let call = activeCall(id: callID, in: slot), !call.isFinished else { return }
 
         call.isAbandoned = true
-        slot.hasEndedForRotation = true
+        if !call.isInspectMetadata {
+            slot.hasEndedForRotation = true
+        }
         if call.standingElapsed {
             placeReader?.markHelperFileAbandoned(id: call.standingID, for: call.url, placeKey: call.placeKey)
         }
@@ -1417,7 +1513,17 @@ public actor IsolatedDecoderClient {
     }
 
     private func onActiveCallFinished(callID: UInt64, slotID: UInt64, result: Result<any Sendable, Error>) async {
-        guard let slot = findSlot(id: slotID), let call = slot.active, call.id == callID else { return }
+        guard let slot = findSlot(id: slotID) else { return }
+        let call: QueuedCall
+        if let active = slot.active, active.id == callID {
+            call = active
+            slot.active = nil
+            slot.hasEndedForRotation = true
+        } else if let metaCall = slot.activeMetadataCalls.removeValue(forKey: callID) {
+            call = metaCall
+        } else {
+            return
+        }
 
         call.standingTimer?.cancel()
         call.standingTimer = nil
@@ -1425,9 +1531,6 @@ public actor IsolatedDecoderClient {
         call.timeoutTimer = nil
         placeReader?.clearHelperFileStanding(id: call.standingID, for: call.url)
         call.releaseInput()
-
-        slot.active = nil
-        slot.hasEndedForRotation = true
 
         let isCrash: Bool = {
             if case .failure(let error) = result {
@@ -1502,11 +1605,13 @@ public actor IsolatedDecoderClient {
             if activeSlot === slot { activeSlot = nil }
             retiringSlots.removeAll { $0 === slot }
         } else if slot.retired {
-            if !slot.isInvalidated {
-                slot.isInvalidated = true
-                await slot.transport.invalidate()
+            if !slot.hasActiveCalls {
+                if !slot.isInvalidated {
+                    slot.isInvalidated = true
+                    await slot.transport.invalidate()
+                }
+                retiringSlots.removeAll { $0 === slot }
             }
-            retiringSlots.removeAll { $0 === slot }
         } else {
             pump(slot)
         }
@@ -1598,13 +1703,13 @@ public actor IsolatedDecoderClient {
             bookmark = provided
         } else {
             bookmark = try await withCheckedThrowingContinuation { continuation in
-                Thread {
+                PlaceAccess.runBookmarkWork {
                     do {
                         continuation.resume(returning: try reader.access.plainBookmark(url))
                     } catch {
                         continuation.resume(throwing: ViewerError.fileReadFailed)
                     }
-                }.start()
+                }
             }
         }
 
