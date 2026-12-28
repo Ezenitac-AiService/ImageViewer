@@ -146,17 +146,6 @@ public final class ContainerScanCoordinator: ObservableObject {
         durationEpoch += 1
     }
 
-    /// Lists `folder`'s direct containers synchronously, then fills previews in the background.
-    public func scan(folder: URL, sortMode: NaturalSortMode, previewStyle: FolderPreviewStyle) {
-        if folder != self.folder {
-            reset()
-            self.folder = folder
-        }
-        previewRule = (sortMode, previewStyle)
-        listingsStarted += 1
-        apply(Self.list(folder, scanner: scanner, sortMode: sortMode, previewStyle: previewStyle), number: listingsStarted)
-    }
-
     /// Accepts container cards and media info already read by `PlaceReader`, showing the folder
     /// immediately before loading subfolder preview URLs and thumbnails in the background (`027` T014).
     func applyReading(
@@ -166,23 +155,53 @@ public final class ContainerScanCoordinator: ObservableObject {
         sortMode: NaturalSortMode,
         previewStyle: FolderPreviewStyle
     ) {
+        let prepared = Self.prepareReading(folder: folder, cards: cards, entries: entries)
+        applyPreparedReading(
+            folder: folder,
+            containers: prepared.containers,
+            mediaInfo: prepared.mediaInfo,
+            sortMode: sortMode,
+            previewStyle: previewStyle
+        )
+    }
+
+    struct PreparedReading: Sendable {
+        let containers: [BrowserItem]
+        let mediaInfo: [String: BrowserItem]
+    }
+
+    /// Maps raw `DiskReadingItem` arrays into `BrowserItem`s off the main actor.
+    nonisolated static func prepareReading(
+        folder: URL,
+        cards: [DiskReadingItem],
+        entries: [DiskReadingItem]
+    ) -> PreparedReading {
+        let containerItems = cards.compactMap { browserItem(from: $0, in: folder) }
+        var mediaMap: [String: BrowserItem] = [:]
+        mediaMap.reserveCapacity(entries.count)
+        for item in entries where !item.id.contains("/") {
+            if let mapped = browserItem(from: item, in: folder) {
+                mediaMap[mapped.id] = mapped
+            }
+        }
+        return PreparedReading(containers: containerItems, mediaInfo: mediaMap)
+    }
+
+    func applyPreparedReading(
+        folder: URL,
+        containers: [BrowserItem],
+        mediaInfo: [String: BrowserItem],
+        sortMode: NaturalSortMode,
+        previewStyle: FolderPreviewStyle
+    ) {
         if folder != self.folder {
             reset()
             self.folder = folder
         }
         previewRule = (sortMode, previewStyle)
         listingsStarted += 1
-        let number = listingsStarted
-        let containerItems = cards.compactMap { Self.browserItem(from: $0, in: folder) }
-        var mediaMap: [String: BrowserItem] = [:]
-        mediaMap.reserveCapacity(entries.count)
-        for item in entries where !item.id.contains("/") {
-            if let mapped = Self.browserItem(from: item, in: folder) {
-                mediaMap[mapped.id] = mapped
-            }
-        }
-        let listing = Listing(containers: containerItems, mediaInfo: mediaMap, previewURLs: [:], entries: nil)
-        apply(listing, number: number, loadPreviewsInBackground: previewStyle != .icon)
+        let listing = Listing(containers: containers, mediaInfo: mediaInfo, previewURLs: [:], entries: nil)
+        apply(listing, number: listingsStarted, loadPreviewsInBackground: previewStyle != .icon)
     }
 
     private nonisolated static func browserItem(from item: DiskReadingItem, in folder: URL) -> BrowserItem? {
