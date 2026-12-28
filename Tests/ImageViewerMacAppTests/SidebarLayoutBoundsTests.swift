@@ -48,17 +48,19 @@ struct SidebarLayoutBoundsTests {
     }
 
     @Test("Lazy expansion lists only non-symlink folders and archive leaves, natural order, rooted at the authorized root")
-    func lazyTree() throws {
+    func lazyTree() async throws {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         try GalleryFixtureBuilder.writeImage("loose.png", in: tree.parent)
-        let model = FolderTreeModel()
+        let model = FolderTreeModel(placeReader: PlaceReader(access: LocationAccess.direct, volumes: MountedVolumes()))
         model.setRoot(tree.parent, sortMode: .windowsCompatible)
+        #expect(await waitUntil { model.isExpanded(tree.parent) })
         #expect(model.root?.path == ContainerLocation.canonicalize(tree.parent).path)
         let top = model.children[ContainerLocation.canonicalize(tree.parent).path] ?? []
         #expect(top.map(\.name) == ["A", "B.zip", "C.cbz", "D", "E.zip", "F"])
         #expect(model.children.count == 1)  // nothing below loads until expanded
         model.toggle(tree.folderA, sortMode: .windowsCompatible)
+        #expect(await waitUntil { model.isExpanded(tree.folderA) })
         #expect(model.expanded.contains(ContainerLocation.canonicalize(tree.folderA).path))
         #expect((model.children[ContainerLocation.canonicalize(tree.folderA).path] ?? []).isEmpty)
         // Never lists outside the root.
@@ -66,16 +68,16 @@ struct SidebarLayoutBoundsTests {
     }
 
     @Test("Choosing a folder shows its subfolders and never folds the tree above it (018 T110)")
-    func expansion() throws {
+    func expansion() async throws {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         try GalleryFixtureBuilder.makeFolder("inner", in: tree.folderA)
-        let model = FolderTreeModel()
+        let model = FolderTreeModel(placeReader: PlaceReader(access: LocationAccess.direct, volumes: MountedVolumes()))
         model.setRoot(tree.parent, sortMode: .windowsCompatible)
-        #expect(model.isExpanded(tree.parent))  // the root starts open
+        #expect(await waitUntil { model.isExpanded(tree.parent) })  // the root starts open
         #expect(!model.isExpanded(tree.folderA))
         model.expand(tree.folderA, sortMode: .windowsCompatible)
-        #expect(model.isExpanded(tree.folderA))
+        #expect(await waitUntil { model.isExpanded(tree.folderA) })
         #expect(model.isExpanded(tree.parent))
         #expect(model.children[ContainerLocation.canonicalize(tree.folderA).path]?.map(\.name) == ["inner"])
         // Choosing it again keeps it open; only the arrow folds.
@@ -94,10 +96,12 @@ struct SidebarLayoutBoundsTests {
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let gone = try GalleryFixtureBuilder.makeFolder("gone", in: tree.parent)
         _ = try GalleryFixtureBuilder.makeFolder("inner", in: gone)
-        let model = FolderTreeModel()
+        let model = FolderTreeModel(placeReader: PlaceReader(access: LocationAccess.direct, volumes: MountedVolumes()))
         model.setRoot(tree.parent, sortMode: .windowsCompatible)
+        #expect(await waitUntil { model.isExpanded(tree.parent) })
         model.expand(tree.folderA, sortMode: .windowsCompatible)
         model.expand(gone, sortMode: .windowsCompatible)
+        #expect(await waitUntil { model.isExpanded(tree.folderA) && model.isExpanded(gone) })
         func names(_ folder: URL) -> [String] {
             (model.children[ContainerLocation.canonicalize(folder).path] ?? []).map(\.name)
         }
