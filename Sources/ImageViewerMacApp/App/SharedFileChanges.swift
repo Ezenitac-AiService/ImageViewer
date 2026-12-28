@@ -71,7 +71,7 @@ struct CanonicalPaths {
 
     mutating func path(ofPath path: String) -> String {
         guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else {
-            return ContainerLocation.canonicalize(URL(fileURLWithPath: path, isDirectory: false)).path
+            return ContainerLocation.normalizeCanonicalPath(path)
         }
         let folder = path[..<slash]
         if folder != last.folder {
@@ -120,7 +120,7 @@ struct WatchedFiles: Sendable {
         var next = 0
         for card in cards where next < ids.count && card.id == ids[next] {
             if watches[next].isPresent,
-               card.url.path == paths[next] || ContainerLocation.canonicalize(card.url).path == watches[next].path {
+               card.url.path == paths[next] || ContainerLocation.normalizeCanonicalPath(card.url.path) == watches[next].path {
                 items.append(card)
             }
             next += 1
@@ -288,7 +288,7 @@ extension MacViewerModel {
         updateRenamePrompt(for: change)
         switch session.accessMode {
         case .folder(let root, _):
-            let rootPath = listedRootPath ?? ContainerLocation.canonicalize(root).path
+            let rootPath = listedRootPath ?? ContainerLocation.normalizeCanonicalPath(root.path)
             guard !change.removes(rootPath) else { return loseLocation(root, path: rootPath, by: change) }
             let gone = change.goneItems(in: rootPath)
             updateDetails(for: change, gone: gone)
@@ -367,8 +367,8 @@ extension MacViewerModel {
             }
         }
         switch session.accessMode {
-        case .folder(let url, _): return ContainerLocation.canonicalize(url).path
-        case .singleFile(let url): return ContainerLocation.canonicalize(url.deletingLastPathComponent()).path
+        case .folder(let url, _): return ContainerLocation.normalizeCanonicalPath(url.path)
+        case .singleFile(let url): return ContainerLocation.normalizeCanonicalPath(url.deletingLastPathComponent().path)
         case .archive: return nil
         }
     }
@@ -1094,15 +1094,10 @@ extension MacViewerModel {
     public func openNearestParent() async {
         guard let missing = missingLocation else { return }
         if let parent = missing.nearestParent, let root = authorizedParentRootURL {
-            let location: ContainerLocation?
-            if let shown = shownPlace {
-                let canonicalParent = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(parent.path), isDirectory: false)
-                location = ContainerLocation.canonicalFolder(canonicalParent, canonicalRoot: shown.root)
-                    ?? ContainerLocation.folder(parent, authorizedRoot: root)
-            } else {
-                location = ContainerLocation.folder(parent, authorizedRoot: root)
-            }
-            if let location {
+            let canonicalRoot = shownPlace?.root
+                ?? URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(root.path), isDirectory: false)
+            let canonicalParent = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(parent.path), isDirectory: false)
+            if let location = ContainerLocation.canonicalFolder(canonicalParent, canonicalRoot: canonicalRoot) {
                 await openContainer(location, origin: .goUp)
                 return
             }

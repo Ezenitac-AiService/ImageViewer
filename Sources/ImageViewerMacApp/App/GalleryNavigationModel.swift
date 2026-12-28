@@ -197,9 +197,9 @@ extension MacViewerModel {
         }
         switch session.accessMode {
         case .folder(let url, _):
-            return ContainerLocation.folder(url, authorizedRoot: root)
+            return ContainerLocation.canonicalFolder(url, canonicalRoot: root)
         case .archive(let url, _):
-            return ContainerLocation.archive(url, authorizedRoot: root)
+            return ContainerLocation.canonicalArchive(url, canonicalRoot: root)
         case .singleFile:
             return nil
         }
@@ -217,7 +217,7 @@ extension MacViewerModel {
             if let shown = shownPlace {
                 atRoot = ContainerLocation.normalizeCanonicalPath(url.path) == shown.rootPath
             } else if let root = authorizedParentRootURL {
-                atRoot = url.path == ContainerLocation.canonicalize(root).path
+                atRoot = ContainerLocation.normalizeCanonicalPath(url.path) == ContainerLocation.normalizeCanonicalPath(root.path)
             }
         }
         return ShortcutContext(
