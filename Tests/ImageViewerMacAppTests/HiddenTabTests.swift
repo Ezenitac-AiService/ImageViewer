@@ -365,6 +365,8 @@ struct HiddenTabTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 2 })
+        #expect(await f.shown())
         let (a, b) = (c.controllers[0], c.controllers[1])
         #expect(!a.model.isTabHidden && !b.model.isTabHidden)
         a.window.addTabbedWindow(b.window, ordered: .above)
