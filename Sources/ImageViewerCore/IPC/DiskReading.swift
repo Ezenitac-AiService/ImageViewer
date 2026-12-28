@@ -216,6 +216,12 @@ public enum DiskReading {
         }
     }
 
+    /// Recursively sums regular file sizes inside `targetPath` without leaving `rootPath`.
+    ///
+    /// Returns a non-negative byte count when every directory and entry could be inspected.
+    /// If any directory or entry could not be read (e.g. `EACCES`), returns the partial sum
+    /// encoded as its bitwise complement (`~total`, strictly negative) so the existing
+    /// `Int64` XPC protocol carries both the partial sum and partial flag without changing wire shape.
     public static func folderSize(
         targetPath: String,
         rootPath: String,
@@ -228,6 +234,7 @@ public enum DiskReading {
         let keys: [URLResourceKey] = [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey, .fileSizeKey]
         let keySet = Set(keys)
         var total: Int64 = 0
+        var partial = false
         var seen = 0
         var stack: [URL] = [URL(fileURLWithPath: canonicalTarget, isDirectory: true)]
         while let current = stack.popLast(), seen < maxEntries {
@@ -236,21 +243,31 @@ public enum DiskReading {
                 includingPropertiesForKeys: keys,
                 options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
             ) else {
+                partial = true
                 continue
             }
             for child in children {
                 guard seen < maxEntries else { break }
-                guard let values = try? child.resourceValues(forKeys: keySet),
-                      values.isSymbolicLink != true else { continue }
+                guard let values = try? child.resourceValues(forKeys: keySet) else {
+                    partial = true
+                    continue
+                }
+                guard values.isSymbolicLink != true else { continue }
                 if values.isDirectory == true {
                     stack.append(child)
                 } else if values.isRegularFile == true {
                     seen += 1
-                    total = total.addingReportingOverflow(Int64(max(0, values.fileSize ?? 0))).partialValue
+                    let (sum, overflow) = total.addingReportingOverflow(Int64(max(0, values.fileSize ?? 0)))
+                    if overflow {
+                        total = Int64.max
+                        partial = true
+                    } else {
+                        total = sum
+                    }
                 }
             }
         }
-        return total
+        return partial ? ~total : total
     }
 
     private static func mapErrno(_ code: Int32) -> DiskReadingError {

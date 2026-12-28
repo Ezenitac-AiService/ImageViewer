@@ -51,8 +51,14 @@ public enum FolderSizeCalculator {
             }
             try Task.checkCancellation()
             switch folderResult {
-            case .success(let bytes):
-                total += max(0, bytes)
+            case .success(let rawBytes):
+                // `DiskReading.folderSize` encodes unreadable subtrees as bitwise complement `~bytes` (< 0).
+                if rawBytes < 0 {
+                    total += ~rawBytes
+                    partial = true
+                } else {
+                    total += rawBytes
+                }
             case .failure(.serviceUnavailable):
                 placeReader.resetAfterServiceEnd()
                 partial = true
