@@ -608,9 +608,9 @@ extension MacViewerModel {
                 self.cancelActiveRefreshWait()
             }
 
-            let result: Result<PlaceReading, PlaceReaderError> = await withCheckedContinuation { continuation in
+            let result: Result<(reading: PlaceReading, entries: [ImageEntry], prepared: ContainerScanCoordinator.PreparedReading?), PlaceReaderError> = await withCheckedContinuation { continuation in
                 let resolved = Mutex<Bool>(false)
-                let finish: @Sendable (Result<PlaceReading, PlaceReaderError>) -> Void = { outcome in
+                let finish: @Sendable (Result<(reading: PlaceReading, entries: [ImageEntry], prepared: ContainerScanCoordinator.PreparedReading?), PlaceReaderError>) -> Void = { outcome in
                     let shouldResume = resolved.withLock { done -> Bool in
                         guard !done else { return false }
                         done = true
@@ -638,7 +638,27 @@ extension MacViewerModel {
                                 cards: reply.cards,
                                 isWritable: reply.isWritable
                             )
-                            finish(.success(reading))
+                            let builtEntries = reply.entries.compactMap { item -> ImageEntry? in
+                                let mediaKind: MediaKind
+                                switch item.kind {
+                                case .image: mediaKind = .image
+                                case .video: mediaKind = .video
+                                case .folder, .archive, .unsupported: return nil
+                                }
+                                return ImageEntry(
+                                    id: item.id,
+                                    url: root.appendingPathComponent(item.id, isDirectory: false),
+                                    detectedFormat: nil,
+                                    fileSizeBytes: item.fileSize,
+                                    mediaKind: mediaKind
+                                )
+                            }
+                            let prepared = recursive ? nil : ContainerScanCoordinator.prepareReading(
+                                folder: root,
+                                cards: reply.cards,
+                                entries: reply.entries
+                            )
+                            finish(.success((reading: reading, entries: builtEntries, prepared: prepared)))
                         case .failure(let error):
                             if error == .serviceUnavailable {
                                 reader.resetAfterServiceEnd()
@@ -680,7 +700,8 @@ extension MacViewerModel {
                 await handleRefreshFailure(error, for: root, bookmark: bookmark, readSettledCount: read)
                 return
 
-            case .success(let reading):
+            case .success(let payload):
+                let (reading, builtEntries, prepared) = payload
                 guard read == lock.settledCount, !lock.isMovingFiles(for: id) else {
                     served = nil
                     continue
@@ -697,28 +718,13 @@ extension MacViewerModel {
                 }
 
                 folderRefresh.hasReported = false
-                if !recursive {
-                    scanCoordinator.applyReading(
+                if let prepared {
+                    scanCoordinator.applyPreparedReading(
                         folder: root,
-                        cards: reading.cards,
-                        entries: reading.entries,
+                        containers: prepared.containers,
+                        mediaInfo: prepared.mediaInfo,
                         sortMode: sortMode,
                         previewStyle: settings.folderPreviewStyle
-                    )
-                }
-                let builtEntries = reading.entries.compactMap { item -> ImageEntry? in
-                    let mediaKind: MediaKind
-                    switch item.kind {
-                    case .image: mediaKind = .image
-                    case .video: mediaKind = .video
-                    case .folder, .archive, .unsupported: return nil
-                    }
-                    return ImageEntry(
-                        id: item.id,
-                        url: root.appendingPathComponent(item.id, isDirectory: false),
-                        detectedFormat: nil,
-                        fileSizeBytes: item.fileSize,
-                        mediaKind: mediaKind
                     )
                 }
                 shownPlace = ShownPlace(url: reading.url, root: reading.root, isWritable: reading.isWritable)

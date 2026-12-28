@@ -172,7 +172,8 @@ struct ArchiveContainerFlowTests {
         )
         let model = MacViewerModel(
             context: context,
-            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) })
+            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
+            archiveDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) })
         )
         model.gallery.arbiter = BoundaryAdvanceArbiter(clock: ManualClock())
         _ = await model.openFolderAndWait(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
@@ -257,6 +258,7 @@ struct ArchiveContainerFlowTests {
         let model = MacViewerModel(
             context: context,
             isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
+            archiveDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
             trashOperator: trash
         )
         model.settings.containerBoundaryBehavior = .autoAdvance
