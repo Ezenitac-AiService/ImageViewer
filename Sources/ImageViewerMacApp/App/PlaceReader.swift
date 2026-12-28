@@ -468,6 +468,7 @@ public final class PlaceReader: Sendable {
     /// whose late answer is discarded once it arrives.
     public func cancel(waiterID: UInt64) {
         let refused: (@Sendable (PlaceReaderError) -> Void)? = state.withLock { s in
+            var shouldCancelQueue = true
             for (joinID, var entry) in s.joinsByID {
                 if let idx = entry.waiters.firstIndex(where: { $0.id == waiterID }) {
                     entry.waiters.remove(at: idx)
@@ -478,11 +479,12 @@ public final class PlaceReader: Sendable {
                         }
                     } else {
                         s.joinsByID[joinID] = entry
+                        shouldCancelQueue = false
                     }
                     break
                 }
             }
-            if let qIdx = s.queue.firstIndex(where: { $0.id == waiterID }) {
+            if shouldCancelQueue, let qIdx = s.queue.firstIndex(where: { $0.id == waiterID }) {
                 let item = s.queue.remove(at: qIdx)
                 return item.refuse
             }

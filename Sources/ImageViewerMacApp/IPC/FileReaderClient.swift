@@ -129,7 +129,14 @@ public final class FileReaderClient: Sendable {
                 return
             }
             do {
-                completion(.success(try FileReaderReplyCodec.decode(DiskReadingListingReply.self, from: data)))
+                let decoded = try FileReaderReplyCodec.decode(DiskReadingListingReply.self, from: data)
+                guard decoded.entries.count <= FileReaderLimits.maxEntries,
+                      decoded.cards.count <= FileReaderLimits.maxEntries,
+                      ContainerLocation.isCanonicalPath(decoded.canonicalPath, insideCanonicalRoot: decoded.canonicalRoot) else {
+                    completion(.failure(.invalidReply))
+                    return
+                }
+                completion(.success(decoded))
             } catch {
                 completion(.failure(.invalidReply))
             }
@@ -154,6 +161,12 @@ public final class FileReaderClient: Sendable {
             }
             do {
                 let snapshot = try FileReaderReplyCodec.decode(DiskFileSnapshot.self, from: snapshotData)
+                guard snapshot.size >= 0 else {
+                    try? handle.close()
+                    self?.releaseFileCopy(copyID: copyNum.uint64Value)
+                    completion(.failure(.invalidReply))
+                    return
+                }
                 completion(.success((handle, snapshot, copyNum.uint64Value)))
             } catch {
                 try? handle.close()

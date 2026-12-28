@@ -191,11 +191,11 @@ public enum DiskReading {
     }
 
     public static func fileState(targetPath: String, rootPath: String) -> DiskFileState {
-        guard (try? validateContainedPath(targetPath: targetPath, rootPath: rootPath)) != nil else {
+        guard let (canonicalTarget, _) = try? validateContainedPath(targetPath: targetPath, rootPath: rootPath) else {
             return .unreadable
         }
         var info = stat()
-        guard lstat(targetPath, &info) == 0 else {
+        guard lstat(canonicalTarget, &info) == 0 else {
             return (errno == ENOENT || errno == ENOTDIR) ? .notFound : .unreadable
         }
         return .available
