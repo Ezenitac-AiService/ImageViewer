@@ -1,6 +1,7 @@
 import Foundation
 import ImageViewerCore
 import SwiftUI
+import Synchronization
 
 /// The sandbox access of a tab, and the folder that the user allowed with it. A new, closed, or restored
 /// tab on the same folder shares it (`019` R6).
@@ -10,11 +11,22 @@ final class TabAccess: Sendable {
     let root: URL?
     /// Set as long as nobody knows whether a saved tab can be opened. The tab is saved again with it.
     let stored: StoredTab?
+    private let storedPlaceAccess: Mutex<PlaceAccess?>
 
-    init(grant: FolderAccessGrant?, root: URL?, stored: StoredTab? = nil) {
+    var placeAccess: PlaceAccess? {
+        storedPlaceAccess.withLock { $0 } ?? grant?.placeAccess
+    }
+
+    init(grant: FolderAccessGrant?, root: URL?, stored: StoredTab? = nil, placeAccess: PlaceAccess? = nil) {
         self.grant = grant
         self.root = root
         self.stored = stored
+        self.storedPlaceAccess = Mutex(placeAccess)
+    }
+
+    func releasePlaceAccess() {
+        storedPlaceAccess.withLock { $0 = nil }
+        grant?.setPlaceAccess(nil)
     }
 }
 
