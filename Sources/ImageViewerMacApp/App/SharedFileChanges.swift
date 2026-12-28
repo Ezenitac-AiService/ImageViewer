@@ -1,7 +1,26 @@
 import AppKit
 import Foundation
 import ImageViewerCore
+import ObjectiveC
 import SwiftUI
+import Synchronization
+
+/// Tracks an in-flight folder refresh (`027` `data-model.md` `FolderRefresh`, T023).
+struct FolderRefresh: Sendable {
+    var request: Int = 0
+    var readingSince: ContinuousClock.Instant?
+    var isNoticeVisible: Bool = false
+    var isWaitingAnnouncementPending: Bool = false
+    var hasReported: Bool = false
+    var waiterID: UInt64?
+    var cancelWait: (@Sendable () -> Void)?
+}
+
+private nonisolated(unsafe) var folderRefreshKey: UInt8 = 0
+
+private final class FolderRefreshBox {
+    var value = FolderRefresh()
+}
 
 /// The folder or archive of a window is gone: another window trashed or moved it (`019`, spec Edge
 /// Case "Deleted current folder").
@@ -435,15 +454,90 @@ extension MacViewerModel {
         showCurrentEntry()
     }
 
-    /// Lists the current folder again off the main actor, and keeps the state of the window. A change
-    /// that arrives meanwhile, also one of the window itself, starts it over, so an older listing
+    // MARK: Folder refresh (`027` T023, `data-model.md` `FolderRefresh`)
+
+    var folderRefresh: FolderRefresh {
+        get { folderRefreshBox.value }
+        set { folderRefreshBox.value = newValue }
+    }
+
+    private var folderRefreshBox: FolderRefreshBox {
+        if let existing = objc_getAssociatedObject(self, &folderRefreshKey) as? FolderRefreshBox {
+            return existing
+        }
+        let created = FolderRefreshBox()
+        objc_setAssociatedObject(self, &folderRefreshKey, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return created
+    }
+
+    /// Waiting notice shown over the list after `1 s` while a folder refresh is reading (`tab.waiting`).
+    /// Hidden when an opening notice is already visible or when the folder is missing.
+    var folderRefreshNotice: String? {
+        guard folderRefresh.isNoticeVisible,
+              archiveOpeningNotice == nil,
+              missingLocation == nil,
+              case .folder(let url, _) = session.accessMode else { return nil }
+        return String(format: localized("tab.waiting"), LogRedactor.sanitize(url.lastPathComponent))
+    }
+
+    /// Speaks a refresh waiting announcement that became due while the tab was hidden.
+    func announcePendingRefreshIfNeeded() {
+        guard !isTabHidden,
+              folderRefresh.isWaitingAnnouncementPending,
+              let notice = folderRefreshNotice else { return }
+        folderRefresh.isWaitingAnnouncementPending = false
+        gallery.announce(notice, .low)
+    }
+
+    /// Cancels an active folder refresh while keeping the current list and cards intact.
+    func cancelFolderRefresh() {
+        cancelActiveRefreshWait()
+        relistTask?.cancel()
+        relistTask = nil
+        isCatchingUp = false
+        folderRefresh.readingSince = nil
+        folderRefresh.isNoticeVisible = false
+        folderRefresh.isWaitingAnnouncementPending = false
+    }
+
+    private func cancelActiveRefreshWait() {
+        let waiterID = folderRefresh.waiterID
+        let cancelWait = folderRefresh.cancelWait
+        folderRefresh.waiterID = nil
+        folderRefresh.cancelWait = nil
+        if let waiterID {
+            context.placeReader.cancel(waiterID: waiterID)
+        }
+        cancelWait?()
+    }
+
+    private func refreshBookmark(for root: URL) async -> Data? {
+        if let existing = (activePlaceAccess ?? activeAccess?.placeAccess)?.forReader, !existing.isEmpty {
+            return existing
+        }
+        let createPlain = context.placeReader.access.plainBookmark
+        let access = try? await PlaceAccess.make(
+            for: root,
+            savedBookmark: Data(),
+            createPlain: createPlain,
+            createSaved: { _ in Data() }
+        )
+        return access?.forReader
+    }
+
+    /// Lists the current folder again through `PlaceReader` off the main actor, and keeps the state of the window.
+    /// A change that arrives meanwhile, also one of the window itself, starts it over, so an older listing
     /// never brings a removed file back.
     func relistCurrentFolder() {
         guard !isTabHidden else { isListStale = true; return }
         relistRequests += 1
+        folderRefresh.request = relistRequests
         guard relistTask == nil else { return }
         relistTask = Task { [weak self] in
             await self?.runRelisting()
+            self?.folderRefresh.readingSince = nil
+            self?.folderRefresh.isNoticeVisible = false
+            self?.folderRefresh.isWaitingAnnouncementPending = false
             self?.relistTask = nil
             self?.isCatchingUp = false
         }
@@ -451,34 +545,327 @@ extension MacViewerModel {
 
     private func runRelisting() async {
         let lock = context.fileLock
+        let clock = MacViewerModel.openingNoticeClock
+        let noticeDelay = MacViewerModel.openingNoticeDelay
+        let timeoutDelay = MacViewerModel.folderTimeoutDelay
         var served: Int?
+
         while served != relistRequests, !Task.isCancelled {
             // The window's own files are between two places until its operation ends.
-            if lock.owner == id { await lock.waitUntilSettled() }
+            // The `30 s` timer pauses while waiting for a file operation.
+            if lock.owner == id {
+                folderRefresh.readingSince = nil
+                folderRefresh.isNoticeVisible = false
+                folderRefresh.isWaitingAnnouncementPending = false
+                await lock.waitUntilSettled()
+            }
+            guard !Task.isCancelled else { return }
             served = relistRequests
+            folderRefresh.request = relistRequests
             let read = lock.settledCount
             guard case .folder(let root, _) = session.accessMode, missingLocation == nil else { return }
             let (sortMode, recursive) = (settings.naturalSortMode, isRecursiveEffective)
-            // The card scan reads the same folder, so its list is used when it is complete.
-            var listed = await rescanCards()
-            if recursive || listed == nil {
-                listed = await Task.detached(priority: .userInitiated) {
-                    try? DirectoryEnumerator().enumerateImages(in: root, sortMode: sortMode, recursive: recursive)
-                }.value
+            let name = LogRedactor.sanitize(root.lastPathComponent)
+            let attemptToken = served
+
+            guard let bookmark = await refreshBookmark(for: root) else {
+                guard served == relistRequests, currentFolderURL == root, missingLocation == nil else { continue }
+                reportRefreshMessageOnce(.key("error.placeUnread", name: name))
+                return
             }
-            guard let listed else { continue }
+            guard !Task.isCancelled, served == relistRequests, currentFolderURL == root, missingLocation == nil else { continue }
+
+            scanCoordinator.configure(placeReader: context.placeReader, bookmark: bookmark)
+            folderRefresh.readingSince = clock.now()
+            folderRefresh.isNoticeVisible = false
+            folderRefresh.isWaitingAnnouncementPending = false
+
+            let timedOut = Mutex<Bool>(false)
+            let noticeTask = Task { @MainActor [weak self] in
+                try? await clock.sleep(noticeDelay)
+                guard !Task.isCancelled,
+                      let self,
+                      self.relistTask != nil,
+                      self.folderRefresh.request == attemptToken,
+                      self.folderRefresh.readingSince != nil,
+                      self.missingLocation == nil else { return }
+                self.folderRefresh.isNoticeVisible = true
+                if self.isTabHidden {
+                    self.folderRefresh.isWaitingAnnouncementPending = true
+                } else if let notice = self.folderRefreshNotice {
+                    self.gallery.announce(notice, .low)
+                }
+            }
+            let timeoutTask = Task { @MainActor [weak self] in
+                try? await clock.sleep(timeoutDelay)
+                guard !Task.isCancelled,
+                      let self,
+                      self.relistTask != nil,
+                      self.folderRefresh.request == attemptToken,
+                      self.folderRefresh.readingSince != nil,
+                      self.missingLocation == nil else { return }
+                timedOut.withLock { $0 = true }
+                self.cancelActiveRefreshWait()
+            }
+
+            let result: Result<PlaceReading, PlaceReaderError> = await withCheckedContinuation { continuation in
+                let resolved = Mutex<Bool>(false)
+                let finish: @Sendable (Result<PlaceReading, PlaceReaderError>) -> Void = { outcome in
+                    let shouldResume = resolved.withLock { done -> Bool in
+                        guard !done else { return false }
+                        done = true
+                        return true
+                    }
+                    if shouldResume { continuation.resume(returning: outcome) }
+                }
+                let readerAccess = context.placeReader.access
+                let reader = context.placeReader
+                let targetPath = root.path
+                if self.relistTask != nil && self.folderRefresh.request == attemptToken {
+                    self.folderRefresh.cancelWait = { finish(.failure(.cancelled)) }
+                } else {
+                    finish(.failure(.cancelled))
+                }
+                let thread = Thread {
+                    readerAccess.listFolder(bookmark, targetPath, recursive, sortMode) { outcome in
+                        switch outcome {
+                        case .success(let reply):
+                            let reading = PlaceReading(
+                                kind: .folder,
+                                url: URL(fileURLWithPath: reply.canonicalPath, isDirectory: true),
+                                root: URL(fileURLWithPath: reply.canonicalRoot, isDirectory: true),
+                                entries: reply.entries,
+                                cards: reply.cards,
+                                isWritable: reply.isWritable
+                            )
+                            finish(.success(reading))
+                        case .failure(let error):
+                            if error == .serviceUnavailable {
+                                reader.resetAfterServiceEnd()
+                            }
+                            finish(.failure(.readingFailed(error)))
+                        }
+                    }
+                }
+                thread.name = "Folder refresh"
+                thread.qualityOfService = .userInitiated
+                thread.start()
+            }
+
+            noticeTask.cancel()
+            timeoutTask.cancel()
+            folderRefresh.waiterID = nil
+            folderRefresh.cancelWait = nil
+            folderRefresh.readingSince = nil
+            folderRefresh.isNoticeVisible = false
+            folderRefresh.isWaitingAnnouncementPending = false
+
+            if timedOut.withLock({ $0 }) {
+                guard currentFolderURL == root, missingLocation == nil else { return }
+                reportRefreshMessageOnce(.key("missing.noAnswer", name: name))
+                return
+            }
+
+            guard !Task.isCancelled else { return }
             guard served == relistRequests, currentFolderURL == root, missingLocation == nil else { continue }
-            guard read == lock.settledCount, !lock.isMovingFiles(for: id) else {
-                served = nil
-                continue
+
+            switch result {
+            case .failure(let error):
+                guard error != .cancelled else { continue }
+                if lock.isMovingFiles || read != lock.settledCount {
+                    await lock.waitUntilSettled()
+                    served = nil
+                    continue
+                }
+                await handleRefreshFailure(error, for: root, bookmark: bookmark, readSettledCount: read)
+                return
+
+            case .success(let reading):
+                guard read == lock.settledCount, !lock.isMovingFiles(for: id) else {
+                    served = nil
+                    continue
+                }
+                if reading.entries.isEmpty && reading.cards.isEmpty && mountedVolumes.isRememberedMountPath(root) {
+                    mountedVolumes.refresh()
+                    if mountedVolumes.isDisconnectedMount(for: root)
+                        || mountedVolumes.volume(for: root)?.mountPath != MountedVolume.normalizedPath(root.path) {
+                        reportRefreshMessageOnce(.key("missing.noAnswer", name: name))
+                        return
+                    }
+                    let isMissing = await checkShownFolderMissing(root, bookmark: bookmark, readSettledCount: read)
+                    if isMissing { return }
+                }
+
+                folderRefresh.hasReported = false
+                if !recursive {
+                    scanCoordinator.applyReading(
+                        folder: root,
+                        cards: reading.cards,
+                        entries: reading.entries,
+                        sortMode: sortMode,
+                        previewStyle: settings.folderPreviewStyle
+                    )
+                }
+                let builtEntries = reading.entries.compactMap { item -> ImageEntry? in
+                    let mediaKind: MediaKind
+                    switch item.kind {
+                    case .image: mediaKind = .image
+                    case .video: mediaKind = .video
+                    case .folder, .archive, .unsupported: return nil
+                    }
+                    return ImageEntry(
+                        id: item.id,
+                        url: root.appendingPathComponent(item.id, isDirectory: false),
+                        detectedFormat: nil,
+                        fileSizeBytes: item.fileSize,
+                        mediaKind: mediaKind
+                    )
+                }
+                shownPlace = ShownPlace(url: reading.url, root: reading.root, isWritable: reading.isWritable)
+                applyListing(sortedForBrowser(builtEntries))
+                startCaptureDateLoadingIfNeeded()
+                if lock.isMovingFiles {
+                    // Another window moves files. If it has to put them back, this listing misses some.
+                    await lock.waitUntilSettled()
+                    served = nil
+                }
             }
-            applyListing(sortedForBrowser(listed))
-            startCaptureDateLoadingIfNeeded()
-            if lock.isMovingFiles {
-                // Another window moves files. If it has to put them back, this listing misses some.
-                await lock.waitUntilSettled()
-                served = nil
+        }
+    }
+
+    private func reportRefreshMessageOnce(_ message: LocalizedMessage) {
+        guard !folderRefresh.hasReported else { return }
+        folderRefresh.hasReported = true
+        diagnostic = message
+    }
+
+    private func handleRefreshFailure(
+        _ error: PlaceReaderError,
+        for root: URL,
+        bookmark: Data,
+        readSettledCount read: Int
+    ) async {
+        let name = LogRedactor.sanitize(root.lastPathComponent)
+        mountedVolumes.refresh()
+        if error == .notReachable || mountedVolumes.isDisconnectedMount(for: root) {
+            reportRefreshMessageOnce(.key("missing.noAnswer", name: name))
+            return
+        }
+        let transitioned = await checkShownFolderMissing(root, bookmark: bookmark, readSettledCount: read)
+        if !transitioned {
+            reportRefreshMessageOnce(.key("error.placeUnread", name: name))
+        }
+    }
+
+    /// Checks via `PlaceReader` (with `MountedVolumes` and `LocationState` rules) whether the shown
+    /// folder itself is gone. Only a genuinely missing folder on a connected volume with no file
+    /// operation running transitions to `showMissingPlace(..., reason: .notFound)` with `madeFor` set.
+    private func checkShownFolderMissing(_ root: URL, bookmark: Data, readSettledCount read: Int) async -> Bool {
+        let lock = context.fileLock
+        guard !lock.isMovingFiles, lock.settledCount == read else { return false }
+        let readerAccess = context.placeReader.access
+        let kindResult: Result<(kind: DiskItemKind, canonicalPath: String, canonicalRoot: String), DiskReadingError> =
+            await withCheckedContinuation { continuation in
+                let thread = Thread {
+                    readerAccess.itemKind(bookmark, root.path) { outcome in
+                        continuation.resume(returning: outcome)
+                    }
+                }
+                thread.name = "Refresh folder state"
+                thread.qualityOfService = .userInitiated
+                thread.start()
             }
+        guard currentFolderURL == root, missingLocation == nil else { return false }
+        guard !lock.isMovingFiles, lock.settledCount == read else { return false }
+        mountedVolumes.refresh()
+        guard !mountedVolumes.isDisconnectedMount(for: root) else {
+            reportRefreshMessageOnce(.key("missing.noAnswer", name: LogRedactor.sanitize(root.lastPathComponent)))
+            return true
+        }
+        switch kindResult {
+        case .failure(.notFound):
+            await transitionDeletedFolderToMissing(root, bookmark: bookmark)
+            return true
+        case .failure(.bookmarkUnresolvable), .failure(.pathEscapeRejected):
+            // A moved or deleted folder's bookmark either stops resolving or resolves to its new path.
+            let state: LocationState = await withCheckedContinuation { continuation in
+                let thread = Thread {
+                    continuation.resume(returning: readerAccess.state(root, .folder))
+                }
+                thread.name = "Refresh folder state fallback"
+                thread.qualityOfService = .userInitiated
+                thread.start()
+            }
+            guard currentFolderURL == root, missingLocation == nil else { return false }
+            guard !lock.isMovingFiles, lock.settledCount == read else { return false }
+            mountedVolumes.refresh()
+            guard !mountedVolumes.isDisconnectedMount(for: root) else {
+                reportRefreshMessageOnce(.key("missing.noAnswer", name: LogRedactor.sanitize(root.lastPathComponent)))
+                return true
+            }
+            if state == .notFound {
+                await transitionDeletedFolderToMissing(root, bookmark: bookmark)
+                return true
+            }
+            return false
+        case .failure(.serviceUnavailable):
+            context.placeReader.resetAfterServiceEnd()
+            return false
+        case .success, .failure:
+            return false
+        }
+    }
+
+    private func transitionDeletedFolderToMissing(_ root: URL, bookmark: Data) async {
+        // Keep any waiting opening alive while tearing down the current shown state (contract C1).
+        let pendingOpening = archiveOpening
+        let currentItemID = session.currentEntry?.id
+        let access = TabAccess(
+            grant: activeAccess,
+            root: authorizedParentRootURL,
+            placeAccess: activePlaceAccess ?? activeAccess?.placeAccess
+        )
+        let record = ClosedTabRecord(
+            location: .folder(root),
+            currentItemID: currentItemID,
+            viewMode: viewMode,
+            grant: access
+        )
+        stopSlideshow()
+        videoController.teardown()
+        decodeTask?.cancel()
+        // Close prompts without cancelling an active waiting opening.
+        trashConfirmation = nil
+        batchTrashConfirmation = nil
+        newFolderPrompt = nil
+        promptFiles = WatchedFiles()
+        cancelOpeningAddress()
+        cancelRename(reloadVideo: false)
+        if pendingEncryptedArchiveURL != nil { clearActiveArchivePassword() }
+        archiveOpening = pendingOpening
+        clearActiveArchivePassword()
+        browserSelection.clear()
+        browserSelectedID = nil
+        thumbnailCoordinator.resetForNewSession()
+        scanCoordinator.reset()
+        madeFor = record
+        showMissingPlace(record, reason: .notFound, nearestParent: nil)
+        let reader = context.placeReader
+        Task { @MainActor [weak self] in
+            let parent = await LocationChecks.nearestFolder(above: root, bookmark: bookmark, using: reader)
+            guard let self,
+                  let current = self.missingLocation,
+                  current.path == root.path,
+                  current.reason == .notFound,
+                  current.nearestParent == nil,
+                  let parent else { return }
+            self.missingLocation = MissingLocation(
+                name: current.name,
+                reason: current.reason,
+                watch: current.watch,
+                nearestParent: parent,
+                currentItemID: current.currentItemID
+            )
         }
     }
 
@@ -506,7 +893,14 @@ extension MacViewerModel {
     @discardableResult
     func rescanCards() async -> [ImageEntry]? {
         guard case .folder(let root, _) = session.accessMode else { return nil }
-        return await scanCoordinator.rescan(folder: root, sortMode: settings.naturalSortMode, previewStyle: settings.folderPreviewStyle)
+        let bookmark = await refreshBookmark(for: root)
+        return await scanCoordinator.rescan(
+            folder: root,
+            sortMode: settings.naturalSortMode,
+            previewStyle: settings.folderPreviewStyle,
+            placeReader: context.placeReader,
+            bookmark: bookmark
+        )
     }
 
     // MARK: Prompts

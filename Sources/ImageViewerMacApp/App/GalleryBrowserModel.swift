@@ -175,8 +175,8 @@ extension MacViewerModel {
         let previewChanged = updated.folderPreviewStyle != settings.folderPreviewStyle
         settings = updated
         saveSettings()
-        if previewChanged, case .folder(let url, _) = session.accessMode {
-            scanCoordinator.scan(folder: url, sortMode: updated.naturalSortMode, previewStyle: updated.folderPreviewStyle)
+        if previewChanged, case .folder = session.accessMode {
+            relistCurrentFolder()
         }
     }
 }
@@ -250,8 +250,8 @@ extension MacViewerModel {
     public func setNameSortMode(_ mode: NaturalSortMode) {
         browserSelection.clear()  // `018` C6: a sort change clears the selection.
         updateGallerySettings { $0.naturalSortMode = mode }
-        if case .folder(let url, _) = session.accessMode {
-            scanCoordinator.scan(folder: url, sortMode: mode, previewStyle: settings.folderPreviewStyle)
+        if case .folder = session.accessMode {
+            relistCurrentFolder()
         }
         applyBrowserSort()
         startCaptureDateLoadingIfNeeded()
