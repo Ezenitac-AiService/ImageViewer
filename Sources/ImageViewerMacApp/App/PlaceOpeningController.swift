@@ -121,12 +121,19 @@ extension MacViewerModel {
     /// Shown while a place has been opening for more than `openingNoticeDelay`.
     var archiveOpeningNotice: String? {
         guard let archiveOpening, archiveOpening.isNoticeVisible else { return nil }
-        return String(format: localized("archive.opening.notice"), archiveOpening.name)
+        let key = archiveOpening.kind == .search ? "tab.waiting" : "archive.opening.notice"
+        return String(format: localized(key), archiveOpening.name)
     }
 
     /// The files of the window must stay where they are until the place is open.
+    /// During a `.search` opening, file commands end the search and proceed (contract C2).
     func refuseWhileOpeningArchive() -> Bool {
-        guard isOpeningArchive else { return false }
+        guard let opening = archiveOpening else { return false }
+        if opening.kind == .search {
+            gallery.giveUpLooks()
+            cancelActiveOpening()
+            return false
+        }
         diagnostic = .key("archive.opening.wait")
         return true
     }

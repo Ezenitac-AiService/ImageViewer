@@ -2,6 +2,7 @@ import AppKit
 import CoreVideo
 import Foundation
 import IOSurface
+import Synchronization
 import Testing
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
@@ -136,13 +137,20 @@ struct ArchiveContainerFlowTests {
 
     enum NotOpened: CaseIterable, Sendable { case cancelled, damaged, overtaken, unreadable, operationEnding }
 
-    /// Lists folders as the reader does, but takes the right to read `folder` away just before, as if that
-    /// happened between the look for the next folder and the opening (`027` T013).
-    private static func lockingAccess(folder: URL?) -> LocationAccess {
+    /// Lists folders as the reader does, but takes the right to read `folder` away on the `lockOnCall`-th
+    /// listing so the opening itself fails with `sandboxAccessDenied` right after the search succeeds (`027` T013, T018).
+    private static func lockingAccess(folder: URL?, lockOnCall: Int) -> LocationAccess {
+        let calls = Mutex<Int>(0)
         var access = LocationAccess.direct
         access.listFolder = { bookmark, targetPath, recursive, sortMode, completion in
             if let folder, folder.lastPathComponent == URL(fileURLWithPath: targetPath, isDirectory: true).lastPathComponent {
-                try? FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+                let count = calls.withLock { c -> Int in
+                    c += 1
+                    return c
+                }
+                if count >= lockOnCall {
+                    try? FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+                }
             }
             LocationAccess.direct.listFolder(bookmark, targetPath, recursive, sortMode, completion)
         }
@@ -160,7 +168,7 @@ struct ArchiveContainerFlowTests {
         pictures.close()
         let context = ViewerAppContext(
             settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
-            locationAccess: Self.lockingAccess(folder: reason == .unreadable ? tree.folderA : nil)
+            locationAccess: Self.lockingAccess(folder: reason == .unreadable ? tree.folderA : nil, lockOnCall: isJump ? 2 : 3)
         )
         let model = MacViewerModel(
             context: context,
@@ -387,22 +395,23 @@ struct ArchiveContainerFlowTests {
         #expect(!model.gallery.arbiter.isArmed && model.isRenamePresented && model.currentContainer == start)
     }
 
-    @Test("A look that began while an archive was read ends when that archive appears")
+    @Test("A jump started while an archive is opening cancels the earlier opening (contract C1, `027` T018)")
     func waitingBehindOpening() async throws {
         let (tree, gate, model, _) = try await waiting()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let late = try GalleryFixtureBuilder.writeArchive("G.zip", in: tree.parent, data: GalleryFixtureBuilder.imageZip())
         let shown = try #require(ContainerLocation.archive(late, authorizedRoot: tree.parent))
+        let nextB = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
         let opening = Task { await model.openContainer(shown, origin: .user) }
         #expect(await waitUntil { gate.waitingCount == 1 && model.isOpeningArchive })
         let jump = Task { await model.jumpContainer(.next) }
-        #expect(await waitUntil { gate.waitingCount == 2 })
+        #expect(await waitUntil { gate.waitingCount == 2 && model.archiveOpening?.kind == .search })
         gate.openFirst()
         await opening.value
-        #expect(model.currentContainer == shown)
+        #expect(model.currentContainer != shown)
         gate.open()
         await jump.value
-        #expect(model.currentContainer == shown)
+        #expect(model.currentContainer == nextB)
     }
 
     enum OnItsWay: CaseIterable, Sendable { case returning, laterArchive, jump, emptyFolder, damaged, cancelled, vainJump, hint, hiddenTab, slideshow }

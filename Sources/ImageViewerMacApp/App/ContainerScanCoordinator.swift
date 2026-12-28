@@ -493,10 +493,8 @@ public final class ContainerScanCoordinator: ObservableObject {
                 verdict = .hasImages
                 firstEntry = index.entries.first
             }
-        } catch let error as ViewerError where [.helperCrashed, .helperTimedOut, .helperUnavailable].contains(error) {
-            verdict = .transientFailure
         } catch {
-            verdict = .corrupt
+            verdict = archiveErrorMessageKey(for: error) == "error.placeUnread" ? .transientFailure : .corrupt
         }
         await apply(archiveState: verdict, for: item.id, generation: gen)
 

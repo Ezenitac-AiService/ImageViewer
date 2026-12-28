@@ -92,7 +92,7 @@ extension MacViewerModel {
             if let root = authorizedParentRootURL {
                 let location: ContainerLocation?
                 if let shown = shownPlace {
-                    let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(item.url.path), isDirectory: false)
+                    let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(item.url.path), isDirectory: true)
                     location = ContainerLocation.canonicalFolder(canonicalURL, canonicalRoot: shown.root)
                         ?? ContainerLocation.folder(item.url, authorizedRoot: root)
                 } else {
