@@ -62,7 +62,7 @@ struct WindowRoutingTests {
         c.open([f.files.b, f.files.nested])
         #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 3 })
         #expect(await f.shown())
-        #expect(c.tabGroups.map { $0.map(\.model.currentFolderURL?.lastPathComponent) } == [["A", "B", "nested"]])
+        #expect(await waitUntil { c.tabGroups.map { $0.map(\.model.currentFolderURL?.lastPathComponent) } == [["A", "B", "nested"]] })
         #expect(c.front.model?.currentFolderURL == f.files.nested && c.front.model?.isTabHidden == false)
         #expect(c.controllers[0].model.isTabHidden)
         c.open(try (1...13).map { try GalleryFixtureBuilder.makeFolder("many\($0)", in: f.files.root) })
