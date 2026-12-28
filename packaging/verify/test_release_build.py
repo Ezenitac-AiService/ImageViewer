@@ -84,10 +84,19 @@ path = next(word for word in words if word.startswith("repos/"))
 if "PATCH" in words:
     if "no text" in faults:
         end(problem="connection lost")
-    field = words[words.index("-F") + 1]
-    assert field.startswith("body=@") and words.count("-F") == 1
+    raw_fields = [words[i + 1] for i, w in enumerate(words) if w == "-F"]
+    fields = dict(item.split("=", 1) for item in raw_fields)
+    assert "body" in fields and fields["body"].startswith("@")
+    assert set(fields) <= {"body", "tag_name"}, fields
     release = next(release for release in listed if path == f"repos/{slug}/releases/{release['id']}")
-    release["body"] = pathlib.Path(field[6:]).read_text() + ("x" if "another text" in faults else "")
+    if "tag_name" not in fields:
+        # Real GitHub behavior observed on 2026-12-28: PATCH without tag_name turns draft tag into untagged-...
+        release["tag_name"] = f"untagged-{release['id']}"
+    else:
+        release["tag_name"] = fields["tag_name"]
+    if "flip prerelease" in faults:
+        release["prerelease"] = not release["prerelease"]
+    release["body"] = pathlib.Path(fields["body"][1:]).read_text() + ("x" if "another text" in faults else "")
     end(release)
 assert not {"-X", "-f", "-F"} & set(words), words
 if "published before the upload" in faults and path.endswith("&page=1"):
@@ -376,9 +385,17 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         (draft,) = self.releases()
         self.assertTrue(draft["draft"])
+        self.assertEqual(draft["tag_name"], TAG)
+        self.assertTrue(draft["prerelease"])
         self.assertEqual(len(draft["assets"]), 6)
         self.assertEqual(draft["body"].count("/ pass, macOS 27.3.1"), 3)
         self.assertIn(f"Do not publish {TAG}", text)
+        (patch,) = [words for words in self.sent() if "PATCH" in words]
+        patch_fields = dict(patch[i + 1].split("=", 1) for i, w in enumerate(patch) if w == "-F")
+        self.assertEqual(set(patch_fields), {"body", "tag_name"})
+        self.assertEqual(patch_fields["tag_name"], TAG)
+        for forbidden in ("draft", "prerelease", "name", "target_commitish"):
+            self.assertNotIn(forbidden, patch_fields)
         # What was compared is sent, and not what stands in the folder by then.
         (upload,) = [words for words in self.sent() if words[:2] == ["release", "upload"]]
         self.assertEqual([word for word in upload if word.startswith(folder)], [])
@@ -559,6 +576,19 @@ class ReleaseBuildTests(unittest.TestCase):
         folder = self.records(self.draft())
         self.project.commit({"packaging/release-notes.md.in": "another\n"})
         self.add_refused("check out", folder)
+
+    def test_refuses_draft_without_tag_name_and_detects_changed_prerelease(self) -> None:
+        folder = self.records(self.draft())
+        good = self.releases()
+        # A draft that already lost its tag name is refused before anything is sent.
+        self.project.change(answers={**self.project.known()["answers"], LIST: [{**good[0], "tag_name": f"untagged-{good[0]['id']}"}]})
+        self.add_refused("REFUSED", folder)
+        self.assertEqual([w for w in self.sent() if "PATCH" in w], [])
+        # A pre-release mark flipped during PATCH is refused.
+        self.project.change(answers={**self.project.known()["answers"], LIST: good}, faults=["flip prerelease"])
+        code, text = self.run_command(TAG, "--add-records", folder)
+        self.assertEqual(code, 1, text)
+        self.assertIn("pre-release", text.lower())
 
     def test_takes_no_other_project_and_no_trace_from_the_shell(self) -> None:
         with mock.patch.dict(os.environ, {"GH_REPO": "a/b", "GH_HOST": "example.com", "GH_DEBUG": "api", "DEBUG": "1", "GIT_DIR": "a", "MACOS_SIGNING_IDENTITY": "a"}):

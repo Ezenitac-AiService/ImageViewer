@@ -8,7 +8,9 @@
 Makes a new copy of the commit, lints it, builds and tests it there in three variants (normal, TSan, ASan), and runs the
 governance, packaging, and launch checks. It ends with a record for the pull request, and a passed run leaves its app in dist/.
 Recognition and timing tests run alone, because other work on the Mac changes their result
-(`019` research R16). A failed test is never repeated.
+(`019` research R16). A failed test is never repeated. While the full run executes, it keeps the display awake with
+`caffeinate -dimsu -w <pid>` without changing Mac settings; closing the lid, locking the screen, or turning the display
+off manually is not covered.
 """
 
 from __future__ import annotations
@@ -287,6 +289,35 @@ def clean_environment() -> None:
     # reads the attributes of the user also without the settings, so they need one of their own.
     os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1",
                       GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.attributesFile", GIT_CONFIG_VALUE_0=os.devnull)
+
+
+@contextlib.contextmanager
+def keep_display_on() -> Iterator[subprocess.Popen]:
+    """Keeps the display awake with `caffeinate -dimsu -w <pid>` in its own session (US2, T038)."""
+    try:
+        process = subprocess.Popen(
+            ["caffeinate", "-dimsu", "-w", str(os.getpid())],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as error:
+        print(f"Cannot keep the display on with caffeinate: {error}", file=sys.stderr)
+        sys.exit(2)
+    try:
+        yield process
+    finally:
+        if process.poll() is None:
+            with contextlib.suppress(OSError):
+                process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    process.kill()
+                with contextlib.suppress(OSError):
+                    process.wait(timeout=5)
 
 
 def end_cleanly() -> None:
@@ -927,7 +958,8 @@ def main() -> int:
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"The local full run needs full Xcode: {error}", file=sys.stderr)
         return 2
-    return full_run(root, mac, options.sign_off)
+    with keep_display_on():
+        return full_run(root, mac, options.sign_off)
 
 
 if __name__ == "__main__":

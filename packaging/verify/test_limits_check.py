@@ -157,6 +157,38 @@ class LimitsCheckTests(unittest.TestCase):
             self.assertEqual(calls.count(" build "), 2)
             self.assertNotIn("--sanitize", calls)
 
+    def test_memory_does_not_start_caffeinate(self) -> None:
+        with mock.patch.object(limits.local, "keep_display_on") as keep, \
+             mock.patch.object(limits, "show_memory", return_value=0), \
+             mock.patch("sys.argv", ["limits-check.py", "memory"]):
+            self.assertEqual(limits.main(), 0)
+        keep.assert_not_called()
+
+    def test_main_uses_keep_display_on_and_help_names_exclusions(self) -> None:
+        self.assertIn("lid", limits.__doc__.lower())
+        self.assertIn("lock", limits.__doc__.lower())
+        entered = []
+
+        class Recorder:
+            def __enter__(self) -> None:
+                entered.append("enter")
+
+            def __exit__(self, *_exc: object) -> None:
+                entered.append("exit")
+
+        with mock.patch.object(limits.local, "keep_display_on", return_value=Recorder()), \
+             mock.patch.object(limits.platform, "system", return_value="Darwin"), \
+             mock.patch.object(limits.platform, "machine", return_value="arm64"), \
+             mock.patch.object(limits.local, "output", return_value="Macmini9,1"), \
+             mock.patch.object(limits, "other_changes", return_value=[]), \
+             mock.patch.object(limits, "open_apps", return_value=[]), \
+             mock.patch.object(limits, "machine", return_value={"Power": "adapter"}), \
+             mock.patch.object(limits, "measure", return_value=True), \
+             mock.patch("sys.argv", ["limits-check.py"]), \
+             mock.patch("builtins.print"):
+            self.assertEqual(limits.main(), 0)
+        self.assertEqual(entered, ["enter", "exit"])
+
 
 if __name__ == "__main__":
     unittest.main()
