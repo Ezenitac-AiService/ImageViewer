@@ -675,14 +675,14 @@ extension MacViewerModel {
         }
     }
 
-    /// Metadata of one image, always parsed in `DecoderService.xpc`. An archive image goes through the
-    /// existing archive-entry decode path (T088).
+    /// Metadata of one image, always parsed in `DecoderService.xpc` on the background client (`027` T025).
+    /// An archive image goes through the existing archive-entry decode path (T088).
     private func inspectForInfo(_ entry: ImageEntry) async -> DecodedFrameMetadata? {
         guard let descriptor = entry.archiveDescriptor else {
-            return try? await isolatedDecoderClient.inspectMetadata(url: entry.url, generationID: 0)
+            return try? await backgroundDecoderClient.inspectMetadata(url: entry.url, generationID: 0)
         }
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
-        return try? await isolatedDecoderClient.decodeArchiveEntry(
+        return try? await backgroundDecoderClient.decodeArchiveEntry(
             url: entry.url, generationID: 0, descriptor: descriptor, passwordData: activeArchivePassword, limits: limits
         ).metadata
     }

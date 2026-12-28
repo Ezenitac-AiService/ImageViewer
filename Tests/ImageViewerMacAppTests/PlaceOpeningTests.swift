@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import IOSurface
 import ImageViewerCore
 import SwiftUI
 import Synchronization
@@ -565,5 +566,312 @@ struct PlaceOpeningTests {
         #expect(model.gallery.history == priorHistory)
         model.cancelActiveOpening()
         #expect(model.currentFolderURL == priorFolder)
+    }
+
+    // MARK: - T055 Decode waiting notice
+
+    private final class GatedDecodeTransport: DecoderXPCTransport, @unchecked Sendable {
+        struct Pending {
+            let urlKey: String?
+            let continuation: CheckedContinuation<Void, Never>
+        }
+        private let lock = NSLock()
+        private var gates: [CheckedContinuation<Void, Never>] = []
+        private var callCount = 0
+        private let delegate = InProcessArchiveTransport()
+        private let blockAll: Bool
+        private let blockCallIndices: Set<Int>?
+
+        init(blockAll: Bool = true, blockCallIndices: Set<Int>? = nil) {
+            self.blockAll = blockAll
+            self.blockCallIndices = blockCallIndices
+        }
+
+        var decodeCalls: Int { lock.withLock { callCount } }
+
+        func waitForCalls(_ count: Int) async -> Bool {
+            await waitUntil { [self] in lock.withLock { callCount >= count } }
+        }
+
+        func releaseAll() {
+            let pending = lock.withLock {
+                let copy = gates
+                gates.removeAll()
+                return copy
+            }
+            for cont in pending { cont.resume() }
+        }
+
+        private func awaitGateIfNeeded() async {
+            let shouldBlock = lock.withLock { () -> Bool in
+                callCount += 1
+                if let indices = blockCallIndices {
+                    return indices.contains(callCount)
+                }
+                return blockAll
+            }
+            guard shouldBlock else { return }
+            await withCheckedContinuation { continuation in
+                lock.withLock { gates.append(continuation) }
+            }
+        }
+
+        func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata {
+            try await delegate.inspectMetadata(generationID: generationID, fileHandle: fileHandle, limits: limits)
+        }
+        private static func makeTestFrame(generationID: UInt64, width: Int = 8, height: Int = 8) -> IsolatedDecodedFrame {
+            let props: [IOSurfacePropertyKey: Any] = [
+                .width: width,
+                .height: height,
+                .bytesPerElement: 4,
+                .bytesPerRow: width * 4,
+                .allocSize: width * height * 4,
+                .pixelFormat: kCVPixelFormatType_32BGRA,
+            ]
+            let surface = IOSurface(properties: props)!
+            let metadata = DecodedFrameMetadata(
+                generationID: generationID,
+                format: .png,
+                pixelWidth: width,
+                pixelHeight: height,
+                frameCount: 1,
+                fileSizeBytes: 100,
+                exifOrientation: .up,
+                frameDurationSeconds: 0.0,
+                colorSpace: ColorSpacePayload(canonicalName: "kCGColorSpaceSRGB", iccProfileData: nil),
+                declaredPixelFormat: .bgra8
+            )
+            return IsolatedDecodedFrame(surface: surface, metadata: metadata)
+        }
+
+        func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+            await awaitGateIfNeeded()
+            return Self.makeTestFrame(generationID: generationID)
+        }
+        func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+            try await delegate.decodeThumbnail(generationID: generationID, fileHandle: fileHandle, maxPixelSize: maxPixelSize, limits: limits)
+        }
+        func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult {
+            try await delegate.indexArchive(generationID: generationID, fileHandle: fileHandle, maxEntries: maxEntries, sortMode: sortMode)
+        }
+        func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+            await awaitGateIfNeeded()
+            return try await delegate.decodeArchiveEntry(generationID: generationID, fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData, frameIndex: frameIndex, limits: limits)
+        }
+        func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+            try await delegate.decodeArchiveThumbnail(generationID: generationID, fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData, maxPixelSize: maxPixelSize, limits: limits)
+        }
+        func invalidate() async {
+            releaseAll()
+        }
+    }
+
+    @Test("Decode waiting notice layout fits in ko and en with a long name (T055)",
+          arguments: ["ko", "en"])
+    func decodeWaitingNoticeLayout(language: String) throws {
+        let strings = try #require(Bundle.module(forLocalization: language))
+        let longName = String(repeating: language == "ko" ? "긴이미지파일이름" : "VeryLongImageFileName", count: 8) + ".png"
+        let text = String(format: strings.localizedString(forKey: "tab.waiting", value: "?", table: nil), longName)
+        let cancelTitle = strings.localizedString(forKey: "batch.cancel", value: "?", table: nil)
+
+        let view = ArchiveOpeningNotice(text: text, cancelTitle: cancelTitle) {}
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(x: 0, y: 0, width: 640, height: 80)
+        host.layoutSubtreeIfNeeded()
+        let fitted = host.fittingSize
+
+        #expect(fitted.width > 0 && fitted.width <= 480)
+        #expect(fitted.height > 0 && fitted.height <= 60)
+        #expect(text.contains(longName))
+        #expect(cancelTitle != "?")
+    }
+
+    @Test("Picture decode shows no text before 1 s, then tab.waiting with Cancel, and Cancel leaves item selected for re-read (T055)")
+    func decodeWaitingNoticeTimingAndCancel() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let virtualClock = VirtualClock()
+        let previousClock = MacViewerModel.openingNoticeClock
+        MacViewerModel.openingNoticeClock = virtualClock.clock
+        defer { MacViewerModel.openingNoticeClock = previousClock }
+
+        let transport = GatedDecodeTransport(blockCallIndices: [1])
+        defer { transport.releaseAll() }
+        let client = IsolatedDecoderClient(timeoutDuration: .seconds(15)) { transport }
+        let model = makeModel(f, client: client)
+
+        let entryURL = f.a.appendingPathComponent("img001.png")
+        model.session = ViewerSession(
+            accessMode: .folder(rootURL: f.a, bookmarkState: .none),
+            entries: [ImageEntry(id: "img001.png", url: entryURL, detectedFormat: nil, fileSizeBytes: 100)],
+            currentIndex: 0,
+            slideshowIntervalSeconds: 3,
+            localePreference: .en
+        )
+
+        var announcements: [String] = []
+        model.gallery.announce = { text, _ in announcements.append(text) }
+
+        model.scheduleDecode(url: entryURL, isSlideshowAdvance: false)
+        #expect(await transport.waitForCalls(1))
+        #expect(await virtualClock.waitForWaiters(1))
+
+        await virtualClock.advance(by: .milliseconds(999))
+        #expect(model.archiveOpeningNotice == nil)
+        #expect(announcements.isEmpty)
+
+        await virtualClock.advance(by: .milliseconds(1))
+        let notice = try #require(model.archiveOpeningNotice)
+        let expected = String(format: model.localized("tab.waiting"), "img001.png")
+        #expect(notice == expected)
+        #expect(announcements == [expected])
+
+        // Cancel leaves item selected and clears the notice.
+        model.cancelActiveWaitingNotice()
+        #expect(model.archiveOpeningNotice == nil)
+        #expect(model.session.currentEntry?.id == "img001.png")
+
+        // Choosing it again reads it anew (call #2 is unblocked).
+        transport.releaseAll()
+        model.scheduleDecode(url: entryURL, isSlideshowAdvance: false)
+        #expect(await transport.waitForCalls(2))
+        #expect(await waitUntil { model.currentSurface != nil })
+        #expect(model.archiveOpeningNotice == nil)
+    }
+
+    @Test("Waiting notice priority is opening > decode > refresh (T055)")
+    func waitingNoticePriority() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let virtualClock = VirtualClock()
+        let previousClock = MacViewerModel.openingNoticeClock
+        MacViewerModel.openingNoticeClock = virtualClock.clock
+        defer { MacViewerModel.openingNoticeClock = previousClock }
+
+        let transport = GatedDecodeTransport(blockAll: true)
+        defer { transport.releaseAll() }
+        let client = IsolatedDecoderClient(timeoutDuration: .seconds(15)) { transport }
+        let model = makeModel(f, client: client)
+
+        let entryURL = f.a.appendingPathComponent("img001.png")
+        model.session = ViewerSession(
+            accessMode: .folder(rootURL: f.a, bookmarkState: .none),
+            entries: [ImageEntry(id: "img001.png", url: entryURL, detectedFormat: nil, fileSizeBytes: 100)],
+            currentIndex: 0,
+            slideshowIntervalSeconds: 3,
+            localePreference: .en
+        )
+
+        // Start refresh notice first.
+        let refreshNotice = String(format: model.localized("tab.waiting"), "refresh-folder")
+        model.refreshWaitingNotice = refreshNotice
+        #expect(model.archiveOpeningNotice == refreshNotice)
+
+        // Decode notice takes priority over refresh.
+        model.scheduleDecode(url: entryURL, isSlideshowAdvance: false)
+        #expect(await transport.waitForCalls(1))
+        #expect(await virtualClock.waitForWaiters(1))
+        await virtualClock.advance(by: .seconds(1))
+        let decodeNotice = String(format: model.localized("tab.waiting"), "img001.png")
+        #expect(model.archiveOpeningNotice == decodeNotice)
+
+        // Opening notice takes priority over decode.
+        _ = model.beginPlaceOpening(url: f.b, kind: .folder, clock: virtualClock.clock)
+        #expect(await virtualClock.waitForWaiters(1))
+        await virtualClock.advance(by: .seconds(1))
+        let openingNotice = String(format: model.localized("archive.opening.notice"), f.b.lastPathComponent)
+        #expect(model.archiveOpeningNotice == openingNotice)
+
+        // Cancelling opening reveals decode again.
+        model.cancelActiveWaitingNotice()
+        #expect(model.archiveOpeningNotice == decodeNotice)
+
+        // Cancelling decode reveals refresh again.
+        model.cancelActiveWaitingNotice()
+        #expect(model.archiveOpeningNotice == refreshNotice)
+    }
+
+    @Test("Slideshow decode waiting notice announces nothing (T055)")
+    func slideshowDecodeNoticeAnnouncesNothing() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let virtualClock = VirtualClock()
+        let previousClock = MacViewerModel.openingNoticeClock
+        MacViewerModel.openingNoticeClock = virtualClock.clock
+        defer { MacViewerModel.openingNoticeClock = previousClock }
+
+        let transport = GatedDecodeTransport(blockAll: true)
+        defer { transport.releaseAll() }
+        let client = IsolatedDecoderClient(timeoutDuration: .seconds(15)) { transport }
+        let model = makeModel(f, client: client)
+
+        let entryURL = f.a.appendingPathComponent("img001.png")
+        model.session = ViewerSession(
+            accessMode: .folder(rootURL: f.a, bookmarkState: .none),
+            entries: [ImageEntry(id: "img001.png", url: entryURL, detectedFormat: nil, fileSizeBytes: 100)],
+            currentIndex: 0,
+            slideshowIntervalSeconds: 3,
+            localePreference: .en
+        )
+
+        var announcements: [String] = []
+        model.gallery.announce = { text, _ in announcements.append(text) }
+
+        model.scheduleDecode(url: entryURL, isSlideshowAdvance: true)
+        #expect(await transport.waitForCalls(1))
+        #expect(await virtualClock.waitForWaiters(1))
+        await virtualClock.advance(by: .seconds(1))
+
+        #expect(model.archiveOpeningNotice == String(format: model.localized("tab.waiting"), "img001.png"))
+        #expect(announcements.isEmpty)
+        model.cancelActiveWaitingNotice()
+    }
+
+    @Test("Two-page spread waiting notice names the missing page, shown picture first (T055)")
+    func spreadWaitingNoticeNamesMissingPage() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let virtualClock = VirtualClock()
+        let previousClock = MacViewerModel.openingNoticeClock
+        MacViewerModel.openingNoticeClock = virtualClock.clock
+        defer { MacViewerModel.openingNoticeClock = previousClock }
+
+        let transport = GatedDecodeTransport(blockAll: true)
+        defer { transport.releaseAll() }
+        let client = IsolatedDecoderClient(timeoutDuration: .seconds(15)) { transport }
+        let model = makeModel(f, client: client)
+
+        let url1 = f.a.appendingPathComponent("img001.png")
+        let url2 = f.a.appendingPathComponent("img002.png")
+        let e1 = ImageEntry(id: "img001.png", url: url1, detectedFormat: nil, fileSizeBytes: 100)
+        let e2 = ImageEntry(id: "img002.png", url: url2, detectedFormat: nil, fileSizeBytes: 100)
+        model.session = ViewerSession(
+            accessMode: .folder(rootURL: f.a, bookmarkState: .none),
+            entries: [e1, e2],
+            currentIndex: 0,
+            slideshowIntervalSeconds: 3,
+            localePreference: .en
+        )
+        model.viewOptions.pageLayoutMode = .twoPage
+        model.viewOptions.spreadPairingOffset = .oddEven
+        let portrait = ImageMetadata(format: .png, pixelWidth: 600, pixelHeight: 900, frameCount: 1, fileSizeBytes: 100)
+        model.knownSpreadMetadata["img001.png"] = portrait
+        model.knownSpreadMetadata["img002.png"] = portrait
+        model.canvasViewportSize = CGSize(width: 1200, height: 800)
+
+        // When only partner page is missing, notice names partner page.
+        model.syncSpreadPartnerDecode(generationToken: 1)
+        #expect(await transport.waitForCalls(1))
+        #expect(await virtualClock.waitForWaiters(1))
+        await virtualClock.advance(by: .seconds(1))
+        #expect(model.archiveOpeningNotice == String(format: model.localized("tab.waiting"), "img002.png"))
+
+        // When primary page is also waiting, primary page takes priority.
+        model.scheduleDecode(url: url1, isSlideshowAdvance: false)
+        #expect(await transport.waitForCalls(2))
+        #expect(await virtualClock.waitForWaiters(1))
+        await virtualClock.advance(by: .seconds(1))
+        #expect(model.archiveOpeningNotice == String(format: model.localized("tab.waiting"), "img001.png"))
+        model.cancelActiveWaitingNotice()
     }
 }
