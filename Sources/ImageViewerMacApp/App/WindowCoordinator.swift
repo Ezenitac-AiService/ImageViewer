@@ -1,6 +1,128 @@
 import AppKit
 import Combine
 import ImageViewerCore
+import Synchronization
+
+/// Result of a bounded `itemKind` lookup for an external entry point (`027` T017, C1).
+enum ExternalItemLookup: Sendable {
+    case exists(kind: DiskItemKind, canonicalPath: String)
+    case missing
+    case unknown
+}
+
+/// Checks up to `urls.count` items through `LocationAccess.itemKind`, at most `maxConcurrent` (`8`)
+/// at a time, sharing one `deadline` (`200 ms`). Unanswered or unstarted items stay `.unknown`
+/// and never block the main actor or Swift's shared thread pool (`027` T017, C1, R2).
+func lookUpExternalItems(
+    _ urls: [URL],
+    access: LocationAccess,
+    maxConcurrent: Int = 8,
+    deadline: Duration = .milliseconds(200)
+) async -> [ExternalItemLookup] {
+    guard !urls.isEmpty else { return [] }
+    struct State {
+        var results: [ExternalItemLookup]
+        var nextIndex = 0
+        var inFlight = 0
+        var finished = false
+        var continuation: CheckedContinuation<[ExternalItemLookup], Never>?
+    }
+    let state = Mutex(State(results: Array(repeating: .unknown, count: urls.count)))
+
+    @Sendable func launchNext() {
+        while true {
+            let next: (index: Int, url: URL)? = state.withLock { s in
+                guard !s.finished, s.inFlight < maxConcurrent, s.nextIndex < urls.count else { return nil }
+                let idx = s.nextIndex
+                s.nextIndex += 1
+                s.inFlight += 1
+                return (idx, urls[idx])
+            }
+            guard let (idx, url) = next else { break }
+
+            let thread = Thread {
+                let complete: @Sendable (ExternalItemLookup) -> Void = { lookup in
+                    let cont: CheckedContinuation<[ExternalItemLookup], Never>? = state.withLock { s in
+                        s.results[idx] = lookup
+                        s.inFlight -= 1
+                        if !s.finished, s.inFlight == 0, s.nextIndex == urls.count {
+                            s.finished = true
+                            let c = s.continuation
+                            s.continuation = nil
+                            return c
+                        }
+                        return nil
+                    }
+                    if let cont {
+                        cont.resume(returning: state.withLock { $0.results })
+                    } else {
+                        launchNext()
+                    }
+                }
+
+                let bookmark: Data
+                do {
+                    bookmark = try access.plainBookmark(url)
+                } catch {
+                    let nsError = error as NSError
+                    let isMissing = nsError.domain == NSCocoaErrorDomain
+                        && (nsError.code == NSFileNoSuchFileError || nsError.code == NSFileReadNoSuchFileError)
+                    complete(isMissing ? .missing : .unknown)
+                    return
+                }
+
+                access.itemKind(bookmark, url.path) { result in
+                    switch result {
+                    case .success(let info):
+                        complete(.exists(kind: info.kind, canonicalPath: info.canonicalPath))
+                    case .failure(.notFound):
+                        complete(.missing)
+                    case .failure:
+                        complete(.unknown)
+                    }
+                }
+            }
+            thread.name = "ExternalItemLookup"
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
+    }
+
+    return await withCheckedContinuation { continuation in
+        state.withLock { s in
+            s.continuation = continuation
+        }
+        launchNext()
+
+        let checkImmediate: CheckedContinuation<[ExternalItemLookup], Never>? = state.withLock { s in
+            if !s.finished, s.inFlight == 0, s.nextIndex == urls.count {
+                s.finished = true
+                let c = s.continuation
+                s.continuation = nil
+                return c
+            }
+            return nil
+        }
+        if let checkImmediate {
+            checkImmediate.resume(returning: state.withLock { $0.results })
+            return
+        }
+
+        Task {
+            try? await Task.sleep(for: deadline)
+            let cont: CheckedContinuation<[ExternalItemLookup], Never>? = state.withLock { s in
+                guard !s.finished else { return nil }
+                s.finished = true
+                let c = s.continuation
+                s.continuation = nil
+                return c
+            }
+            if let cont {
+                cont.resume(returning: state.withLock { $0.results })
+            }
+        }
+    }
+}
 
 /// Opens and tracks the viewer windows (`019` contracts C2 and C3, FR-003).
 @MainActor
@@ -24,6 +146,11 @@ final class WindowCoordinator {
     var pendingDeferredTabs: DeferredTabRestore?
     /// Items from Finder that came before the first restored windows were there.
     var waitingOpens: [[URL]] = []
+    /// Number of in-flight Finder `open(_:)` kind-lookup batches (`027` T017).
+    private var pendingExternalOpens = 0
+    var hasPendingExternalOpens: Bool { pendingExternalOpens > 0 }
+    /// Deferred empty-window creation while a Finder launch waits for its `200 ms` kind lookup (`027` T017).
+    private var wantsEmptyWindowIfNeeded = false
     var hasLaunched = false
     private(set) var reopening: Task<Void, Never>?
     var notRestoredCount = 0
@@ -69,19 +196,34 @@ final class WindowCoordinator {
     // MARK: Opening
 
     /// Opens every folder and archive in its own window or tab, and the images of one folder in one.
+    /// Looks up item kinds through `PlaceReader` (at most `8` at a time, `200 ms` total) before
+    /// deduplicating and opening (`027` T017, C1, R2).
     func open(_ urls: [URL]) {
         restoreSavedWindows()  // what the user opens now comes to the front of it
         if restoring?.isInFirstStep == true { return waitingOpens.append(urls) }
-        let targets = Self.targets(in: urls)
-        for url in targets.prefix(Self.maxItemsPerRequest) {
-            let opensTab = context.settings.settings.finderOpenTarget == .newTab
-            let model = opensTab ? openTab(nil)?.model : openWindow()
-            model?.wasOpenedByMacOS = true
-            model?.openSelectedURL(url, acquireSecurityScope: true)
-        }
-        let left = targets.count - Self.maxItemsPerRequest
-        if left > 0, let model = front.model {
-            model.gallery.post(.openLimit, .openLimit(Self.maxItemsPerRequest, left: left))
+        let fileURLs = urls.filter(\.isFileURL)
+        guard !fileURLs.isEmpty else { return }
+        pendingExternalOpens += 1
+        let access = context.locations.access
+        Task { @MainActor [weak self] in
+            let resolved = await Self.resolveTargets(in: fileURLs, access: access)
+            guard let self else { return }
+            self.pendingExternalOpens -= 1
+            for target in resolved.prefix(Self.maxItemsPerRequest) {
+                let opensTab = self.context.settings.settings.finderOpenTarget == .newTab
+                let model = opensTab ? self.openTab(nil)?.model : self.openWindow()
+                model?.wasOpenedByMacOS = true
+                model?.openResolvedURL(target.url, kind: target.kind, acquireSecurityScope: true)
+            }
+            let left = resolved.count - Self.maxItemsPerRequest
+            if left > 0, let model = self.front.model {
+                model.gallery.post(.openLimit, .openLimit(Self.maxItemsPerRequest, left: left))
+            }
+            if self.wantsEmptyWindowIfNeeded, self.pendingExternalOpens == 0,
+               self.controllers.isEmpty, self.restoring == nil {
+                self.wantsEmptyWindowIfNeeded = false
+                self.openWindow()
+            }
         }
     }
 
@@ -91,18 +233,64 @@ final class WindowCoordinator {
     }
 
     func openEmptyWindowIfNeeded() {
-        if controllers.isEmpty, restoring == nil { openWindow() }
+        guard controllers.isEmpty, restoring == nil else { return }
+        if pendingExternalOpens > 0 {
+            wantsEmptyWindowIfNeeded = true
+            return
+        }
+        openWindow()
+    }
+
+    struct ResolvedTarget: Sendable {
+        let url: URL
+        let kind: DiskItemKind
+    }
+
+    /// Deduplicates `urls` using canonical paths from `LocationAccess.itemKind` (at most `8` at a time,
+    /// `200 ms` total), falling back to the extension and the path as given when unanswered (`027` T017, R2, FR-005).
+    static func resolveTargets(in urls: [URL], access: LocationAccess) async -> [ResolvedTarget] {
+        let fileURLs = urls.filter(\.isFileURL)
+        let lookups = await lookUpExternalItems(fileURLs, access: access)
+        var seen = Set<String>()
+        var targets: [ResolvedTarget] = []
+        for (url, lookup) in zip(fileURLs, lookups) {
+            let kind: DiskItemKind
+            let pathForKey: String
+            switch lookup {
+            case .exists(let foundKind, let canonicalPath):
+                kind = foundKind
+                pathForKey = canonicalPath
+            case .missing, .unknown:
+                kind = MacViewerModel.fallbackItemKind(for: url)
+                pathForKey = url.path
+            }
+            let isContainer = kind == .folder || kind == .archive
+            let key: String
+            if isContainer {
+                key = "container:" + ContainerLocation.normalizeCanonicalPath(pathForKey)
+            } else {
+                let parentPath = URL(filePath: pathForKey, directoryHint: .notDirectory).deletingLastPathComponent().path
+                key = "files:" + ContainerLocation.normalizeCanonicalPath(parentPath)
+            }
+            if seen.insert(key).inserted {
+                targets.append(ResolvedTarget(url: url, kind: kind))
+            }
+        }
+        return targets
     }
 
     static func targets(in urls: [URL]) -> [URL] {
         var seen = Set<String>()
         return urls.filter { url in
             guard url.isFileURL else { return false }
-            var isFolder: ObjCBool = false
-            let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder)
-            let isContainer = (exists && isFolder.boolValue) || DirectoryEnumerator.archiveExtensions.contains(url.pathExtension.lowercased())
-            let key = isContainer ? "container:" + url.standardizedFileURL.path
-                : "files:" + url.deletingLastPathComponent().standardizedFileURL.path
+            let kind = MacViewerModel.fallbackItemKind(for: url)
+            let isContainer = kind == .folder || kind == .archive
+            let key: String
+            if isContainer {
+                key = "container:" + ContainerLocation.normalizeCanonicalPath(url.path)
+            } else {
+                key = "files:" + ContainerLocation.normalizeCanonicalPath(url.deletingLastPathComponent().path)
+            }
             return seen.insert(key).inserted
         }
     }

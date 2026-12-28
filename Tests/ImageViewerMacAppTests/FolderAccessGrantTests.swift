@@ -21,7 +21,7 @@ struct FolderAccessGrantTests {
     }
 
     @Test("Two holders share one access; it stops exactly once after the last")
-    func shared() {
+    func shared() async {
         let log = Log()
         let access = registry(log)
         let url = URL(fileURLWithPath: "/tmp/one")
@@ -33,18 +33,18 @@ struct FolderAccessGrantTests {
         #expect(log.events == ["start one"])
         #expect(second != nil)
         second = nil
-        #expect(log.events == ["start one", "stop one"])
+        #expect(await waitUntil { log.events == ["start one", "stop one"] })
         _ = access.grant(for: url)
-        #expect(log.events == ["start one", "stop one", "start one", "stop one"])
+        #expect(await waitUntil { log.events == ["start one", "stop one", "start one", "stop one"] })
     }
 
     @Test("Different folders are separate, and a folder without scope is never stopped")
-    func separate() {
+    func separate() async {
         let log = Log()
         let access = registry(log)
         let one = access.grant(for: URL(fileURLWithPath: "/tmp/one"))
         do { _ = access.grant(for: URL(fileURLWithPath: "/tmp/two")) }
-        #expect(log.events == ["start one", "start two", "stop two"])
+        #expect(await waitUntil { log.events == ["start one", "start two", "stop two"] })
         withExtendedLifetime(one) {}
         let none = Log()
         #expect(registry(none, allows: false).grant(for: URL(fileURLWithPath: "/tmp/x")) == nil)
@@ -64,7 +64,7 @@ struct FolderAccessGrantTests {
         one.releaseActiveSecurityScope()
         #expect(log.events == ["start A"])
         two.releaseActiveSecurityScope()
-        #expect(log.events == ["start A", "stop A"])
+        #expect(await waitUntil { log.events == ["start A", "stop A"] })
     }
 
     @Test("A stored bookmark leads to its folder, and one of a deleted or trashed folder, or junk, leads nowhere (T114)")

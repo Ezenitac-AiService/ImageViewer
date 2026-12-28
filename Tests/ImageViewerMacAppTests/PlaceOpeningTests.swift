@@ -494,4 +494,76 @@ struct PlaceOpeningTests {
         #expect(model.diagnosticMessage == model.localized("batch.busy"))
         model.isFinishingOperation = false
     }
+
+    // MARK: - T016/T017 Entry points
+
+    @Test("Drop with missing, silent, and good items skips missing and picks silent without blocking main actor (T016/T017)")
+    func dropMissingSilentAndGood() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let silent = SilentVolume(["silent-drop"])
+        defer { silent.answer() }
+        let model = makeModel(f, locations: silent.access)
+        let missing = f.root.appendingPathComponent("does-not-exist")
+        let silentFolder = try GalleryFixtureBuilder.makeFolder("silent-drop", in: f.root)
+        let good = f.b
+
+        let accepted = model.handleDroppedURLs([missing, silentFolder, good])
+        #expect(accepted)
+        #expect(await waitUntil { model.archiveOpening != nil })
+        #expect(model.archiveOpening?.name == "silent-drop")
+        #expect(model.archiveOpening?.kind == .folder)
+        model.cancelActiveOpening()
+    }
+
+    @Test("An external choice ends earlier waiting before its own kind is known, even if nothing comes of it (SC-002, T016/T017)")
+    func externalChoiceEndsEarlierWaiting() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let silent = SilentVolume(["silent-a"])
+        defer { silent.answer() }
+        let model = makeModel(f, locations: silent.access)
+        let silentA = try GalleryFixtureBuilder.makeFolder("silent-a", in: f.root)
+        model.openFolder(url: silentA, persistBookmark: false)
+        #expect(model.archiveOpening != nil)
+
+        // Drop a missing URL: waiting must end immediately even though nothing opens.
+        let missing = f.root.appendingPathComponent("missing-drop")
+        let accepted = model.handleDroppedURLs([missing])
+        #expect(accepted)
+        #expect(model.archiveOpening == nil)
+        #expect(await waitUntil { model.diagnostic == .error(.unsupportedFormat) })
+    }
+
+    @Test("Names with archive, image, or video endings never count as folders while kind is unknown (FR-005, T016/T017)")
+    func fallbackKindNeverTreatsMediaOrArchiveAsFolder() {
+        #expect(MacViewerModel.fallbackItemKind(for: URL(filePath: "/tmp/book.cbz")) == .archive)
+        #expect(MacViewerModel.fallbackItemKind(for: URL(filePath: "/tmp/book.zip")) == .archive)
+        #expect(MacViewerModel.fallbackItemKind(for: URL(filePath: "/tmp/clip.mp4")) == .video)
+        #expect(MacViewerModel.fallbackItemKind(for: URL(filePath: "/tmp/clip.mov")) == .video)
+        #expect(MacViewerModel.fallbackItemKind(for: URL(filePath: "/tmp/pic.png")) == .image)
+        #expect(MacViewerModel.fallbackItemKind(for: URL(filePath: "/tmp/pic.jpg")) == .image)
+        #expect(MacViewerModel.fallbackItemKind(for: URL(filePath: "/tmp/folder")) == .folder)
+    }
+
+    @Test("openSelectedURL on a silent folder keeps current history and shown folder until answered (T016/T017)")
+    func openSelectedURLKeepsStateUntilShown() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let silent = SilentVolume(["silent-open"])
+        defer { silent.answer() }
+        let model = makeModel(f, locations: silent.access)
+        #expect(await model.openFolderAndWait(url: f.a, persistBookmark: false))
+        let priorFolder = model.currentFolderURL
+        let priorHistory = model.gallery.history
+
+        let silentFolder = try GalleryFixtureBuilder.makeFolder("silent-open", in: f.root)
+        model.openSelectedURL(silentFolder, acquireSecurityScope: false)
+
+        #expect(await waitUntil { model.archiveOpening != nil })
+        #expect(model.currentFolderURL == priorFolder)
+        #expect(model.gallery.history == priorHistory)
+        model.cancelActiveOpening()
+        #expect(model.currentFolderURL == priorFolder)
+    }
 }

@@ -2,6 +2,25 @@ import Foundation
 import ImageViewerCore
 import Synchronization
 
+private func runAccessStopOffMain(
+    _ url: URL,
+    stop: @escaping @Sendable (URL) -> Void,
+    onEnd: (@Sendable () -> Void)?
+) {
+    if !Thread.isMainThread {
+        onEnd?()
+        stop(url)
+        return
+    }
+    let thread = Thread {
+        onEnd?()
+        stop(url)
+    }
+    thread.name = "FolderAccessGrant stop"
+    thread.qualityOfService = .utility
+    thread.start()
+}
+
 /// Sandbox access to one folder or file, shared by every window, tab, and Undo step that needs it
 /// (`019` R6). Access ends when the last holder lets go: `NSURL` starts and stops must be balanced,
 /// and the app loses access at the last stop.
@@ -33,8 +52,7 @@ public final class FolderAccessGrant: Sendable {
 
     deinit {
         storedPlaceAccess.withLock { $0 = nil }
-        onEnd?()
-        stop(url)
+        runAccessStopOffMain(url, stop: stop, onEnd: onEnd)
     }
 }
 
@@ -74,6 +92,43 @@ public final class FolderAccessRegistry {
         }
         grants = grants.filter { $0.value.value != nil }
         guard start(url) else { return nil }
+        let grant = FolderAccessGrant(url: url, placeAccess: placeAccess, stop: stop, onEnd: onEnd)
+        grants[key] = WeakGrant(value: grant)
+        return grant
+    }
+
+    /// Starts security-scope access off the main actor while keeping starts and ends strictly balanced (`027` T017).
+    public func grantAsync(
+        for url: URL,
+        placeAccess: PlaceAccess? = nil,
+        onEnd: (@Sendable () -> Void)? = nil
+    ) async -> FolderAccessGrant? {
+        let key = ContainerLocation.normalizeCanonicalPath(url.path)
+        if let existing = grants[key]?.value {
+            if let placeAccess, existing.placeAccess == nil {
+                existing.setPlaceAccess(placeAccess)
+            }
+            return existing
+        }
+        grants = grants.filter { $0.value.value != nil }
+        let start = self.start
+        let started: Bool = await withCheckedContinuation { continuation in
+            let thread = Thread {
+                continuation.resume(returning: start(url))
+            }
+            thread.name = "FolderAccessGrant start"
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
+        guard started else { return nil }
+        if let existing = grants[key]?.value {
+            // Another concurrent request registered a grant while we were starting; balance this extra start.
+            runAccessStopOffMain(url, stop: stop, onEnd: nil)
+            if let placeAccess, existing.placeAccess == nil {
+                existing.setPlaceAccess(placeAccess)
+            }
+            return existing
+        }
         let grant = FolderAccessGrant(url: url, placeAccess: placeAccess, stop: stop, onEnd: onEnd)
         grants[key] = WeakGrant(value: grant)
         return grant

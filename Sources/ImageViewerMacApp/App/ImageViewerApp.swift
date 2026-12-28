@@ -273,6 +273,11 @@ public final class MacViewerModel: ObservableObject {
     @Published var archiveOpening: ArchiveOpening?
     /// In-flight folder opening task, awaited by tests and helpers (`027` T013, T014).
     var folderOpeningTask: Task<OpeningOutcome, Never>?
+    /// Generation token for external choices (`openSelectedURL`, `handleDroppedURLs`, `WindowCoordinator.open`).
+    /// Ends earlier waiting immediately before kind lookup finishes (SC-002, `027` T017).
+    var externalChoiceID = UUID()
+    /// Generation token for async `takeAccess` calls so superseded starts stay balanced (`027` T017).
+    private var accessRequestID = UUID()
     /// Keeps a restored tab's place while `showPlace` reads its folder asynchronously (`027` T014).
     var pendingRestoredPlace: ClosedTabRecord?
     var lostDetails: [LostDetails] = []
@@ -425,16 +430,52 @@ public final class MacViewerModel: ObservableObject {
         args.filter { !$0.hasPrefix("-psn_") }
     }
 
-    public func openSelectedURL(_ url: URL, acquireSecurityScope: Bool = true) {
-        var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+    /// Extension-only fallback when the volume has not reported an item's kind within `200 ms` (`027` FR-005).
+    /// Names with archive, video, or image endings never count as folders while the kind is unknown.
+    public static func fallbackItemKind(for url: URL) -> DiskItemKind {
+        let ext = url.pathExtension.lowercased()
+        if DirectoryEnumerator.archiveExtensions.contains(ext) {
+            return .archive
+        }
+        if DirectoryEnumerator.videoExtensions.contains(ext) {
+            return .video
+        }
+        if DirectoryEnumerator.candidateExtensions.contains(ext) {
+            return .image
+        }
+        return .folder
+    }
+
+    /// Opens an item whose kind has already been looked up (or fallen back by name) (`027` T017).
+    func openResolvedURL(_ url: URL, kind: DiskItemKind, acquireSecurityScope: Bool) {
+        switch kind {
+        case .folder:
             openFolder(url: url, persistBookmark: true, acquireSecurityScope: acquireSecurityScope)
-        } else if DirectoryEnumerator.archiveExtensions.contains(url.pathExtension.lowercased()) {
+        case .archive:
             openArchive(url: url, acquireSecurityScope: acquireSecurityScope)
-        } else if DirectoryEnumerator.videoExtensions.contains(url.pathExtension.lowercased()) {
+        case .video:
             openSingleVideo(url: url, acquireSecurityScope: acquireSecurityScope)
-        } else {
+        case .image, .unsupported:
             openSingleFile(url: url, acquireSecurityScope: acquireSecurityScope)
+        }
+    }
+
+    public func openSelectedURL(_ url: URL, acquireSecurityScope: Bool = true) {
+        // SC-002: any choice from outside ends earlier waiting immediately before its own kind is known.
+        cancelActiveOpening()
+        let choiceID = UUID()
+        externalChoiceID = choiceID
+        let access = context.placeReader.access
+        Task { @MainActor [weak self] in
+            let results = await lookUpExternalItems([url], access: access)
+            guard let self, self.externalChoiceID == choiceID else { return }
+            let kind: DiskItemKind = switch results.first {
+            case .exists(let foundKind, _):
+                foundKind
+            case .missing, .unknown, nil:
+                Self.fallbackItemKind(for: url)
+            }
+            self.openResolvedURL(url, kind: kind, acquireSecurityScope: acquireSecurityScope)
         }
     }
 
@@ -575,28 +616,39 @@ public final class MacViewerModel: ObservableObject {
         return true
     }
 
-    /// Handles dropped URLs strictly: local `isFileURL` only, capped at 64 items,
-    /// opening the first existing valid item (`FR-003`, `T037`).
+    /// Handles dropped URLs strictly: local `isFileURL` only, capped at 64 items.
+    /// Looks at up to `8` items at a time for at most `200 ms` together off the main actor,
+    /// opening the first existing or unanswered item and skipping missing ones (`FR-003`, `027` C1/T017).
     public func handleDroppedURLs(_ urls: [URL]) -> Bool {
-        for candidate in urls.prefix(64) {
-            guard candidate.isFileURL else { continue }
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir) else {
-                continue
-            }
-            if isDir.boolValue {
-                openFolder(url: candidate, persistBookmark: true, acquireSecurityScope: true)
-            } else if DirectoryEnumerator.archiveExtensions.contains(candidate.pathExtension.lowercased()) {
-                openArchive(url: candidate, acquireSecurityScope: true)
-            } else if DirectoryEnumerator.videoExtensions.contains(candidate.pathExtension.lowercased()) {
-                openSingleVideo(url: candidate, acquireSecurityScope: true)
-            } else {
-                openSingleFile(url: candidate, acquireSecurityScope: true)
-            }
-            return true
+        let capped = Array(urls.prefix(64).filter(\.isFileURL))
+        guard !capped.isEmpty else {
+            diagnostic = .error(.unsupportedFormat)
+            return false
         }
-        diagnostic = .error(.unsupportedFormat)
-        return false
+        // SC-002: a choice from outside ends earlier waiting immediately before its own kind is known.
+        cancelActiveOpening()
+        let choiceID = UUID()
+        externalChoiceID = choiceID
+        let access = context.placeReader.access
+        Task { @MainActor [weak self] in
+            let results = await lookUpExternalItems(capped, access: access)
+            guard let self, self.externalChoiceID == choiceID else { return }
+            for (index, candidate) in capped.enumerated() {
+                switch results[index] {
+                case .missing:
+                    continue
+                case .exists(let kind, _):
+                    self.openResolvedURL(candidate, kind: kind, acquireSecurityScope: true)
+                    return
+                case .unknown:
+                    let fallback = Self.fallbackItemKind(for: candidate)
+                    self.openResolvedURL(candidate, kind: fallback, acquireSecurityScope: true)
+                    return
+                }
+            }
+            self.diagnostic = .error(.unsupportedFormat)
+        }
+        return true
     }
 
     public func grantParentFolderFromPanel() {
@@ -1707,11 +1759,22 @@ public final class MacViewerModel: ObservableObject {
         undoDestinationAccess = nil
     }
 
-    /// Replaces this window's folder access. The new one starts first, so opening the same folder
-    /// again never loses access in between.
+    /// Replaces this window's folder access off the main actor. The new one starts first, so opening
+    /// the same folder again never loses access in between, and starts/stops stay balanced (`027` T017).
     private func takeAccess(to url: URL?) {
-        if let url { context.locations.forgetBookmark(of: url) }
-        replaceAccess(with: url.flatMap(context.access.grant(for:)))
+        let requestID = UUID()
+        accessRequestID = requestID
+        guard let url else {
+            releaseActiveSecurityScope()
+            return
+        }
+        context.locations.forgetBookmark(of: url)
+        let registry = context.access
+        Task { @MainActor [weak self] in
+            let grant = await registry.grantAsync(for: url)
+            guard let self, self.accessRequestID == requestID else { return }
+            self.replaceAccess(with: grant)
+        }
     }
 
     func replaceAccess(with access: FolderAccessGrant?) {
@@ -1996,17 +2059,18 @@ public struct MainViewerView: View {
             let capped = Array(providers.prefix(64))
             guard !capped.isEmpty else { return false }
             Task { @MainActor in
+                var urls: [URL] = []
                 for provider in capped {
                     let url: URL? = await withCheckedContinuation { continuation in
                         _ = provider.loadObject(ofClass: URL.self) { loadedURL, _ in
                             continuation.resume(returning: loadedURL)
                         }
                     }
-                    if let url, model.handleDroppedURLs([url]) {
-                        return
+                    if let url {
+                        urls.append(url)
                     }
                 }
-                _ = model.handleDroppedURLs([])
+                _ = model.handleDroppedURLs(urls)
             }
             return true
         }
