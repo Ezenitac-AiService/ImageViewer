@@ -1611,14 +1611,14 @@ public actor IsolatedDecoderClient {
                 item.finish(.failure(ViewerError.helperCrashed))
             }
             let remainingConcurrent = Array(slot.activeConcurrentCalls.values)
-            slot.activeConcurrentCalls.removeAll()
             for item in remainingConcurrent {
                 item.standingTimer?.cancel()
                 item.standingTimer = nil
                 item.timeoutTimer?.cancel()
                 item.timeoutTimer = nil
                 placeReader?.clearHelperFileStanding(id: item.standingID, for: item.url)
-                item.releaseInput()
+                // Do NOT release `item.input` here: `item`'s detached task may still be encoding
+                // its `FileHandle` inside `NSXPCConnection`. `onActiveCallFinished` releases it safely.
                 item.finish(.failure(item.wasCallerCancelled ? CancellationError() : ViewerError.helperCrashed))
             }
             if activeSlot === slot { activeSlot = nil }
