@@ -2,21 +2,91 @@ import Foundation
 import ImageViewerCore
 import SwiftUI
 
-/// An archive that is being read while the window still shows what it showed (`019` T105, spec Edge
-/// Case "Opening takes time").
-struct ArchiveOpening {
-    let id = UUID()
+/// A place (folder, archive, or search) that is being read while the window still shows what it showed
+/// (`019` T105, `027` T012, spec Edge Case "Opening takes time").
+struct PlaceOpening: Sendable {
+    enum Kind: String, Equatable, Sendable {
+        case folder
+        case archive
+        case search
+    }
+
+    let id: UUID
     let name: String
-    /// Decides whether the archive is still the same one when it has been read.
+    let kind: Kind
+    let startedAt: ContinuousClock.Instant
+    /// Decides whether the target is still the same one when it has been read.
     var watch: FileWatch
     let tornDownVideoID: String?
     var isNoticeVisible = false
 
-    init(url: URL, tornDownVideoID: String?) {
-        name = LogRedactor.sanitize(url.lastPathComponent)
-        watch = FileWatch(path: FolderChange.path(of: url))
+    init(
+        id: UUID = UUID(),
+        name: String,
+        kind: Kind,
+        startedAt: ContinuousClock.Instant = .now,
+        watch: FileWatch,
+        tornDownVideoID: String? = nil,
+        isNoticeVisible: Bool = false
+    ) {
+        self.id = id
+        self.name = LogRedactor.sanitize(name)
+        self.kind = kind
+        self.startedAt = startedAt
+        self.watch = watch
         self.tornDownVideoID = tornDownVideoID
+        self.isNoticeVisible = isNoticeVisible
     }
+
+    init(
+        url: URL,
+        kind: Kind = .archive,
+        startedAt: ContinuousClock.Instant = .now,
+        tornDownVideoID: String?
+    ) {
+        self.init(
+            name: url.lastPathComponent,
+            kind: kind,
+            startedAt: startedAt,
+            watch: FileWatch(path: FolderChange.path(of: url)),
+            tornDownVideoID: tornDownVideoID
+        )
+    }
+}
+
+/// Compatibility alias so existing callers keep compiling until T014 migrates them to `PlaceOpening`.
+typealias ArchiveOpening = PlaceOpening
+
+/// Injectable time source for scheduling the delayed opening notice.
+struct PlaceOpeningClock: Sendable {
+    var now: @Sendable () -> ContinuousClock.Instant = { .now }
+    var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+
+    static let live = PlaceOpeningClock()
+}
+
+/// Classifies an archive-indexing failure into either `"error.placeUnread"` (transient I/O, helper, or access
+/// failure) or `"error.archiveCorrupt"` (content refused, symlink, unsupported, or corrupt archive).
+func archiveErrorMessageKey(for error: Error) -> String {
+    if let viewerError = error as? ViewerError {
+        switch viewerError {
+        case .fileReadFailed, .helperTimedOut, .helperCrashed, .sandboxAccessDenied:
+            return "error.placeUnread"
+        case .unsupportedFormat,
+             .spoofedOrScriptablePayload,
+             .fileTooLarge,
+             .pixelLimitExceeded,
+             .arithmeticOverflow,
+             .symlinkRejected,
+             .pathEscapeRejected,
+             .decodeFailed,
+             .bookmarkInvalidated,
+             .settingsCorruptedOrOversized,
+             .helperUnavailable:
+            return "error.archiveCorrupt"
+        }
+    }
+    return "error.archiveCorrupt"
 }
 
 enum OpeningOutcome {
@@ -26,20 +96,21 @@ enum OpeningOutcome {
     case givenUp
 }
 
-/// Opening `.zip`/`.cbz` archives (`012`, `017` R1). Until an archive has been read, the window keeps its
-/// content, folder access, password, Undo step, and history.
+/// Opening folders, searches, and `.zip`/`.cbz` archives (`012`, `017` R1, `027` T012).
+/// Until the target has been read, the window keeps its content, folder access, password, Undo step, and history.
 extension MacViewerModel {
     static let openingNoticeDelay: Duration = .seconds(1)
+    static var openingNoticeClock: PlaceOpeningClock = .live
 
     var isOpeningArchive: Bool { archiveOpening != nil }
 
-    /// Shown while an archive has been read for more than 1 s.
+    /// Shown while a place has been opening for more than `openingNoticeDelay`.
     var archiveOpeningNotice: String? {
         guard let archiveOpening, archiveOpening.isNoticeVisible else { return nil }
         return String(format: localized("archive.opening.notice"), archiveOpening.name)
     }
 
-    /// The files of the window must stay where they are until the archive is open.
+    /// The files of the window must stay where they are until the place is open.
     func refuseWhileOpeningArchive() -> Bool {
         guard isOpeningArchive else { return false }
         diagnostic = .key("archive.opening.wait")
@@ -87,19 +158,34 @@ extension MacViewerModel {
         askForWaitingPassword()
     }
 
-    private func beginArchiveOpening(_ url: URL) -> UUID? {
+    @discardableResult
+    func beginPlaceOpening(
+        url: URL,
+        kind: PlaceOpening.Kind,
+        clock: PlaceOpeningClock = MacViewerModel.openingNoticeClock,
+        delay: Duration = MacViewerModel.openingNoticeDelay
+    ) -> UUID? {
         guard !refuseWhileBatchRuns() else { return nil }
         let tornDownVideoID = closeFilePrompts()
         gallery.arbiter.disarm()
-        let opening = ArchiveOpening(url: url, tornDownVideoID: tornDownVideoID)
+        let opening = PlaceOpening(
+            url: url,
+            kind: kind,
+            startedAt: clock.now(),
+            tornDownVideoID: tornDownVideoID
+        )
         archiveOpening = opening
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.openingNoticeDelay)
+            try? await clock.sleep(delay)
             guard let self, archiveOpening?.id == opening.id else { return }
             archiveOpening?.isNoticeVisible = true
             if let archiveOpeningNotice { gallery.announce(archiveOpeningNotice, .low) }
         }
         return opening.id
+    }
+
+    private func beginArchiveOpening(_ url: URL) -> UUID? {
+        beginPlaceOpening(url: url, kind: .archive)
     }
 
     @discardableResult
@@ -115,12 +201,31 @@ extension MacViewerModel {
         defer { askForWaitingPassword() }
         let replacesAccess = SecurityScopePolicy.shouldReleaseScope(openingArchive: url, authorizedRoot: authorizedRoot)
         let access = replacesAccess && acquireSecurityScope ? context.access.grant(for: url) : nil
-        let index = try? await isolatedDecoderClient.indexArchive(
-            url: url,
-            generationID: 1,
-            maxEntries: ZipArchiveReader.maxAllowedEntries,
-            sortMode: settings.naturalSortMode
-        )
+        let index: ArchiveIndexResult
+        do {
+            index = try await isolatedDecoderClient.indexArchive(
+                url: url,
+                generationID: 1,
+                maxEntries: ZipArchiveReader.maxAllowedEntries,
+                sortMode: settings.naturalSortMode
+            )
+        } catch {
+            guard let opening = archiveOpening, opening.id == id else { return .givenUp }
+            archiveOpening = nil
+            guard opening.watch.isPresent else {
+                // The window waits already for this very archive.
+                if missingLocation?.path == opening.watch.path { return .givenUp }
+                willLeave()
+                leaveForArchive(url, entries: [], replacesAccess: replacesAccess, access: access)
+                showMissing(url, watch: opening.watch, currentItemID: nil)
+                return .opened
+            }
+            let key = archiveErrorMessageKey(for: error)
+            diagnostic = key == "error.placeUnread" ? .key(key, name: opening.name) : .key(key)
+            reopenReturnedLocation()
+            if let tornDownVideoID = opening.tornDownVideoID { restoreTornDownVideoIfCurrent(tornDownVideoID) }
+            return .failed
+        }
         guard let opening = archiveOpening, opening.id == id else { return .givenUp }
         archiveOpening = nil
         guard opening.watch.isPresent else {
@@ -130,12 +235,6 @@ extension MacViewerModel {
             leaveForArchive(url, entries: [], replacesAccess: replacesAccess, access: access)
             showMissing(url, watch: opening.watch, currentItemID: nil)
             return .opened
-        }
-        guard let index else {
-            diagnostic = .key("error.archiveCorrupt")
-            reopenReturnedLocation()
-            if let tornDownVideoID = opening.tornDownVideoID { restoreTornDownVideoIfCurrent(tornDownVideoID) }
-            return .failed
         }
         willLeave()
         let entries = index.entries.map { desc in
@@ -192,7 +291,7 @@ extension MacViewerModel {
     }
 }
 
-/// Says that an archive is still being opened, with Cancel. It lies over the content and blocks nothing.
+/// Says that a place is still being opened, with Cancel. It lies over the content and blocks nothing.
 struct ArchiveOpeningNotice: View {
     let text: String
     let cancelTitle: String

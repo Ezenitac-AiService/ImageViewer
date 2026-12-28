@@ -79,6 +79,7 @@
 "error.archiveEmpty" = "This archive contains no supported images.";
 "error.archiveWrongPassword" = "Incorrect password.";
 "error.archiveCorrupt" = "The archive is corrupted or unsupported.";
+"error.placeUnread" = "“%@” could not be read. Try again later.";
 "error.archiveReadOnly" = "Entries inside an archive are read-only and cannot be deleted.";
 "menu.browserMode" = "Toggle Thumbnail Browser";
 "menu.prevFolder" = "Previous Folder or Archive";
@@ -355,7 +356,7 @@
 
 /* 019 windows and tabs */
 "batch.busyElsewhere" = "Another window is changing files. Try again when it has finished.";
-"archive.opening.wait" = "Try again when the archive has opened.";
+"archive.opening.wait" = "Try again when the folder or archive has opened.";
 "archive.opening.notice" = "Opening “%@”…";
 "archive.opening.givenUp" = "Opening “%@” was cancelled because a prompt opened.";
 "missing.message" = "“%@” was moved or put in the Trash from another window.";
