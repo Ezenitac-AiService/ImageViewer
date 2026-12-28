@@ -153,6 +153,8 @@ final class WindowCoordinator {
     private var wantsEmptyWindowIfNeeded = false
     var hasLaunched = false
     private(set) var reopening: Task<Void, Never>?
+    private var reopenGeneration: UInt64 = 0
+    private var activeReopenNotice: (model: MacViewerModel, openingID: UUID)?
     var notRestoredCount = 0
     /// The tabs closed in this run (FR-008).
     private(set) var closedTabs = ClosedTabStack() {
@@ -327,8 +329,14 @@ final class WindowCoordinator {
             // Each one goes right behind this tab, so the last one first keeps their order.
             for place in places.reversed() { openBackgroundTab(place, behind: controller) }
         }
-        controller.onBeforePerformClose = { [weak self] in self?.preparePerformClose($0) }
-        controller.onBeforeWholeWindowCloses = { [weak self] in self?.giveUpWaitingTabs(of: $0) }
+        controller.onBeforePerformClose = { [weak self] in
+            self?.clearReopenNotice(on: [$0])
+            self?.preparePerformClose($0)
+        }
+        controller.onBeforeWholeWindowCloses = { [weak self] in
+            self?.clearReopenNotice(on: $0)
+            self?.giveUpWaitingTabs(of: $0)
+        }
         controller.onStaysOpen = { [weak self] in self?.endLaunchIfRestored() }
         controller.onBeforeAllWindowsClose = { [weak self] in self?.giveUpAllWaiting() }
         controller.onClose = { [weak self] in self?.didClose($0, record: $1) }
@@ -398,23 +406,122 @@ final class WindowCoordinator {
     func reopenClosedTab() {
         guard front.allowsTabCommands else { return }
         let before = reopening
+        let generation = reopenGeneration
         reopening = Task { [weak self] in
             await before?.value
-            await self?.reopenNewestClosedTab()
+            guard let self, self.reopenGeneration == generation else { return }
+            await self.reopenNewestClosedTab(generation: generation)
         }
     }
 
-    private func reopenNewestClosedTab() async {
-        guard front.allowsTabCommands, let record = closedTabs.takeNewest() else { return }
-        switch await context.locations.answer(for: record, connectsVolume: true, within: LocationChecks.shownLimit) {
+    private func clearReopenNotice(on closingControllers: [ViewerWindowController]) {
+        guard let active = activeReopenNotice,
+              closingControllers.contains(where: { $0.model === active.model }) else { return }
+        activeReopenNotice = nil
+        if active.model.archiveOpening?.id == active.openingID {
+            active.model.archiveOpening = nil
+        }
+    }
+
+    private func clearActiveReopenNotice(openingID: UUID) {
+        guard let active = activeReopenNotice, active.openingID == openingID else { return }
+        activeReopenNotice = nil
+        if active.model.archiveOpening?.id == openingID {
+            active.model.archiveOpening = nil
+        }
+    }
+
+    private func reopenNewestClosedTab(generation: UInt64) async {
+        guard front.allowsTabCommands, let entry = closedTabs.newestEntry else { return }
+        let entryID = entry.id
+        let record = entry.record
+        let openingID = UUID()
+        let name = LogRedactor.sanitize(record.url.lastPathComponent)
+
+        @MainActor
+        final class ReopenCancelState {
+            var isCancelled = false
+            var wake: (() -> Void)?
+        }
+        let cancelState = ReopenCancelState()
+
+        let noticeTask = Task { @MainActor [weak self] in
+            try? await MacViewerModel.openingNoticeClock.sleep(LocationChecks.announcedAfter)
+            guard !Task.isCancelled, !cancelState.isCancelled, let self,
+                  self.reopenGeneration == generation,
+                  let noticeModel = self.front.model,
+                  noticeModel.archiveOpening == nil else { return }
+            let opening = PlaceOpening(
+                id: openingID,
+                name: name,
+                kind: .search,
+                startedAt: MacViewerModel.openingNoticeClock.now(),
+                watch: FileWatch(path: FolderChange.path(of: record.url)),
+                isNoticeVisible: true,
+                isWaitingAnnouncementPending: noticeModel.isTabHidden,
+                cancelWait: { [weak self, weak noticeModel] in
+                    // Defer by one turn so a direct `window.close()` (which calls `endSession()` synchronously
+                    // before `didClose`) is distinguished from clicking Cancel (`027` T021).
+                    Task { @MainActor in
+                        guard let self, !cancelState.isCancelled,
+                              let noticeModel,
+                              self.controllers.contains(where: { $0.model === noticeModel }),
+                              noticeModel.archiveOpening == nil,
+                              !noticeModel.hasOpenPrompt else { return }
+                        cancelState.isCancelled = true
+                        self.reopenGeneration &+= 1
+                        self.clearActiveReopenNotice(openingID: openingID)
+                        cancelState.wake?()
+                    }
+                }
+            )
+            noticeModel.archiveOpening = opening
+            self.activeReopenNotice = (model: noticeModel, openingID: openingID)
+            if !noticeModel.isTabHidden, let text = noticeModel.archiveOpeningNotice {
+                noticeModel.gallery.announce(text, .low)
+            }
+        }
+
+        let answer: LocationChecks.Answer? = await withCheckedContinuation { continuation in
+            let resolved = Mutex<Bool>(false)
+            let finish: @Sendable (LocationChecks.Answer?) -> Void = { value in
+                let shouldResume = resolved.withLock { done -> Bool in
+                    guard !done else { return false }
+                    done = true
+                    return true
+                }
+                if shouldResume { continuation.resume(returning: value) }
+            }
+            cancelState.wake = { finish(nil) }
+            Task { @MainActor [weak self] in
+                guard let self else { finish(nil); return }
+                let result = await self.context.locations.answer(
+                    for: record,
+                    connectsVolume: true,
+                    within: LocationChecks.shownLimit
+                )
+                finish(result)
+            }
+        }
+
+        noticeTask.cancel()
+        clearActiveReopenNotice(openingID: openingID)
+
+        guard let answer, !cancelState.isCancelled, reopenGeneration == generation else {
+            return
+        }
+
+        switch answer {
         case .available(let place):
             // A prompt may have opened meanwhile.
-            guard front.allowsTabCommands else { return closedTabs.push(record) }
+            guard front.allowsTabCommands else { return }
+            closedTabs.remove(id: entryID)
             openTab(place)
         case .missing(let reason, _):
+            closedTabs.remove(id: entryID)
             if reason == .noAnswer { closedTabs.keepAsOldest(record) }
             let model = front.model ?? openWindow()
-            model.gallery.post(.closedTabUnavailable, .key(reason.textKey, name: LogRedactor.sanitize(record.url.lastPathComponent)))
+            model.gallery.post(.closedTabUnavailable, .key(reason.textKey, name: name))
         }
     }
 

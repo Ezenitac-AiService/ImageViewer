@@ -111,8 +111,8 @@ public final class ViewerAppContext {
          access: FolderAccessRegistry = FolderAccessRegistry(), locationAccess: LocationAccess = LocationAccess()) {
         settings = AppSettingsHub(store: settingsStore)
         self.access = access
-        locations = LocationChecks(access: locationAccess, grants: access)
         placeReader = PlaceReader(access: locationAccess)
+        locations = LocationChecks(access: locationAccess, grants: access, volumes: placeReader.volumes)
         savedWindows = (settingsStore as? SettingsStore).map {
             SavedWindowListStore(fileURL: $0.fileURL.deletingLastPathComponent().appendingPathComponent("windows.json"))
         }

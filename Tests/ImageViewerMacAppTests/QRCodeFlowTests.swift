@@ -407,6 +407,10 @@ struct QRCodeFlowTests {
         let model = await showing(f, "https://example.com")
         if isOpenBefore { await prompt.open(in: model) }
         #expect(model.handleDroppedURLs([damaged]))
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !model.isOpeningArchive && ContinuousClock.now < deadline {
+            await Task.yield()
+        }
         #expect(!model.hasOpenPrompt && model.isOpeningArchive)
         if isOpenBefore {
             #expect(await waitUntil { !model.isOpeningArchive })
@@ -610,7 +614,9 @@ struct QRCodeFlowTests {
         await Prompt.rename.open(in: model)
         model.renameBaseNameInput = "other"
         #expect(model.handleDroppedURLs([f.b]))
-        _ = await model.folderOpeningTask?.value
+        #expect(await waitUntil {
+            !model.hasOpenPrompt && model.session.entries.first?.url.deletingLastPathComponent().lastPathComponent == "B"
+        })
         await model.scanCoordinator.waitUntilIdle()
         #expect(!model.hasOpenPrompt && model.session.entries.first?.url.deletingLastPathComponent().lastPathComponent == "B")
         #expect(FileManager.default.fileExists(atPath: f.a.appendingPathComponent("img001.png").path))
