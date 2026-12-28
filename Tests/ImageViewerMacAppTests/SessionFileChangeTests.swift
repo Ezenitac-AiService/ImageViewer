@@ -2116,7 +2116,9 @@ struct FolderRefreshTests {
         let model = await f.session(showing: f.a)
         await model.decodeTask?.value
         var announcements: [String] = []
-        model.gallery.announce = { text, _ in announcements.append(text) }
+        model.gallery.announce = { text, priority in
+            if priority == .low { announcements.append(text) }
+        }
 
         silent.silence([f.a.lastPathComponent])
         model.relistCurrentFolder()
