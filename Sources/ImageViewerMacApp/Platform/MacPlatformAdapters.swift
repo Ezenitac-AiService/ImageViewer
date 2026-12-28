@@ -52,13 +52,16 @@ enum StoredFolder: Sendable {
 }
 
 extension MacBookmarkStore {
+    /// Boundary hook for checking whether the volume named by a bookmark is connected without blocking on disk.
+    public typealias VolumeConnectionCheck = @Sendable (_ volumeURL: URL, _ expectedUUID: String?) -> Bool
+
     /// The folder of a stored bookmark. Without `connectsVolume` no volume is connected and nothing is asked. It can
     /// take any time, so it never belongs on the main actor (`019` R9).
-    func folder(of bookmark: Data, connectsVolume: Bool) -> StoredFolder {
+    func folder(of bookmark: Data, connectsVolume: Bool, volumeCheck: VolumeConnectionCheck? = nil) -> StoredFolder {
         var isStale = false
         let options: URL.BookmarkResolutionOptions = connectsVolume ? [.withSecurityScope] : [.withSecurityScope, .withoutMounting, .withoutUI]
         guard let url = try? URL(resolvingBookmarkData: bookmark, options: options, relativeTo: nil, bookmarkDataIsStale: &isStale) else {
-            return Self.isVolumeConnected(of: bookmark) ? .gone : .notConnected
+            return Self.isVolumeConnected(of: bookmark, volumeCheck: volumeCheck) ? .gone : .notConnected
         }
         // A bookmark follows its folder, also into the Trash, and there it counts as gone.
         return url.pathComponents.contains { $0 == ".Trash" || $0 == ".Trashes" } ? .gone : .found(url)
@@ -71,9 +74,13 @@ extension MacBookmarkStore {
 
     /// Resolving fails with the same error for a deleted folder and for a volume that is not connected. The volume
     /// that the bookmark names tells them apart, by its identifier as well: another disk can have the same name.
-    private static func isVolumeConnected(of bookmark: Data) -> Bool {
+    /// Supply `volumeCheck` to route the volume check through a reader/volume boundary instead of probing the disk.
+    static func isVolumeConnected(of bookmark: Data, volumeCheck: VolumeConnectionCheck? = nil) -> Bool {
         let keys: Set<URLResourceKey> = [.volumeURLKey, .volumeUUIDStringKey]
         guard let named = URL.resourceValues(forKeys: keys, fromBookmarkData: bookmark), let volume = named.volume else { return true }
+        if let volumeCheck {
+            return volumeCheck(volume, named.volumeUUIDString)
+        }
         guard let present = try? URL(fileURLWithPath: volume.path).resourceValues(forKeys: keys),
               present.volume?.standardizedFileURL.path == volume.standardizedFileURL.path else { return false }
         guard let known = named.volumeUUIDString, let current = present.volumeUUIDString else { return true }
