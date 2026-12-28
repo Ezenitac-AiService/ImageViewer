@@ -21,32 +21,138 @@ extension MacViewerModel {
 
     func openInNewTab(_ items: [BrowserItem]) {
         guard canOpenInNewTab(items) else { return }
-        openTabs(items.compactMap(tabPlace))
+        if shownPlace != nil || items.allSatisfy({ !$0.kind.isContainer }) {
+            openTabs(items.compactMap(tabPlace))
+            return
+        }
+        guard let root = authorizedParentRootURL else { return }
+        let mode = viewMode
+        let access = ownAccess
+        let reader = context.placeReader
+        let bookmark = (activePlaceAccess ?? activeAccess?.placeAccess)?.forReader
+        Task { @MainActor [weak self] in
+            var records: [ClosedTabRecord] = []
+            for item in items {
+                guard let self else { return }
+                if !item.kind.isContainer {
+                    if let record = self.tabPlace(item) { records.append(record) }
+                    continue
+                }
+                if let location = await Self.resolveContainerViaReader(
+                    url: item.url,
+                    isArchive: item.kind != .folder,
+                    authorizedRoot: root,
+                    bookmark: bookmark,
+                    using: reader
+                ) {
+                    records.append(ClosedTabRecord(location: location, currentItemID: nil, viewMode: mode, grant: access))
+                }
+            }
+            guard let self, !records.isEmpty else { return }
+            self.openTabs(records)
+        }
     }
 
     /// A folder of the sidebar tree, which lies in the allowed folder.
     func openTreeNodeInNewTab(_ url: URL, isArchive: Bool) {
         guard !isBrowserInputBlocked, let root = authorizedParentRootURL else { return }
-        let location: ContainerLocation?
         if let shown = shownPlace {
             let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.path), isDirectory: false)
-            location = isArchive
+            let location = isArchive
                 ? ContainerLocation.canonicalArchive(canonicalURL, canonicalRoot: shown.root)
                 : ContainerLocation.canonicalFolder(canonicalURL, canonicalRoot: shown.root)
-        } else {
-            location = isArchive
-                ? ContainerLocation.archive(url, authorizedRoot: root)
-                : ContainerLocation.folder(url, authorizedRoot: root)
+            guard let location else { return }
+            openTabs([ClosedTabRecord(location: location, currentItemID: nil, viewMode: viewMode, grant: ownAccess)])
+            return
         }
-        guard let location else { return }
-        openTabs([ClosedTabRecord(location: location, currentItemID: nil, viewMode: viewMode, grant: ownAccess)])
+        let mode = viewMode
+        let access = ownAccess
+        let reader = context.placeReader
+        let bookmark = (activePlaceAccess ?? activeAccess?.placeAccess)?.forReader
+        Task { @MainActor [weak self] in
+            guard let location = await Self.resolveContainerViaReader(
+                url: url,
+                isArchive: isArchive,
+                authorizedRoot: root,
+                bookmark: bookmark,
+                using: reader
+            ), let self else { return }
+            self.openTabs([ClosedTabRecord(location: location, currentItemID: nil, viewMode: mode, grant: access)])
+        }
     }
 
     func openFavoriteInNewTab(id: UUID) {
-        guard !isBrowserInputBlocked, let url = resolvedFavorite(id: id) else { return }
-        context.locations.forgetBookmark(of: url)
-        let access = TabAccess(grant: context.access.grant(for: url), root: url)
-        openTabs([ClosedTabRecord(location: .folder(ContainerLocation.canonicalize(url)), currentItemID: nil, viewMode: viewMode, grant: access)])
+        guard !isBrowserInputBlocked else { return }
+        let mode = viewMode
+        Task { @MainActor [weak self] in
+            guard let self, let url = await self.resolvedFavoriteAsync(id: id) else { return }
+            guard !self.isBrowserInputBlocked else { return }
+            let readerAccess = self.context.placeReader.access
+            let (canonicalURL, placeAccess) = await Self.canonicalFavoriteViaReader(url: url, using: readerAccess)
+            self.context.locations.forgetBookmark(of: url, canonicalPath: canonicalURL.path)
+            let access = TabAccess(grant: self.context.access.grant(for: url), root: canonicalURL, placeAccess: placeAccess)
+            self.openTabs([ClosedTabRecord(location: .folder(canonicalURL), currentItemID: nil, viewMode: mode, grant: access)])
+        }
+    }
+
+    private nonisolated static func resolveContainerViaReader(
+        url: URL,
+        isArchive: Bool,
+        authorizedRoot: URL,
+        bookmark: Data?,
+        using reader: PlaceReader
+    ) async -> ContainerLocation? {
+        let readerBookmark: Data?
+        if let bookmark, !bookmark.isEmpty {
+            readerBookmark = bookmark
+        } else {
+            readerBookmark = try? reader.access.plainBookmark(authorizedRoot)
+        }
+        guard let readerBookmark, !readerBookmark.isEmpty else {
+            return isArchive
+                ? ContainerLocation.archive(url, authorizedRoot: authorizedRoot)
+                : ContainerLocation.folder(url, authorizedRoot: authorizedRoot)
+        }
+        let result: Result<(kind: DiskItemKind, canonicalPath: String, canonicalRoot: String), DiskReadingError> =
+            await withCheckedContinuation { continuation in
+                reader.access.itemKind(readerBookmark, url.path) { continuation.resume(returning: $0) }
+            }
+        switch result {
+        case .success(let info):
+            let canonicalURL = URL(fileURLWithPath: info.canonicalPath, isDirectory: !isArchive)
+            let canonicalRoot = URL(fileURLWithPath: info.canonicalRoot, isDirectory: true)
+            return isArchive
+                ? ContainerLocation.canonicalArchive(canonicalURL, canonicalRoot: canonicalRoot)
+                : ContainerLocation.canonicalFolder(canonicalURL, canonicalRoot: canonicalRoot)
+        case .failure:
+            return isArchive
+                ? ContainerLocation.archive(url, authorizedRoot: authorizedRoot)
+                : ContainerLocation.folder(url, authorizedRoot: authorizedRoot)
+        }
+    }
+
+    private nonisolated static func canonicalFavoriteViaReader(
+        url: URL,
+        using readerAccess: LocationAccess
+    ) async -> (URL, PlaceAccess?) {
+        let placeAccess = try? await PlaceAccess.make(
+            for: url,
+            createPlain: readerAccess.plainBookmark,
+            createSaved: readerAccess.bookmark
+        )
+        guard let bookmark = placeAccess?.forReader, !bookmark.isEmpty else {
+            return (URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.path), isDirectory: true), placeAccess)
+        }
+        let result: Result<(kind: DiskItemKind, canonicalPath: String, canonicalRoot: String), DiskReadingError> =
+            await withCheckedContinuation { continuation in
+                readerAccess.itemKind(bookmark, url.path) { continuation.resume(returning: $0) }
+            }
+        switch result {
+        case .success(let info):
+            return (URL(fileURLWithPath: info.canonicalPath, isDirectory: true), placeAccess)
+        case .failure:
+            return (URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.path), isDirectory: true), placeAccess)
+        }
     }
 
     private var ownAccess: TabAccess { TabAccess(grant: activeAccess, root: authorizedParentRootURL) }

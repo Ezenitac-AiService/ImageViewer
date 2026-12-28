@@ -106,15 +106,17 @@ final class LocationChecks {
     }
 
     let access: LocationAccess
+    let volumes: MountedVolumes
     private let grants: FolderAccessRegistry
     private var running: [Key: (connectsVolume: Bool, askers: [Asker])] = [:]
     var runningCount: Int { running.count }
     /// The bookmarks of the last run by the path of the folder that they led to.
     private var lastBookmarks: [String: Data] = [:]
 
-    init(access: LocationAccess = LocationAccess(), grants: FolderAccessRegistry) {
+    init(access: LocationAccess = LocationAccess(), grants: FolderAccessRegistry, volumes: MountedVolumes = MountedVolumes()) {
         self.access = access
         self.grants = grants
+        self.volumes = volumes
     }
 
     /// Calls `answer` once, whenever the location answers. The caller sets its own time limit.
@@ -129,9 +131,10 @@ final class LocationChecks {
         }
         running[key] = (connectsVolume, [asker])
         let access = access
+        let volumes = volumes
         let thread = Thread { [weak self] in
             // `place` holds the access of a known location until the look has ended.
-            let finding = Self.look(at: place, stored: stored, folder: folder, connectsVolume: connectsVolume, access: access)
+            let finding = Self.look(at: place, stored: stored, folder: folder, connectsVolume: connectsVolume, access: access, volumes: volumes)
             Task { @MainActor in self?.finish(key, finding) }
         }
         thread.name = "Location check"
@@ -290,16 +293,20 @@ final class LocationChecks {
     // MARK: On the thread of the check
 
     private nonisolated static func look(at place: ClosedTabRecord, stored: StoredTab?, folder: SharedFolder, connectsVolume: Bool,
-                                         access: LocationAccess) -> Finding {
+                                         access: LocationAccess, volumes: MountedVolumes) -> Finding {
+        volumes.refresh()
+        func normalized(_ state: LocationState, for url: URL) -> LocationState {
+            (state == .notFound && volumes.isDisconnectedMount(for: url)) ? .noAnswer : state
+        }
         func missing(_ state: LocationState, _ url: URL) -> Finding {
-            switch state {
+            switch normalized(state, for: url) {
             case .unreadable: .missing(.unreadable, nearestParent: nearestFolder(above: url))
             case .noAnswer: .missing(.noAnswer, nearestParent: nil)  // its folders do not answer either
             case .available, .notFound: .missing(.notFound, nearestParent: nearestFolder(above: url))
             }
         }
         guard let stored else {
-            let state = access.state(place.url, place.kind)
+            let state = normalized(access.state(place.url, place.kind), for: place.url)
             return state == .available ? .available(nil) : missing(state, place.url)
         }
         switch folder.value({ access.folder(stored.bookmark, connectsVolume) }) {
@@ -323,5 +330,27 @@ final class LocationChecks {
             parent = parent.deletingLastPathComponent()
         }
         return parent.path == "/" ? nil : parent
+    }
+
+    /// The nearest existing folder above `url` checked through `PlaceReader` without touching the disk
+    /// on the main actor (`027` T021).
+    nonisolated static func nearestFolder(above url: URL, bookmark: Data?, using reader: PlaceReader) async -> URL? {
+        guard let bookmark, !bookmark.isEmpty else { return nil }
+        var candidate = url.deletingLastPathComponent()
+        while candidate.path != "/" {
+            let isFolder = await withCheckedContinuation { continuation in
+                reader.access.itemKind(bookmark, candidate.path) { result in
+                    switch result {
+                    case .success(let info):
+                        continuation.resume(returning: info.kind == .folder)
+                    case .failure:
+                        continuation.resume(returning: false)
+                    }
+                }
+            }
+            if isFolder { return candidate }
+            candidate = candidate.deletingLastPathComponent()
+        }
+        return nil
     }
 }

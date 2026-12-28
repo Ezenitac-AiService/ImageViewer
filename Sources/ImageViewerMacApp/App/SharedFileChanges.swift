@@ -599,10 +599,40 @@ extension MacViewerModel {
         showMissing(url, watch: watch, currentItemID: currentItemID)
     }
 
-    /// Shows that the location of the window is gone.
+    /// Shows that the location of the window is gone. Looks for the nearest existing folder through
+    /// `PlaceReader` off the main actor (`027` T021).
     func showMissing(_ url: URL, watch: FileWatch, currentItemID: String?) {
-        show(MissingLocation(name: LogRedactor.sanitize(url.lastPathComponent), reason: .changedInApp, watch: watch,
-                             nearestParent: LocationChecks.nearestFolder(above: url), currentItemID: currentItemID))
+        let immediateParent: URL? = shownPlace.flatMap { shown in
+            let parentPath = ContainerLocation.normalizeCanonicalPath(url.deletingLastPathComponent().path)
+            return parentPath == shown.rootPath ? shown.root : nil
+        }
+        let missing = MissingLocation(
+            name: LogRedactor.sanitize(url.lastPathComponent),
+            reason: .changedInApp,
+            watch: watch,
+            nearestParent: immediateParent,
+            currentItemID: currentItemID
+        )
+        show(missing)
+        guard immediateParent == nil else { return }
+        let reader = context.placeReader
+        let bookmark = (activePlaceAccess ?? activeAccess?.placeAccess)?.forReader
+        Task { @MainActor [weak self] in
+            let parent = await LocationChecks.nearestFolder(above: url, bookmark: bookmark, using: reader)
+            guard let self,
+                  let current = self.missingLocation,
+                  current.path == watch.path,
+                  current.reason == .changedInApp,
+                  current.nearestParent == nil,
+                  let parent else { return }
+            self.missingLocation = MissingLocation(
+                name: current.name,
+                reason: current.reason,
+                watch: current.watch,
+                nearestParent: parent,
+                currentItemID: current.currentItemID
+            )
+        }
     }
 
     func show(_ missing: MissingLocation) {
