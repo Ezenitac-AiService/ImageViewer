@@ -141,12 +141,26 @@ extension MacViewerModel {
             // Outside an allowed folder the archive has its own grant, which the registry finds again.
             openArchive(url: place.url, acquireSecurityScope: access?.grant != nil, authorizedRoot: access?.root, selectedItemID: place.currentItemID)
         case .folder:
-            guard !openFolder(url: place.url, persistBookmark: false, authorizedParentRoot: access?.root ?? place.url,
-                              selectedItemID: place.currentItemID) else { return }
-            // It answered, but its content cannot be listed.
-            madeFor = place
-            diagnostic = nil  // the state below says it
-            showMissingPlace(place, reason: .unreadable, nearestParent: place.url.deletingLastPathComponent())
+            guard let id = beginPlaceOpening(url: place.url, kind: .folder) else { return }
+            let task = Task { @MainActor [weak self] () -> OpeningOutcome in
+                guard let self else { return .givenUp }
+                let outcome = await self.readFolder(
+                    id,
+                    url: place.url,
+                    persistBookmark: false,
+                    acquireSecurityScope: false,
+                    authorizedParentRoot: access?.root ?? place.url,
+                    selectedItemID: place.currentItemID
+                )
+                if outcome == .failed {
+                    // It answered, but its content cannot be listed.
+                    self.madeFor = place
+                    self.diagnostic = nil  // the state below says it
+                    self.showMissingPlace(place, reason: .unreadable, nearestParent: place.url.deletingLastPathComponent())
+                }
+                return outcome
+            }
+            folderOpeningTask = task
         }
     }
 

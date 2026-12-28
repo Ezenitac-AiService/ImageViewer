@@ -50,8 +50,12 @@ enum GalleryTestModel {
     /// A real `MacViewerModel` whose decoder client indexes archives in-process (test transport only).
     static func make(settingsDir: URL) -> MacViewerModel {
         let client = IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() })
-        let model = MacViewerModel(
+        let context = ViewerAppContext(
             settingsStore: SettingsStore(fileURL: settingsDir.appendingPathComponent("settings.json")),
+            locationAccess: .direct
+        )
+        let model = MacViewerModel(
+            context: context,
             isolatedDecoderClient: client
         )
         // The boundary hint waits 2 s for the second press, which a busy machine can miss with the real clock.

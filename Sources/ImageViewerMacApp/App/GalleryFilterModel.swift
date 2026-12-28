@@ -148,14 +148,27 @@ extension MacViewerModel {
     public func openFavorite(id: UUID) {
         guard let url = resolvedFavorite(id: id) else { return }
         let kept = carryOver
-        applyCarryOverPolicy()
-        guard openFolder(url: url, persistBookmark: false, acquireSecurityScope: true) else {
-            carryOver = kept
-            return
+        guard let openingID = beginPlaceOpening(url: url, kind: .folder) else { return }
+        let task = Task { @MainActor [weak self] () -> OpeningOutcome in
+            guard let self else { return .givenUp }
+            let outcome = await self.readFolder(
+                openingID,
+                url: url,
+                persistBookmark: false,
+                acquireSecurityScope: true,
+                authorizedParentRoot: nil,
+                willLeave: { self.applyCarryOverPolicy() }
+            )
+            if outcome == .opened {
+                if let current = self.currentContainer {
+                    self.gallery.history.push(HistoryEntry(location: current))
+                }
+            } else {
+                self.carryOver = kept
+            }
+            return outcome
         }
-        if let current = currentContainer {
-            gallery.history.push(HistoryEntry(location: current))
-        }
+        folderOpeningTask = task
     }
 
     public func reauthorizeFavorite(id: UUID) {

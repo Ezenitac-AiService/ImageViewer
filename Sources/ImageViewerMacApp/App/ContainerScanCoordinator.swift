@@ -149,6 +149,67 @@ public final class ContainerScanCoordinator: ObservableObject {
         apply(Self.list(folder, scanner: scanner, sortMode: sortMode, previewStyle: previewStyle), number: listingsStarted)
     }
 
+    /// Accepts container cards and media info already read by `PlaceReader`, showing the folder
+    /// immediately before loading subfolder preview URLs and thumbnails in the background (`027` T014).
+    func applyReading(
+        folder: URL,
+        cards: [DiskReadingItem],
+        entries: [DiskReadingItem],
+        sortMode: NaturalSortMode,
+        previewStyle: FolderPreviewStyle
+    ) {
+        if folder != self.folder {
+            reset()
+            self.folder = folder
+        }
+        previewRule = (sortMode, previewStyle)
+        listingsStarted += 1
+        let number = listingsStarted
+        let containerItems = cards.compactMap { Self.browserItem(from: $0, in: folder) }
+        var mediaMap: [String: BrowserItem] = [:]
+        mediaMap.reserveCapacity(entries.count)
+        for item in entries where !item.id.contains("/") {
+            if let mapped = Self.browserItem(from: item, in: folder) {
+                mediaMap[mapped.id] = mapped
+            }
+        }
+        let listing = Listing(containers: containerItems, mediaInfo: mediaMap, previewURLs: [:], entries: nil)
+        apply(listing, number: number, loadPreviewsInBackground: previewStyle != .icon)
+    }
+
+    private nonisolated static func browserItem(from item: DiskReadingItem, in folder: URL) -> BrowserItem? {
+        let isFolder = item.kind == .folder
+        let url = folder.appendingPathComponent(item.id, isDirectory: isFolder)
+        let tags = Set(item.tagRawValues.compactMap(FinderColorTag.init(rawValue:)))
+        let kind: ItemKind
+        var entry: ImageEntry?
+        switch item.kind {
+        case .folder:
+            kind = .folder
+        case .archive:
+            guard let raw = item.archiveFormatRaw, let format = ArchiveFormat(rawValue: raw) else { return nil }
+            kind = .archive(format)
+        case .image:
+            kind = .image
+            entry = ImageEntry(id: item.id, url: url, detectedFormat: nil, fileSizeBytes: item.fileSize, mediaKind: .image)
+        case .video:
+            kind = .video
+            entry = ImageEntry(id: item.id, url: url, detectedFormat: nil, fileSizeBytes: item.fileSize, mediaKind: .video)
+        case .unsupported:
+            return nil
+        }
+        return BrowserItem(
+            id: item.id,
+            kind: kind,
+            name: item.name,
+            url: url,
+            fileSize: item.fileSize,
+            modifiedAt: item.modifiedAt,
+            tags: tags,
+            entry: entry
+        )
+    }
+
     /// Lists again off the main actor after a file action (`018` T081). Returns the folder's own media
     /// files in name order, or `nil` when this scan does not have the complete list, or when a listing
     /// that started later, or another folder, is shown by now.
@@ -209,7 +270,7 @@ public final class ContainerScanCoordinator: ObservableObject {
         return listing
     }
 
-    private func apply(_ read: Listing, number: Int) {
+    private func apply(_ read: Listing, number: Int, loadPreviewsInBackground: Bool = false) {
         var listing = read
         for change in recentChanges where change.after >= number { change.apply(&listing) }
         listingApplied = number
@@ -236,9 +297,36 @@ public final class ContainerScanCoordinator: ObservableObject {
         for item in containers {
             for (slot, url) in (previewURLs[item.id] ?? []).enumerated() { fillQueue.append(.preview(id: item.id, slot: slot, url: url)) }
         }
+        let changedIDs = Set(recentPreviewChanges.filter { $0.after >= number }.map(\.id))
+        if loadPreviewsInBackground, !isSuspended {
+            let folderItems = containers.filter { $0.kind == .folder && !changedIDs.contains($0.id) }
+            if !folderItems.isEmpty {
+                let rule = previewRule
+                let limit = rule.style == .collage ? Self.collageImageCount : 1
+                Task.detached(priority: .utility) { [weak self] in
+                    var found: [String: [URL]] = [:]
+                    for item in folderItems {
+                        if Task.isCancelled { return }
+                        found[item.id] = Self.directImageURLs(in: item.url, limit: limit, sortMode: rule.sortMode)
+                    }
+                    let discovered = found
+                    await MainActor.run { [weak self] in
+                        guard let self, self.generation == gen, !self.isSuspended else { return }
+                        for item in folderItems {
+                            guard self.previewVersions[item.id] == nil, let urls = discovered[item.id] else { continue }
+                            self.folderPreviewURLs[item.id] = urls
+                            for (slot, url) in urls.enumerated() {
+                                self.fillQueue.append(.preview(id: item.id, slot: slot, url: url))
+                            }
+                        }
+                        self.startFill()
+                    }
+                }
+            }
+        }
         startFill()
         // The listing may have read these folders before they changed.
-        refreshPreviews(of: Set(recentPreviewChanges.filter { $0.after >= number }.map(\.id)))
+        refreshPreviews(of: changedIDs)
     }
 
     /// Shows the pictures of direct subfolders whose own files changed, without listing the cards again

@@ -268,17 +268,19 @@ extension MacViewerModel {
 
         switch location {
         case .folder(let url):
-            anchor()
             let kept = carryOver
-            if carriesOver { applyCarryOverPolicy() }
-            guard openFolder(
+            guard await loadFolder(
                 url: url,
                 persistBookmark: false,
                 acquireSecurityScope: false,
                 authorizedParentRoot: root,
                 landing: landing,
-                selectedItemID: selectedItemID
-            ) else {
+                selectedItemID: selectedItemID,
+                willLeave: {
+                    anchor()
+                    if carriesOver { applyCarryOverPolicy() }
+                }
+            ) == .opened else {
                 carryOver = kept
                 return
             }
