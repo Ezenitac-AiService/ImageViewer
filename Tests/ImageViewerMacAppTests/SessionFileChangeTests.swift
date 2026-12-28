@@ -268,17 +268,27 @@ struct SessionFileChangeTests {
         let model = await f.session(showing: f.a)
         try await ask(prompt, in: model)
         switch opening {
-        case .folder: #expect(model.handleDroppedURLs([f.b]))
+        case .folder:
+            #expect(model.handleDroppedURLs([f.b]))
+            #expect(await waitUntil { model.currentFolderURL?.path == f.b.path })
         case .archive:
             await model.loadArchive(url: f.archive, acquireSecurityScope: false, authorizedRoot: nil)
             #expect(model.isArchiveSession)
-        case .archiveInReading: #expect(model.handleDroppedURLs([f.archive]))
+        case .archiveInReading:
+            #expect(model.handleDroppedURLs([f.archive]))
+            #expect(await waitUntil { !hasPrompt(model) })
         case .damagedArchive:
             await model.loadArchive(url: damaged, acquireSecurityScope: false, authorizedRoot: nil)
             #expect(!model.isArchiveSession)
-        case .image: #expect(model.handleDroppedURLs([f.b.appendingPathComponent("img001.png")]))
-        case .video: #expect(model.handleDroppedURLs([clip]))
-        case .sameFolder: model.openSelectedURL(f.a, acquireSecurityScope: false)
+        case .image:
+            #expect(model.handleDroppedURLs([f.b.appendingPathComponent("img001.png")]))
+            #expect(await waitUntil { model.entryNames == ["img001.png"] })
+        case .video:
+            #expect(model.handleDroppedURLs([clip]))
+            #expect(await waitUntil { model.entryNames == ["clip.mp4"] })
+        case .sameFolder:
+            model.openSelectedURL(f.a, acquireSecurityScope: false)
+            #expect(await waitUntil { !hasPrompt(model) })
         case .missingFolder: _ = await model.openFolderAndWait(url: f.root.appendingPathComponent("none"), persistBookmark: false)
         }
         #expect(!hasPrompt(model))
@@ -317,6 +327,7 @@ struct SessionFileChangeTests {
         await model.confirmBatchTrash()
         #expect(model.canPerform(.undo))
         model.openSelectedURL(clip, acquireSecurityScope: false)
+        #expect(await waitUntil { model.entryNames == ["clip.mp4"] })
         #expect(!model.canPerform(.undo))
         await model.undoAndWait()
         #expect(model.entryNames == ["clip.mp4"])
@@ -890,6 +901,7 @@ struct SessionFileChangeTests {
             let url = place == .image ? f.a.appendingPathComponent("img003.png") : try await GalleryFixtureBuilder.writeClip("clip.mp4", in: f.a)
             let model = f.session()
             model.openSelectedURL(url, acquireSecurityScope: false)
+            #expect(await waitUntil { model.entryNames == [url.lastPathComponent] })
             model.requestRename()
             model.renameBaseNameInput = "typed"
             model.confirmRename()
@@ -955,6 +967,7 @@ struct SessionFileChangeTests {
         }
         let one = f.session()
         one.openSelectedURL(work.appendingPathComponent(name), acquireSecurityScope: false)
+        #expect(await waitUntil { one.entryNames.count == 1 })
         _ = await one.folderOpeningTask?.value
         let three = await f.session(showing: work)
         try await changeElsewhere(.trashed, name, in: three, to: kept)
@@ -986,6 +999,7 @@ struct SessionFileChangeTests {
         let one = await f.session(showing: f.a)
         let two = f.session()
         two.openSelectedURL(file)
+        #expect(await waitUntil { two.entryNames == [file.lastPathComponent] })
         #expect(log.withLock { $0 } == access)
         if renamedFirst {
             one.requestRename(try #require(one.items(file.lastPathComponent).first?.entry))
@@ -1053,6 +1067,7 @@ struct SessionFileChangeTests {
         await archive.loadArchive(url: f.archive, acquireSecurityScope: false, authorizedRoot: nil)
         let single = f.session()
         single.openSelectedURL(f.a.appendingPathComponent("img004.png"), acquireSecurityScope: false)
+        #expect(await waitUntil { single.entryNames == ["img004.png"] })
         await one.moveItems(one.items("nested"), to: dest)
         #expect(folder.missingLocation?.name == "nested")
         #expect(archive.missingLocation == nil && single.missingLocation == nil)
@@ -1070,6 +1085,7 @@ struct SessionFileChangeTests {
         let one = await f.session(showing: f.a)
         let two = f.session()
         two.openSelectedURL(f.a.appendingPathComponent("img002.png"), acquireSecurityScope: false)
+        #expect(await waitUntil { two.entryNames == ["img002.png"] })
         one.requestRename(try #require(one.items("img002.png").first?.entry))
         one.renameBaseNameInput = "renamed"
         one.confirmRename()
@@ -1298,7 +1314,7 @@ struct SessionFileChangeTests {
         await model.runBatchTrash(model.items("img006.png"))
         let names = Array(SessionFixture.names.dropLast())
         model.openSelectedURL(fails ? damaged : f.archive)
-        #expect(await waitUntil { gate.waitingCount == 1 })
+        #expect(await waitUntil { model.isOpeningArchive && gate.waitingCount == 1 })
         #expect(model.entryNames == names && !model.isArchiveSession)
         model.selectEntry(at: 2)
         #expect(model.session.currentEntry?.id == "img003.png")
@@ -1495,6 +1511,7 @@ struct SessionFileChangeTests {
         model.gallery.announce = { if $1 == .low { low.append($0) } }
         let start = ContinuousClock.now
         model.openSelectedURL(end == .failure ? damaged : f.archive)
+        #expect(await waitUntil { model.isOpeningArchive })
         #expect(model.archiveOpeningNotice == nil)
         #expect(await waitUntil { model.archiveOpeningNotice != nil })
         #expect(start.duration(to: .now) >= .seconds(1))
@@ -1961,5 +1978,333 @@ extension Bundle {
         let strings = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/ImageViewerMacApp/Resources/\(language).lproj")
         return Bundle(url: strings)
+    }
+}
+
+@Suite("027 Folder Refresh (T022, T023)", .serialized)
+@MainActor
+struct FolderRefreshTests {
+    private final class ManualClock: @unchecked Sendable {
+        struct Waiter {
+            let id = UUID()
+            let deadline: ContinuousClock.Instant
+            let continuation: CheckedContinuation<Void, any Error>
+        }
+
+        private let lock = NSLock()
+        private var current: ContinuousClock.Instant = .now
+        private var waiters: [Waiter] = []
+
+        var clock: PlaceOpeningClock {
+            PlaceOpeningClock(
+                now: { self.lock.withLock { self.current } },
+                sleep: { duration in
+                    let id = UUID()
+                    try await withTaskCancellationHandler {
+                        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
+                            let resumeNow: Bool = self.lock.withLock {
+                                let deadline = self.current.advanced(by: duration)
+                                if deadline <= self.current { return true }
+                                self.waiters.append(Waiter(deadline: deadline, continuation: cont))
+                                return false
+                            }
+                            if resumeNow { cont.resume() }
+                        }
+                    } onCancel: {
+                        let waiter: Waiter? = self.lock.withLock {
+                            guard let idx = self.waiters.firstIndex(where: { $0.id == id }) else { return nil }
+                            return self.waiters.remove(at: idx)
+                        }
+                        waiter?.continuation.resume(throwing: CancellationError())
+                    }
+                }
+            )
+        }
+
+        func advance(by duration: Duration) {
+            let ready: [Waiter] = lock.withLock {
+                current = current.advanced(by: duration)
+                let due = waiters.filter { $0.deadline <= current }
+                waiters.removeAll { $0.deadline <= current }
+                return due
+            }
+            for waiter in ready {
+                waiter.continuation.resume()
+            }
+        }
+    }
+
+    @Test("Silent folder refresh keeps list, shows tab.waiting after 1 s, times out once after 30 s, and recovers")
+    func silentRefreshNoticeAndSingleTimeout() async throws {
+        let silent = SilentVolume()
+        let f = try SessionFixture.build(locations: silent.access)
+        defer { f.cleanUp() }
+        let manual = ManualClock()
+        let previousClock = MacViewerModel.openingNoticeClock
+        MacViewerModel.openingNoticeClock = manual.clock
+        defer { MacViewerModel.openingNoticeClock = previousClock }
+
+        let model = await f.session(showing: f.a)
+        let before = model.entryNames
+        var announcements: [String] = []
+        model.gallery.announce = { text, _ in announcements.append(text) }
+
+        silent.silence([f.a.lastPathComponent])
+        model.relistCurrentFolder()
+        #expect(await waitUntil { model.folderRefresh.readingSince != nil })
+        #expect(model.folderRefreshNotice == nil)
+        #expect(model.entryNames == before)
+
+        manual.advance(by: .milliseconds(999))
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(model.folderRefreshNotice == nil)
+
+        manual.advance(by: .milliseconds(1))
+        #expect(await waitUntil { model.folderRefreshNotice != nil })
+        let expectedNotice = String(format: model.localized("tab.waiting"), f.a.lastPathComponent)
+        #expect(model.folderRefreshNotice == expectedNotice)
+        #expect(announcements == [expectedNotice])
+        #expect(model.entryNames == before)
+
+        manual.advance(by: .seconds(29))
+        #expect(await waitUntil { model.relistTask == nil })
+        #expect(model.folderRefresh.hasReported)
+        #expect(model.diagnostic == .key("missing.noAnswer", name: f.a.lastPathComponent))
+        #expect(model.entryNames == before)
+
+        // Second timeout must not emit a duplicate message until a refresh succeeds.
+        let timeoutText = String(format: model.localized("missing.noAnswer"), f.a.lastPathComponent)
+        model.diagnostic = nil
+        model.relistCurrentFolder()
+        #expect(await waitUntil { model.folderRefresh.readingSince != nil })
+        manual.advance(by: .seconds(30))
+        #expect(await waitUntil { model.relistTask == nil })
+        #expect(model.diagnosticMessage != timeoutText)
+
+        // Once the volume answers, refresh succeeds and resets `hasReported`.
+        silent.answer()
+        model.relistCurrentFolder()
+        #expect(await waitUntil { model.relistTask == nil && !model.folderRefresh.hasReported })
+    }
+
+    @Test("Hidden tab refresh announces nothing until shown")
+    func hiddenTabRefreshAnnouncement() async throws {
+        let silent = SilentVolume()
+        let f = try SessionFixture.build(locations: silent.access)
+        defer { f.cleanUp() }
+        let manual = ManualClock()
+        let previousClock = MacViewerModel.openingNoticeClock
+        MacViewerModel.openingNoticeClock = manual.clock
+        defer { MacViewerModel.openingNoticeClock = previousClock }
+
+        let model = await f.session(showing: f.a)
+        var announcements: [String] = []
+        model.gallery.announce = { text, _ in announcements.append(text) }
+
+        silent.silence([f.a.lastPathComponent])
+        model.relistCurrentFolder()
+        #expect(await waitUntil { model.folderRefresh.readingSince != nil })
+        model.hideTab()
+
+        manual.advance(by: .seconds(1))
+        #expect(await waitUntil { model.folderRefresh.isNoticeVisible })
+        #expect(model.folderRefresh.isWaitingAnnouncementPending)
+        #expect(announcements.isEmpty)
+
+        model.isTabHidden = false
+        model.announcePendingRefreshIfNeeded()
+        #expect(!model.folderRefresh.isWaitingAnnouncementPending)
+        #expect(announcements == [String(format: model.localized("tab.waiting"), f.a.lastPathComponent)])
+
+        model.cancelFolderRefresh()
+        silent.answer()
+    }
+
+    @Test("Refresh error keeps entries and cards and reports error.placeUnread once")
+    func refreshErrorKeepsListAndReportsOnce() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await f.session(showing: f.a)
+        let entriesBefore = model.entryNames
+        let cardsBefore = model.scanCoordinator.containers.map(\.id)
+        try #require(!cardsBefore.isEmpty)
+
+        // Seed initial state using working access first.
+        let shouldFail = OSAllocatedUnfairLock(initialState: false)
+        var toggleAccess = LocationAccess.direct
+        toggleAccess.listFolder = { bookmark, path, recursive, sortMode, completion in
+            if shouldFail.withLock({ $0 }) { completion(.failure(.readFailed)); return }
+            LocationAccess.direct.listFolder(bookmark, path, recursive, sortMode, completion)
+        }
+        toggleAccess.itemKind = { bookmark, path, completion in
+            if shouldFail.withLock({ $0 }) { completion(.success((.folder, path, path))); return }
+            LocationAccess.direct.itemKind(bookmark, path, completion)
+        }
+        let ctx = ViewerAppContext(settingsStore: f.store, locationAccess: toggleAccess)
+        let m = MacViewerModel(context: ctx, isolatedDecoderClient: model.isolatedDecoderClient, trashOperator: f.trash)
+        _ = await m.openFolderAndWait(url: f.a, persistBookmark: false)
+        #expect(m.entryNames == entriesBefore)
+        #expect(m.scanCoordinator.containers.map(\.id) == cardsBefore)
+
+        shouldFail.withLock { $0 = true }
+        m.relistCurrentFolder()
+        #expect(await waitUntil { m.relistTask == nil })
+        #expect(m.entryNames == entriesBefore)
+        #expect(m.scanCoordinator.containers.map(\.id) == cardsBefore)
+        #expect(m.diagnostic == .key("error.placeUnread", name: f.a.lastPathComponent))
+        #expect(m.folderRefresh.hasReported)
+
+        let unreadText = String(format: model.localized("error.placeUnread"), f.a.lastPathComponent)
+        m.diagnostic = nil
+        m.relistCurrentFolder()
+        #expect(await waitUntil { m.relistTask == nil })
+        #expect(m.diagnosticMessage != unreadText)
+    }
+
+    @Test("Deleted folder outside app transitions to missing.notFound, leaves waiting opening alone, and recovers when back")
+    func deletedFolderTransitionsToMissingAndRecovers() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let model = await f.session(showing: f.a)
+        model.viewMode = .singleImage
+        model.requestRename()
+        #expect(model.isRenamePresented)
+
+        // Start a waiting opening that must stay alive.
+        let openingID = model.beginPlaceOpening(url: f.b, kind: .folder)
+        try #require(openingID != nil)
+
+        let movedAway = f.root.appendingPathComponent("A-moved-away")
+        try FileManager.default.moveItem(at: f.a, to: movedAway)
+
+        model.relistCurrentFolder()
+        #expect(await waitUntil { model.missingLocation != nil })
+        #expect(model.missingLocation?.reason == .notFound)
+        #expect(model.missingLocation?.name == "A")
+        #expect(model.madeFor?.url.lastPathComponent == "A")
+        #expect(!model.isRenamePresented)
+        #expect(model.videoController.player == nil)
+        #expect(model.archiveOpening?.id == openingID)
+
+        // Cancel the waiting opening, restore the folder, hide and show the tab to reopen.
+        model.cancelActiveOpening()
+        try FileManager.default.moveItem(at: movedAway, to: f.a)
+        model.hideTab()
+        model.showTab()
+        #expect(await waitUntil { model.missingLocation == nil && model.entryNames == SessionFixture.names })
+    }
+
+    @Test("Empty folder at remembered mount path reports missing.noAnswer, never missing.notFound")
+    func disconnectedMountPathReportsNoAnswer() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let mountDir = try GalleryFixtureBuilder.makeFolder("custom-mount", in: f.root)
+        try GalleryFixtureBuilder.writeImage("keep.png", in: mountDir)
+
+        let mountedNow = OSAllocatedUnfairLock(initialState: true)
+        let volumes = MountedVolumes {
+            if mountedNow.withLock({ $0 }) {
+                return [
+                    MountedVolume(mountPath: "/", fsID: VolumeFSID(val0: 1, val1: 0), isLocal: true),
+                    MountedVolume(mountPath: mountDir.path, fsID: VolumeFSID(val0: 9, val1: 1), isLocal: false),
+                ]
+            }
+            return [MountedVolume(mountPath: "/", fsID: VolumeFSID(val0: 1, val1: 0), isLocal: true)]
+        }
+        volumes.refresh()
+
+        let context = ViewerAppContext(settingsStore: f.store, locationAccess: .direct)
+        let model = MacViewerModel(context: context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() }), trashOperator: f.trash)
+        model.mountedVolumes = volumes
+        _ = await model.openFolderAndWait(url: mountDir, persistBookmark: false)
+        model.mountedVolumes = volumes
+        #expect(model.entryNames == ["keep.png"])
+
+        // Simulate unmount leaving an empty mount directory behind.
+        try FileManager.default.removeItem(at: mountDir.appendingPathComponent("keep.png"))
+        mountedNow.withLock { $0 = false }
+
+        model.relistCurrentFolder()
+        #expect(await waitUntil { model.relistTask == nil })
+        #expect(model.missingLocation == nil)
+        #expect(model.entryNames == ["keep.png"])
+        #expect(model.diagnostic == .key("missing.noAnswer", name: "custom-mount"))
+    }
+
+    @Test("Refresh notice layout fits in ko and en with a long name")
+    func refreshNoticeLayout() throws {
+        let longName = String(repeating: "아주긴폴더이름_VeryLongFolderName_", count: 6)
+        for language in ["ko", "en"] {
+            let bundle = try #require(Bundle.module(forLocalization: language))
+            let text = String(format: bundle.localizedString(forKey: "tab.waiting", value: nil, table: nil), longName)
+            let cancel = bundle.localizedString(forKey: "batch.cancel", value: nil, table: nil)
+            let host = NSHostingView(rootView: ArchiveOpeningNotice(text: text, cancelTitle: cancel) {})
+            host.frame = CGRect(x: 0, y: 0, width: 520, height: 80)
+            host.layoutSubtreeIfNeeded()
+            #expect(host.fittingSize.width <= 480 && host.fittingSize.height <= 60)
+        }
+    }
+
+    @Test("Changing name sort mode or folder preview style on a silent folder does not block")
+    func sortAndPreviewStyleDoNotBlockOnSilentFolder() async throws {
+        let silent = SilentVolume()
+        let f = try SessionFixture.build(locations: silent.access)
+        defer { f.cleanUp() }
+        let model = await f.session(showing: f.a)
+        silent.silence([f.a.lastPathComponent])
+
+        let start = ContinuousClock.now
+        model.setNameSortMode(.finderStandard)
+        model.updateGallerySettings { $0.folderPreviewStyle = .icon }
+        #expect(start.duration(to: .now) < .milliseconds(200))
+
+        model.cancelFolderRefresh()
+        silent.answer()
+    }
+
+    @Test("30 s refresh timer pauses while waiting for a file operation")
+    func refreshTimerPausesDuringFileOperation() async throws {
+        let f = try SessionFixture.build()
+        defer { f.cleanUp() }
+        let manual = ManualClock()
+        let previousClock = MacViewerModel.openingNoticeClock
+        MacViewerModel.openingNoticeClock = manual.clock
+        defer { MacViewerModel.openingNoticeClock = previousClock }
+
+        let model = await f.session(showing: f.a)
+        #expect(model.context.fileLock.acquire(by: model.id))
+
+        model.relistCurrentFolder()
+        try await Task.sleep(for: .milliseconds(30))
+        manual.advance(by: .seconds(60))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(model.folderRefresh.readingSince == nil)
+        #expect(model.folderRefreshNotice == nil)
+        #expect(!model.folderRefresh.hasReported)
+        #expect(model.relistTask != nil)
+
+        model.context.fileLock.release(by: model.id)
+        #expect(await waitUntil { model.relistTask == nil })
+        #expect(!model.folderRefresh.hasReported)
+    }
+
+    @Test("Prompt stays open during refresh and refresh never replaces a waiting opening")
+    func promptAndWaitingOpeningStayDuringRefresh() async throws {
+        let silent = SilentVolume()
+        let f = try SessionFixture.build(locations: silent.access)
+        defer { f.cleanUp() }
+        let model = await f.session(showing: f.a)
+        model.requestRename()
+        #expect(model.isRenamePresented)
+
+        let openingID = model.beginPlaceOpening(url: f.b, kind: .folder)
+        silent.silence([f.a.lastPathComponent])
+        model.relistCurrentFolder()
+        #expect(await waitUntil { model.folderRefresh.readingSince != nil })
+        #expect(model.archiveOpening?.id == openingID)
+
+        model.cancelFolderRefresh()
+        model.cancelActiveOpening()
+        silent.answer()
     }
 }

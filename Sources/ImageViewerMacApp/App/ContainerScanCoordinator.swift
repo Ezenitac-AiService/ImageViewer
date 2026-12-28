@@ -57,6 +57,8 @@ public final class ContainerScanCoordinator: ObservableObject {
     public private(set) var generation: UInt64 = 0
     private let scanner: ContainerScanner
     private let client: IsolatedDecoderClient
+    private var placeReader: PlaceReader?
+    private var rootBookmark: Data?
     /// What the background fill still has to do, for `maxConcurrentDecodes` workers.
     private enum FillJob: Sendable {
         case archive(BrowserItem)
@@ -75,9 +77,15 @@ public final class ContainerScanCoordinator: ObservableObject {
     /// Grows when a duration, or the reading of one, was given up: cards on screen ask again (`019` T112).
     @Published private(set) var durationEpoch = 0
 
-    public init(client: IsolatedDecoderClient, scanner: ContainerScanner = ContainerScanner()) {
+    public init(client: IsolatedDecoderClient, scanner: ContainerScanner = ContainerScanner(), placeReader: PlaceReader? = nil) {
         self.client = client
         self.scanner = scanner
+        self.placeReader = placeReader
+    }
+
+    func configure(placeReader: PlaceReader, bookmark: Data?) {
+        self.placeReader = placeReader
+        self.rootBookmark = bookmark
     }
 
     public func reset() {
@@ -210,11 +218,23 @@ public final class ContainerScanCoordinator: ObservableObject {
         )
     }
 
-    /// Lists again off the main actor after a file action (`018` T081). Returns the folder's own media
-    /// files in name order, or `nil` when this scan does not have the complete list, or when a listing
-    /// that started later, or another folder, is shown by now.
+    /// Lists again through `PlaceReader` off the main actor after a file action (`018` T081, `027` T023).
+    /// Applies nothing when the folder could not be listed. Returns the folder's own media
+    /// files in name order, or `nil` when this scan does not have the complete list, failed, or when
+    /// a listing that started later, or another folder, is shown by now.
     @discardableResult
-    func rescan(folder: URL, sortMode: NaturalSortMode, previewStyle: FolderPreviewStyle) async -> [ImageEntry]? {
+    func rescan(
+        folder: URL,
+        sortMode: NaturalSortMode,
+        previewStyle: FolderPreviewStyle,
+        placeReader: PlaceReader? = nil,
+        bookmark: Data? = nil
+    ) async -> [ImageEntry]? {
+        if let placeReader {
+            configure(placeReader: placeReader, bookmark: bookmark ?? rootBookmark)
+        }
+        let activeReader = placeReader ?? self.placeReader
+        let activeBookmark = bookmark ?? self.rootBookmark
         openListings += 1
         defer {
             openListings -= 1
@@ -229,16 +249,102 @@ public final class ContainerScanCoordinator: ObservableObject {
             attempt += 1
             listingsStarted += 1
             let number = listingsStarted
-            let listing = await Task.detached(priority: .userInitiated) {
-                Self.list(folder, scanner: scanner, sortMode: sortMode, previewStyle: previewStyle)
-            }.value
+            let listing: Listing?
+            if let activeReader, let activeBookmark, !activeBookmark.isEmpty {
+                // When another listing is already open or a file changed mid-listing, bypass PlaceReader's
+                // join table so we never reuse a stale pre-change snapshot (`019` T108).
+                listing = await Self.listWithPlaceReader(
+                    folder,
+                    reader: activeReader,
+                    bookmark: activeBookmark,
+                    sortMode: sortMode,
+                    previewStyle: previewStyle,
+                    bypassJoin: openListings > 1 || attempt > 1
+                )
+            } else {
+                listing = await Task.detached(priority: .userInitiated) {
+                    Self.list(folder, scanner: scanner, sortMode: sortMode, previewStyle: previewStyle)
+                }.value
+            }
+            guard let listing else { return nil }
             guard number > listingApplied, folder == self.folder else { return nil }
             // Files changed while they were listed: the listing may have either state of them.
             if attempt < 3, recentChanges.contains(where: { $0.after >= number }) { continue }
             previewRule = (sortMode, previewStyle)
-            apply(listing, number: number)
+            apply(listing, number: number, loadPreviewsInBackground: activeReader != nil && previewStyle != .icon)
             return listing.entries
         }
+    }
+
+    private nonisolated static func listWithPlaceReader(
+        _ folder: URL,
+        reader: PlaceReader,
+        bookmark: Data,
+        sortMode: NaturalSortMode,
+        previewStyle: FolderPreviewStyle,
+        bypassJoin: Bool = false
+    ) async -> Listing? {
+        let result: Result<PlaceReading, PlaceReaderError> = await withCheckedContinuation { continuation in
+            if bypassJoin {
+                let readerAccess = reader.access
+                let thread = Thread {
+                    readerAccess.listFolder(bookmark, folder.path, false, sortMode) { outcome in
+                        switch outcome {
+                        case .success(let reply):
+                            let reading = PlaceReading(
+                                kind: .folder,
+                                url: URL(fileURLWithPath: reply.canonicalPath, isDirectory: true),
+                                root: URL(fileURLWithPath: reply.canonicalRoot, isDirectory: true),
+                                entries: reply.entries,
+                                cards: reply.cards,
+                                isWritable: reply.isWritable
+                            )
+                            continuation.resume(returning: .success(reading))
+                        case .failure(let error):
+                            if error == .serviceUnavailable {
+                                reader.resetAfterServiceEnd()
+                            }
+                            continuation.resume(returning: .failure(.readingFailed(error)))
+                        }
+                    }
+                }
+                thread.name = "Fresh folder rescan"
+                thread.qualityOfService = .userInitiated
+                thread.start()
+            } else {
+                reader.listFolder(
+                    bookmark: bookmark,
+                    url: folder,
+                    recursive: false,
+                    sortMode: sortMode,
+                    readingClass: .chosen,
+                    accessID: nil
+                ) { outcome in
+                    continuation.resume(returning: outcome)
+                }
+            }
+        }
+        guard case .success(let reading) = result else { return nil }
+        let containerItems = reading.cards.compactMap { browserItem(from: $0, in: folder) }
+        var mediaMap: [String: BrowserItem] = [:]
+        var mediaEntries: [ImageEntry] = []
+        mediaMap.reserveCapacity(reading.entries.count)
+        mediaEntries.reserveCapacity(reading.entries.count)
+        for item in reading.entries where !item.id.contains("/") {
+            if let mapped = browserItem(from: item, in: folder) {
+                mediaMap[mapped.id] = mapped
+                if let entry = mapped.entry {
+                    mediaEntries.append(entry)
+                }
+            }
+        }
+        let hasCompleteEntries = containerItems.isEmpty || (containerItems.count + reading.entries.count) < DirectoryEnumerator.defaultMaxEntries
+        return Listing(
+            containers: containerItems,
+            mediaInfo: mediaMap,
+            previewURLs: [:],
+            entries: hasCompleteEntries ? mediaEntries : nil
+        )
     }
 
     /// One folder listing: containers, media info by id, and the preview images of each folder.
@@ -303,24 +409,36 @@ public final class ContainerScanCoordinator: ObservableObject {
             if !folderItems.isEmpty {
                 let rule = previewRule
                 let limit = rule.style == .collage ? Self.collageImageCount : 1
-                Task.detached(priority: .utility) { [weak self] in
+                let activeReader = self.placeReader
+                let activeBookmark = self.rootBookmark
+                Task { [weak self] in
                     var found: [String: [URL]] = [:]
                     for item in folderItems {
                         if Task.isCancelled { return }
-                        found[item.id] = Self.directImageURLs(in: item.url, limit: limit, sortMode: rule.sortMode)
+                        if let activeReader, let activeBookmark, !activeBookmark.isEmpty {
+                            found[item.id] = await Self.directImageURLs(
+                                in: item.url,
+                                limit: limit,
+                                sortMode: rule.sortMode,
+                                reader: activeReader,
+                                bookmark: activeBookmark
+                            )
+                        } else {
+                            found[item.id] = await Task.detached(priority: .utility) {
+                                Self.directImageURLs(in: item.url, limit: limit, sortMode: rule.sortMode)
+                            }.value
+                        }
                     }
                     let discovered = found
-                    await MainActor.run { [weak self] in
-                        guard let self, self.generation == gen, !self.isSuspended else { return }
-                        for item in folderItems {
-                            guard self.previewVersions[item.id] == nil, let urls = discovered[item.id] else { continue }
-                            self.folderPreviewURLs[item.id] = urls
-                            for (slot, url) in urls.enumerated() {
-                                self.fillQueue.append(.preview(id: item.id, slot: slot, url: url))
-                            }
+                    guard let self, self.generation == gen, !self.isSuspended else { return }
+                    for item in folderItems {
+                        guard self.previewVersions[item.id] == nil, let urls = discovered[item.id] else { continue }
+                        self.folderPreviewURLs[item.id] = urls
+                        for (slot, url) in urls.enumerated() {
+                            self.fillQueue.append(.preview(id: item.id, slot: slot, url: url))
                         }
-                        self.startFill()
                     }
+                    self.startFill()
                 }
             }
         }
@@ -529,7 +647,19 @@ public final class ContainerScanCoordinator: ObservableObject {
 
     private nonisolated func refillFolder(id: String, url: URL, version: Int, sortMode: NaturalSortMode, limit: Int,
                                           generation gen: UInt64, client: IsolatedDecoderClient) async {
-        let urls = Self.directImageURLs(in: url, limit: limit, sortMode: sortMode)
+        let (activeReader, activeBookmark) = await MainActor.run { (self.placeReader, self.rootBookmark) }
+        let urls: [URL]
+        if let activeReader, let activeBookmark, !activeBookmark.isEmpty {
+            urls = await Self.directImageURLs(
+                in: url,
+                limit: limit,
+                sortMode: sortMode,
+                reader: activeReader,
+                bookmark: activeBookmark
+            )
+        } else {
+            urls = Self.directImageURLs(in: url, limit: limit, sortMode: sortMode)
+        }
         var frames: [(slot: Int, frame: IsolatedDecodedFrame)] = []
         for (slot, url) in urls.enumerated() {
             guard await isCurrent(id, version: version, generation: gen) else { return }
@@ -750,6 +880,34 @@ public final class ContainerScanCoordinator: ObservableObject {
         let m = (total % 3600) / 60
         let s = total % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
+    }
+
+    /// First `limit` direct, non-symlink supported images of `folder` read through `PlaceReader` (background class).
+    nonisolated static func directImageURLs(
+        in folder: URL,
+        limit: Int,
+        sortMode: NaturalSortMode,
+        reader: PlaceReader,
+        bookmark: Data
+    ) async -> [URL] {
+        guard limit > 0 else { return [] }
+        let result: Result<PlaceReading, PlaceReaderError> = await withCheckedContinuation { continuation in
+            reader.listFolder(
+                bookmark: bookmark,
+                url: folder,
+                recursive: false,
+                sortMode: sortMode,
+                readingClass: .background,
+                accessID: nil
+            ) { outcome in
+                continuation.resume(returning: outcome)
+            }
+        }
+        guard case .success(let reading) = result else { return [] }
+        let images = reading.entries.filter { $0.kind == .image && !$0.id.contains("/") }.map {
+            folder.appendingPathComponent($0.id, isDirectory: false)
+        }
+        return Array(NaturalFilenameComparator.sorted(images, mode: sortMode) { $0.lastPathComponent }.prefix(max(limit, 0)))
     }
 
     /// First `limit` direct, non-symlink supported images of `folder` in natural order (Q12).

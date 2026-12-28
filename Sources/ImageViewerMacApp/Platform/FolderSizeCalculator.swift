@@ -1,7 +1,8 @@
 import Foundation
 import ImageViewerCore
+import Synchronization
 
-/// Recursive folder size for Show Info (`018` FR-017, data-model.md §6, research R12).
+/// Recursive folder size for Show Info (`018` FR-017, data-model.md §6, research R12, `027` T023).
 ///
 /// Skips symlinks, never leaves `root`, counts regular files' `totalFileSize` (falling back to
 /// `fileSize`), treats unreadable entries as zero and marks the result partial, and checks for
@@ -16,10 +17,72 @@ public enum FolderSizeCalculator {
         public let visitedEntries: Int
     }
 
+    /// Computes folder sizes through `PlaceReader` without touching the main actor or Swift's shared pool (`027` T023).
+    static func sum(_ folders: [URL], root: URL, using placeReader: PlaceReader, bookmark: Data?) async throws -> Result {
+        guard !folders.isEmpty else { return Result(bytes: 0, isPartial: false, visitedEntries: 0) }
+        try Task.checkCancellation()
+        let resolvedBookmark: Data
+        if let bookmark, !bookmark.isEmpty {
+            resolvedBookmark = bookmark
+        } else {
+            let createPlain = placeReader.access.plainBookmark
+            let access = try await PlaceAccess.make(
+                for: root,
+                savedBookmark: Data(),
+                createPlain: createPlain,
+                createSaved: { _ in Data() }
+            )
+            resolvedBookmark = access.forReader
+        }
+        var total: Int64 = 0
+        var partial = false
+        for folder in folders {
+            try Task.checkCancellation()
+            let folderResult: Swift.Result<Int64, DiskReadingError> = await withCheckedContinuation { continuation in
+                let readerAccess = placeReader.access
+                let thread = Thread {
+                    readerAccess.folderSize(resolvedBookmark, folder.path) { result in
+                        continuation.resume(returning: result)
+                    }
+                }
+                thread.name = "Folder size"
+                thread.qualityOfService = .utility
+                thread.start()
+            }
+            try Task.checkCancellation()
+            switch folderResult {
+            case .success(let bytes):
+                total += max(0, bytes)
+            case .failure(.serviceUnavailable):
+                placeReader.resetAfterServiceEnd()
+                partial = true
+            case .failure:
+                partial = true
+            }
+        }
+        return Result(bytes: total, isPartial: partial, visitedEntries: folders.count)
+    }
+
+    /// Runs `sumSync` on a dedicated thread so it never holds Swift's shared cooperative thread pool.
     public static func sum(_ folders: [URL], root: URL) async throws -> Result {
-        try await Task.detached(priority: .utility) {
-            try sumSync(folders, root: root)
-        }.valueWithCancellation()
+        let cancelled = Mutex<Bool>(false)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let thread = Thread {
+                    do {
+                        let result = try sumSync(folders, root: root, isCancelled: { cancelled.withLock { $0 } })
+                        continuation.resume(returning: result)
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+                thread.name = "Folder size"
+                thread.qualityOfService = .utility
+                thread.start()
+            }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
+        }
     }
 
     /// Synchronous core, also used directly by tests.

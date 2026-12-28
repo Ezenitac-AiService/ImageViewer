@@ -55,4 +55,27 @@ struct FolderSizeCalculatorTests {
         #expect(result.bytes == 10)
         #expect(result.isPartial)
     }
+
+    @Test("Show Info folder size through PlaceReader does not block unrelated tasks on a silent volume")
+    func sumThroughPlaceReader() async throws {
+        let tree = try SelectionFixtureBuilder.build()
+        defer { tree.cleanUp() }
+        let silent = SilentVolume()
+        let reader = PlaceReader(access: silent.access)
+
+        let direct = try await FolderSizeCalculator.sum([tree.nested], root: tree.folder, using: reader, bookmark: nil)
+        #expect(direct.bytes == tree.nestedBytes)
+        #expect(!direct.isPartial)
+
+        silent.silence([tree.nested.lastPathComponent])
+        let pending = Task {
+            try await FolderSizeCalculator.sum([tree.nested], root: tree.folder, using: reader, bookmark: nil)
+        }
+        #expect(await waitUntil { silent.looks(at: tree.nested.lastPathComponent) >= 1 })
+        let unrelated = await Task { 1 + 1 }.value
+        #expect(unrelated == 2)
+        silent.answer()
+        let after = try await pending.value
+        #expect(after.bytes == tree.nestedBytes)
+    }
 }

@@ -199,7 +199,7 @@ extension MacViewerModel {
     }
 
     /// The tab stays and says what is known about its location.
-    private func showMissingPlace(_ place: ClosedTabRecord, reason: MissingLocation.Reason, nearestParent: URL?) {
+    func showMissingPlace(_ place: ClosedTabRecord, reason: MissingLocation.Reason, nearestParent: URL?) {
         isWaitingForPlace = false
         viewMode = place.viewMode
         let access = place.grant as? TabAccess
