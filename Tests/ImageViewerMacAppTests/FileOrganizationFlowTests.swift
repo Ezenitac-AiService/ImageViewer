@@ -67,10 +67,10 @@ struct FileOrganizationFlowTests {
 
         let presenter = RecordingClipboardPresenter()
         let model = MacViewerModel(
-            settingsStore: Self.makeSettingsStore(in: dir),
+            context: ViewerAppContext(settingsStore: Self.makeSettingsStore(in: dir), locationAccess: .direct),
             clipboardPresenter: presenter
         )
-        model.openFolder(url: dir, persistBookmark: false)
+        await model.openFolderAndWait(url: dir, persistBookmark: false)
         let resolvedImg = try #require(model.session.currentEntry?.url)
 
         model.revealCurrentInFinder()
@@ -98,7 +98,7 @@ struct FileOrganizationFlowTests {
 
     @MainActor
     @Test("US2: Rename preserves extension (Q6: A) and unified single-slot Cmd+Z Undo works (Q4: A)")
-    func renameAndMoveWithUnifiedUndo() throws {
+    func renameAndMoveWithUnifiedUndo() async throws {
         let dir = try Self.makeTempDir()
         let dest = try Self.makeTempDir()
         defer {
@@ -109,8 +109,8 @@ struct FileOrganizationFlowTests {
         let orig = dir.appendingPathComponent("one.jpg")
         try Data("img".utf8).write(to: orig)
 
-        let model = MacViewerModel(settingsStore: Self.makeSettingsStore(in: dir))
-        model.openFolder(url: dir, persistBookmark: false)
+        let model = MacViewerModel(context: ViewerAppContext(settingsStore: Self.makeSettingsStore(in: dir), locationAccess: .direct))
+        await model.openFolderAndWait(url: dir, persistBookmark: false)
 
         model.requestRename()
         #expect(model.isRenamePresented)
@@ -140,7 +140,7 @@ struct FileOrganizationFlowTests {
 
     @MainActor
     @Test("US3: Color tag toggle preserves custom tags (Q7: A, F1) and 1,000-entry OR filter finishes under 100 ms (SC-003, F5)")
-    func tagToggleAndPerformanceFilter() throws {
+    func tagToggleAndPerformanceFilter() async throws {
         let dir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -151,10 +151,10 @@ struct FileOrganizationFlowTests {
         tagOp.store[imgURL] = ["여행", "빨간색"]
 
         let model = MacViewerModel(
-            settingsStore: Self.makeSettingsStore(in: dir),
+            context: ViewerAppContext(settingsStore: Self.makeSettingsStore(in: dir), locationAccess: .direct),
             finderTagOperator: tagOp
         )
-        model.openFolder(url: dir, persistBookmark: false)
+        await model.openFolderAndWait(url: dir, persistBookmark: false)
         let resolvedImg = try #require(model.session.currentEntry?.url)
         tagOp.store[resolvedImg] = ["여행", "빨간색"]
 
@@ -174,7 +174,7 @@ struct FileOrganizationFlowTests {
     func renameOverlayLayoutBounds() throws {
         let dir = try Self.makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let model = MacViewerModel(settingsStore: Self.makeSettingsStore(in: dir))
+        let model = MacViewerModel(context: ViewerAppContext(settingsStore: Self.makeSettingsStore(in: dir), locationAccess: .direct))
         let view = RenameOverlay(model: model, originalExtension: "jpg")
         let host = NSHostingView(rootView: view)
         host.frame = NSRect(x: 0, y: 0, width: 640, height: 420)

@@ -109,8 +109,12 @@ struct FolderPreviewTests {
                 context: base.context, isolatedDecoderClient: client,
                 trashOperator: base.trash, fileOrganizer: SystemFileOrganizer(), clipboardPresenter: RevealRecorder()
             )
-            model.openFolder(url: folder, persistBookmark: false, acquireSecurityScope: false)
-            if settle { await model.scanCoordinator.waitUntilIdle() }
+            await model.openFolderAndWait(url: folder, persistBookmark: false, acquireSecurityScope: false)
+            if settle {
+                await model.scanCoordinator.waitUntilIdle()
+                _ = await waitUntil(timeout: FolderPreviewTests.limit) { !model.scanCoordinator.isScanning }
+                await model.scanCoordinator.waitUntilIdle()
+            }
             model.viewMode = .browser
             return model
         }
@@ -230,7 +234,7 @@ struct FolderPreviewTests {
             context: f.base.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() }),
             trashOperator: f.base.trash, fileOrganizer: SystemFileOrganizer(), clipboardPresenter: RevealRecorder()
         )
-        inside.openFolder(url: f.sub, persistBookmark: false, acquireSecurityScope: false)
+        await inside.openFolderAndWait(url: f.sub, persistBookmark: false, acquireSecurityScope: false)
         await inside.requestBatchTrash(inside.items("1.png"))
         await inside.confirmBatchTrash()
         #expect(await waitUntil(timeout: Self.limit) { shown("sub", in: above) == [2, 3, 4, 5] })

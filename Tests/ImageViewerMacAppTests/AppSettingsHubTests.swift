@@ -40,7 +40,7 @@ struct AppSettingsHubTests {
 
     @Test("A failed save keeps the value in memory and reports the error")
     func failedSave() {
-        let context = ViewerAppContext(settingsStore: FailingStore())
+        let context = ViewerAppContext(settingsStore: FailingStore(), locationAccess: .direct)
         let model = MacViewerModel(context: context)
         context.settings.messageTarget = model
         context.settings.update { $0.wheelSensitivity = 4 }
@@ -118,13 +118,13 @@ struct AppSettingsHubTests {
     }
 
     @Test("The last folder is the one opened most recently in any tab")
-    func lastFolder() throws {
+    func lastFolder() async throws {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
         let (one, two) = (f.session(), f.session())
-        one.openFolder(url: f.a, persistBookmark: true)
+        await one.openFolderAndWait(url: f.a, persistBookmark: true)
         let first = f.store.load().settings.lastFolderBookmarkData
-        two.openFolder(url: f.b, persistBookmark: true)
+        await two.openFolderAndWait(url: f.b, persistBookmark: true)
         let second = f.store.load().settings.lastFolderBookmarkData
         #expect(first != nil && second != nil && first != second)
         one.updateGallerySettings { $0.wheelSensitivity = 2 }
