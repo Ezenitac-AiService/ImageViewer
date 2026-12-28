@@ -556,6 +556,7 @@ struct RecognitionFlowTests {
         let delegate = ImageViewerAppDelegate()
         delegate.coordinator = WindowCoordinator(context: f.context, makeModel: { self.model(f) }, makeWindow: { OffscreenWindow() }, frameName: nil)
         delegate.coordinator.open([f.a])
+        #expect(await waitUntil { !delegate.coordinator.hasPendingExternalOpens && delegate.coordinator.controllers.count == 1 })
         let controller = try #require(delegate.coordinator.controllers.first)
         defer { controller.window.close() }
         let (model, window) = (controller.model, controller.window)

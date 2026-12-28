@@ -94,7 +94,9 @@ struct SessionIsolationTests {
         defer { f.cleanUp() }
         for index in 7...60 { try GalleryFixtureBuilder.writeImage(String(format: "img%03d.png", index), in: f.files.a) }
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 2 })
         try #require(f.coordinator.controllers.count == 2)
         let windows = f.coordinator.controllers.map(\.window)
         let models = f.coordinator.controllers.map(\.model)

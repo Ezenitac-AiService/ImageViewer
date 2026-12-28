@@ -64,7 +64,7 @@ LONGEST_TEXT = 140
 # Of each list in the record and on the terminal, and of each line in it.
 MOST_LINES, LONGEST_LINE = 50, 300
 # Of the measured values. The record shows them, so nothing else may stand there.
-UNITS = ("ms", "MB")
+UNITS = ("ms", "MB", "threads")
 # Between two tries to reach GitHub, in seconds.
 PAUSE = 5
 # How long a passed run is reported again while GitHub does not answer, in seconds, because the run took longer. The last try starts

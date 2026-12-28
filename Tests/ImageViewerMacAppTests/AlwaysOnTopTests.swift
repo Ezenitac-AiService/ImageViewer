@@ -14,6 +14,7 @@ struct AlwaysOnTopTests {
 
     private func twoWindows(_ f: WindowFixture) async -> (first: ViewerWindowController, second: ViewerWindowController) {
         f.coordinator.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 2 })
         #expect(await f.shown())
         for controller in f.coordinator.controllers { f.coordinator.openBackgroundTab(controller.model.place!, behind: controller) }
         return (f.coordinator.controllers[0], f.coordinator.controllers[1])
@@ -49,6 +50,7 @@ struct AlwaysOnTopTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 1 })
         #expect(await f.shown())
         c.toggleAlwaysOnTop()
         c.newTab()
@@ -57,6 +59,7 @@ struct AlwaysOnTopTests {
         c.openBackgroundTab(try #require(c.front.model?.place))
         #expect(c.tabGroups.count == 1 && c.tabGroups[0].count == 3 && levels(c.controllers) == onTop && c.front.isAlwaysOnTop)
         c.open([f.files.b])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 4 })
         #expect(c.front.model?.window?.level == .normal && !c.front.isAlwaysOnTop)
     }
 
@@ -84,6 +87,7 @@ struct AlwaysOnTopTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !c.hasPendingExternalOpens && c.controllers.count == 2 })
         #expect(await f.shown())
         let (target, joiner) = (c.controllers[0], c.controllers[1])
         if targetHasTabs { c.openBackgroundTab(try #require(target.model.place), behind: target) }

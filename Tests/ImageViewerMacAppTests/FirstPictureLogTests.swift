@@ -51,6 +51,7 @@ struct FirstPictureLogTests {
             $0.finderOpenTarget = target
         }
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         #expect(await f.shown())
         f.coordinator.saveWindows()
         let next = restore.nextRun(f)

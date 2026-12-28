@@ -19,6 +19,7 @@ struct ViewerWindowCloseTests {
         let f = try WindowFixture(makeWindow: WindowFixture.appWindow)
         defer { f.cleanUp() }
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.first)
         for _ in 1..<tabs { f.coordinator.openBackgroundTab(try #require(host.model.place), behind: host) }
@@ -43,7 +44,9 @@ struct ViewerWindowCloseTests {
         let folders = try (0..<tabs).map { try GalleryFixtureBuilder.makeFolder("k\($0)", in: f.files.root) }
         for folder in folders { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         f.coordinator.open([folders[0]])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 2 })
         #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.last)
         for folder in folders.dropFirst().reversed() {
@@ -64,6 +67,7 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.first)
         for _ in 0..<2 { f.coordinator.openBackgroundTab(try #require(host.model.place), behind: host) }
@@ -84,6 +88,7 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.first)
         // Stands for a waiting tab, which would come when only this tab closes.
@@ -108,7 +113,9 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.b])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 2 })
         #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.last)
         f.coordinator.openBackgroundTab(try #require(host.model.place), behind: host)
@@ -134,6 +141,7 @@ struct ViewerWindowCloseTests {
         })
         defer { f.cleanUp() }
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.first)
         f.coordinator.openBackgroundTab(try #require(host.model.place), behind: host)
@@ -167,6 +175,7 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 2 })
         #expect(await f.shown())
         let (first, second) = (f.coordinator.controllers[0], f.coordinator.controllers[1])
         let model = first.model
@@ -198,12 +207,14 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         #expect(await f.shown())
         let owner = f.coordinator.controllers[0]
         let items = owner.model.browserItems.filter { $0.entry != nil }
         let batch = Task { await owner.model.copyItems(items, to: dest) }
         #expect(await waitUntil { organizer.hasStarted })
         f.coordinator.open([f.files.b, f.files.nested])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 3 })
         #expect(await f.shown())
         let (late, other) = (f.coordinator.controllers[1], f.coordinator.controllers[2])
         #expect(!late.model.canPerform(.trash))
@@ -230,6 +241,7 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.a])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 1 })
         #expect(await f.shown())
         let owner = f.coordinator.controllers[0]
         let items = owner.model.browserItems.filter { $0.entry != nil }
@@ -251,6 +263,7 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 2 })
         #expect(await f.shown())
         let owner = f.coordinator.controllers[0].model
         var replies: [Bool] = []
@@ -271,6 +284,7 @@ struct ViewerWindowCloseTests {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         f.coordinator.open([f.files.a, f.files.b])
+        #expect(await waitUntil { !f.coordinator.hasPendingExternalOpens && f.coordinator.controllers.count == 2 })
         weak var model: MacViewerModel?
         do {
             let controller = f.coordinator.controllers[0]

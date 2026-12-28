@@ -89,6 +89,7 @@ def _write_compliant_baseline(root: pathlib.Path) -> None:
     plist = "<dict>\n    <key>LSMinimumSystemVersion</key>\n    <string>27.3</string>\n</dict>\n"
     _write(root, "packaging/macos/Info.plist.in", plist)
     _write(root, "packaging/macos/DecoderService.Info.plist.in", plist)
+    _write(root, "packaging/macos/FileReaderService.Info.plist.in", plist)
     _write(root, "README.md", "- **지원**: Apple Silicon(`arm64`), **macOS 27.3 이상**. `macOS 27.2` 이하는 지원하지 않습니다.\n")
     _write(root, "README.en.md", "- **Supported**: Apple Silicon (`arm64`), **macOS 27.3+**. `macOS 27.2` and earlier, and macOS 27.0–27.2, are excluded.\n")
     _write(root, "Sources/App/Feature.swift", "if #available(macOS 27.4, *) { newerAPI() }\nif #available(macOS 28, *) { newerAPI() }\n")
@@ -231,8 +232,8 @@ class PlatformBaselineTests(unittest.TestCase):
         self.assertEqual([name for name in self.verifier.MACS_NAMED_IN if not (root / name).is_file()], [])
         self.assertEqual(self.verifier.check_target_devices(root) + self.verifier.check_platform_baseline(root), [])
 
-    def _write_entitlements(self, root: pathlib.Path, app: str = "", helper: str = "") -> None:
-        for name, extra in (("ImageViewer", app), ("DecoderService", helper)):
+    def _write_entitlements(self, root: pathlib.Path, app: str = "", helper: str = "", reader: str = "") -> None:
+        for name, extra in (("ImageViewer", app), ("DecoderService", helper), ("FileReaderService", reader)):
             _write(
                 root,
                 f"packaging/macos/{name}.entitlements",
