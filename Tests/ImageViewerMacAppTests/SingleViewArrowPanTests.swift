@@ -7,10 +7,10 @@ import Testing
 @Suite("017 Single-view ↑/↓ pan (T034, FR-012)", .serialized)
 @MainActor
 struct SingleViewArrowPanTests {
-    private func makeModel() throws -> (URL, MacViewerModel) {
+    private func makeModel() async throws -> (URL, MacViewerModel) {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         let model = GalleryTestModel.make(settingsDir: tree.root)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
         model.viewMode = .singleImage
         model.canvasViewportSize = CGSize(width: 800, height: 600)
         model.currentInfo = ImageInfoSnapshot(
@@ -22,8 +22,8 @@ struct SingleViewArrowPanTests {
     }
 
     @Test("Zoomed beyond fit: ↑/↓ pan vertically and clamp at the image edges")
-    func panAndClamp() throws {
-        let (root, model) = try makeModel()
+    func panAndClamp() async throws {
+        let (root, model) = try await makeModel()
         defer { try? FileManager.default.removeItem(at: root) }
         model.session.setZoom(2)  // content 1600×1200 → vertical limit ±300
         let entryBefore = model.session.currentEntry?.id
@@ -40,16 +40,16 @@ struct SingleViewArrowPanTests {
     }
 
     @Test("At fit, ↑/↓ do nothing")
-    func noOpAtFit() throws {
-        let (root, model) = try makeModel()
+    func noOpAtFit() async throws {
+        let (root, model) = try await makeModel()
         defer { try? FileManager.default.removeItem(at: root) }
         model.panVertically(.down)
         #expect(model.session.panOffset == .zero)
     }
 
     @Test("Modals and text focus suppress ↑/↓; the browser view does not pan")
-    func suppressed() throws {
-        let (root, model) = try makeModel()
+    func suppressed() async throws {
+        let (root, model) = try await makeModel()
         defer { try? FileManager.default.removeItem(at: root) }
         model.session.setZoom(2)
         model.isTextInputFocused = true
