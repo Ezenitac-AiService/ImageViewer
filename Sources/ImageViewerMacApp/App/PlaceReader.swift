@@ -160,6 +160,12 @@ public final class PlaceReader: Sendable {
         var endRequested: Bool = false
     }
 
+    private struct StandingHelperEntry {
+        let placeKey: String
+        var countedInPlace: Bool
+        var countedInGlobal: Bool
+    }
+
     private struct State {
         var nextID: UInt64 = 1
         var active: [UInt64: ActiveReading] = [:]
@@ -170,7 +176,9 @@ public final class PlaceReader: Sendable {
         var startupDiskOverdue: (total: Int, background: Int) = (0, 0)
         var accessLifecycles: [UInt64: AccessLifecycle] = [:]
         var standingHelperByPlace: [String: Int] = [:]
+        var standingGlobalByPlace: [String: Int] = [:]
         var standingHelperGlobal: Int = 0
+        var standingEntries: [UInt64: StandingHelperEntry] = [:]
         var endedStandingFiles: Set<UInt64> = []
     }
 
@@ -195,37 +203,133 @@ public final class PlaceReader: Sendable {
 
     // MARK: - Helper standing-file bounds (027 R7, data-model)
 
+    /// Captures the place key at request time so later unmount/remount never mis-attributes clearing.
+    public func helperPlaceKey(for url: URL) -> String {
+        placeIdentifier(for: url)
+    }
+
+    public func currentTime() -> Date {
+        clock()
+    }
+
     public func canSendToHelper(for url: URL) -> Bool {
         let placeKey = placeIdentifier(for: url)
         return state.withLock { s in
-            let perPlace = s.standingHelperByPlace[placeKey] ?? 0
-            if perPlace >= Self.maxHelperStandingPerPlace { return false }
+            let perPlaceAbandoned = s.standingHelperByPlace[placeKey] ?? 0
+            let perPlaceGlobal = s.standingGlobalByPlace[placeKey] ?? 0
+            if perPlaceAbandoned >= Self.maxHelperStandingPerPlace { return false }
             if s.standingHelperGlobal >= Self.maxHelperStandingGlobal { return false }
-            if s.standingHelperGlobal >= Self.helperGlobalReserveThreshold && perPlace > 0 { return false }
+            if s.standingHelperGlobal >= Self.helperGlobalReserveThreshold && perPlaceGlobal > 0 { return false }
             return true
         }
     }
 
-    public func markHelperFileStanding(id: UInt64, for url: URL) {
-        let placeKey = placeIdentifier(for: url)
+    /// Counts a file in the global standing sum (after `1 s` active on a connection, also while waited for).
+    public func markHelperFileGlobal(id: UInt64, for url: URL, placeKey overrideKey: String? = nil) {
+        let placeKey = overrideKey ?? placeIdentifier(for: url)
         state.withLock { s in
             guard !s.endedStandingFiles.contains(id) else { return }
-            s.standingHelperByPlace[placeKey, default: 0] += 1
-            s.standingHelperGlobal += 1
+            var entry = s.standingEntries[id] ?? StandingHelperEntry(placeKey: placeKey, countedInPlace: false, countedInGlobal: false)
+            if !entry.countedInGlobal {
+                entry.countedInGlobal = true
+                s.standingGlobalByPlace[entry.placeKey, default: 0] += 1
+                s.standingHelperGlobal += 1
+            }
+            s.standingEntries[id] = entry
         }
     }
 
+    /// Counts a file in the per-place abandoned standing count (nobody waits for it and `>= 1 s` active).
+    /// Also ensures it is counted in the global sum.
+    public func markHelperFileAbandoned(id: UInt64, for url: URL, placeKey overrideKey: String? = nil) {
+        let placeKey = overrideKey ?? placeIdentifier(for: url)
+        state.withLock { s in
+            guard !s.endedStandingFiles.contains(id) else { return }
+            var entry = s.standingEntries[id] ?? StandingHelperEntry(placeKey: placeKey, countedInPlace: false, countedInGlobal: false)
+            if !entry.countedInGlobal {
+                entry.countedInGlobal = true
+                s.standingGlobalByPlace[entry.placeKey, default: 0] += 1
+                s.standingHelperGlobal += 1
+            }
+            if !entry.countedInPlace {
+                entry.countedInPlace = true
+                s.standingHelperByPlace[entry.placeKey, default: 0] += 1
+            }
+            s.standingEntries[id] = entry
+        }
+    }
+
+    /// Marks a file standing in both per-place and global counters (used by tests and abandoned files).
+    public func markHelperFileStanding(id: UInt64, for url: URL) {
+        markHelperFileAbandoned(id: id, for: url)
+    }
+
+    /// Clears a file from whichever helper standing counters it entered, using its captured place key.
     public func clearHelperFileStanding(id: UInt64, for url: URL) {
-        let placeKey = placeIdentifier(for: url)
         state.withLock { s in
             guard s.endedStandingFiles.insert(id).inserted else { return }
-            if let count = s.standingHelperByPlace[placeKey], count > 0 {
+            guard let entry = s.standingEntries.removeValue(forKey: id) else { return }
+            if entry.countedInPlace, let count = s.standingHelperByPlace[entry.placeKey], count > 0 {
                 let next = count - 1
-                if next == 0 { s.standingHelperByPlace.removeValue(forKey: placeKey) }
-                else { s.standingHelperByPlace[placeKey] = next }
+                if next == 0 { s.standingHelperByPlace.removeValue(forKey: entry.placeKey) }
+                else { s.standingHelperByPlace[entry.placeKey] = next }
             }
-            if s.standingHelperGlobal > 0 { s.standingHelperGlobal -= 1 }
+            if entry.countedInGlobal {
+                if let count = s.standingGlobalByPlace[entry.placeKey], count > 0 {
+                    let next = count - 1
+                    if next == 0 { s.standingGlobalByPlace.removeValue(forKey: entry.placeKey) }
+                    else { s.standingGlobalByPlace[entry.placeKey] = next }
+                }
+                if s.standingHelperGlobal > 0 { s.standingHelperGlobal -= 1 }
+            }
         }
+    }
+
+    /// Current helper standing-file counts for diagnostics and tests.
+    public func helperStandingCounts(for url: URL) -> (place: Int, placeGlobal: Int, global: Int) {
+        let placeKey = placeIdentifier(for: url)
+        return state.withLock { s in
+            (
+                place: s.standingHelperByPlace[placeKey] ?? 0,
+                placeGlobal: s.standingGlobalByPlace[placeKey] ?? 0,
+                global: s.standingHelperGlobal
+            )
+        }
+    }
+
+    /// Checks file state through `PlaceReader` without touching the main actor or shared pool.
+    public func fileState(
+        bookmark: Data,
+        url: URL,
+        readingClass: PlaceReadingClass = .background,
+        accessID: UInt64? = nil,
+        completion: @escaping @Sendable (Result<DiskFileState, PlaceReaderError>) -> Void
+    ) {
+        let readerAccess = self.access
+        enqueue(
+            url: url,
+            readingClass: readingClass,
+            accessID: accessID,
+            explicitID: nil,
+            run: { [weak self] finish in
+                let owner = self
+                readerAccess.fileState(bookmark, url.path) { result in
+                    finish()
+                    switch result {
+                    case .success(let fileState):
+                        completion(.success(fileState))
+                    case .failure(let error):
+                        if error == .serviceUnavailable {
+                            owner?.resetAfterServiceEnd()
+                        }
+                        completion(.failure(.readingFailed(error)))
+                    }
+                }
+            },
+            refuse: { error in
+                completion(.failure(error))
+            }
+        )
     }
 
     // MARK: - Access lifecycle

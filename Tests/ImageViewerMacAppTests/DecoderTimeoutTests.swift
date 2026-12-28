@@ -114,7 +114,7 @@ struct DecoderTimeoutTests {
         }
     }
 
-    @Test("Every request times out and invalidates the helper", arguments: Operation.allCases)
+    @Test("Every request times out while keeping the silent connection open until the helper answers (T024)", arguments: Operation.allCases)
     func silentHelperTimesOut(operation: Operation) async throws {
         let url = try makeFile()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -123,7 +123,13 @@ struct DecoderTimeoutTests {
 
         let error = await outcome(of: Task { try await operation.run(client, url) }, on: transport)
         #expect(error as? ViewerError == .helperTimedOut)
-        #expect(transport.invalidateCount == 1)
+        // Connection stays open until the stand-in helper answers.
+        #expect(transport.invalidateCount == 0)
+        #expect(transport.pendingCount == 1)
+
+        // When the stand-in answers, the retired connection closes immediately.
+        transport.failPending()
+        try await waitUntil("retired connection closed after helper answer") { transport.invalidateCount == 1 }
         #expect(transport.pendingCount == 0)
     }
 
@@ -134,21 +140,22 @@ struct DecoderTimeoutTests {
         let transport = SilentTransport()
         let client = IsolatedDecoderClient(timeoutDuration: .seconds(300)) { transport }
         let cancelled = Task { try await Operation.decodeThumbnail.run(client, url) }
+        try await waitUntil("first call active on serialized connection") { transport.pendingCount == 1 }
         let other = Task { try await Operation.decodeThumbnail.run(client, url) }
-        try await waitUntil("both calls pending") { transport.pendingCount == 2 }
+        try await Task.sleep(for: .milliseconds(30))
 
         cancelled.cancel()
         try await Task.sleep(for: .milliseconds(100))
         #expect(transport.invalidateCount == 0)
-        #expect(transport.pendingCount == 2)
+        #expect(transport.pendingCount == 1)
 
-        // The helper ends both calls: only the cancelled one reports a cancellation.
+        // The helper ends the active call: the cancelled one reports cancellation and the queued one reports helperCrashed.
         transport.failPending()
         await #expect(throws: CancellationError.self) { try await cancelled.value }
         await #expect(throws: ViewerError.helperCrashed) { try await other.value }
     }
 
-    @Test("A cancelled request to a helper that never replies still ends at the timeout")
+    @Test("A cancelled request to a helper that never replies still ends at the timeout and closes when answered (T024)")
     func cancelledRequestStillTimesOut() async throws {
         let url = try makeFile()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -160,6 +167,12 @@ struct DecoderTimeoutTests {
 
         let error = await outcome(of: request, on: transport)
         #expect(error as? ViewerError == .helperTimedOut)
-        #expect(transport.invalidateCount == 1)
+        // Connection stays open until the stand-in helper answers.
+        #expect(transport.invalidateCount == 0)
+        #expect(transport.pendingCount == 1)
+
+        transport.failPending()
+        try await waitUntil("retired connection closed after helper answer") { transport.invalidateCount == 1 }
+        #expect(transport.pendingCount == 0)
     }
 }

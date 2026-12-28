@@ -1,6 +1,7 @@
 import CoreVideo
 import Foundation
 import IOSurface
+import Synchronization
 import Testing
 import os
 @testable import ImageViewerCore
@@ -340,7 +341,7 @@ struct IsolatedDecoderClientTests {
         #expect(counter.count == 2)
     }
 
-    @Test("Timed-out request invalidates helper cleanly and increments timeoutCount (A1 / FR-004)")
+    @Test("Timed-out request keeps silent connection open until answered and increments timeoutCount (T024 / FR-004)")
     func timeoutInvalidatesHelper() async throws {
         let (dir, slowFile) = try makeTempFile(name: "slow.png")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -353,9 +354,16 @@ struct IsolatedDecoderClientTests {
         await #expect(throws: ViewerError.helperTimedOut) {
             _ = try await client.decodeFrame(url: slowFile, generationID: 1)
         }
-        #expect(transport.invalidateCount == 1)
+        // The connection stays open until the stand-in helper answers.
+        #expect(transport.invalidateCount == 0)
+        #expect(transport.callCount == 1)
         let metrics = await client.metrics
         #expect(metrics.timeoutCount == 1)
+        // Wait for the stand-in's 5s sleep? We don't need to wait 5s: verify no new request goes over it.
+        await #expect(throws: ViewerError.helperTimedOut) {
+            _ = try await client.decodeFrame(url: slowFile, generationID: 2)
+        }
+        #expect(transport.callCount == 1)
     }
 
     @Test("Drops stale out-of-order generationID responses safely")
@@ -500,7 +508,10 @@ private final class RecognitionTransport: DecoderXPCTransport, @unchecked Sendab
     private var _endCount = 0
     /// How often it was closed for good.
     var endCount: Int { lock.withLock { _endCount } }
+    private var _endRecognitionsCount = 0
+    var endRecognitionsCount: Int { lock.withLock { _endRecognitionsCount } }
     private let onInvalidate = AsyncStream<Void>.makeStream()
+    private let onEndRecognitions = AsyncStream<Void>.makeStream()
     let answer: @Sendable (UInt64) async throws -> RecognitionReply
 
     init(_ answer: @escaping @Sendable (UInt64) async throws -> RecognitionReply) { self.answer = answer }
@@ -510,6 +521,12 @@ private final class RecognitionTransport: DecoderXPCTransport, @unchecked Sendab
     }
     /// As a live connection: the call ignores cancellation and ends only when the connection is closed.
     func waitForInvalidation() async { for await _ in onInvalidate.stream { return } }
+    func waitForEndRecognitions() async { for await _ in onEndRecognitions.stream { return } }
+    func releaseEndRecognitions() { onEndRecognitions.continuation.finish() }
+    func endRecognitions() async {
+        lock.withLock { _endRecognitionsCount += 1 }
+        onEndRecognitions.continuation.finish()
+    }
     func invalidate() async {
         lock.withLock { _invalidateCount += 1 }
         onInvalidate.continuation.finish()
@@ -610,17 +627,16 @@ struct RecognitionClientTests {
         }
     }
 
-    @Test("Cancelling ends it at once by closing its connection, also when the helper does not react")
+    @Test("Cancelling sends endRecognitions and keeps the connection open until the helper answers (T024)")
     func cancelling() async throws {
         try await withFile { url, shown in
             let made = Made()
+            let gate = AsyncStream<Void>.makeStream()
             let client = IsolatedDecoderClient {
-                let transport = Holder()
                 let live = RecognitionTransport { _ in
-                    await transport.value?.waitForInvalidation()
+                    for await _ in gate.stream { break }
                     throw ViewerError.helperCrashed
                 }
-                transport.value = live
                 return made.add(live)
             }
             let work = Task { try await client.recognizeText(url: url, shown: shown, generationID: 1, source: .frame(0)) }
@@ -629,27 +645,35 @@ struct RecognitionClientTests {
             let start = ContinuousClock.now
             work.cancel()
             await #expect(throws: CancellationError.self) { try await work.value }
-            #expect(await waitUntil { made.all[0].endCount > 0 }, "for good (T172)")
-            #expect(start.duration(to: .now) < .seconds(5) && made.all[0].invalidateCount > 0)
+            #expect(await waitUntil { made.all[0].endRecognitionsCount == 1 })
+            #expect(start.duration(to: .now) < .seconds(5))
+            // Connection stays open until the stand-in helper answers.
+            #expect(made.all[0].endCount == 0 && made.all[0].invalidateCount == 0)
+            gate.continuation.finish()
+            #expect(await waitUntil { made.all[0].endCount > 0 && made.all[0].invalidateCount > 0 })
             #expect(await client.healthState == .idle)
         }
     }
     private final class Holder: @unchecked Sendable { weak var value: RecognitionTransport? }
 
-    @Test("A recognition that takes too long ends with its own message, and decoding goes on")
+    @Test("A recognition that takes too long ends with its own message, keeps its connection until answered, and decoding goes on (T024)")
     func timeout() async throws {
         #expect(await IsolatedDecoderClient().recognitionTimeout == .seconds(60))
         try await withFile { url, shown in
             let made = Made()
+            let gate = AsyncStream<Void>.makeStream()
             let client = IsolatedDecoderClient(recognitionTimeout: .milliseconds(60)) {
                 made.add(RecognitionTransport { _ in
-                    try await Task.sleep(for: .seconds(30))
+                    for await _ in gate.stream { break }
                     throw ViewerError.helperCrashed
                 })
             }
             _ = try? await client.decodeThumbnail(url: url, generationID: 1)
             await #expect(throws: RecognitionError.timedOut) { try await client.recognizeText(url: url, shown: shown, generationID: 2, source: .frame(0)) }
-            #expect(made.all[0].invalidateCount == 0 && made.all[1].invalidateCount > 0)
+            #expect(await waitUntil { made.all[1].endRecognitionsCount == 1 })
+            #expect(made.all[0].invalidateCount == 0 && made.all[1].invalidateCount == 0)
+            gate.continuation.finish()
+            #expect(await waitUntil { made.all[1].invalidateCount > 0 })
             #expect(await client.healthState == .idle)
         }
     }
@@ -670,5 +694,461 @@ struct RecognitionClientTests {
             let client = IsolatedDecoderClient { RecognitionTransport { _ in throw ViewerError.fileReadFailed } }
             await #expect(throws: RecognitionError.failed) { try await client.recognizeText(url: url, shown: shown, generationID: 1, source: .frame(0)) }
         }
+    }
+}
+
+// MARK: - 027 R7 rotation, PlaceReader opening & standing-file bounds (T024)
+
+private final class GateableTransport: DecoderXPCTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var gates: [UInt64: AsyncStream<Void>.Continuation] = [:]
+    private var _callIDs: [UInt64] = []
+    private var _invalidateCount = 0
+    private var _endCount = 0
+    var holdGeneration: (@Sendable (UInt64) -> Bool)?
+
+    var callIDs: [UInt64] { lock.withLock { _callIDs } }
+    var invalidateCount: Int { lock.withLock { _invalidateCount } }
+    var endCount: Int { lock.withLock { _endCount } }
+
+    func release(generationID: UInt64) {
+        let cont = lock.withLock { gates.removeValue(forKey: generationID) }
+        cont?.finish()
+    }
+
+    func releaseAll() {
+        let all = lock.withLock {
+            defer { gates.removeAll() }
+            return Array(gates.values)
+        }
+        for cont in all { cont.finish() }
+    }
+
+    private func waitIfHeld(generationID: UInt64) async {
+        lock.withLock { _callIDs.append(generationID) }
+        guard holdGeneration?(generationID) == true else { return }
+        let stream = AsyncStream<Void>.makeStream()
+        lock.withLock { gates[generationID] = stream.continuation }
+        for await _ in stream.stream { break }
+    }
+
+    private func makeFrame(generationID: UInt64, width: Int = 16, height: Int = 16) throws -> IsolatedDecodedFrame {
+        let props: [IOSurfacePropertyKey: Any] = [
+            .width: width,
+            .height: height,
+            .pixelFormat: kCVPixelFormatType_32BGRA,
+            .bytesPerElement: 4,
+        ]
+        guard let surface = IOSurface(properties: props) else { throw ViewerError.decodeFailed }
+        let metadata = DecodedFrameMetadata(
+            generationID: generationID,
+            format: .png,
+            pixelWidth: width,
+            pixelHeight: height,
+            frameCount: 1,
+            fileSizeBytes: 128,
+            exifOrientation: .up,
+            frameDurationSeconds: 0.1,
+            colorSpace: ColorSpacePayload(canonicalName: "kCGColorSpaceSRGB", iccProfileData: nil),
+            declaredPixelFormat: .bgra8
+        )
+        return IsolatedDecodedFrame(surface: surface, metadata: metadata)
+    }
+
+    func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata {
+        await waitIfHeld(generationID: generationID)
+        return try makeFrame(generationID: generationID).metadata
+    }
+
+    func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        await waitIfHeld(generationID: generationID)
+        return try makeFrame(generationID: generationID)
+    }
+
+    func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        await waitIfHeld(generationID: generationID)
+        return try makeFrame(generationID: generationID)
+    }
+
+    func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult {
+        await waitIfHeld(generationID: generationID)
+        return ArchiveIndexResult(entries: [], hasEncryptedEntries: false)
+    }
+
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        await waitIfHeld(generationID: generationID)
+        return try makeFrame(generationID: generationID)
+    }
+
+    func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        await waitIfHeld(generationID: generationID)
+        return try makeFrame(generationID: generationID)
+    }
+
+    func invalidate() async {
+        lock.withLock { _invalidateCount += 1 }
+    }
+
+    func end() async {
+        lock.withLock { _endCount += 1 }
+        await invalidate()
+    }
+}
+
+private final class GateableFactory: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _transports: [GateableTransport] = []
+    private let configure: (Int, GateableTransport) -> Void
+
+    init(configure: @escaping (Int, GateableTransport) -> Void = { _, _ in }) {
+        self.configure = configure
+    }
+
+    var transports: [GateableTransport] { lock.withLock { _transports } }
+    var count: Int { lock.withLock { _transports.count } }
+
+    func make() -> GateableTransport {
+        let t = GateableTransport()
+        let idx = lock.withLock {
+            let i = _transports.count
+            _transports.append(t)
+            return i
+        }
+        configure(idx, t)
+        return t
+    }
+}
+
+@Suite("027 Decoder client rotation, PlaceReader opening, and standing-file bounds (T024)")
+struct DecoderClientRotationAndBoundsTests {
+    private func makeFiles(_ names: [String]) throws -> (URL, [URL], Data) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("iv-t024-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var urls: [URL] = []
+        for name in names {
+            let url = dir.appendingPathComponent(name)
+            try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: url)
+            urls.append(url)
+        }
+        let bookmark = try dir.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        return (dir, urls, bookmark)
+    }
+
+    @Test("Silent file open does not block decoding a later picture on the same client, and late reader copy is released")
+    func silentOpenDoesNotBlockLaterDecodeAndReleasesCopy() async throws {
+        let (dir, files, bookmark) = try makeFiles(["silent.png", "fast.png"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let silent = SilentVolume(["silent.png"])
+        let volumes = MountedVolumes { [MountedVolume(mountPath: "/", fsID: VolumeFSID(val0: 1, val1: 1), isLocal: true)] }
+        volumes.refresh()
+        let reader = PlaceReader(access: silent.access, volumes: volumes, clock: { silent.now })
+        let factory = GateableFactory()
+        let client = IsolatedDecoderClient(
+            timeoutDuration: .seconds(5),
+            standingDelay: .milliseconds(60),
+            placeReader: reader,
+            transportFactory: { factory.make() },
+            bookmarkProvider: { _ in bookmark }
+        )
+
+        let slowTask = Task { try await client.decodeFrame(url: files[0], generationID: 1) }
+        #expect(await waitUntil { silent.looks(at: "silent.png") == 1 })
+
+        // Fast file opens and decodes while silent.png is still stuck in PlaceReader.openFile.
+        let fastFrame = try await client.decodeFrame(url: files[1], generationID: 2)
+        #expect(fastFrame.metadata.pixelWidth == 16)
+        #expect(fastFrame.diskSnapshot != nil)
+
+        // Cancel the slow request and let the silent open finish; its reader copy must be released without decoding it.
+        slowTask.cancel()
+        silent.answer()
+        await #expect(throws: CancellationError.self) { try await slowTask.value }
+        #expect(await waitUntil { silent.releasedCopies.count == 2 })
+        #expect(factory.transports[0].callIDs == [2])
+    }
+
+    @Test("Fast consecutive decodes reuse a single connection without rotating")
+    func fastMovesReuseSingleConnection() async throws {
+        let (dir, files, bookmark) = try makeFiles(["a.png", "b.png", "c.png"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let silent = SilentVolume()
+        let volumes = MountedVolumes { [MountedVolume(mountPath: "/", fsID: VolumeFSID(val0: 1, val1: 1), isLocal: true)] }
+        volumes.refresh()
+        let reader = PlaceReader(access: silent.access, volumes: volumes, clock: { silent.now })
+        let factory = GateableFactory()
+        let client = IsolatedDecoderClient(
+            timeoutDuration: .seconds(5),
+            standingDelay: .seconds(1),
+            placeReader: reader,
+            transportFactory: { factory.make() },
+            bookmarkProvider: { _ in bookmark }
+        )
+
+        for (i, url) in files.enumerated() {
+            let frame = try await client.decodeFrame(url: url, generationID: UInt64(i + 1))
+            #expect(frame.metadata.pixelWidth == 16)
+        }
+        #expect(factory.count == 1)
+        #expect(factory.transports[0].callIDs == [1, 2, 3])
+        #expect(factory.transports[0].invalidateCount == 0)
+    }
+
+    @Test("Abandoned stalled interactive request rotates connection after standingDelay, migrates waiting call with reopened file, and closes old connection when answered")
+    func abandonedStallRotatesAndReopensWaiting() async throws {
+        let (dir, files, bookmark) = try makeFiles(["stuck.png", "next.png"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let silent = SilentVolume()
+        let volumes = MountedVolumes { [MountedVolume(mountPath: "/", fsID: VolumeFSID(val0: 1, val1: 1), isLocal: true)] }
+        volumes.refresh()
+        let reader = PlaceReader(access: silent.access, volumes: volumes, clock: { silent.now })
+        let factory = GateableFactory { idx, transport in
+            if idx == 0 {
+                transport.holdGeneration = { $0 == 1 }
+            }
+        }
+        let client = IsolatedDecoderClient(
+            timeoutDuration: .seconds(10),
+            standingDelay: .milliseconds(60),
+            placeReader: reader,
+            transportFactory: { factory.make() },
+            bookmarkProvider: { _ in bookmark }
+        )
+
+        let first = Task { try await client.decodeFrame(url: files[0], generationID: 1) }
+        #expect(await waitUntil { factory.transports.first?.callIDs.contains(1) == true })
+
+        let second = Task { try await client.decodeFrame(url: files[1], generationID: 2) }
+        #expect(await waitUntil { silent.looks(at: "next.png") == 1 })
+
+        // Abandon the first request; after standingDelay, a second connection takes `next.png` with a freshly opened file.
+        first.cancel()
+        let frame2 = try await second.value
+        #expect(frame2.metadata.pixelWidth == 16)
+        #expect(factory.count == 2)
+        #expect(silent.looks(at: "next.png") >= 2, "waiting request must be reopened on the new connection")
+        // Old connection stays open until its active request answers.
+        #expect(factory.transports[0].invalidateCount == 0)
+
+        factory.transports[0].release(generationID: 1)
+        await #expect(throws: CancellationError.self) { try await first.value }
+        #expect(await waitUntil { factory.transports[0].invalidateCount == 1 })
+    }
+
+    @Test("At most one old connection retires while its triggering request is unanswered and not yet timed out")
+    func atMostOneRetiringConnectionUntilEnded() async throws {
+        let (dir, files, bookmark) = try makeFiles(["a.png", "b.png", "c.png"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let silent = SilentVolume()
+        let volumes = MountedVolumes { [MountedVolume(mountPath: "/", fsID: VolumeFSID(val0: 1, val1: 1), isLocal: true)] }
+        volumes.refresh()
+        let reader = PlaceReader(access: silent.access, volumes: volumes, clock: { silent.now })
+        let factory = GateableFactory { idx, transport in
+            if idx == 0 { transport.holdGeneration = { $0 == 1 } }
+            if idx == 1 { transport.holdGeneration = { $0 == 2 } }
+        }
+        let client = IsolatedDecoderClient(
+            timeoutDuration: .seconds(10),
+            standingDelay: .milliseconds(50),
+            placeReader: reader,
+            transportFactory: { factory.make() },
+            bookmarkProvider: { _ in bookmark }
+        )
+
+        let t1 = Task { try await client.decodeFrame(url: files[0], generationID: 1) }
+        #expect(await waitUntil { factory.transports.first?.callIDs.contains(1) == true })
+        let t2 = Task { try await client.decodeFrame(url: files[1], generationID: 2) }
+        t1.cancel()
+        #expect(await waitUntil { factory.count == 2 && factory.transports[1].callIDs.contains(2) })
+
+        // Abandon the second stalled request too; a third connection must NOT open while t1 has not answered/timed out.
+        let t3 = Task { try await client.decodeFrame(url: files[2], generationID: 3) }
+        t2.cancel()
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(factory.count == 2)
+
+        // Once t1 answers, retiring slot ends and t3 can rotate onto a third connection.
+        factory.transports[0].release(generationID: 1)
+        let frame3 = try await t3.value
+        #expect(frame3.metadata.pixelWidth == 16)
+        #expect(factory.count == 3)
+
+        factory.transports[1].release(generationID: 2)
+        await #expect(throws: CancellationError.self) { try await t1.value }
+        await #expect(throws: CancellationError.self) { try await t2.value }
+    }
+
+    @Test("Background thumbnail rotates only on timeout and queued healthy cover succeeds on new connection")
+    func backgroundRotatesOnlyOnTimeout() async throws {
+        let (dir, files, bookmark) = try makeFiles(["stuck.png", "ok.png"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let silent = SilentVolume()
+        let volumes = MountedVolumes { [MountedVolume(mountPath: "/", fsID: VolumeFSID(val0: 1, val1: 1), isLocal: true)] }
+        volumes.refresh()
+        let reader = PlaceReader(access: silent.access, volumes: volumes, clock: { silent.now })
+        let factory = GateableFactory { idx, transport in
+            if idx == 0 { transport.holdGeneration = { $0 == 1 } }
+        }
+        let client = IsolatedDecoderClient(
+            timeoutDuration: .milliseconds(180),
+            standingDelay: .milliseconds(40),
+            placeReader: reader,
+            readingClass: .background,
+            transportFactory: { factory.make() },
+            bookmarkProvider: { _ in bookmark }
+        )
+
+        let first = Task { try await client.decodeThumbnail(url: files[0], generationID: 1) }
+        #expect(await waitUntil { factory.transports.first?.callIDs.contains(1) == true })
+        let second = Task { try await client.decodeThumbnail(url: files[1], generationID: 2) }
+        first.cancel()
+
+        // Must NOT rotate before timeout despite abandonment + standingDelay.
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(factory.count == 1)
+
+        // At timeout, first ends with helperTimedOut, and second succeeds on a fresh connection.
+        await #expect(throws: ViewerError.helperTimedOut) { try await first.value }
+        let thumb2 = try await second.value
+        #expect(thumb2.metadata.pixelWidth == 16)
+        #expect(factory.count == 2)
+        #expect(factory.transports[0].invalidateCount == 0)
+
+        factory.transports[0].release(generationID: 1)
+        #expect(await waitUntil { factory.transports[0].invalidateCount == 1 })
+    }
+
+    @Test("PlaceReader standing-file bounds enforce 16 per place, 24 reserve, 32 global, and isolate volume remounts")
+    func standingFileBoundsAndRemountRules() {
+        let volAMount = "/Volumes/VolA"
+        let volBMount = "/Volumes/VolB"
+        let volCMount = "/Volumes/VolC"
+        let mounted = Mutex<[MountedVolume]>([
+            MountedVolume(mountPath: volAMount, fsID: VolumeFSID(val0: 100, val1: 1), isLocal: false),
+            MountedVolume(mountPath: volBMount, fsID: VolumeFSID(val0: 200, val1: 1), isLocal: false),
+            MountedVolume(mountPath: volCMount, fsID: VolumeFSID(val0: 300, val1: 1), isLocal: false),
+            MountedVolume(mountPath: "/", fsID: VolumeFSID(val0: 1, val1: 1), isLocal: true),
+        ])
+        let volumes = MountedVolumes { mounted.withLock { $0 } }
+        volumes.refresh()
+        let reader = PlaceReader(access: LocationAccess.direct, volumes: volumes)
+
+        let urlA = URL(fileURLWithPath: "/Volumes/VolA/a.png")
+        let urlB = URL(fileURLWithPath: "/Volumes/VolB/b.png")
+        let urlC = URL(fileURLWithPath: "/Volumes/VolC/c.png")
+        let urlRoot = URL(fileURLWithPath: "/Users/test/r.png")
+
+        // 16 abandoned on VolA + 8 active global on VolB = 24 global.
+        for i in 1...16 {
+            reader.markHelperFileAbandoned(id: UInt64(i), for: urlA)
+        }
+        for i in 17...24 {
+            reader.markHelperFileGlobal(id: UInt64(i), for: urlB)
+        }
+        #expect(reader.canSendToHelper(for: urlA) == false)
+        #expect(reader.canSendToHelper(for: urlB) == false) // reserve reached & VolB has > 0 in global sum
+        #expect(reader.canSendToHelper(for: urlC) == true)  // reserve allows places with 0 in global sum
+        #expect(reader.canSendToHelper(for: urlRoot) == true)
+
+        // Fill remaining 8 global slots on VolC -> 32 blocks every place.
+        for i in 25...32 {
+            reader.markHelperFileGlobal(id: UInt64(i), for: urlC)
+        }
+        #expect(reader.canSendToHelper(for: urlC) == false)
+        #expect(reader.canSendToHelper(for: urlRoot) == false)
+
+        // Unmounting VolA does NOT clear its count; clearing id 1 does.
+        mounted.withLock { $0.removeAll { $0.mountPath == volAMount } }
+        volumes.refresh()
+        reader.clearHelperFileStanding(id: 1, for: urlA)
+        #expect(reader.canSendToHelper(for: urlRoot) == true)
+
+        // Remounting VolA with a new fsID gives it a fresh 16 per-place limit while old files remain in global sum.
+        mounted.withLock { $0.append(MountedVolume(mountPath: volAMount, fsID: VolumeFSID(val0: 100, val1: 2), isLocal: false)) }
+        volumes.refresh()
+        #expect(reader.helperStandingCounts(for: urlA).place == 0)
+        #expect(reader.helperStandingCounts(for: urlA).global == 31)
+    }
+
+    @Test("endSession closes idle connection immediately and keeps active connection open until answered")
+    func endSessionKeepsActiveConnectionUntilAnswered() async throws {
+        let (dir, files, bookmark) = try makeFiles(["a.png"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let silent = SilentVolume()
+        let volumes = MountedVolumes { [MountedVolume(mountPath: "/", fsID: VolumeFSID(val0: 1, val1: 1), isLocal: true)] }
+        volumes.refresh()
+        let reader = PlaceReader(access: silent.access, volumes: volumes, clock: { silent.now })
+
+        let idleFactory = GateableFactory()
+        let idleClient = IsolatedDecoderClient(
+            placeReader: reader,
+            transportFactory: { idleFactory.make() },
+            bookmarkProvider: { _ in bookmark }
+        )
+        _ = try await idleClient.decodeFrame(url: files[0], generationID: 1)
+        await idleClient.endSession()
+        #expect(idleFactory.transports[0].invalidateCount == 1)
+
+        let activeFactory = GateableFactory { _, t in t.holdGeneration = { $0 == 2 } }
+        let activeClient = IsolatedDecoderClient(
+            timeoutDuration: .seconds(10),
+            standingDelay: .milliseconds(40),
+            placeReader: reader,
+            transportFactory: { activeFactory.make() },
+            bookmarkProvider: { _ in bookmark }
+        )
+        let inFlight = Task { try await activeClient.decodeFrame(url: files[0], generationID: 2) }
+        #expect(await waitUntil { activeFactory.transports.first?.callIDs.contains(2) == true })
+        await activeClient.endSession()
+        #expect(activeFactory.transports[0].invalidateCount == 0)
+
+        activeFactory.transports[0].release(generationID: 2)
+        _ = try? await inFlight.value
+        #expect(await waitUntil { activeFactory.transports[0].invalidateCount == 1 })
+    }
+
+    @Test("Sixteen overdue readings in PlaceReader refuse a further picture decode with fileReadFailed")
+    func sixteenOverdueReadingsRefuseFurtherDecode() async throws {
+        let (dir, files, bookmark) = try makeFiles(["photo.png"])
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mountPath = "/Volumes/DeadDisk-\(UUID().uuidString)"
+        let silent = SilentVolume(["*"])
+        let volumes = MountedVolumes {
+            [
+                MountedVolume(mountPath: mountPath, fsID: VolumeFSID(val0: 77, val1: 1), isLocal: false),
+                MountedVolume(mountPath: "/", fsID: VolumeFSID(val0: 1, val1: 1), isLocal: true),
+            ]
+        }
+        volumes.refresh()
+        let reader = PlaceReader(access: silent.access, volumes: volumes, clock: { silent.now })
+
+        let held = DispatchGroup()
+        for i in 0..<PlaceReader.maxPerVolume {
+            held.enter()
+            let sub = URL(fileURLWithPath: "\(mountPath)/f\(i)", isDirectory: true)
+            reader.listFolder(bookmark: bookmark, url: sub) { _ in held.leave() }
+        }
+        silent.advance(by: 2.0)
+
+        let client = IsolatedDecoderClient(
+            placeReader: reader,
+            transportFactory: { GateableTransport() },
+            bookmarkProvider: { _ in bookmark }
+        )
+        let deadFile = URL(fileURLWithPath: "\(mountPath)/photo.png")
+        await #expect(throws: ViewerError.fileReadFailed) {
+            _ = try await client.decodeFrame(url: deadFile, generationID: 1)
+        }
+        silent.answer()
+        await withCheckedContinuation { continuation in
+            held.notify(queue: .global()) { continuation.resume() }
+        }
+        _ = files
     }
 }
