@@ -27,12 +27,18 @@ public struct MacBookmarkStore: FolderBookmarkStoring {
         }
     }
 
-    public func resolveBookmark(_ data: Data) throws -> ResolvedFolderBookmark {
+    /// Resolution options for a folder bookmark. Non-explicit lookups (`refreshStates`, duplicate scans)
+    /// must pass `connectsVolume: false` so macOS never shows mount dialogs or blocks on silent volumes.
+    public static func resolutionOptions(connectsVolume: Bool) -> URL.BookmarkResolutionOptions {
+        connectsVolume ? [.withSecurityScope] : [.withSecurityScope, .withoutUI, .withoutMounting]
+    }
+
+    public func resolveBookmark(_ data: Data, connectsVolume: Bool) throws -> ResolvedFolderBookmark {
         var isStale = false
         do {
             let url = try URL(
                 resolvingBookmarkData: data,
-                options: [.withSecurityScope],
+                options: Self.resolutionOptions(connectsVolume: connectsVolume),
                 relativeTo: nil,
                 bookmarkDataIsStale: &isStale
             )
@@ -40,6 +46,10 @@ public struct MacBookmarkStore: FolderBookmarkStoring {
         } catch {
             throw ViewerError.bookmarkInvalidated
         }
+    }
+
+    public func resolveBookmark(_ data: Data) throws -> ResolvedFolderBookmark {
+        try resolveBookmark(data, connectsVolume: false)
     }
 }
 
@@ -59,7 +69,7 @@ extension MacBookmarkStore {
     /// take any time, so it never belongs on the main actor (`019` R9).
     func folder(of bookmark: Data, connectsVolume: Bool, volumeCheck: VolumeConnectionCheck? = nil) -> StoredFolder {
         var isStale = false
-        let options: URL.BookmarkResolutionOptions = connectsVolume ? [.withSecurityScope] : [.withSecurityScope, .withoutMounting, .withoutUI]
+        let options = Self.resolutionOptions(connectsVolume: connectsVolume)
         guard let url = try? URL(resolvingBookmarkData: bookmark, options: options, relativeTo: nil, bookmarkDataIsStale: &isStale) else {
             return Self.isVolumeConnected(of: bookmark, volumeCheck: volumeCheck) ? .gone : .notConnected
         }
