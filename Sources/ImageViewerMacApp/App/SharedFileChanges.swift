@@ -47,8 +47,13 @@ struct CanonicalPaths {
     }
 
     mutating func path(of url: URL) -> String {
-        let path = url.path
-        guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return FolderChange.path(of: url) }
+        path(ofPath: url.path)
+    }
+
+    mutating func path(ofPath path: String) -> String {
+        guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else {
+            return ContainerLocation.canonicalize(URL(fileURLWithPath: path, isDirectory: false)).path
+        }
         let folder = path[..<slash]
         if folder != last.folder {
             let key = String(folder)

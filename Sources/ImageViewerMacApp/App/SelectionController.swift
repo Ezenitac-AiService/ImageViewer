@@ -414,9 +414,10 @@ extension MacViewerModel {
         guard newFolderPrompt != nil, promptFiles.paths == paths, !batchRunner.isRunning else { return nil }
         newFolderPrompt = nil
         // Another window may have moved some of the files while the prompt was open (`019`).
-        let canonicalPromptPaths = Set(paths.map { ContainerLocation.canonicalize(URL(fileURLWithPath: $0)).path })
+        var canonical = CanonicalPaths(knownFolders: knownCanonicalFolders)
+        let canonicalPromptPaths = Set(paths.map { canonical.path(ofPath: $0) })
         guard promptFiles.areAllPresent,
-              Set(entries.map { ContainerLocation.canonicalize($0.entry.url).path }) == canonicalPromptPaths else {
+              Set(entries.map { canonical.path(of: $0.entry.url) }) == canonicalPromptPaths else {
             diagnostic = .key(promptFiles.areAllPresent ? "error.notListed" : "error.trashMissing")
             return nil
         }
