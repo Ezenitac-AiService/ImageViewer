@@ -180,6 +180,16 @@ extension MacViewerModel {
     /// The container the session currently shows, or `nil` without folder consent.
     public var currentContainer: ContainerLocation? {
         guard let root = authorizedParentRootURL else { return nil }
+        if let shown = shownPlace {
+            switch session.accessMode {
+            case .folder:
+                return ContainerLocation.canonicalFolder(shown.url, canonicalRoot: shown.root)
+            case .archive:
+                return ContainerLocation.canonicalArchive(shown.url, canonicalRoot: shown.root)
+            case .singleFile:
+                return nil
+            }
+        }
         switch session.accessMode {
         case .folder(let url, _):
             return ContainerLocation.folder(url, authorizedRoot: root)
@@ -198,8 +208,12 @@ extension MacViewerModel {
         case .archive: access = currentContainer == nil ? .singleFile : .archive
         }
         var atRoot = false
-        if case .folder(let url)? = currentContainer, let root = authorizedParentRootURL {
-            atRoot = url.path == ContainerLocation.canonicalize(root).path
+        if case .folder(let url)? = currentContainer {
+            if let shown = shownPlace {
+                atRoot = ContainerLocation.normalizeCanonicalPath(url.path) == shown.rootPath
+            } else if let root = authorizedParentRootURL {
+                atRoot = url.path == ContainerLocation.canonicalize(root).path
+            }
         }
         return ShortcutContext(
             isTrashOverlay: isTrashConfirmationPresented,
@@ -324,8 +338,14 @@ extension MacViewerModel {
 
     /// `⌘↑` Go Up (Q13): archive → its folder, folder → parent; disabled at the root.
     public func goUp() async {
-        guard gate(.goUp), let root = authorizedParentRootURL,
-              let parent = currentContainer?.parent(authorizedRoot: root) else { return }
+        guard gate(.goUp), let root = authorizedParentRootURL else { return }
+        let parent: ContainerLocation?
+        if let shown = shownPlace {
+            parent = currentContainer?.canonicalParent(canonicalRoot: shown.root)
+        } else {
+            parent = currentContainer?.parent(authorizedRoot: root)
+        }
+        guard let parent else { return }
         await openContainer(parent, origin: .goUp)
     }
 

@@ -100,10 +100,10 @@ public struct GallerySidebarView: View {
             }
         }
         .onAppear {
-            tree.setRoot(model.authorizedParentRootURL, sortMode: model.settings.naturalSortMode)
+            tree.setRoot(model.shownPlace?.root ?? model.authorizedParentRootURL, sortMode: model.settings.naturalSortMode)
             model.refreshFavoriteStates()
         }
-        .onChange(of: model.authorizedParentRootURL) { _, root in
+        .onChange(of: model.shownPlace?.root ?? model.authorizedParentRootURL) { _, root in
             tree.setRoot(root, sortMode: model.settings.naturalSortMode)
         }
         .onChange(of: model.folderTreeRevision) {
@@ -216,7 +216,7 @@ public struct GallerySidebarView: View {
     }
 
     private func treeChildren(of folder: URL, depth: Int) -> some View {
-        let items = tree.children[ContainerLocation.canonicalize(folder).path] ?? []
+        let items = tree.children[ContainerLocation.normalizeCanonicalPath(folder.path)] ?? []
         return ForEach(items) { item in
             VStack(alignment: .leading, spacing: 1) {
                 treeRow(name: item.name, url: item.url, isArchive: item.kind != .folder, depth: depth)
@@ -228,7 +228,7 @@ public struct GallerySidebarView: View {
     }
 
     private func treeRow(name: String, url: URL, isArchive: Bool, depth: Int) -> some View {
-        let key = ContainerLocation.canonicalize(url).path
+        let key = ContainerLocation.normalizeCanonicalPath(url.path)
         let isCurrent = model.currentContainer?.url.path == key
         return HStack(spacing: 2) {
             if isArchive {
@@ -302,9 +302,17 @@ extension MacViewerModel {
     /// Tree click: folders and archive leaves open through `openContainer` (contract C2).
     public func openTreeNode(url: URL, isArchive: Bool) async {
         guard let root = authorizedParentRootURL else { return }
-        let location = isArchive
-            ? ContainerLocation.archive(url, authorizedRoot: root)
-            : ContainerLocation.folder(url, authorizedRoot: root)
+        let location: ContainerLocation?
+        if let shown = shownPlace {
+            let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.path), isDirectory: false)
+            location = isArchive
+                ? ContainerLocation.canonicalArchive(canonicalURL, canonicalRoot: shown.root)
+                : ContainerLocation.canonicalFolder(canonicalURL, canonicalRoot: shown.root)
+        } else {
+            location = isArchive
+                ? ContainerLocation.archive(url, authorizedRoot: root)
+                : ContainerLocation.folder(url, authorizedRoot: root)
+        }
         guard let location else { return }
         await openContainer(location, origin: .user)
     }

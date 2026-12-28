@@ -134,7 +134,7 @@ extension MacViewerModel {
 
     private func askBeforeTrashing(_ items: [BrowserItem]) {
         makeWayForPrompt()
-        promptFiles = WatchedFiles(items.map(\.url))
+        promptFiles = WatchedFiles(items.map(\.url), knownFolders: knownCanonicalFolders)
         batchTrashConfirmation = BatchTrashConfirmation(
             itemIDs: items.map(\.id),
             sampleNames: items.prefix(3).map { LogRedactor.sanitize($0.name) }
@@ -317,7 +317,8 @@ extension MacViewerModel {
         entryTags = mediaTags
         scanCoordinator.updateContainerTags(containerTags)
         diagnostic = failed ? .key("error.tagFailed") : nil
-        let change = Self.makeChange(directories: [], removed: [], added: [], tags: written, changesContainers: false, origin: id, undoes: nil)
+        let change = Self.makeChange(directories: [], removed: [], added: [], tags: written, changesContainers: false, origin: id, undoes: nil,
+                                     knownFolders: knownCanonicalFolders)
         applyOwnChange(change)
         await tellOthers(change)
         batchRunner.finish()
@@ -340,8 +341,9 @@ extension MacViewerModel {
     /// already know and asks for a volume once per distinct folder. Cards are never symlinks when
     /// they are listed; `confirmNewFolder` checks again off the main actor (T081).
     public func groupValidation(for items: [BrowserItem]) -> GroupIntoFolderPlan.Validation {
-        let parent = currentFolderURL
-        let folderVolume = parent.flatMap(Self.volumeID(of:))
+        let parent = shownPlace?.url ?? currentFolderURL
+        let volumesTable = mountedVolumes
+        let folderVolume = parent.flatMap { Self.volumeID(of: $0, using: volumesTable) }
         var volumes: [String: String?] = [:]
         if let parent { volumes[parent.path] = folderVolume }
         let planItems = items.map { item in
@@ -350,7 +352,7 @@ extension MacViewerModel {
             if let known = volumes[folder.path] {
                 volume = known
             } else {
-                volume = Self.volumeID(of: folder)
+                volume = Self.volumeID(of: folder, using: volumesTable)
                 volumes[folder.path] = volume
             }
             return GroupIntoFolderPlan.Item(url: item.url, kind: item.kind, isSymlink: false, volumeID: volume)
@@ -358,7 +360,7 @@ extension MacViewerModel {
         return GroupIntoFolderPlan.validate(
             items: planItems,
             isInsideArchive: isArchiveSession,
-            isFolderWritable: parent.map { FileManager.default.isWritableFile(atPath: $0.path) } ?? false,
+            isFolderWritable: shownPlace?.isWritable ?? false,
             folderVolumeID: folderVolume
         )
     }
@@ -371,7 +373,7 @@ extension MacViewerModel {
         guard !isBrowserInputBlocked, !refuseWhileOthersWork(), groupValidation(for: items) == .ok, let parent = currentFolderURL else { return }
         let existing = Set((try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? [])
         makeWayForPrompt()
-        promptFiles = WatchedFiles(items.map(\.url))
+        promptFiles = WatchedFiles(items.map(\.url), knownFolders: knownCanonicalFolders)
         newFolderPrompt = NewFolderPromptState(
             name: GroupIntoFolderPlan.uniqueFolderName(base: localized("group.defaultName"), existing: existing),
             error: nil,
@@ -617,6 +619,11 @@ extension MacViewerModel {
         await scanCoordinator.rescan(folder: folder, sortMode: settings.naturalSortMode, previewStyle: settings.folderPreviewStyle)
     }
 
+    static func volumeID(of url: URL, using volumes: MountedVolumes) -> String? {
+        guard let volume = volumes.volume(for: url) else { return nil }
+        return "\(volume.fsID.val0):\(volume.fsID.val1)"
+    }
+
     static func volumeID(of url: URL) -> String? {
         guard let value = try? url.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier else { return nil }
         return String(describing: value)
@@ -636,7 +643,7 @@ extension MacViewerModel {
         )
         selectionInfo = summary
         let folders = items.filter { $0.kind == .folder }.map(\.url)
-        let root = authorizedParentRootURL ?? currentFolderURL
+        let root = shownPlace?.root ?? authorizedParentRootURL ?? currentFolderURL
         let single = items.count == 1 && items[0].kind == .image ? items[0] : nil
         guard !folders.isEmpty || single != nil else { return }
         selectionInfoTask = Task { @MainActor [weak self] in

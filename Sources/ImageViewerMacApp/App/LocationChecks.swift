@@ -184,9 +184,10 @@ final class LocationChecks {
 
     /// The user gave access to `url` in this run. Another folder can have had its path when the app started, and its bookmark would
     /// lead there (`019` T149).
-    func forgetBookmark(of url: URL) {
+    func forgetBookmark(of url: URL, canonicalPath: String? = nil) {
         guard !lastBookmarks.isEmpty else { return }
-        for url in [url, ContainerLocation.canonicalize(url)] { lastBookmarks[url.path] = nil }
+        lastBookmarks[url.path] = nil
+        lastBookmarks[canonicalPath ?? access.canonicalize(url).path] = nil
     }
 
     // MARK: Quitting (T173)

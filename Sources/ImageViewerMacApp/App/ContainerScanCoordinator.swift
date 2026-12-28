@@ -503,7 +503,7 @@ public final class ContainerScanCoordinator: ObservableObject {
         captureDates[Self.captureKey(url)] != nil
     }
 
-    private static func captureKey(_ url: URL) -> String { url.standardizedFileURL.path }
+    private static func captureKey(_ url: URL) -> String { ContainerLocation.normalizeCanonicalPath(url.path) }
 
     /// Reads EXIF capture dates inside `DecoderService.xpc` (concurrency `2`), then calls
     /// `completion` once if the container has not changed meanwhile (Q22). While dates are being read,
@@ -580,7 +580,7 @@ public final class ContainerScanCoordinator: ObservableObject {
         func key(_ path: String) -> String {
             guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return path }
             let folder = String(path[..<slash])
-            let standardized = folders[folder] ?? URL(fileURLWithPath: folder, isDirectory: true).standardizedFileURL.path
+            let standardized = folders[folder] ?? ContainerLocation.normalizeCanonicalPath(folder.isEmpty ? "/" : folder)
             folders[folder] = standardized
             return standardized + path[slash...]
         }
@@ -595,7 +595,7 @@ public final class ContainerScanCoordinator: ObservableObject {
             let gone = Set((Array(removed) + renamed.keys).map(key))
             let waiting = Set(captureReading.queue.lazy.map(Self.captureKey)).union(captureReading.inFlight)
             captureReading.queue.removeAll { gone.contains(Self.captureKey($0)) }
-            captureReading.queue += renamed.filter { waiting.contains(key($0.key)) }.map { URL(fileURLWithPath: key($0.value)) }
+            captureReading.queue += renamed.filter { waiting.contains(key($0.key)) }.map { URL(fileURLWithPath: key($0.value), isDirectory: false) }
         }
         var lost: [String: Date?] = [:]
         for path in removed { if let date = take(path) { lost[path] = .some(date) } }

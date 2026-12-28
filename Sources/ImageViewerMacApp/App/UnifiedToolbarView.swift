@@ -241,11 +241,16 @@ public struct UnifiedToolbarView: View {
 extension MacViewerModel {
     /// Breadcrumbs capped at the authorized root (locked above it); a single file shows its name.
     public var breadcrumbSegments: [BreadcrumbSegment] {
-        if let root = authorizedParentRootURL, let location = currentContainer {
-            return location.breadcrumb(authorizedRoot: root)
+        if let location = currentContainer {
+            if let shown = shownPlace {
+                return location.canonicalBreadcrumb(canonicalRoot: shown.root)
+            }
+            if let root = authorizedParentRootURL {
+                return location.breadcrumb(authorizedRoot: root)
+            }
         }
         guard let entry = session.currentEntry else { return [] }
-        return [BreadcrumbSegment(name: URL(fileURLWithPath: entry.id).lastPathComponent, location: nil, isLocked: false, isCurrent: true)]
+        return [BreadcrumbSegment(name: (entry.id as NSString).lastPathComponent, location: nil, isLocked: false, isCurrent: true)]
     }
 
     public func openBreadcrumb(_ segment: BreadcrumbSegment) async {
