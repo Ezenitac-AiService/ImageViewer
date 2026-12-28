@@ -1,5 +1,7 @@
 import AppKit
+import CoreVideo
 import Foundation
+import IOSurface
 import Testing
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
@@ -797,6 +799,94 @@ struct ArchiveContainerFlowTests {
         #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
         #expect(model.videoController.player != nil)
     }
+
+    @Test("InProcessArchiveTransport preserves fileReadFailed and corrupt archive stays decodeFailed (T057)")
+    func inProcessArchiveTransportPreservesReadError() async throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let transport = InProcessArchiveTransport()
+
+        let closedHandle = try FileHandle(forReadingFrom: tree.archiveB)
+        try closedHandle.close()
+        await #expect(throws: ViewerError.fileReadFailed) {
+            _ = try await transport.indexArchive(generationID: 1, fileHandle: closedHandle, maxEntries: 100, sortMode: .windowsCompatible)
+        }
+
+        try GalleryFixtureBuilder.corruptZip().write(to: tree.archiveB)
+        let corruptHandle = try FileHandle(forReadingFrom: tree.archiveB)
+        defer { try? corruptHandle.close() }
+        await #expect(throws: ViewerError.decodeFailed) {
+            _ = try await transport.indexArchive(generationID: 2, fileHandle: corruptHandle, maxEntries: 100, sortMode: .windowsCompatible)
+        }
+    }
+
+    @Test("Encrypted archive entry with wrong generation maps to helperCrashed and never prompts for password (T057)")
+    func encryptedArchiveWrongGenerationDoesNotPromptForPassword() async throws {
+        let tree = try GalleryFixtureBuilder.buildSiblingTree()
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let client = IsolatedDecoderClient { WrongGenerationArchiveTransport() }
+        let model = MacViewerModel(
+            settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("settings.json")),
+            isolatedDecoderClient: client
+        )
+        let desc = ArchiveEntryDescriptor(
+            id: "secret.png",
+            displayName: "secret.png",
+            localHeaderOffset: 0,
+            compressedSize: 10,
+            uncompressedSize: 10,
+            compressionMethod: 0,
+            generalPurposeFlags: 1,
+            crc32: 0
+        )
+        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+        model.session = ViewerSession(
+            accessMode: model.session.accessMode,
+            entries: [ImageEntry(id: desc.id, url: tree.archiveC, detectedFormat: nil, fileSizeBytes: 10, archiveDescriptor: desc)],
+            currentIndex: 0
+        )
+        model.scheduleDecode(url: tree.archiveC, isSlideshowAdvance: false)
+        await model.decodeTask?.value
+
+        #expect(!model.isArchivePasswordPresented)
+        #expect(model.diagnosticMessage == LocalizedStrings.message(for: .helperCrashed, locale: model.settings.locale))
+    }
+}
+
+private final class WrongGenerationArchiveTransport: DecoderXPCTransport, @unchecked Sendable {
+    func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata {
+        throw ViewerError.helperUnavailable
+    }
+    func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        throw ViewerError.helperUnavailable
+    }
+    func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        throw ViewerError.helperUnavailable
+    }
+    func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult {
+        throw ViewerError.helperUnavailable
+    }
+    func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        let props: [IOSurfacePropertyKey: Any] = [.width: 8, .height: 8, .pixelFormat: kCVPixelFormatType_32BGRA, .bytesPerElement: 4]
+        let surface = IOSurface(properties: props)!
+        let meta = DecodedFrameMetadata(
+            generationID: generationID &+ 99,
+            format: .png,
+            pixelWidth: 8,
+            pixelHeight: 8,
+            frameCount: 1,
+            fileSizeBytes: 64,
+            exifOrientation: .up,
+            frameDurationSeconds: 0.1,
+            colorSpace: ColorSpacePayload(canonicalName: "kCGColorSpaceSRGB", iccProfileData: nil),
+            declaredPixelFormat: .bgra8
+        )
+        return IsolatedDecodedFrame(surface: surface, metadata: meta)
+    }
+    func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+        throw ViewerError.helperUnavailable
+    }
+    func invalidate() async {}
 }
 
 @Suite("017 Gallery key map (T027, Q18)")

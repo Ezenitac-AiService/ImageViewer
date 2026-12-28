@@ -1543,7 +1543,8 @@ public final class MacViewerModel: ObservableObject {
                         url: url,
                         generationID: token,
                         frameIndex: 0,
-                        limits: limits
+                        limits: limits,
+                        opensByUser: opensByUser
                     )
                 }
 

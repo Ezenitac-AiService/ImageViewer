@@ -140,4 +140,75 @@ struct IsolatedImageDecoderTests {
             #expect(refused.metadata == nil && refused.error == .pixelLimitExceeded)
         }
     }
+
+    @Test("A FileHandle read error returns fileReadFailed while damaged bytes stay decodeFailed (T057)", arguments: RequestWithIndex.allCases)
+    func fileHandleReadErrorReturnsFileReadFailed(request: RequestWithIndex) throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("iv-read-err-\(UUID().uuidString).png")
+        try Data("not-a-valid-image".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let handle = try FileHandle(forReadingFrom: url)
+        try handle.close()
+
+        let entry = try JSONEncoder().encode(
+            ArchiveEntryDescriptor(
+                id: "a.png",
+                displayName: "a.png",
+                localHeaderOffset: 0,
+                compressedSize: 10,
+                uncompressedSize: 10,
+                compressionMethod: 0,
+                generalPurposeFlags: 0,
+                crc32: 0
+            )
+        )
+        var answers: [(hasContent: Bool, code: Int?)] = []
+        let picture: (IOSurface?, Data?, NSNumber?) -> Void = { answers.append(($0 != nil || $1 != nil, $2?.intValue)) }
+        let data: (Data?, NSNumber?) -> Void = { answers.append(($0 != nil, $1?.intValue)) }
+        let (decoder, pixels, bytes, output) = (IsolatedImageDecoder(), limits.maxPixelCount, limits.maxCompressedFileBytes, limits.maxAnimationStreamBytes)
+
+        switch request {
+        case .metadata:
+            decoder.inspectMetadata(generationID: 7, fileHandle: handle, maxPixelCount: pixels, maxCompressedBytes: bytes, reply: data)
+        case .frame:
+            decoder.decodeFrame(generationID: 7, fileHandle: handle, frameIndex: 0, maxPixelCount: pixels, maxCompressedBytes: bytes, maxOutputBytes: output, reply: picture)
+        case .thumbnail:
+            decoder.decodeThumbnail(generationID: 7, fileHandle: handle, maxPixelSize: 180, maxCompressedBytes: bytes, maxOutputBytes: output, reply: picture)
+        case .archiveIndex:
+            decoder.indexArchive(generationID: 7, fileHandle: handle, maxEntries: 10, sortModeRaw: NaturalSortMode.windowsCompatible.rawValue, reply: data)
+        case .archiveEntry:
+            decoder.decodeArchiveEntry(generationID: 7, fileHandle: handle, descriptorData: entry, passwordData: nil, frameIndex: 0, maxPixelCount: pixels, maxOutputBytes: output, reply: picture)
+        case .archiveThumbnail:
+            decoder.decodeArchiveThumbnail(generationID: 7, fileHandle: handle, descriptorData: entry, passwordData: nil, maxPixelSize: 180, maxOutputBytes: output, reply: picture)
+        case .text:
+            decoder.recognizeText(generationID: 7, fileHandle: handle, frameIndex: 0, descriptorData: nil, passwordData: nil, maxPixelCount: pixels, maxCompressedBytes: bytes, reply: data)
+        case .archiveText:
+            decoder.recognizeText(generationID: 7, fileHandle: handle, frameIndex: 0, descriptorData: entry, passwordData: nil, maxPixelCount: pixels, maxCompressedBytes: bytes, reply: data)
+        case .codes:
+            decoder.readQRCodes(generationID: 7, fileHandle: handle, frameIndex: 0, descriptorData: nil, passwordData: nil, maxPixelCount: pixels, maxCompressedBytes: bytes, reply: data)
+        case .archiveCodes:
+            decoder.readQRCodes(generationID: 7, fileHandle: handle, frameIndex: 0, descriptorData: entry, passwordData: nil, maxPixelCount: pixels, maxCompressedBytes: bytes, reply: data)
+        }
+        #expect(answers.count == 1 && answers.first?.hasContent == false)
+        #expect(answers.first?.code == ViewerError.fileReadFailed.rawValue)
+    }
+
+    enum RequestWithIndex: CaseIterable {
+        case metadata, frame, thumbnail, archiveIndex, text, codes
+        case archiveEntry, archiveThumbnail, archiveText, archiveCodes
+    }
+
+    @Test("Damaged PNG bytes stay decodeFailed (T057)")
+    func damagedPNGStaysDecodeFailed() throws {
+        // Valid PNG signature followed by garbage.
+        let damaged = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01, 0x02, 0x03])
+        try withFile(damaged) { handle in
+            #expect(decode(handle).error == .decodeFailed)
+        }
+        // Valid PNG with truncated IHDR/payload is rejected during decode as decodeFailed.
+        let truncated = try png(width: 8, height: 8).prefix(20)
+        try withFile(Data(truncated)) { handle in
+            #expect(decode(handle).error == .decodeFailed)
+        }
+    }
 }

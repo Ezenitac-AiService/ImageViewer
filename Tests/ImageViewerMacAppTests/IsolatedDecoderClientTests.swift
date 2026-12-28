@@ -14,6 +14,8 @@ private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sen
         case crashSlowly
         case hang
         case wrongGeneration(UInt64)
+        case readError
+        case mismatchedSurface
     }
 
     /// The test reads and changes these while a request runs on another thread.
@@ -59,6 +61,23 @@ private final class FaultInjectingTransport: DecoderXPCTransport, @unchecked Sen
             throw ViewerError.helperTimedOut
         case .wrongGeneration(let staleID):
             return try makeFrame(generationID: staleID, width: 16, height: 16)
+        case .readError:
+            throw ViewerError.fileReadFailed
+        case .mismatchedSurface:
+            let frame = try makeFrame(generationID: generationID, width: 16, height: 16)
+            let mismatched = DecodedFrameMetadata(
+                generationID: generationID,
+                format: .png,
+                pixelWidth: 32,
+                pixelHeight: 32,
+                frameCount: 1,
+                fileSizeBytes: 128,
+                exifOrientation: .up,
+                frameDurationSeconds: 0.1,
+                colorSpace: frame.metadata.colorSpace,
+                declaredPixelFormat: .bgra8
+            )
+            return IsolatedDecodedFrame(surface: frame.surface, metadata: mismatched)
         case .success(let w, let h):
             return try makeFrame(generationID: generationID, width: w, height: h)
         }
@@ -356,6 +375,84 @@ struct IsolatedDecoderClientTests {
         #expect(metrics.staleResponseDroppedCount == 1)
     }
 
+    @Test("fileReadFailed does not mark lastFailedFile and allows subsequent read on the same file (T057)")
+    func fileReadFailedDoesNotPoisonLastFailedFile() async throws {
+        let (dir, file) = try makeTempFile(name: "flaky.png")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let transport = FaultInjectingTransport(mode: .readError)
+        let client = IsolatedDecoderClient(timeoutDuration: .milliseconds(250)) { transport }
+
+        await #expect(throws: ViewerError.fileReadFailed) {
+            _ = try await client.decodeFrame(url: file, generationID: 1)
+        }
+        #expect(await client.healthState == .idle)
+
+        transport.mode = .success(width: 24, height: 24)
+        let frame = try await client.decodeFrame(url: file, generationID: 2)
+        #expect(frame.metadata.pixelWidth == 24)
+        #expect(transport.callCount == 2)
+        #expect(transport.invalidateCount == 0)
+    }
+
+    @Test("Timed-out file is blocked for automatic callers and retried when opensByUser is true (T057)")
+    func timedOutFileRetriedWhenOpenedByUser() async throws {
+        let (dir, slowFile) = try makeTempFile(name: "slow.png")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let counter = SpawnCounter()
+        let client = IsolatedDecoderClient(timeoutDuration: .milliseconds(80)) {
+            counter.count == 0 ? counter.next(.hang) : counter.next(.success(width: 32, height: 32))
+        }
+
+        await #expect(throws: ViewerError.helperTimedOut) {
+            _ = try await client.decodeFrame(url: slowFile, generationID: 1, opensByUser: true)
+        }
+        #expect(counter.count == 1)
+
+        // Automatic retry (default opensByUser: false) stays blocked.
+        await #expect(throws: ViewerError.helperTimedOut) {
+            _ = try await client.decodeFrame(url: slowFile, generationID: 2)
+        }
+        #expect(counter.count == 1)
+
+        // Explicit user open retries and succeeds.
+        let frame = try await client.decodeFrame(url: slowFile, generationID: 3, opensByUser: true)
+        #expect(frame.metadata.pixelWidth == 32)
+        #expect(counter.count == 2)
+    }
+
+    @Test("Archive entry wrong generation or refused surface maps to helperCrashed and drops transport (T057)")
+    func archiveWrongGenerationAndRefusedSurfaceMapToHelperCrashed() async throws {
+        let (dir, file) = try makeTempFile(name: "archive.zip")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let entry = ArchiveEntryDescriptor(
+            id: "a.png", displayName: "a.png", localHeaderOffset: 0, compressedSize: 1, uncompressedSize: 1,
+            compressionMethod: 0, generalPurposeFlags: 1, crc32: 0
+        )
+
+        let wrongGenTransport = FaultInjectingTransport(mode: .wrongGeneration(42))
+        let wrongGenClient = IsolatedDecoderClient(timeoutDuration: .milliseconds(250)) { wrongGenTransport }
+        await #expect(throws: ViewerError.helperCrashed) {
+            _ = try await wrongGenClient.decodeArchiveEntry(url: file, generationID: 100, descriptor: entry, passwordData: nil)
+        }
+        #expect(wrongGenTransport.invalidateCount == 1)
+
+        let refusedSurfaceTransport = FaultInjectingTransport(mode: .mismatchedSurface)
+        let refusedSurfaceClient = IsolatedDecoderClient(timeoutDuration: .milliseconds(250)) { refusedSurfaceTransport }
+        await #expect(throws: ViewerError.helperCrashed) {
+            _ = try await refusedSurfaceClient.decodeArchiveEntry(url: file, generationID: 101, descriptor: entry, passwordData: nil)
+        }
+        #expect(refusedSurfaceTransport.invalidateCount == 1)
+
+        let wrongThumbTransport = FaultInjectingTransport(mode: .wrongGeneration(42))
+        let wrongThumbClient = IsolatedDecoderClient(timeoutDuration: .milliseconds(250)) { wrongThumbTransport }
+        await #expect(throws: ViewerError.helperCrashed) {
+            _ = try await wrongThumbClient.decodeArchiveThumbnail(url: file, generationID: 102, descriptor: entry, passwordData: nil)
+        }
+        #expect(wrongThumbTransport.invalidateCount == 1)
+    }
+
     @MainActor
     @Test("ThumbnailCoordinator queues visible requests beyond 2 and drains all entries (T018)")
     func thumbnailCoordinatorQueuesAndDrainsVisibleRequests() async throws {
@@ -564,6 +661,14 @@ struct RecognitionClientTests {
             let client = IsolatedDecoderClient { made.add(RecognitionTransport { _ in throw ViewerError.helperCrashed }) }
             await #expect(throws: RecognitionError.failed) { try await client.recognizeText(url: url, shown: shown, generationID: 1, source: .frame(0)) }
             #expect(made.all.count == 1)
+        }
+    }
+
+    @Test("A recognition whose helper reports fileReadFailed fails with failed (T057)")
+    func fileReadFailed() async throws {
+        try await withFile { url, shown in
+            let client = IsolatedDecoderClient { RecognitionTransport { _ in throw ViewerError.fileReadFailed } }
+            await #expect(throws: RecognitionError.failed) { try await client.recognizeText(url: url, shown: shown, generationID: 1, source: .frame(0)) }
         }
     }
 }
