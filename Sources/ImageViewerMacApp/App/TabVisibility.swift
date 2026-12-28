@@ -58,6 +58,10 @@ extension MacViewerModel {
         whileHidden = HiddenTabState()
         thumbnailCoordinator.resume()
         scanCoordinator.resume()
+        if archiveOpening?.isWaitingAnnouncementPending == true, let notice = archiveOpeningNotice {
+            archiveOpening?.isWaitingAnnouncementPending = false
+            gallery.announce(notice, .low)
+        }
         guard madeFor == nil else { return openMadeForPlace() }
         if missingLocation != nil { return reopenReturnedLocation() }
         catchUpWithFolder()

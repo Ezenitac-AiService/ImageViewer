@@ -95,7 +95,10 @@ struct WatchedFiles: Sendable {
         items.reserveCapacity(ids.count)
         var next = 0
         for card in cards where next < ids.count && card.id == ids[next] {
-            if watches[next].isPresent, card.url.path == paths[next] { items.append(card) }
+            if watches[next].isPresent,
+               card.url.path == paths[next] || ContainerLocation.canonicalize(card.url).path == watches[next].path {
+                items.append(card)
+            }
             next += 1
         }
         return items
@@ -543,6 +546,7 @@ extension MacViewerModel {
         stopSlideshow()
         let wasMoving = gallery.giveUpLooks()
         if let opening = archiveOpening {
+            if let waiterID = opening.waiterID { context.placeReader.cancel(waiterID: waiterID) }
             archiveOpening = nil
             if let tornDownVideoID = opening.tornDownVideoID {
                 let wasAway = videoController.player == nil
@@ -614,20 +618,36 @@ extension MacViewerModel {
     /// first one, with the Undo step the window had (T098).
     private func reopenLocation(at itemID: String?) {
         let step = undoStep
-        defer { undoStep = step }
         switch session.accessMode {
         case .folder(let url, _):
-            openFolder(url: url, persistBookmark: false, authorizedParentRoot: authorizedParentRootURL ?? url, selectedItemID: itemID)
+            guard let id = beginPlaceOpening(url: url, kind: .folder) else { return }
+            let root = authorizedParentRootURL ?? url
+            let task = Task { @MainActor [weak self] () -> OpeningOutcome in
+                guard let self else { return .givenUp }
+                let outcome = await self.readFolder(
+                    id,
+                    url: url,
+                    persistBookmark: false,
+                    acquireSecurityScope: false,
+                    authorizedParentRoot: root,
+                    selectedItemID: itemID
+                )
+                self.undoStep = step
+                return outcome
+            }
+            folderOpeningTask = task
         case .archive(let url, _):
             // An archive has no Undo step of its own: nothing in it can be changed.
             let root = authorizedParentRootURL
             openArchive(url: url, acquireSecurityScope: root == nil, authorizedRoot: root, selectedItemID: itemID)
+            undoStep = step
         case .singleFile(let url):
             if DirectoryEnumerator.videoExtensions.contains(url.pathExtension.lowercased()) {
                 openSingleVideo(url: url, keepsAccess: true)
             } else {
                 openSingleFile(url: url, keepsAccess: true)
             }
+            undoStep = step
         }
     }
 

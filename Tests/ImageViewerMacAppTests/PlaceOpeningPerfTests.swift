@@ -20,7 +20,10 @@ struct PlaceOpeningPerfTests {
             try GalleryFixtureBuilder.pngBytes.write(to: folder.appendingPathComponent(name))
         }
 
-        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: root.appendingPathComponent("settings.json")))
+        let context = ViewerAppContext(
+            settingsStore: SettingsStore(fileURL: root.appendingPathComponent("settings.json")),
+            locationAccess: .direct
+        )
         let client = RecognitionFlowTransport.Desk().client()
         let model = MacViewerModel(context: context, isolatedDecoderClient: client)
 
@@ -28,7 +31,7 @@ struct PlaceOpeningPerfTests {
         await MainActorProbe.waitForQuiet()
 
         let start = ContinuousClock.now
-        let opened = model.openFolder(url: folder, persistBookmark: false)
+        let opened = await model.openFolderAndWait(url: folder, persistBookmark: false)
         await model.decodeTask?.value
         let elapsed = start.duration(to: .now)
 

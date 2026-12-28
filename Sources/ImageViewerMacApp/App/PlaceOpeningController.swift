@@ -1,9 +1,10 @@
 import Foundation
 import ImageViewerCore
 import SwiftUI
+import Synchronization
 
 /// A place (folder, archive, or search) that is being read while the window still shows what it showed
-/// (`019` T105, `027` T012, spec Edge Case "Opening takes time").
+/// (`019` T105, `027` T012, T014, spec Edge Case "Opening takes time").
 struct PlaceOpening: Sendable {
     enum Kind: String, Equatable, Sendable {
         case folder
@@ -19,6 +20,12 @@ struct PlaceOpening: Sendable {
     var watch: FileWatch
     let tornDownVideoID: String?
     var isNoticeVisible = false
+    /// Set when `1 s` elapsed while the tab was hidden; spoken when the tab is shown again.
+    var isWaitingAnnouncementPending = false
+    /// Waiter token in `PlaceReader` so cancelling/replacing ends waiting immediately.
+    var waiterID: UInt64?
+    /// One-shot hook to wake any suspended `loadFolder` continuation when cancelled or timed out.
+    var cancelWait: (@Sendable () -> Void)?
 
     init(
         id: UUID = UUID(),
@@ -27,7 +34,10 @@ struct PlaceOpening: Sendable {
         startedAt: ContinuousClock.Instant = .now,
         watch: FileWatch,
         tornDownVideoID: String? = nil,
-        isNoticeVisible: Bool = false
+        isNoticeVisible: Bool = false,
+        isWaitingAnnouncementPending: Bool = false,
+        waiterID: UInt64? = nil,
+        cancelWait: (@Sendable () -> Void)? = nil
     ) {
         self.id = id
         self.name = LogRedactor.sanitize(name)
@@ -36,6 +46,9 @@ struct PlaceOpening: Sendable {
         self.watch = watch
         self.tornDownVideoID = tornDownVideoID
         self.isNoticeVisible = isNoticeVisible
+        self.isWaitingAnnouncementPending = isWaitingAnnouncementPending
+        self.waiterID = waiterID
+        self.cancelWait = cancelWait
     }
 
     init(
@@ -57,7 +70,7 @@ struct PlaceOpening: Sendable {
 /// Compatibility alias so existing callers keep compiling until T014 migrates them to `PlaceOpening`.
 typealias ArchiveOpening = PlaceOpening
 
-/// Injectable time source for scheduling the delayed opening notice.
+/// Injectable time source for scheduling the delayed opening notice and folder timeout.
 struct PlaceOpeningClock: Sendable {
     var now: @Sendable () -> ContinuousClock.Instant = { .now }
     var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -89,17 +102,18 @@ func archiveErrorMessageKey(for error: Error) -> String {
     return "error.archiveCorrupt"
 }
 
-enum OpeningOutcome {
+enum OpeningOutcome: Sendable {
     case opened
     case failed
     /// Another opening, a prompt, Cancel, or the closed window came first. Nothing was changed.
     case givenUp
 }
 
-/// Opening folders, searches, and `.zip`/`.cbz` archives (`012`, `017` R1, `027` T012).
+/// Opening folders, searches, and `.zip`/`.cbz` archives (`012`, `017` R1, `027` T012, T014).
 /// Until the target has been read, the window keeps its content, folder access, password, Undo step, and history.
 extension MacViewerModel {
     static let openingNoticeDelay: Duration = .seconds(1)
+    static let folderTimeoutDelay: Duration = .seconds(30)
     static var openingNoticeClock: PlaceOpeningClock = .live
 
     var isOpeningArchive: Bool { archiveOpening != nil }
@@ -115,6 +129,16 @@ extension MacViewerModel {
         guard isOpeningArchive else { return false }
         diagnostic = .key("archive.opening.wait")
         return true
+    }
+
+    /// Cancels any active reader waiter and wakes any suspended continuation without changing shown state.
+    func cancelActiveOpening() {
+        guard let previous = archiveOpening else { return }
+        archiveOpening = nil
+        if let waiterID = previous.waiterID {
+            context.placeReader.cancel(waiterID: waiterID)
+        }
+        previous.cancelWait?()
     }
 
     /// The user opens it. A tab that only comes back takes the way below and keeps its bookmark.
@@ -149,10 +173,36 @@ extension MacViewerModel {
                                  landing: landing, selectedItemID: selectedItemID, willLeave: willLeave)
     }
 
+    /// Opens a folder asynchronously through `PlaceReader` (`027` T014, FR-007).
+    /// Until the reading completes, the window keeps its shown picture, video, slideshow, access,
+    /// history, filter, and saved bookmark.
+    @discardableResult
+    func loadFolder(
+        url: URL,
+        persistBookmark: Bool = true,
+        acquireSecurityScope: Bool = false,
+        authorizedParentRoot: URL? = nil,
+        landing: BoundaryLandingPosition = .first,
+        selectedItemID: String? = nil,
+        willLeave: () -> Void = {}
+    ) async -> OpeningOutcome {
+        guard let id = beginPlaceOpening(url: url, kind: .folder) else { return .failed }
+        return await readFolder(
+            id,
+            url: url,
+            persistBookmark: persistBookmark,
+            acquireSecurityScope: acquireSecurityScope,
+            authorizedParentRoot: authorizedParentRoot,
+            landing: landing,
+            selectedItemID: selectedItemID,
+            willLeave: willLeave
+        )
+    }
+
     /// The Cancel button of the notice.
     func cancelArchiveOpening() {
         let tornDownVideoID = archiveOpening?.tornDownVideoID
-        archiveOpening = nil
+        cancelActiveOpening()
         reopenReturnedLocation()
         if let tornDownVideoID { restoreTornDownVideoIfCurrent(tornDownVideoID) }
         askForWaitingPassword()
@@ -163,10 +213,12 @@ extension MacViewerModel {
         url: URL,
         kind: PlaceOpening.Kind,
         clock: PlaceOpeningClock = MacViewerModel.openingNoticeClock,
-        delay: Duration = MacViewerModel.openingNoticeDelay
+        delay: Duration = MacViewerModel.openingNoticeDelay,
+        timeout: Duration = MacViewerModel.folderTimeoutDelay
     ) -> UUID? {
         guard !refuseWhileBatchRuns() else { return nil }
         let tornDownVideoID = closeFilePrompts()
+        cancelActiveOpening()
         gallery.arbiter.disarm()
         let opening = PlaceOpening(
             url: url,
@@ -179,13 +231,254 @@ extension MacViewerModel {
             try? await clock.sleep(delay)
             guard let self, archiveOpening?.id == opening.id else { return }
             archiveOpening?.isNoticeVisible = true
-            if let archiveOpeningNotice { gallery.announce(archiveOpeningNotice, .low) }
+            if isTabHidden {
+                archiveOpening?.isWaitingAnnouncementPending = true
+            } else if let archiveOpeningNotice {
+                gallery.announce(archiveOpeningNotice, .low)
+            }
+        }
+        if kind == .folder {
+            Task { @MainActor [weak self] in
+                try? await clock.sleep(timeout)
+                guard let self, let current = archiveOpening, current.id == opening.id else { return }
+                cancelActiveOpening()
+                diagnostic = .key("missing.noAnswer", name: current.name)
+                if let tornDownVideoID = current.tornDownVideoID { restoreTornDownVideoIfCurrent(tornDownVideoID) }
+                askForWaitingPassword()
+            }
         }
         return opening.id
     }
 
     private func beginArchiveOpening(_ url: URL) -> UUID? {
         beginPlaceOpening(url: url, kind: .archive)
+    }
+
+    @discardableResult
+    func readFolder(
+        _ id: UUID,
+        url: URL,
+        persistBookmark: Bool,
+        acquireSecurityScope: Bool,
+        authorizedParentRoot: URL?,
+        landing: BoundaryLandingPosition = .first,
+        selectedItemID: String? = nil,
+        willLeave: () -> Void = {}
+    ) async -> OpeningOutcome {
+        defer { askForWaitingPassword() }
+        // Beside the old access, which stays when the folder cannot be read (`019` T105).
+        let needsAccess = authorizedParentRoot == nil && acquireSecurityScope
+        let access = needsAccess ? context.access.grant(for: url) : nil
+        let bookmarkRoot = authorizedParentRoot ?? url
+        let readerAccess = context.placeReader.access
+        let plainError = Mutex<Error?>(nil)
+        let savedError = Mutex<Error?>(nil)
+        let store = bookmarkStore
+        let placeAccess: PlaceAccess
+        do {
+            let createSaved: @Sendable (URL) throws -> Data
+            if persistBookmark {
+                createSaved = { target in
+                    do {
+                        return try store.createBookmark(for: target)
+                    } catch {
+                        savedError.withLock { $0 = error }
+                        throw error
+                    }
+                }
+            } else {
+                createSaved = { _ in Data() }
+            }
+            placeAccess = try await PlaceAccess.make(
+                for: bookmarkRoot,
+                savedBookmark: persistBookmark ? nil : Data(),
+                createPlain: { target in
+                    do {
+                        return try readerAccess.plainBookmark(target)
+                    } catch {
+                        plainError.withLock { $0 = error }
+                        throw error
+                    }
+                },
+                createSaved: createSaved
+            )
+        } catch {
+            guard let opening = archiveOpening, opening.id == id else { return .givenUp }
+            archiveOpening = nil
+            let underlying = plainError.withLock { $0 } ?? savedError.withLock { $0 } ?? error
+            diagnostic = Self.folderDiagnostic(for: underlying, name: opening.name)
+            if let tornDownVideoID = opening.tornDownVideoID { restoreTornDownVideoIfCurrent(tornDownVideoID) }
+            return .failed
+        }
+
+        guard archiveOpening?.id == id else { return .givenUp }
+
+        let result: Result<PlaceReading, PlaceReaderError> = await withCheckedContinuation { continuation in
+            let resolved = Mutex<Bool>(false)
+            let finish: @Sendable (Result<PlaceReading, PlaceReaderError>) -> Void = { outcome in
+                let shouldResume = resolved.withLock { done -> Bool in
+                    guard !done else { return false }
+                    done = true
+                    return true
+                }
+                if shouldResume { continuation.resume(returning: outcome) }
+            }
+            let waiterID = context.placeReader.listFolder(
+                bookmark: placeAccess.forReader,
+                url: url,
+                recursive: settings.recursiveSubfoldersEnabled,
+                sortMode: settings.naturalSortMode,
+                readingClass: .chosen,
+                accessID: nil
+            ) { outcome in
+                finish(outcome)
+            }
+            if archiveOpening?.id == id {
+                archiveOpening?.waiterID = waiterID
+                archiveOpening?.cancelWait = { finish(.failure(.cancelled)) }
+            } else {
+                context.placeReader.cancel(waiterID: waiterID)
+                finish(.failure(.cancelled))
+            }
+        }
+
+        guard let opening = archiveOpening, opening.id == id else { return .givenUp }
+        archiveOpening = nil
+
+        switch result {
+        case .failure(let error):
+            guard error != .cancelled else { return .givenUp }
+            diagnostic = Self.folderDiagnostic(for: error, name: opening.name)
+            if let tornDownVideoID = opening.tornDownVideoID { restoreTornDownVideoIfCurrent(tornDownVideoID) }
+            return .failed
+        case .success(let reading):
+            willLeave()
+            applyFolderReading(
+                reading,
+                requestedURL: url,
+                persistBookmark: persistBookmark,
+                savedBookmark: placeAccess.saved,
+                authorizedParentRoot: authorizedParentRoot,
+                access: access,
+                landing: landing,
+                selectedItemID: selectedItemID
+            )
+            return .opened
+        }
+    }
+
+    private func applyFolderReading(
+        _ reading: PlaceReading,
+        requestedURL: URL,
+        persistBookmark: Bool,
+        savedBookmark: Data?,
+        authorizedParentRoot: URL?,
+        access: FolderAccessGrant?,
+        landing: BoundaryLandingPosition,
+        selectedItemID: String?
+    ) {
+        stopSlideshow()
+        videoController.teardown()
+        decodeTask?.cancel()
+        clearSpreadPartner()
+
+        let canonicalURL = reading.url
+        if authorizedParentRoot == nil {
+            replaceAccess(with: access)
+            context.locations.forgetBookmark(of: requestedURL, canonicalPath: canonicalURL.path)
+        }
+        authorizedParentRootURL = authorizedParentRoot ?? requestedURL
+        gallery.pendingRestore = nil
+        gallery.pendingPush = nil
+        forgetDetails()
+
+        var bookmarkState: BookmarkState = .none
+        if persistBookmark, let savedBookmark, !savedBookmark.isEmpty {
+            settings.lastFolderBookmarkData = savedBookmark
+            try? context.settings.save()
+            bookmarkState = .active
+        }
+
+        browserSelectedID = nil
+        browserSelection.clear()
+        scanCoordinator.applyReading(
+            folder: requestedURL,
+            cards: reading.cards,
+            entries: reading.entries,
+            sortMode: settings.naturalSortMode,
+            previewStyle: settings.folderPreviewStyle
+        )
+        let builtEntries = reading.entries.compactMap { item -> ImageEntry? in
+            let mediaKind: MediaKind
+            switch item.kind {
+            case .image: mediaKind = .image
+            case .video: mediaKind = .video
+            case .folder, .archive, .unsupported: return nil
+            }
+            return ImageEntry(
+                id: item.id,
+                url: requestedURL.appendingPathComponent(item.id, isDirectory: false),
+                detectedFormat: nil,
+                fileSizeBytes: item.fileSize,
+                mediaKind: mediaKind
+            )
+        }
+        let entries = sortedForBrowser(builtEntries)
+        session = ViewerSession(
+            accessMode: .folder(rootURL: requestedURL, bookmarkState: bookmarkState),
+            entries: entries,
+            currentIndex: landingIndex(in: entries, landing: landing, selectedItemID: selectedItemID),
+            slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
+            localePreference: settings.locale,
+            isSidebarVisible: session.isSidebarVisible
+        )
+        leavePlace()
+        mountedVolumes.refresh()
+        shownPlace = ShownPlace(url: canonicalURL, root: reading.root, isWritable: reading.isWritable)
+        thumbnailCoordinator.resetForNewSession()
+        startCaptureDateLoadingIfNeeded()
+        clearActiveArchivePassword()
+        setUndoableAction(nil)
+        if let first = session.currentEntry {
+            scheduleDecode(url: first.url, isSlideshowAdvance: false)
+        } else {
+            showNoPicture()
+            diagnostic = nil  // an image does this once it is decoded (`019` T130)
+        }
+    }
+
+    private static func folderDiagnostic(for error: Error, name: String) -> LocalizedMessage {
+        if let readerError = error as? PlaceReaderError {
+            switch readerError {
+            case .notReachable:
+                return .key("missing.noAnswer", name: name)
+            case .readingFailed(let diskError):
+                switch diskError {
+                case .accessDenied:
+                    return .error(.sandboxAccessDenied)
+                case .notFound:
+                    return .key("missing.notFound", name: name)
+                case .bookmarkUnresolvable, .pathEscapeRejected, .symlinkRejected,
+                     .unsupportedFormat, .readFailed, .invalidReply, .serviceUnavailable:
+                    return .key("error.placeUnread", name: name)
+                }
+            case .cancelled:
+                return .key("error.placeUnread", name: name)
+            }
+        }
+        if let viewerError = error as? ViewerError, viewerError == .sandboxAccessDenied {
+            return .error(.sandboxAccessDenied)
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain {
+            if nsError.code == NSFileNoSuchFileError || nsError.code == NSFileReadNoSuchFileError {
+                return .key("missing.notFound", name: name)
+            }
+            if nsError.code == NSFileReadNoPermissionError {
+                return .error(.sandboxAccessDenied)
+            }
+        }
+        return .key("error.placeUnread", name: name)
     }
 
     @discardableResult
@@ -201,6 +494,30 @@ extension MacViewerModel {
         defer { askForWaitingPassword() }
         let replacesAccess = SecurityScopePolicy.shouldReleaseScope(openingArchive: url, authorizedRoot: authorizedRoot)
         let access = replacesAccess && acquireSecurityScope ? context.access.grant(for: url) : nil
+        // Ask the reader boundary for the canonical path without blocking archive indexing on failure
+        // (corrupt or symlink archives must still report `error.archiveCorrupt`).
+        // Always pass the original `url` to `indexArchive` so symlink rejection still triggers.
+        let readerAccess = context.placeReader.access
+        let bookmarkRoot = authorizedRoot ?? url
+        let _: String? = await withCheckedContinuation { continuation in
+            let thread = Thread {
+                guard let plain = try? readerAccess.plainBookmark(bookmarkRoot) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                readerAccess.itemKind(plain, url.path) { result in
+                    if case .success(let info) = result {
+                        continuation.resume(returning: info.canonicalPath)
+                    } else {
+                        continuation.resume(returning: nil)
+                    }
+                }
+            }
+            thread.name = "Archive canonical path"
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
+        guard archiveOpening?.id == id else { return .givenUp }
         let index: ArchiveIndexResult
         do {
             index = try await isolatedDecoderClient.indexArchive(

@@ -21,7 +21,7 @@ struct RecognitionFlowTests {
     /// A window that shows the first image of folder A.
     private func showing(_ f: SessionFixture) async -> MacViewerModel {
         let model = model(f)
-        model.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: false)
+        _ = await model.openFolderAndWait(url: f.a, persistBookmark: false, acquireSecurityScope: false)
         #expect(await waitUntil { model.currentSurface != nil })
         return model
     }
@@ -160,7 +160,7 @@ struct RecognitionFlowTests {
         case .browser: model.viewMode = .browser
         case .hidden: model.hideTab()
         case .closed: model.endSession()
-        case .otherFolder: model.openFolder(url: f.b, persistBookmark: false, acquireSecurityScope: false)
+        case .otherFolder: _ = await model.openFolderAndWait(url: f.b, persistBookmark: false, acquireSecurityScope: false)
         case .emptiedFolder:
             try FileManager.default.removeItem(at: f.a)
             f.session().publishChange(removed: [f.a], changesContainers: true)
@@ -201,7 +201,7 @@ struct RecognitionFlowTests {
         defer { f.cleanUp() }
         for decoded in [true, false] {
             let model = model(f)
-            model.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: false)
+            _ = await model.openFolderAndWait(url: f.a, persistBookmark: false, acquireSecurityScope: false)
             if decoded { #expect(await waitUntil { model.currentSurface != nil }) }
             try await f.openWithoutPicture(place, in: model)
             #expect(model.currentSurface == nil && model.currentImage == nil && model.currentInfo == nil && !model.canRecognize)
@@ -225,7 +225,7 @@ struct RecognitionFlowTests {
         model.recognitionDelays = .init(progress: .seconds(60), preparing: .seconds(90))
         if running { await start(model) } else { await result(model, "text") }
         let (before, picture) = (model.recognition, model.currentSurface?.metadata.generationID)
-        #expect(!model.openFolder(url: f.root.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: false))
+        #expect(!(await model.openFolderAndWait(url: f.root.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: false)))
         let damaged = f.b.appendingPathComponent("damaged.zip")
         try Data("not an archive".utf8).write(to: damaged)
         try Data("text".utf8).write(to: f.a.appendingPathComponent("note.txt"))
@@ -256,14 +256,14 @@ struct RecognitionFlowTests {
             #expect(await waitUntil { model.diagnosticMessage == model.localized("error.archiveCorrupt") })
         }
         await refuseArchive()
-        #expect(model.openFolder(url: empty, persistBookmark: false))
+        #expect(await model.openFolderAndWait(url: empty, persistBookmark: false))
         #expect(model.session.entries.isEmpty && model.diagnosticMessage == nil)
 
         await refuseArchive()
-        #expect(!model.openFolder(url: locked, persistBookmark: false))
+        #expect(!(await model.openFolderAndWait(url: locked, persistBookmark: false)))
         #expect(model.diagnosticMessage != nil && model.currentFolderURL?.lastPathComponent == "empty")
         // An old message is gone after that as well.
-        #expect(model.openFolder(url: empty, persistBookmark: false) && model.diagnosticMessage == nil)
+        #expect((await model.openFolderAndWait(url: empty, persistBookmark: false)) && model.diagnosticMessage == nil)
     }
 
     @Test("Zoom, pan, and rotation keep the result")
@@ -434,7 +434,7 @@ struct RecognitionFlowTests {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
         let model = model(f)
-        if inArchive { model.openArchive(url: try f.zip(["img001.png", "img002.png"])) } else { model.openFolder(url: f.a, persistBookmark: false) }
+        if inArchive { model.openArchive(url: try f.zip(["img001.png", "img002.png"])) } else { _ = await model.openFolderAndWait(url: f.a, persistBookmark: false) }
         #expect(await waitUntil { model.currentSurface != nil && model.canRecognize })
         let gate = ArchiveGate()
         gate.close()

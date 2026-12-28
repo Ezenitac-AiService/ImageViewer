@@ -30,7 +30,7 @@ final class ShownPlaceTests: XCTestCase {
         })
     ) -> MacViewerModel {
         let store = SettingsStore(fileURL: tempRoot.appendingPathComponent("settings-\(UUID().uuidString).json"))
-        let context = ViewerAppContext(settingsStore: store)
+        let context = ViewerAppContext(settingsStore: store, locationAccess: .direct)
         let model = MacViewerModel(context: context, settingsStore: store)
         model.mountedVolumes = volumes
         model.mountedVolumes.refresh()
@@ -51,12 +51,13 @@ final class ShownPlaceTests: XCTestCase {
         XCTAssertTrue(place.isWritable)
     }
 
-    func testOpenFolderPopulatesShownPlaceWithCanonicalPathsAndWritability() throws {
+    func testOpenFolderPopulatesShownPlaceWithCanonicalPathsAndWritability() async throws {
         let folder = tempRoot.appendingPathComponent("album", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         let model = makeModel()
-        XCTAssertTrue(model.openFolder(url: folder, persistBookmark: false))
+        let opened = await model.openFolderAndWait(url: folder, persistBookmark: false)
+        XCTAssertTrue(opened)
 
         let expected = ContainerLocation.canonicalize(folder)
         XCTAssertEqual(model.shownPlace?.url, expected)
@@ -110,7 +111,7 @@ final class ShownPlaceTests: XCTestCase {
         XCTAssertTrue(model.shortcutContext.isAtAuthorizedRoot)
     }
 
-    func testFolderReachedThroughSymlinkKeepsBreadcrumbs() throws {
+    func testFolderReachedThroughSymlinkKeepsBreadcrumbs() async throws {
         let realRoot = tempRoot.appendingPathComponent("real-root", isDirectory: true)
         let realSub = realRoot.appendingPathComponent("nested", isDirectory: true)
         let linkRoot = tempRoot.appendingPathComponent("link-root", isDirectory: true)
@@ -119,7 +120,8 @@ final class ShownPlaceTests: XCTestCase {
 
         let linkSub = linkRoot.appendingPathComponent("nested", isDirectory: true)
         let model = makeModel()
-        XCTAssertTrue(model.openFolder(url: linkSub, persistBookmark: false, authorizedParentRoot: linkRoot))
+        let opened = await model.openFolderAndWait(url: linkSub, persistBookmark: false, authorizedParentRoot: linkRoot)
+        XCTAssertTrue(opened)
 
         let canonicalRoot = ContainerLocation.canonicalize(realRoot)
         let canonicalSub = ContainerLocation.canonicalize(realSub)

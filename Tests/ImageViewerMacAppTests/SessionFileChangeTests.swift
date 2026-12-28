@@ -279,7 +279,7 @@ struct SessionFileChangeTests {
         case .image: #expect(model.handleDroppedURLs([f.b.appendingPathComponent("img001.png")]))
         case .video: #expect(model.handleDroppedURLs([clip]))
         case .sameFolder: model.openSelectedURL(f.a, acquireSecurityScope: false)
-        case .missingFolder: model.openFolder(url: f.root.appendingPathComponent("none"), persistBookmark: false)
+        case .missingFolder: _ = await model.openFolderAndWait(url: f.root.appendingPathComponent("none"), persistBookmark: false)
         }
         #expect(!hasPrompt(model))
         await confirm(prompt, in: model)
@@ -508,7 +508,7 @@ struct SessionFileChangeTests {
         let model = await f.session(showing: f.a)
         try await ask(.trashSeveral, in: model)
         let stale = model.batchTrashConfirmation
-        model.openFolder(url: f.b, persistBookmark: false)
+        _ = await model.openFolderAndWait(url: f.b, persistBookmark: false)
         model.batchTrashConfirmation = stale
         await model.confirmBatchTrash()
         #expect(try onDisk(f.b) == SessionFixture.names && onDisk(f.a) == SessionFixture.names)
@@ -638,12 +638,12 @@ struct SessionFileChangeTests {
         defer { f.cleanUp() }
         let model = await f.session(showing: f.a)
         model.isFinishingOperation = true
-        model.openFolder(url: f.b, persistBookmark: false)
+        _ = await model.openFolderAndWait(url: f.b, persistBookmark: false)
         await model.loadArchive(url: f.archive, acquireSecurityScope: false, authorizedRoot: nil)
         #expect(model.currentFolderURL?.path == f.a.path && model.diagnosticMessage == model.localized("batch.busy"))
         _ = await model.prepareChange(removed: [f.nested], added: [], changesContainers: false)
         #expect(!model.isFinishingOperation)
-        model.openFolder(url: f.b, persistBookmark: false)
+        _ = await model.openFolderAndWait(url: f.b, persistBookmark: false)
         #expect(model.currentFolderURL?.path == f.b.path)
     }
 
@@ -713,7 +713,7 @@ struct SessionFileChangeTests {
     func ownChangeDuringListing(change: OwnChange) async throws {
         let tree = try SelectionFixtureBuilder.buildFlat(count: 1_500)
         defer { tree.cleanUp() }
-        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")))
+        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")), locationAccess: .direct)
         let client = IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() })
         let trash = FolderTrashOperator(trash: try GalleryFixtureBuilder.makeFolder("FakeTrash", in: tree.root))
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: tree.root)
@@ -721,7 +721,7 @@ struct SessionFileChangeTests {
         let organizer = FailingFileOrganizer(failingNames: [names[1_400]])
         let model = MacViewerModel(context: context, isolatedDecoderClient: client, trashOperator: trash, fileOrganizer: organizer)
         let other = MacViewerModel(context: context, isolatedDecoderClient: client)
-        model.openFolder(url: tree.folder, persistBookmark: false)
+        _ = await model.openFolderAndWait(url: tree.folder, persistBookmark: false)
         model.viewMode = .browser
         func item(_ name: String) throws -> BrowserItem { try #require(model.browserItems.first { $0.name == name }) }
         // The operation falls into another part of the listing each time.
@@ -955,6 +955,7 @@ struct SessionFileChangeTests {
         }
         let one = f.session()
         one.openSelectedURL(work.appendingPathComponent(name), acquireSecurityScope: false)
+        _ = await one.folderOpeningTask?.value
         let three = await f.session(showing: work)
         try await changeElsewhere(.trashed, name, in: three, to: kept)
         #expect(one.missingLocation != nil)
@@ -1274,7 +1275,7 @@ struct SessionFileChangeTests {
     private func gated(_ f: SessionFixture, _ gate: ArchiveGate, pictures: ArchiveGate = ArchiveGate(), showing folder: URL? = nil, clipboard: RevealRecorder? = nil) async -> MacViewerModel {
         let model = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
                                    trashOperator: f.trash, clipboardPresenter: clipboard ?? RevealRecorder())
-        model.openFolder(url: folder ?? f.a, persistBookmark: false, acquireSecurityScope: true)
+        _ = await model.openFolderAndWait(url: folder ?? f.a, persistBookmark: false, acquireSecurityScope: true)
         await model.scanCoordinator.waitUntilIdle()
         model.viewMode = .browser
         gate.close()
@@ -1348,7 +1349,7 @@ struct SessionFileChangeTests {
         let history = model.gallery.history
         model.openSelectedURL(first)
         switch later {
-        case .folder: model.openFolder(url: f.b, persistBookmark: false, acquireSecurityScope: true)
+        case .folder: _ = await model.openFolderAndWait(url: f.b, persistBookmark: false, acquireSecurityScope: true)
         case .image: model.openSelectedURL(f.b.appendingPathComponent("img002.png"))
         case .video: model.openSelectedURL(clip)
         case .archive, .lockedArchive: model.openSelectedURL(other)
@@ -1459,7 +1460,7 @@ struct SessionFileChangeTests {
         await model.moveItems(model.items("img001.png", "img002.png"), to: dest)
         model.selectEntry(at: 2)
         func openBroken() async {
-            if folder { model.openFolder(url: f.root.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: true) }
+            if folder { _ = await model.openFolderAndWait(url: f.root.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: true) }
             else { await model.loadArchive(url: damaged, acquireSecurityScope: true, authorizedRoot: nil) }
         }
         await openBroken()
@@ -1504,7 +1505,7 @@ struct SessionFileChangeTests {
         switch end {
         case .success, .failure: gate.open()
         case .cancel: model.cancelArchiveOpening()
-        case .anotherOpening: model.openFolder(url: f.b, persistBookmark: false)
+        case .anotherOpening: _ = await model.openFolderAndWait(url: f.b, persistBookmark: false)
         }
         #expect(await waitUntil { model.archiveOpeningNotice == nil })
         gate.open()
@@ -1531,13 +1532,14 @@ struct SessionFileChangeTests {
     func largeChangeInTurns() async throws {
         let tree = try SelectionFixtureBuilder.buildFlat(count: 1_200)
         defer { tree.cleanUp() }
-        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")))
+        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")), locationAccess: .direct)
         let client = IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() })
-        let windows = (0..<4).map { _ in
+        var windows: [MacViewerModel] = []
+        for _ in 0..<4 {
             let model = MacViewerModel(context: context, isolatedDecoderClient: client, trashOperator: FolderTrashOperator(trash: tree.trash))
-            model.openFolder(url: tree.folder, persistBookmark: false, acquireSecurityScope: false)
+            _ = await model.openFolderAndWait(url: tree.folder, persistBookmark: false, acquireSecurityScope: false)
             model.viewMode = .browser
-            return model
+            windows.append(model)
         }
         let (front, others) = (windows[0], windows.dropFirst())
         let (hidden, visible) = (others.prefix(2), others.suffix(1))
@@ -1734,7 +1736,7 @@ struct SessionFileChangeTests {
         }
 
         // Another folder with an equal name.
-        one.openFolder(url: f.b, persistBookmark: false, acquireSecurityScope: false)
+        _ = await one.openFolderAndWait(url: f.b, persistBookmark: false, acquireSecurityScope: false)
         #expect(shownSeconds("one.mp4", in: one) == nil)
         #expect(await seconds("one.mp4", in: one) == 2)
     }
@@ -1858,10 +1860,10 @@ struct SessionFileChangeTests {
         let model = await f.session(showing: f.a)
         await model.tagAndWait(.red, model.items("img001.png"))
         if failsFirst {
-            model.openFolder(url: f.root.appendingPathComponent("none"), persistBookmark: false)
+            _ = await model.openFolderAndWait(url: f.root.appendingPathComponent("none"), persistBookmark: false)
             #expect(model.items("img001.png").first?.tags == [.red])
         }
-        model.openFolder(url: f.b, persistBookmark: false)
+        _ = await model.openFolderAndWait(url: f.b, persistBookmark: false)
         #expect(model.items("img001.png").first?.tags == [])
         model.toggleTagFilter(.red)
         #expect(model.filteredEntries.isEmpty)
@@ -1894,7 +1896,7 @@ struct SessionFileChangeTests {
         let one = await f.session(showing: f.a)
         let two = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(dates: dates) }),
                                  trashOperator: f.trash)
-        two.openFolder(url: f.a, persistBookmark: false)
+        _ = await two.openFolderAndWait(url: f.a, persistBookmark: false)
         two.viewMode = .browser
         dates.close()
         two.setBrowserSort(key: .exifDate, ascending: true)
@@ -1917,9 +1919,9 @@ struct SessionFileChangeTests {
         #expect(dates.askedCount == 6)
         // Another folder ends the reading.
         dates.close()
-        two.openFolder(url: f.b, persistBookmark: false)
+        _ = await two.openFolderAndWait(url: f.b, persistBookmark: false)
         #expect(await waitUntil { dates.waitingCount == 2 })
-        two.openFolder(url: f.nested, persistBookmark: false)
+        _ = await two.openFolderAndWait(url: f.nested, persistBookmark: false)
         dates.open()
         #expect(await waitUntil { !two.scanCoordinator.isReadingCaptureDates })
         #expect(dates.askedCount == 6 + 2 + 1)

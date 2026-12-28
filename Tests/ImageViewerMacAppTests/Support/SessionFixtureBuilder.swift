@@ -17,7 +17,7 @@ struct SessionFixture {
 
     nonisolated static let names = (1...6).map { String(format: "img%03d.png", $0) }
 
-    static func build(count: Int = 6, access: FolderAccessRegistry? = nil, locations: LocationAccess = LocationAccess()) throws -> SessionFixture {
+    static func build(count: Int = 6, access: FolderAccessRegistry? = nil, locations: LocationAccess = .direct) throws -> SessionFixture {
         let root = try GalleryFixtureBuilder.makeTempRoot("iv-019")
         let a = try GalleryFixtureBuilder.makeFolder("A", in: root)
         let b = try GalleryFixtureBuilder.makeFolder("B", in: root)
@@ -60,7 +60,7 @@ struct SessionFixture {
     func session(showing folder: URL, organizer: FileOrganizing = SystemFileOrganizer(),
                  trash custom: TrashFileOperator? = nil) async -> MacViewerModel {
         let model = session(organizer: organizer, trash: custom)
-        model.openFolder(url: folder, persistBookmark: false, acquireSecurityScope: false)
+        _ = await model.openFolderAndWait(url: folder, persistBookmark: false, acquireSecurityScope: false)
         await model.scanCoordinator.waitUntilIdle()
         await model.decodeTask?.value  // its message can come at any time and would replace the one of a test (`019` T154)
         model.viewMode = .browser
@@ -71,6 +71,29 @@ struct SessionFixture {
 }
 
 extension MacViewerModel {
+    /// Starts `openFolder` and awaits completion of its async `PlaceOpening` (`027` T013).
+    /// Returns `true` when the folder is shown, `false` when refused, failed, or cancelled.
+    @discardableResult
+    func openFolderAndWait(
+        url: URL,
+        persistBookmark: Bool = true,
+        acquireSecurityScope: Bool = false,
+        authorizedParentRoot: URL? = nil,
+        landing: BoundaryLandingPosition = .first,
+        selectedItemID: String? = nil
+    ) async -> Bool {
+        guard openFolder(
+            url: url,
+            persistBookmark: persistBookmark,
+            acquireSecurityScope: acquireSecurityScope,
+            authorizedParentRoot: authorizedParentRoot,
+            landing: landing,
+            selectedItemID: selectedItemID
+        ) else { return false }
+        let outcome = await folderOpeningTask?.value
+        return outcome == .opened
+    }
+
     var entryNames: [String] { session.entries.map(\.url.lastPathComponent) }
     func items(_ names: String...) -> [BrowserItem] { browserItems.filter { names.contains($0.name) } }
 }
