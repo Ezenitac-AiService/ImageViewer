@@ -17,7 +17,7 @@ struct ViewLockIndicatorLayoutTests {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let model = GalleryTestModel.make(settingsDir: tree.root)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
         model.updateSettings(maxPixelMegapixels: model.settings.maxPixelMegapixels,
                              slideshowIntervalSeconds: model.settings.slideshowIntervalSeconds, locale: locale)
         model.viewMode = .singleImage

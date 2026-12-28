@@ -16,7 +16,7 @@ struct ViewLockFlowTests {
         let m = try GalleryFixtureBuilder.makeFolder("M", in: parent)
         for i in 1...2 { try GalleryFixtureBuilder.writeImage("m\(i).png", in: m) }
         let model = GalleryTestModel.make(settingsDir: root)
-        model.openFolder(url: parent, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: parent, persistBookmark: false, acquireSecurityScope: false)
         await model.openContainer(try #require(ContainerLocation.folder(l, authorizedRoot: parent)), origin: .user)
         model.selectEntry(at: 0)
         return (root, parent, model)
@@ -73,7 +73,7 @@ struct ViewLockFlowTests {
         if mode == .actualSize { model.actualSize() } else { model.fitToWindow() }
         try model.settingsStore.save(model.settings)
         let reopened = GalleryTestModel.make(settingsDir: root)
-        reopened.openFolder(url: root.appendingPathComponent("parent/L"), persistBookmark: false, acquireSecurityScope: false)
+        await reopened.openFolderAndWait(url: root.appendingPathComponent("parent/L"), persistBookmark: false, acquireSecurityScope: false)
         #expect(reopened.session.transform.fitMode == mode)
     }
 
