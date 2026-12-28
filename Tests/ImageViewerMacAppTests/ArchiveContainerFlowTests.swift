@@ -259,7 +259,8 @@ struct ArchiveContainerFlowTests {
             context: context,
             isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
             archiveDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
-            trashOperator: trash
+            trashOperator: trash,
+            archiveQualifier: XPCArchiveQualifier(client: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }))
         )
         model.settings.containerBoundaryBehavior = .autoAdvance
         _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, authorizedParentRoot: tree.parent)

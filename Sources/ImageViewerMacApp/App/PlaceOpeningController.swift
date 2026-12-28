@@ -129,7 +129,8 @@ extension MacViewerModel {
     /// Shown while a place, decode, or refresh has been waiting for more than `openingNoticeDelay`.
     /// Priority (`027` T055): opening > primary decode > partner spread decode > refresh.
     var archiveOpeningNotice: String? {
-        if let archiveOpening, archiveOpening.isNoticeVisible {
+        if let archiveOpening {
+            guard archiveOpening.isNoticeVisible else { return nil }
             let key = archiveOpening.kind == .search ? "tab.waiting" : "archive.opening.notice"
             return String(format: localized(key), archiveOpening.name)
         }
@@ -200,7 +201,7 @@ extension MacViewerModel {
                 guard self.spreadPartnerWaiting?.id == notice.id else { return }
                 self.spreadPartnerWaiting?.isNoticeVisible = true
                 if !isSlideshowAdvance, !self.isTabHidden,
-                   self.archiveOpening?.isNoticeVisible != true,
+                   self.archiveOpening == nil,
                    self.decodeWaiting?.isNoticeVisible != true {
                     let text = String(format: self.localized("tab.waiting"), notice.name)
                     self.gallery.announce(text, .low)
@@ -209,7 +210,7 @@ extension MacViewerModel {
                 guard self.decodeWaiting?.id == notice.id else { return }
                 self.decodeWaiting?.isNoticeVisible = true
                 if !isSlideshowAdvance, !self.isTabHidden,
-                   self.archiveOpening?.isNoticeVisible != true {
+                   self.archiveOpening == nil {
                     let text = String(format: self.localized("tab.waiting"), notice.name)
                     self.gallery.announce(text, .low)
                 }

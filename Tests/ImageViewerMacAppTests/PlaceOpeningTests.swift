@@ -231,6 +231,7 @@ struct PlaceOpeningTests {
         #expect(await model.openFolderAndWait(url: f.a, persistBookmark: false))
         let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
         model.selectEntry(at: videoIndex)
+        #expect(await model.waitForVideoPlayer())
         let player = try #require(model.videoController.player)
 
         silent.silence([f.b.lastPathComponent])

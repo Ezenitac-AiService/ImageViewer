@@ -1014,6 +1014,7 @@ struct SessionFileChangeTests {
         #expect(await waitUntil { two.missingLocation == nil })
         #expect(two.entryNames == [file.lastPathComponent])
         #expect(two.session.currentEntry?.mediaKind == (video ? .video : .image))
+        if video { #expect(await two.waitForVideoPlayer()) }
         #expect(two.videoController.activeURL?.lastPathComponent == (video ? file.lastPathComponent : nil))
         #expect(two.activeSecurityScopedURL != nil)
         #expect(log.withLock { $0 } == access)
@@ -1028,6 +1029,7 @@ struct SessionFileChangeTests {
         let one = await f.session(showing: clips)
         let two = await f.session(showing: clips)
         two.viewMode = .singleImage
+        #expect(await two.waitForVideoPlayer())
         #expect(two.videoController.player != nil)
         await one.requestBatchTrash(one.items("clip.mp4"))
         await one.confirmBatchTrash()
@@ -1370,6 +1372,7 @@ struct SessionFileChangeTests {
         let model = await gated(f, gate)
         let history = model.gallery.history
         model.openSelectedURL(first)
+        #expect(await waitUntil { model.isOpeningArchive })
         switch later {
         case .folder: _ = await model.openFolderAndWait(url: f.b, persistBookmark: false, acquireSecurityScope: true)
         case .image: model.openSelectedURL(f.b.appendingPathComponent("img002.png"))
@@ -1966,6 +1969,7 @@ struct SessionFileChangeTests {
         let videoIndex = try #require(two.session.entries.firstIndex { $0.id == "clip.mp4" })
         two.selectEntry(at: videoIndex)
         #expect(two.session.currentEntry?.mediaKind == .video)
+        #expect(await two.waitForVideoPlayer())
         #expect(two.videoController.player != nil)
 
         two.requestRename()
