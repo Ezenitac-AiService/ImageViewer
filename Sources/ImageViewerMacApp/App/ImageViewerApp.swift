@@ -452,7 +452,11 @@ public final class MacViewerModel: ObservableObject {
         stopSlideshow()
         videoController.teardown()
         // A file that returns keeps its access: a renamed URL could not claim it again.
-        if !keepsAccess { takeAccess(to: acquireSecurityScope ? url : nil) }
+        if !keepsAccess {
+            takeAccess(to: acquireSecurityScope ? url : nil)
+            activePlaceAccess = nil
+        }
+        if activePlaceAccess == nil { retainSingleFilePlaceAccess(for: url) }
         leavePlace()
         forgetDetails()
         let parent = ContainerLocation.canonicalize(url.deletingLastPathComponent())
@@ -498,7 +502,11 @@ public final class MacViewerModel: ObservableObject {
         stopSlideshow()
         videoController.teardown()
         // A file that returns keeps its access: a renamed URL could not claim it again.
-        if !keepsAccess { takeAccess(to: acquireSecurityScope ? url : nil) }
+        if !keepsAccess {
+            takeAccess(to: acquireSecurityScope ? url : nil)
+            activePlaceAccess = nil
+        }
+        if activePlaceAccess == nil { retainSingleFilePlaceAccess(for: url) }
         leavePlace()
         forgetDetails()
         let parent = ContainerLocation.canonicalize(url.deletingLastPathComponent())
@@ -518,6 +526,24 @@ public final class MacViewerModel: ObservableObject {
         clearActiveArchivePassword()
         setUndoableAction(nil)
         scheduleDecode(url: url, isSlideshowAdvance: false)
+    }
+
+    /// Creates and retains `PlaceAccess` off the main actor for a single file or video tab
+    /// so quitting saves its bookmark without calling `createBookmark` during quit (`027` T058).
+    private func retainSingleFilePlaceAccess(for url: URL) {
+        let readerAccess = context.placeReader.access
+        let store = bookmarkStore
+        let access = activeAccess
+        Task { @MainActor [weak self] in
+            guard let placeAccess = try? await PlaceAccess.make(
+                for: url,
+                createPlain: { try readerAccess.plainBookmark($0) },
+                createSaved: { try store.createBookmark(for: $0) }
+            ) else { return }
+            guard let self, case .singleFile(let current) = self.session.accessMode, current == url else { return }
+            access?.setPlaceAccess(placeAccess)
+            self.activePlaceAccess = placeAccess
+        }
     }
 
     /// Starts opening `url` asynchronously via `PlaceReader` (`027` T014).
