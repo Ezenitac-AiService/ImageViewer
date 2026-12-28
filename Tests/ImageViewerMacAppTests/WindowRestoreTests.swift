@@ -30,8 +30,12 @@ struct WindowRestoreTests {
     func close(_ c: WindowCoordinator) { for controller in c.controllers { controller.window.close() } }
 
     func place(_ folder: URL, item: String? = nil, mode: BrowserViewMode = .browser) -> ClosedTabRecord {
-        ClosedTabRecord(location: .folder(ContainerLocation.canonicalize(folder)), currentItemID: item, viewMode: mode,
-                        grant: TabAccess(grant: nil, root: folder))
+        let canonical = ContainerLocation.canonicalize(folder)
+        let saved = try? MacBookmarkStore().createBookmark(for: canonical)
+        let plain = try? canonical.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        let placeAccess = plain.map { PlaceAccess(forReader: $0, saved: saved) }
+        return ClosedTabRecord(location: .folder(canonical), currentItemID: item, viewMode: mode,
+                               grant: TabAccess(grant: nil, root: folder, placeAccess: placeAccess))
     }
 
     private func names(_ c: WindowCoordinator) -> [[String]] {
@@ -245,7 +249,9 @@ struct WindowRestoreTests {
         let folder = f.files.nested
         let archive = ContainerLocation.canonicalize(f.files.archive)
         let image = f.files.a.appendingPathComponent("img002.png")
-        let access = TabAccess(grant: nil, root: f.files.a)
+        let saved = try? MacBookmarkStore().createBookmark(for: f.files.a)
+        let plain = try? f.files.a.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        let access = TabAccess(grant: nil, root: f.files.a, placeAccess: plain.map { PlaceAccess(forReader: $0, saved: saved) })
         c.openBackgroundTab(ClosedTabRecord(location: .folder(ContainerLocation.canonicalize(folder)), currentItemID: nil, viewMode: .browser, grant: access))
         c.openBackgroundTab(ClosedTabRecord(location: .archive(archive, parentFolder: archive.deletingLastPathComponent()), currentItemID: nil, viewMode: .browser, grant: access))
         c.openBackgroundTab(ClosedTabRecord(location: .folder(archive.deletingLastPathComponent()), currentItemID: "img002.png", viewMode: .singleImage, grant: access, openedAsSingleFile: true))
@@ -400,7 +406,7 @@ struct WindowRestoreTests {
 
     // MARK: Quitting (T173)
 
-    @Test("Quitting waits at most 2 s for a location that no longer answers, and saves the others", .timeLimit(.minutes(1)))
+    @Test("Quitting waits at most 2 s for a location that no longer answers, and keeps both tabs with their bookmarks (T058)", .timeLimit(.minutes(1)))
     func quitWithoutAnswer() async throws {
         let volume = SilentVolume()
         let f = try WindowFixture(locations: volume.access)
@@ -417,8 +423,8 @@ struct WindowRestoreTests {
         let time = start.duration(to: .now)
         #expect(time < .seconds(3), "\(time)")
         let list = try savedList(f)
-        #expect(list.tabCount == 1 && list.omittedCount == 1)
-        #expect(list.grants.map { MacBookmarkStore.expectedURL(of: $0)?.lastPathComponent } == ["A"])
+        #expect(list.tabCount == 2 && list.omittedCount == 0)
+        #expect(Set(list.grants.compactMap { MacBookmarkStore.expectedURL(of: $0)?.lastPathComponent }) == ["A", "B"])
         await answer.value
     }
 
@@ -467,7 +473,7 @@ struct WindowRestoreTests {
         defer { f.cleanUp() }
         f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         f.coordinator.open([isArchive ? f.files.archive : f.files.a.appendingPathComponent("img002.png")])
-        #expect(await waitUntil { f.coordinator.controllers[0].model.session.currentEntry != nil })
+        #expect(await waitUntil { f.coordinator.controllers[0].model.session.currentEntry != nil && f.coordinator.controllers[0].model.activePlaceAccess != nil })
         f.coordinator.saveWindows()
         let list = try savedList(f)
         var access = LocationAccess.direct
@@ -1288,4 +1294,152 @@ struct WindowRestoreTests {
         #expect(next.tabGroups.count == 1)
         #expect(names(next) == [expected])
     }
+
+    // MARK: Quit hiding and zero disk calls in windowWillClose (T058)
+
+    @Test("Quitting with a silent folder hides windows before querying the disk, starts no reading, and makes no bookmark (T058)",
+          .timeLimit(.minutes(1)), arguments: [true, false])
+    func quitHidesWindowsBeforeDiskQuery(restoreOn: Bool) async throws {
+        final class SpyWindow: NSWindow {
+            let orderedOut = LockedFlag()
+            init() {
+                super.init(contentRect: CGRect(x: -6000, y: -6000, width: 800, height: 600),
+                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+            }
+            override func orderOut(_ sender: Any?) {
+                orderedOut.set()
+                super.orderOut(sender)
+            }
+        }
+        let volume = SilentVolume()
+        let bookmarkCalls = LockedFlag()
+        let windowsVisibleAtFirstQuery = LockedBoolArray()
+        let quitting = LockedFlag()
+        let spyWindows = LockedBox<[SpyWindow]>([])
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        let origItemKind = volume.access.itemKind
+        var access = volume.access
+        access.bookmark = { url in
+            bookmarkCalls.set()
+            return try MacBookmarkStore().createBookmark(for: url)
+        }
+        access.itemKind = { bookmark, targetPath, completion in
+            if quitting.value {
+                let anyVisible = spyWindows.value.contains { !$0.orderedOut.value }
+                windowsVisibleAtFirstQuery.append(anyVisible)
+            }
+            origItemKind(bookmark, targetPath, completion)
+        }
+        let frameName = "T058QuitTest.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removeObject(forKey: "NSWindow Frame \(frameName)") }
+        let context = ViewerAppContext(settingsStore: f.files.store, locationAccess: access)
+        let coordinator = WindowCoordinator(
+            context: context,
+            makeModel: {
+                MacViewerModel(context: context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { CountingDecodeTransport() }),
+                               trashOperator: f.files.trash, clipboardPresenter: RevealRecorder())
+            },
+            makeWindow: {
+                let window = SpyWindow()
+                spyWindows.update { $0.append(window) }
+                return window
+            },
+            frameName: frameName
+        )
+        let delegate = ImageViewerAppDelegate()
+        delegate.coordinator = coordinator
+        context.settings.update { $0.restoreWindowsAndTabs = restoreOn }
+        coordinator.open([f.files.a])
+        coordinator.open([f.files.b])
+        #expect(await waitUntil {
+            coordinator.controllers.count == 2 && coordinator.controllers.allSatisfy { $0.model.shownPlace != nil && $0.model.archiveOpening == nil }
+        })
+        let expectedOrder = names(coordinator)
+        let controllerA = coordinator.controllers[0]
+        let controllerB = coordinator.controllers[1]
+        let expectedFrame = controllerB.window.frame
+        var callbackCount = 0
+        for controller in coordinator.controllers {
+            controller.onBecomeKey = { _ in callbackCount += 1 }
+            controller.onTabsChange = { callbackCount += 1 }
+            controller.onFullscreenChange = { _ in callbackCount += 1 }
+        }
+        let priorLooksA = volume.looks(at: "A")
+        let priorLooksB = volume.looks(at: "B")
+        volume.silence(["B"])
+        let answer = Task.detached { try? await Task.sleep(for: .seconds(4)); volume.answer() }
+
+        bookmarkCalls.reset()
+        quitting.set()
+        let start = ContinuousClock.now
+        delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+        let elapsed = start.duration(to: .now)
+
+        #expect(!controllerA.window.isVisible && !controllerB.window.isVisible)
+        #expect(spyWindows.value.allSatisfy { $0.orderedOut.value })
+        #expect(callbackCount == 0, "hiding windows must not fire callbacks or start new readings")
+        #expect(!bookmarkCalls.value, "quitting must not call createBookmark")
+        #expect(elapsed < .seconds(3), "saving must end within quitLimit (got \(elapsed))")
+
+        let list = try savedList(f)
+        if restoreOn {
+            #expect(list.tabCount == 2 && list.omittedCount == 0)
+            #expect(list.windows.count == expectedOrder.count)
+            #expect(list.windows.map(\.frontTab) == [0, 0])
+            #expect(Set(list.grants.compactMap { MacBookmarkStore.expectedURL(of: $0)?.lastPathComponent }) == ["A", "B"])
+            let savedFrame = OffscreenWindow()
+            #expect(savedFrame.setFrameUsingName(frameName))
+            #expect(savedFrame.frame == expectedFrame)
+            #expect(windowsVisibleAtFirstQuery.values.allSatisfy { !$0 }, "all windows must be hidden before querying folders")
+            #expect(!windowsVisibleAtFirstQuery.values.isEmpty)
+        } else {
+            #expect(list == .empty)
+            #expect(volume.looks(at: "A") == priorLooksA && volume.looks(at: "B") == priorLooksB)
+            #expect(windowsVisibleAtFirstQuery.values.isEmpty)
+        }
+        await answer.value
+    }
+
+    @Test("windowWillClose makes zero disk calls when closing a tab or window (T058)")
+    func windowWillCloseMakesZeroDiskCalls() async throws {
+        let f = try WindowFixture()
+        defer { f.cleanUp() }
+        f.coordinator.open([f.files.a])
+        #expect(await f.shown())
+        let controller = try #require(f.coordinator.controllers.first)
+        // Simulate a tab whose shownPlace is nil (e.g. a silent folder that never finished listing).
+        controller.model.shownPlace = nil
+        var closeRecord: ClosedTabRecord?
+        controller.onClose = { _, record in closeRecord = record }
+
+        let before = ContinuousClock.now
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: controller.window))
+        let elapsed = before.duration(to: .now)
+        #expect(elapsed < .milliseconds(100))
+        #expect(closeRecord != nil)
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var value: Bool { lock.withLock { flag } }
+    func set() { lock.withLock { flag = true } }
+    func reset() { lock.withLock { flag = false } }
+}
+
+private final class LockedBoolArray: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [Bool] = []
+    var values: [Bool] { lock.withLock { items } }
+    func append(_ item: Bool) { lock.withLock { items.append(item) } }
+}
+
+private final class LockedBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: T
+    init(_ value: T) { storage = value }
+    var value: T { lock.withLock { storage } }
+    func update(_ body: (inout T) -> Void) { lock.withLock { body(&storage) } }
 }

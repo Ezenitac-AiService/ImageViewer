@@ -1,7 +1,10 @@
 import Foundation
 import ImageViewerCore
+import ObjectiveC
 import SwiftUI
 import Synchronization
+
+private nonisolated(unsafe) var activePlaceAccessKey: UInt8 = 0
 
 /// The sandbox access of a tab, and the folder that the user allowed with it. A new, closed, or restored
 /// tab on the same folder shares it (`019` R6).
@@ -38,12 +41,19 @@ struct StoredTab: Sendable {
 
 /// What a tab shows, in one form for `⌘T`, background tabs, `⌘⇧T`, and restoring (`019` FR-007–FR-008a).
 extension MacViewerModel {
+    /// Retains the tab's `PlaceAccess` even when `activeAccess` (`FolderAccessGrant`) is `nil`
+    /// (for example, folders opened without security scope), so quitting never creates bookmarks (`027` T058).
+    var activePlaceAccess: PlaceAccess? {
+        get { objc_getAssociatedObject(self, &activePlaceAccessKey) as? PlaceAccess }
+        set { objc_setAssociatedObject(self, &activePlaceAccessKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+    }
+
     /// The location that this tab shows, never one that is still being opened. A tab that has shown nothing
     /// yet counts with the one that it was made for; an empty tab has none.
     var place: ClosedTabRecord? {
         if let madeFor { return madeFor }
         guard let shownPlace else { return place(canonicalize: ContainerLocation.canonicalize) }
-        let access = TabAccess(grant: activeAccess, root: authorizedParentRootURL)
+        let access = TabAccess(grant: activeAccess, root: authorizedParentRootURL, placeAccess: activePlaceAccess ?? activeAccess?.placeAccess)
         let item = missingLocation?.currentItemID ?? session.currentEntry?.id
         switch session.accessMode {
         case .folder(let url, _):
@@ -62,7 +72,7 @@ extension MacViewerModel {
     /// `canonicalize` asks the volume, which can take any time.
     func place(canonicalize: (URL) -> URL) -> ClosedTabRecord? {
         if let madeFor { return madeFor }
-        let access = TabAccess(grant: activeAccess, root: authorizedParentRootURL)
+        let access = TabAccess(grant: activeAccess, root: authorizedParentRootURL, placeAccess: activePlaceAccess ?? activeAccess?.placeAccess)
         let item = missingLocation?.currentItemID ?? session.currentEntry?.id
         switch session.accessMode {
         case .folder(let url, _):
@@ -132,6 +142,9 @@ extension MacViewerModel {
         viewMode = place.viewMode
         switch place.kind {
         case .file:
+            if let existing = access?.placeAccess {
+                activePlaceAccess = existing
+            }
             if DirectoryEnumerator.videoExtensions.contains(place.url.pathExtension.lowercased()) {
                 openSingleVideo(url: place.url, keepsAccess: true)
             } else {
@@ -142,6 +155,9 @@ extension MacViewerModel {
             // Outside an allowed folder the archive has its own grant, which the registry finds again.
             openArchive(url: place.url, acquireSecurityScope: access?.grant != nil, authorizedRoot: access?.root, selectedItemID: place.currentItemID)
         case .folder:
+            if let existing = access?.placeAccess {
+                activePlaceAccess = existing
+            }
             pendingRestoredPlace = place
             guard let id = beginPlaceOpening(url: place.url, kind: .folder) else { return }
             let task = Task { @MainActor [weak self] () -> OpeningOutcome in

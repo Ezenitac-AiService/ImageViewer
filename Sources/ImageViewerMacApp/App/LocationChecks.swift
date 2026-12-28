@@ -200,22 +200,71 @@ final class LocationChecks {
         let items: [String: String]
     }
 
-    /// Makes the bookmarks for the folders of `tabs`, all side by side and within `quitLimit`, because the app ends after it. The
-    /// caller waits meanwhile. A folder that has given none by then keeps its bookmark of the last run, if it has one.
+    /// Asks the reader which folders of `tabs` are gone, all side by side and within `quitLimit`, and takes each
+    /// saved bookmark from `PlaceAccess.saved` (or `lastBookmarks` for restored tabs). Never creates a bookmark at
+    /// quit, and omits only folders confirmed missing (`027` T058, FR-004, R6).
     func savedFolders(of tabs: [(folder: URL, place: ClosedTabRecord)]) -> [String: SavedFolder] {
         let shared = Answers()
         let group = DispatchGroup()
         let access = access
+        let limitMs = Int(Self.quitLimit / .milliseconds(1))
         let folders = Dictionary(grouping: tabs, by: \.folder.path)
+        var keptBookmarks: [String: Data] = [:]
         for (path, tabs) in folders {
             guard let folder = tabs.first?.folder else { continue }
             let places = tabs.map(\.place)  // they hold the access to the folder
+            let placeAccess = places.compactMap { ($0.grant as? TabAccess)?.placeAccess }.first
+            let savedBookmark = (placeAccess?.saved).flatMap { $0.isEmpty ? nil : $0 } ?? lastBookmarks[path]
+            if let savedBookmark { keptBookmarks[path] = savedBookmark }
+            let readerBookmark = placeAccess?.forReader ?? savedBookmark
+            let defaultItems = Dictionary(places.map { ($0.url.path, $0.url.path) }) { first, _ in first }
+            guard let readerBookmark else {
+                shared.add(SavedFolder(bookmark: nil, path: path, items: defaultItems), for: path)
+                continue
+            }
             group.enter()
             let thread = Thread {
-                let root = access.canonicalize(folder).path
-                let bookmark = try? access.bookmark(folder)
-                let items = places.map { ($0.url.path, access.canonicalize($0.url).path) }
-                shared.add(SavedFolder(bookmark: bookmark, path: root, items: Dictionary(items) { first, _ in first }), for: path)
+                let done = DispatchSemaphore(value: 0)
+                let rootBox = Mutex<String>(path)
+                let goneBox = Mutex<Bool>(false)
+                let canonicalBox = Mutex<[String: String]>(defaultItems)
+                access.itemKind(readerBookmark, folder.path) { result in
+                    switch result {
+                    case .success(let info):
+                        rootBox.withLock { $0 = info.canonicalRoot }
+                    case .failure(.notFound):
+                        goneBox.withLock { $0 = true }
+                    case .failure(.bookmarkUnresolvable):
+                        if let savedBookmark, case .gone = access.folder(savedBookmark, false) {
+                            goneBox.withLock { $0 = true }
+                        }
+                    case .failure:
+                        break
+                    }
+                    done.signal()
+                }
+                _ = done.wait(timeout: .now() + .milliseconds(limitMs))
+                let isGone = goneBox.withLock { $0 }
+                let root = rootBox.withLock { $0 }
+                if isGone {
+                    shared.add(SavedFolder(bookmark: nil, path: root, items: defaultItems), for: path)
+                } else {
+                    // Canonicalize each distinct item path under the folder only when the folder answered.
+                    var items = canonicalBox.withLock { $0 }
+                    if root != path {
+                        items = Dictionary(places.map { place in
+                            if place.url.path == path {
+                                return (place.url.path, root)
+                            }
+                            if place.url.path.hasPrefix(path + "/") {
+                                let suffix = String(place.url.path.dropFirst(path.count + 1))
+                                return (place.url.path, root + "/" + suffix)
+                            }
+                            return (place.url.path, place.url.path)
+                        }) { first, _ in first }
+                    }
+                    shared.add(SavedFolder(bookmark: savedBookmark, path: root, items: items), for: path)
+                }
                 group.leave()
             }
             thread.name = "Saving a folder"
@@ -224,12 +273,9 @@ final class LocationChecks {
         }
         _ = group.wait(timeout: .now() + .milliseconds(Int(Self.quitLimit / .milliseconds(1))))
         var found = shared.all
-        for (path, folder) in found where folder.bookmark == nil {
-            // It answered with an error, as a volume does that has just gone.
-            found[path] = SavedFolder(bookmark: lastBookmarks[path], path: folder.path, items: folder.items)
-        }
         for (path, tabs) in folders where found[path] == nil {
-            found[path] = SavedFolder(bookmark: lastBookmarks[path], path: path, items: Dictionary(tabs.map { ($0.place.url.path, $0.place.url.path) }) { first, _ in first })
+            let items = Dictionary(tabs.map { ($0.place.url.path, $0.place.url.path) }) { first, _ in first }
+            found[path] = SavedFolder(bookmark: keptBookmarks[path], path: path, items: items)
         }
         return found
     }

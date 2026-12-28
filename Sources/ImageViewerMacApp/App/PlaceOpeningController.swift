@@ -357,7 +357,7 @@ extension MacViewerModel {
                 reading,
                 requestedURL: url,
                 persistBookmark: persistBookmark,
-                savedBookmark: placeAccess.saved,
+                placeAccess: placeAccess,
                 authorizedParentRoot: authorizedParentRoot,
                 access: access,
                 landing: landing,
@@ -371,7 +371,7 @@ extension MacViewerModel {
         _ reading: PlaceReading,
         requestedURL: URL,
         persistBookmark: Bool,
-        savedBookmark: Data?,
+        placeAccess: PlaceAccess,
         authorizedParentRoot: URL?,
         access: FolderAccessGrant?,
         landing: BoundaryLandingPosition,
@@ -382,10 +382,19 @@ extension MacViewerModel {
         decodeTask?.cancel()
         clearSpreadPartner()
 
+        let savedBookmark = placeAccess.saved
         let canonicalURL = reading.url
         if authorizedParentRoot == nil {
             replaceAccess(with: access)
+            if let savedBookmark, !savedBookmark.isEmpty {
+                access?.setPlaceAccess(placeAccess)
+            }
             context.locations.forgetBookmark(of: requestedURL, canonicalPath: canonicalURL.path)
+        }
+        if let savedBookmark, !savedBookmark.isEmpty {
+            activePlaceAccess = placeAccess
+        } else if activePlaceAccess == nil {
+            activePlaceAccess = placeAccess
         }
         authorizedParentRootURL = authorizedParentRoot ?? requestedURL
         gallery.pendingRestore = nil
@@ -499,18 +508,17 @@ extension MacViewerModel {
         // Always pass the original `url` to `indexArchive` so symlink rejection still triggers.
         let readerAccess = context.placeReader.access
         let bookmarkRoot = authorizedRoot ?? url
-        let _: String? = await withCheckedContinuation { continuation in
+        let store = bookmarkStore
+        let archivePlaceAccess: PlaceAccess? = await withCheckedContinuation { continuation in
             let thread = Thread {
                 guard let plain = try? readerAccess.plainBookmark(bookmarkRoot) else {
                     continuation.resume(returning: nil)
                     return
                 }
-                readerAccess.itemKind(plain, url.path) { result in
-                    if case .success(let info) = result {
-                        continuation.resume(returning: info.canonicalPath)
-                    } else {
-                        continuation.resume(returning: nil)
-                    }
+                let saved = try? store.createBookmark(for: bookmarkRoot)
+                let built = PlaceAccess(forReader: plain, saved: saved)
+                readerAccess.itemKind(plain, url.path) { _ in
+                    continuation.resume(returning: built)
                 }
             }
             thread.name = "Archive canonical path"
@@ -565,6 +573,12 @@ extension MacViewerModel {
         }
         leaveForArchive(url, entries: entries, currentIndex: landingIndex(in: entries, landing: landing, selectedItemID: selectedItemID),
                         replacesAccess: replacesAccess, access: access)
+        if replacesAccess {
+            access?.setPlaceAccess(archivePlaceAccess)
+            activePlaceAccess = archivePlaceAccess
+        } else if activePlaceAccess == nil {
+            activePlaceAccess = archivePlaceAccess
+        }
         diagnostic = nil
         if index.hasEncryptedEntries {
             pendingEncryptedArchiveURL = url

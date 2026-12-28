@@ -23,6 +23,12 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     /// The record is taken before the session lets go of everything.
     var onClose: (ViewerWindowController, ClosedTabRecord?) -> Void = { _, _ in }
     var onTabsChange: () -> Void = {}
+    /// Switched off while hiding windows at quit so AppKit notifications start no new reading (`027` T058).
+    private(set) var callbacksEnabled = true
+
+    func disableCallbacks() {
+        callbacksEnabled = false
+    }
     /// macOS remembers under this name, for all processes of the app, whether the tab bar is shown. Only the tests change it.
     static var tabbingIdentifier = "viewer"
     /// "Always on Top" (FR-022). The coordinator keeps all tabs of a window the same.
@@ -158,17 +164,24 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         titleUpdates = nil
-        let record = model.place
+        // Never fall back to `ContainerLocation.canonicalize` on close or quit (`027` T058, R1).
+        let record = model.shownPlace != nil ? model.place : model.place(canonicalize: { $0 })
         model.endSession()
         onClose(self, record)
     }
 
     // MARK: Key window and fullscreen
 
-    func windowDidBecomeKey(_ notification: Notification) { onBecomeKey(self) }
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard callbacksEnabled else { return }
+        onBecomeKey(self)
+    }
 
     /// Joining and separating windows shows or hides tabs without making them key.
-    func windowDidChangeOcclusionState(_ notification: Notification) { onTabsChange() }
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard callbacksEnabled else { return }
+        onTabsChange()
+    }
 
     /// AppKit applies these while this window's space is in front, and restores them afterwards.
     func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
@@ -176,11 +189,13 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) {
+        guard callbacksEnabled else { return }
         model.isFullscreen = true
         onFullscreenChange(self)
     }
 
     func windowDidExitFullScreen(_ notification: Notification) {
+        guard callbacksEnabled else { return }
         model.isFullscreen = false
         model.isTopHovering = false
         onFullscreenChange(self)

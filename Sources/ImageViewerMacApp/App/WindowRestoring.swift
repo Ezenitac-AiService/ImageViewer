@@ -114,20 +114,41 @@ extension WindowCoordinator {
 
     // MARK: Saving
 
-    func saveWindows() {
-        guard let store = context.savedWindows else { return }
+    /// Switches off window callbacks and hides all viewer windows before any folder check runs (`027` T058, R6).
+    func hideWindowsForQuit() {
+        for controller in controllers {
+            controller.disableCallbacks()
+        }
+        for controller in controllers {
+            controller.window.orderOut(nil)
+        }
+    }
+
+    func saveWindows(beforeQueryingFolders: (@MainActor () -> Void)? = nil) {
+        guard let store = context.savedWindows else {
+            beforeQueryingFolders?()
+            return
+        }
         guard context.settings.settings.restoreWindowsAndTabs else {
+            beforeQueryingFolders?()
             try? store.erase()
             return
         }
         placeRestored(isFinal: true)  // a quit right after the start
         flushDeferredTabsSynchronously()
+        // Record tab groups, selected tabs, and open places before hiding windows changes AppKit ordering (`027` T058).
+        let orderedGroups = groupsFromFront.map { group -> (tabs: [ViewerWindowController], selected: Int) in
+            let selected = group.firstIndex { $0.window.tabGroup?.selectedWindow === $0.window } ?? 0
+            return (group, selected)
+        }
         var grants: [Data] = []
         var known: [String: Int] = [:]
         // Nothing here may ask a volume on the main actor: one that does not answer would hold the end of the app (T173).
         func place(_ controller: ViewerWindowController) -> ClosedTabRecord? { controller.model.place(canonicalize: { $0 }) }
         func base(_ place: ClosedTabRecord) -> URL { (place.grant as? TabAccess).flatMap { $0.root ?? $0.grant?.url } ?? place.url }
-        let folders = context.locations.savedFolders(of: controllers.compactMap(place).filter { ($0.grant as? TabAccess)?.stored == nil }.map { (base($0), $0) })
+        let openPlaces = controllers.compactMap(place).filter { ($0.grant as? TabAccess)?.stored == nil }.map { (base($0), $0) }
+        beforeQueryingFolders?()
+        let folders = context.locations.savedFolders(of: openPlaces)
         /// The place of the bookmark for `folder`, or `-1`, which counts as not saved.
         func grantIndex(_ folder: URL) -> Int {
             if let index = known[folder.path] { return index }
@@ -155,12 +176,11 @@ extension WindowCoordinator {
             return .init(grantIndex: relative == nil ? -1 : grantIndex(base), relativePath: relative ?? "", kind: place.kind,
                          currentItemID: place.currentItemID, viewMode: place.viewMode)
         }
-        let windows = groupsFromFront.compactMap { group -> SavedWindowList.Window? in
+        let windows = orderedGroups.compactMap { entry -> SavedWindowList.Window? in
             // An empty tab has nothing to return to.
-            let tabs = group.compactMap { controller in saved(controller).map { (controller, $0) } }
+            let tabs = entry.tabs.compactMap { controller in saved(controller).map { (controller, $0) } }
             guard !tabs.isEmpty else { return nil }
-            let selected = group.firstIndex { $0.window.tabGroup?.selectedWindow === $0.window } ?? 0
-            let before = group.prefix(selected + 1).filter { controller in tabs.contains { $0.0 === controller } }.count
+            let before = entry.tabs.prefix(entry.selected + 1).filter { controller in tabs.contains { $0.0 === controller } }.count
             return .init(frontTab: max(0, before - 1), tabs: tabs.map(\.1))
         }
         try? store.save(.fitting(windows: windows, grants: grants))
