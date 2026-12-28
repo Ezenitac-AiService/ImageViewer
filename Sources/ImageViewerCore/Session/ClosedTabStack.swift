@@ -45,27 +45,40 @@ public struct ClosedTabRecord: Sendable {
 public struct ClosedTabStack: Sendable {
     public static let limit = 10
 
-    public private(set) var records: [ClosedTabRecord] = []
+    private var entries: [(id: UUID, record: ClosedTabRecord)] = []
+
+    public var records: [ClosedTabRecord] { entries.map(\.record) }
 
     public init() {}
 
-    public var isEmpty: Bool { records.isEmpty }
+    public var isEmpty: Bool { entries.isEmpty }
+
+    /// Shows the newest record together with an identifier so that exact record can be removed later,
+    /// even if another tab is closed meanwhile (`027` T021).
+    public var newestEntry: (id: UUID, record: ClosedTabRecord)? { entries.first }
 
     /// The eleventh record drops the oldest one together with its access.
     public mutating func push(_ record: ClosedTabRecord) {
-        records.insert(record, at: 0)
-        if records.count > Self.limit { records.removeLast(records.count - Self.limit) }
+        entries.insert((id: UUID(), record: record), at: 0)
+        if entries.count > Self.limit { entries.removeLast(entries.count - Self.limit) }
     }
 
     /// Takes the newest record off the list. The caller checks its location and tells the user when it cannot be
     /// opened: no record is skipped silently.
     public mutating func takeNewest() -> ClosedTabRecord? {
-        records.isEmpty ? nil : records.removeFirst()
+        entries.isEmpty ? nil : entries.removeFirst().record
+    }
+
+    /// Removes the record identified by `id` if it is still in the stack, and returns it (`027` T021).
+    @discardableResult
+    public mutating func remove(id: UUID) -> ClosedTabRecord? {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
+        return entries.remove(at: index).record
     }
 
     /// Gives back a record whose location is not reachable now. As the oldest one it lets the next try reach the
     /// one before it. It never drops a newer record.
     public mutating func keepAsOldest(_ record: ClosedTabRecord) {
-        if records.count < Self.limit { records.append(record) }
+        if entries.count < Self.limit { entries.append((id: UUID(), record: record)) }
     }
 }

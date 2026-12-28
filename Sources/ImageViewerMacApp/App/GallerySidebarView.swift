@@ -566,7 +566,9 @@ public struct GallerySidebarView: View {
         .contextMenu {
             Button(model.localized("tab.openInNewTab")) { model.openTreeNodeInNewTab(url, isArchive: isArchive) }
             if !isArchive {
-                Button(model.localized("favorites.addToFavorites")) { model.addFolderToFavorites(url) }
+                Button(model.localized("favorites.addToFavorites")) {
+                    Task { @MainActor in await model.addFolderToFavoritesAsync(url) }
+                }
                     .disabled(model.isFavoritesLimitReached)
             }
         }

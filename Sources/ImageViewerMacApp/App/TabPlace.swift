@@ -126,6 +126,14 @@ extension MacViewerModel {
         isWaitingForPlace = false
     }
 
+    /// Cancels waiting for a restored or reopened tab's place and moves it to its "not reachable" screen.
+    /// `madeFor` stays set so switching back to the tab retries (`027` T021, contract C1).
+    func cancelWaitingForPlace() {
+        guard isWaitingForPlace || placeCheck != nil, let place = madeFor else { return }
+        stopWaitingForPlace()
+        showMissingPlace(place, reason: .noAnswer, nearestParent: nil)
+    }
+
     /// The window shows something now, or starts to: what it was made for or waited for does not matter any more.
     func leavePlace() {
         stopWaitingForPlace()
@@ -174,10 +182,15 @@ extension MacViewerModel {
                     self.pendingRestoredPlace = nil
                 }
                 if outcome == .failed {
-                    // It answered, but its content cannot be listed.
+                    // Distinguish timeout ("missing.noAnswer") from other listing failures (`027` contract C1).
+                    let wasNoAnswer = self.diagnostic == .key("missing.noAnswer", name: LogRedactor.sanitize(place.url.lastPathComponent))
                     self.madeFor = place
                     self.diagnostic = nil  // the state below says it
-                    self.showMissingPlace(place, reason: .unreadable, nearestParent: place.url.deletingLastPathComponent())
+                    if wasNoAnswer {
+                        self.showMissingPlace(place, reason: .noAnswer, nearestParent: nil)
+                    } else {
+                        self.showMissingPlace(place, reason: .unreadable, nearestParent: place.url.deletingLastPathComponent())
+                    }
                 }
                 return outcome
             }
@@ -211,6 +224,8 @@ struct WaitingPlaceView: View {
     let text: String
     /// Not in tests that look at the text alone.
     var showsIndicator = true
+    var cancelTitle: String? = nil
+    var onCancel: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 12) {
@@ -219,8 +234,12 @@ struct WaitingPlaceView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 420)
+            if let cancelTitle, let onCancel {
+                Button(cancelTitle, action: onCancel)
+                    .accessibilityLabel(cancelTitle)
+            }
         }
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(text)
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
