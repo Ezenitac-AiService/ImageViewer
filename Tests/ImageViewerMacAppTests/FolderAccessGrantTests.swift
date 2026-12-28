@@ -52,15 +52,15 @@ struct FolderAccessGrantTests {
     }
 
     @Test("Closing one of two sessions keeps the folder accessible to the other")
-    func sessions() throws {
+    func sessions() async throws {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
         let log = Log()
-        let context = ViewerAppContext(settingsStore: f.store, access: registry(log))
+        let context = ViewerAppContext(settingsStore: f.store, access: registry(log), locationAccess: .direct)
         let one = MacViewerModel(context: context)
         let two = MacViewerModel(context: context)
-        one.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: true)
-        two.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: true)
+        await one.openFolderAndWait(url: f.a, persistBookmark: false, acquireSecurityScope: true)
+        await two.openFolderAndWait(url: f.a, persistBookmark: false, acquireSecurityScope: true)
         one.releaseActiveSecurityScope()
         #expect(log.events == ["start A"])
         two.releaseActiveSecurityScope()

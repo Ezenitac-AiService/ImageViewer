@@ -10,7 +10,7 @@ struct GestureFlowTests {
     private func setUp() async throws -> (GalleryFixtureBuilder.SiblingTree, MacViewerModel) {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         let model = GalleryTestModel.make(settingsDir: tree.root)
-        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
         await model.openContainer(try #require(ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent)), origin: .user)
         model.viewMode = .singleImage
         return (tree, model)

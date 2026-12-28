@@ -14,10 +14,10 @@ struct FolderChangePerfTests {
     func budget() async throws {
         let tree = try SelectionFixtureBuilder.buildFlat(count: 10_000)
         defer { tree.cleanUp() }
-        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")))
+        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")), locationAccess: .direct)
         let client = IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() })
         let model = MacViewerModel(context: context, isolatedDecoderClient: client)
-        model.openFolder(url: tree.folder, persistBookmark: false)
+        await model.openFolderAndWait(url: tree.folder, persistBookmark: false)
         #expect(model.session.entries.count == 10_000)
         let origin = MacViewerModel(context: context, isolatedDecoderClient: client)
         let half = tree.images.prefix(5_000)
@@ -65,25 +65,27 @@ struct FolderChangePerfTests {
         #expect(try! #require(best) <= limit, "\(name)")
     }
 
-    private func sessions(_ tree: SelectionFixtureBuilder.Tree, count: Int) -> [MacViewerModel] {
-        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")))
+    private func sessions(_ tree: SelectionFixtureBuilder.Tree, count: Int) async -> [MacViewerModel] {
+        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")), locationAccess: .direct)
         let client = IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() })
-        return (0..<count).map { _ in
+        var models: [MacViewerModel] = []
+        for _ in 0..<count {
             let model = MacViewerModel(context: context, isolatedDecoderClient: client)
-            model.openFolder(url: tree.folder, persistBookmark: false)
+            await model.openFolderAndWait(url: tree.folder, persistBookmark: false)
             model.viewMode = .browser
-            return model
+            models.append(model)
         }
+        return models
     }
 
     @Test("Removing 10,000 selected items (T103)")
     func selection() async throws {
         let tree = try SelectionFixtureBuilder.buildFlat(count: 10_000)
         defer { tree.cleanUp() }
-        let both = sessions(tree, count: 2)
+        let both = await sessions(tree, count: 2)
         let (model, origin) = (both[0], both[1])
         await expectBlock("removal of a selection") {
-            model.openFolder(url: tree.folder, persistBookmark: false)
+            await model.openFolderAndWait(url: tree.folder, persistBookmark: false)
             model.browserSelection.selectAll(model.session.entries.map(\.id))
             let block = await MainActorProbe.longestBlock { origin.publishChange(removed: tree.images) }
             #expect(model.browserSelection.isEmpty && model.session.entries.isEmpty)
@@ -95,14 +97,14 @@ struct FolderChangePerfTests {
     func watches() async throws {
         let tree = try SelectionFixtureBuilder.buildFlat(count: 10_000)
         defer { tree.cleanUp() }
-        let both = sessions(tree, count: 2)
+        let both = await sessions(tree, count: 2)
         let (model, origin) = (both[0], both[1])
         let entries = model.session.entries
         let records = entries.enumerated().map {
             UndoableActionRecord.move(entry: $1, originalIndex: $0, originalURL: tree.root.appendingPathComponent($1.id), movedURL: $1.url)
         }
         await expectBlock("change with a prompt and an Undo step") {
-            model.openFolder(url: tree.folder, persistBookmark: false)
+            await model.openFolderAndWait(url: tree.folder, persistBookmark: false)
             model.setUndoableAction(.batch(records))
             await model.requestBatchTrash(model.browserItems)
             #expect(model.batchTrashConfirmation?.count == 10_000 && model.promptFiles.areAllPresent && model.undoFiles.areAllPresent)
@@ -120,7 +122,7 @@ struct FolderChangePerfTests {
         defer { tree.cleanUp() }
         let sub = try GalleryFixtureBuilder.makeFolder("sub", in: tree.folder)
         try GalleryFixtureBuilder.writeImage("inner.png", in: sub)
-        let models = sessions(tree, count: 3)
+        let models = await sessions(tree, count: 3)
         for model in models { model.selectEntry(at: 5_000) }
         await expectBlock("subfolder option") {
             await MainActorProbe.longestBlock {
@@ -138,10 +140,10 @@ struct FolderChangePerfTests {
         let tree = try SelectionFixtureBuilder.buildFlat(count: 10_000)
         defer { tree.cleanUp() }
         let trash = FolderTrashOperator(trash: try GalleryFixtureBuilder.makeFolder("FakeTrash", in: tree.root))
-        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")))
+        let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")), locationAccess: .direct)
         let model = MacViewerModel(context: context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() }),
                                    trashOperator: trash)
-        model.openFolder(url: tree.folder, persistBookmark: false)
+        await model.openFolderAndWait(url: tree.folder, persistBookmark: false)
         model.viewMode = .browser
         await expectBlock("own batch with a selection") {
             model.browserSelection.selectAll(model.session.entries.map(\.id))
@@ -162,7 +164,7 @@ struct FolderChangePerfTests {
         let tree = try SelectionFixtureBuilder.buildFlat(count: 10_000)
         defer { tree.cleanUp() }
         let sub = try GalleryFixtureBuilder.makeFolder("sub", in: tree.folder)
-        let model = sessions(tree, count: 1)[0]
+        let model = await sessions(tree, count: 1)[0]
         model.context.settings.update { $0.recursiveSubfoldersEnabled = true }
         #expect(await waitUntil { model.relistTask == nil })
         await expectBlock("Undo from a listed subfolder") {
@@ -182,11 +184,11 @@ struct FolderChangePerfTests {
     func tagFilter() async throws {
         let tree = try SelectionFixtureBuilder.buildFlat(count: 10_000)
         defer { tree.cleanUp() }
-        let both = sessions(tree, count: 2)
+        let both = await sessions(tree, count: 2)
         let (model, origin) = (both[0], both[1])
         let ids = model.session.entries.map(\.id)
         await expectBlock("tag filter and a change") {
-            model.openFolder(url: tree.folder, persistBookmark: false)
+            await model.openFolderAndWait(url: tree.folder, persistBookmark: false)
             model.entryTags = Dictionary(uniqueKeysWithValues: ids.map { ($0, [FinderColorTag.red]) })
             model.foldedNameCache = [:]  // the first use counts
             let filter = await MainActorProbe.longestBlock {

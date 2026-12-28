@@ -7,16 +7,16 @@ import Testing
 @Suite("017 Gallery navigation flow (T045)", .serialized)
 @MainActor
 struct GalleryNavigationFlowTests {
-    private func setUp() throws -> (GalleryFixtureBuilder.SiblingTree, MacViewerModel) {
+    private func setUp() async throws -> (GalleryFixtureBuilder.SiblingTree, MacViewerModel) {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         let model = GalleryTestModel.make(settingsDir: tree.root)
-        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
         return (tree, model)
     }
 
     @Test("A breadcrumb click opens that container and pushes history; locked segments are inert")
     func breadcrumbNavigation() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         await model.openContainer(try #require(ContainerLocation.folder(tree.folderA, authorizedRoot: tree.parent)), origin: .user)
         let segments = model.breadcrumbSegments
@@ -32,8 +32,8 @@ struct GalleryNavigationFlowTests {
     }
 
     @Test("Sort key/direction persist; the Name sub-choice writes naturalSortMode (SC-007)")
-    func sortPersistence() throws {
-        let (tree, model) = try setUp()
+    func sortPersistence() async throws {
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         model.setBrowserSort(key: .fileSize, ascending: false)
         #expect(model.settings.browserSortKey == .fileSize)
@@ -48,12 +48,12 @@ struct GalleryNavigationFlowTests {
     }
 
     @Test("Sorting reorders the media while keeping the current image")
-    func sortReorders() throws {
-        let (tree, model) = try setUp()
+    func sortReorders() async throws {
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let big = tree.folderA.appendingPathComponent("a1.png")
         try Data(count: 5_000).write(to: big)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         #expect(model.session.entries.map(\.id) == ["a1.png", "a2.png"])
         model.selectEntry(at: 1)
         model.setBrowserSort(key: .fileSize, ascending: true)
@@ -65,9 +65,9 @@ struct GalleryNavigationFlowTests {
 
     @Test("EXIF sort shows the reading state, then re-sorts exactly once (Q22)")
     func exifSortResortsOnce() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         model.setBrowserSort(key: .exifDate, ascending: true)
         #expect(model.scanCoordinator.isReadingCaptureDates)
         for _ in 0..<100 where model.scanCoordinator.isReadingCaptureDates {
@@ -104,18 +104,18 @@ struct GalleryNavigationFlowTests {
 @Suite("017 Filter navigation set (T056, Q7, Q15, Q20)", .serialized)
 @MainActor
 struct FilterNavigationSetTests {
-    private func setUp() throws -> (GalleryFixtureBuilder.SiblingTree, MacViewerModel) {
+    private func setUp() async throws -> (GalleryFixtureBuilder.SiblingTree, MacViewerModel) {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         try GalleryFixtureBuilder.writeImage("b1.png", in: tree.folderA)
         let model = GalleryTestModel.make(settingsDir: tree.root)
-        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
-        model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
+        await model.openFolderAndWait(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         return (tree, model)
     }
 
     @Test("The filtered set drives the browser, Files list and ←/→")
     func filteredSetDrivesNavigation() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         #expect(model.session.entries.map(\.id) == ["a1.png", "a2.png", "b1.png"])
         model.filterText = "A"
@@ -134,7 +134,7 @@ struct FilterNavigationSetTests {
 
     @Test("Container jumps ignore the filter (Q20)")
     func jumpsIgnoreFilter() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         model.updateGallerySettings { $0.keepFiltersAcrossFolders = true }
         model.filterText = "zzz-no-match"
@@ -145,7 +145,7 @@ struct FilterNavigationSetTests {
 
     @Test("keepFiltersAcrossFolders and keepRecursiveAcrossFolders carry over or reset (Q15)")
     func carryOver() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         model.updateGallerySettings { $0.keepFiltersAcrossFolders = false; $0.keepRecursiveAcrossFolders = false; $0.recursiveSubfoldersEnabled = true }
         model.filterText = "a"
@@ -163,7 +163,7 @@ struct FilterNavigationSetTests {
 
     @Test("Recursive is always off inside an archive and returns on leaving (FR-008)")
     func recursiveOffInsideArchive() async throws {
-        let (tree, model) = try setUp()
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         model.updateGallerySettings { $0.keepRecursiveAcrossFolders = true; $0.recursiveSubfoldersEnabled = true }
         await model.openContainer(try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent)), origin: .user)
@@ -173,8 +173,8 @@ struct FilterNavigationSetTests {
     }
 
     @Test("The untagged filter keeps only untagged media")
-    func untagged() throws {
-        let (tree, model) = try setUp()
+    func untagged() async throws {
+        let (tree, model) = try await setUp()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         model.entryTags["a1.png"] = [.red]
         model.toggleUntaggedFilter()
