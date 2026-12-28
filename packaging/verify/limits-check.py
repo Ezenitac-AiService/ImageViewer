@@ -7,6 +7,8 @@ there (019 T119, T175, Constitution "Limits check").
 
 It needs only the Command Line Tools. It uses the parts of local-check.py: every test runs once, a failed one is never
 repeated, and no limit is wider than on the development Mac. Each run leaves a record of its own, also when it fails, and the record names its Mac.
+While measuring, it keeps the display awake with `caffeinate -dimsu -w <pid>` without changing Mac settings; closing the lid,
+locking the screen, or turning the display off manually is not covered.
 """
 
 from __future__ import annotations
@@ -202,7 +204,8 @@ def main() -> int:
     print("Please close other apps, and leave the Mac alone until the end.\n", flush=True)
     # Also when the connection to this Mac ends.
     local.end_cleanly()
-    return 0 if measure(root, mac) else 1
+    with local.keep_display_on():
+        return 0 if measure(root, mac) else 1
 
 
 if __name__ == "__main__":
