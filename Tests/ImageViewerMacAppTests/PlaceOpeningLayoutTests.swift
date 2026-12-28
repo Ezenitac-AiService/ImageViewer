@@ -170,12 +170,23 @@ struct PlaceOpeningLayoutTests {
         }
 
         let gate = Gate()
+        let timeoutGate = Gate()
+        let timeoutDelay = MacViewerModel.folderTimeoutDelay
         let previousClock = MacViewerModel.openingNoticeClock
         MacViewerModel.openingNoticeClock = PlaceOpeningClock(
             now: { .now },
-            sleep: { _ in await gate.wait() }
+            sleep: { duration in
+                if duration >= timeoutDelay {
+                    await timeoutGate.wait()
+                } else {
+                    await gate.wait()
+                }
+            }
         )
-        defer { MacViewerModel.openingNoticeClock = previousClock }
+        defer {
+            timeoutGate.open()
+            MacViewerModel.openingNoticeClock = previousClock
+        }
 
         let tempRoot = FileManager.default.temporaryDirectory.appendingPathComponent("place-opening-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)

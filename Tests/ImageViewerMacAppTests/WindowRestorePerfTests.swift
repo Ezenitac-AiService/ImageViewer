@@ -16,6 +16,7 @@ struct WindowRestorePerfTests {
         f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         for count in [7, 7, 6] {
             f.coordinator.open([f.files.b])
+            #expect(await f.shown())
             for _ in 1..<count { f.coordinator.openBackgroundTab(flow.place(f.files.nested)) }
         }
         f.coordinator.saveWindows()
@@ -58,8 +59,10 @@ struct WindowRestorePerfTests {
         f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         // The front tab of the front window is silent as well; only that of the other window answers.
         f.coordinator.open([f.files.b])
+        #expect(await f.shown())
         for _ in 1..<20 { f.coordinator.openBackgroundTab(flow.place(f.files.nested)) }
         f.coordinator.open([f.files.a])
+        #expect(await f.shown())
         for _ in 1..<20 { f.coordinator.openBackgroundTab(flow.place(f.files.nested)) }
         f.coordinator.saveWindows()
         let list = try flow.savedList(f)
