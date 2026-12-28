@@ -228,7 +228,7 @@ public final class MacViewerModel: ObservableObject {
             } else if let cached = foldedNameCache[entry.id] ?? scanCoordinator.info(for: entry.id)?.searchKey {
                 key = cached
             } else {
-                key = BrowserItem.foldedSearchKey(URL(fileURLWithPath: entry.id).lastPathComponent)
+                key = BrowserItem.foldedSearchKey((entry.id as NSString).lastPathComponent)
                 foldedNameCache[entry.id] = key
             }
             let matches = filter.matchesMedia(searchKey: key, isVideo: entry.mediaKind == .video, tags: fileTags(entry.id))
@@ -427,7 +427,7 @@ public final class MacViewerModel: ObservableObject {
         self.hasPendingZoomClampNotice = context.settings.takeZoomClampNotice()
         self.gallery.locale = settings.locale
         self.session = ViewerSession(
-            accessMode: .folder(rootURL: URL(fileURLWithPath: "/"), bookmarkState: .none),
+            accessMode: .folder(rootURL: URL(fileURLWithPath: "/", isDirectory: true), bookmarkState: .none),
             slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
             localePreference: settings.locale
         )
@@ -527,8 +527,8 @@ public final class MacViewerModel: ObservableObject {
         if activePlaceAccess == nil { retainSingleFilePlaceAccess(for: url) }
         leavePlace()
         forgetDetails()
-        let parent = ContainerLocation.canonicalize(url.deletingLastPathComponent())
-        shownPlace = ShownPlace(url: parent, root: parent, isWritable: FileManager.default.isWritableFile(atPath: parent.path))
+        let parent = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.deletingLastPathComponent().path), isDirectory: true)
+        shownPlace = ShownPlace(url: parent, root: parent, isWritable: false)
         session = ViewerSession(
             accessMode: .singleFile(url: url),
             entries: [ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 0, mediaKind: .video)],
@@ -587,8 +587,8 @@ public final class MacViewerModel: ObservableObject {
         if activePlaceAccess == nil { retainSingleFilePlaceAccess(for: url) }
         leavePlace()
         forgetDetails()
-        let parent = ContainerLocation.canonicalize(url.deletingLastPathComponent())
-        shownPlace = ShownPlace(url: parent, root: parent, isWritable: FileManager.default.isWritableFile(atPath: parent.path))
+        let parent = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.deletingLastPathComponent().path), isDirectory: true)
+        shownPlace = ShownPlace(url: parent, root: parent, isWritable: false)
         session = ViewerSession(
             accessMode: .singleFile(url: url),
             entries: [ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 0)],
@@ -1842,7 +1842,10 @@ public final class MacViewerModel: ObservableObject {
             releaseActiveSecurityScope()
             return
         }
-        context.locations.forgetBookmark(of: url)
+        context.locations.forgetBookmark(
+            of: url,
+            canonicalPath: shownPlace?.path ?? ContainerLocation.normalizeCanonicalPath(url.path)
+        )
         let registry = context.access
         Task { @MainActor [weak self] in
             let grant = await registry.grantAsync(for: url)

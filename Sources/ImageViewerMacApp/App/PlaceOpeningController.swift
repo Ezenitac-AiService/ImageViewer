@@ -263,7 +263,7 @@ extension MacViewerModel {
 
     /// The user opens it. A tab that only comes back takes the way below and keeps its bookmark.
     public func openArchive(url: URL, acquireSecurityScope: Bool = false) {
-        context.locations.forgetBookmark(of: url)
+        context.locations.forgetBookmark(of: url, canonicalPath: ContainerLocation.normalizeCanonicalPath(url.path))
         openArchive(url: url, acquireSecurityScope: acquireSecurityScope, authorizedRoot: nil, selectedItemID: nil)
     }
 
@@ -388,7 +388,7 @@ extension MacViewerModel {
         defer { askForWaitingPassword() }
         // Beside the old access, which stays when the folder cannot be read (`019` T105).
         let needsAccess = authorizedParentRoot == nil && acquireSecurityScope
-        let access = needsAccess ? context.access.grant(for: url) : nil
+        let access = needsAccess ? await context.access.grantAsync(for: url) : nil
         let bookmarkRoot = authorizedParentRoot ?? url
         let readerAccess = context.placeReader.access
         let plainError = Mutex<Error?>(nil)
@@ -621,27 +621,44 @@ extension MacViewerModel {
         willLeave: () -> Void = {}
     ) async -> OpeningOutcome {
         defer { askForWaitingPassword() }
-        let replacesAccess = SecurityScopePolicy.shouldReleaseScope(openingArchive: url, authorizedRoot: authorizedRoot)
-        let access = replacesAccess && acquireSecurityScope ? context.access.grant(for: url) : nil
         // Ask the reader boundary for the canonical path without blocking archive indexing on failure
         // (corrupt or symlink archives must still report `error.archiveCorrupt`).
         // Always pass the original `url` to `indexArchive` so symlink rejection still triggers.
         let readerAccess = context.placeReader.access
         let bookmarkRoot = authorizedRoot ?? url
         let store = bookmarkStore
-        let archivePlaceAccess: PlaceAccess? = await withCheckedContinuation { continuation in
-            PlaceAccess.runBookmarkWork {
-                guard let plain = try? readerAccess.plainBookmark(bookmarkRoot) else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                let saved = try? store.createBookmark(for: bookmarkRoot)
-                let built = PlaceAccess(forReader: plain, saved: saved)
-                readerAccess.itemKind(plain, url.path) { _ in
-                    continuation.resume(returning: built)
+        let (archivePlaceAccess, canonicalInfo): (PlaceAccess?, (canonicalPath: String, canonicalRoot: String)?) =
+            await withCheckedContinuation { continuation in
+                PlaceAccess.runBookmarkWork {
+                    guard let plain = try? readerAccess.plainBookmark(bookmarkRoot) else {
+                        continuation.resume(returning: (nil, nil))
+                        return
+                    }
+                    let saved = try? store.createBookmark(for: bookmarkRoot)
+                    let built = PlaceAccess(forReader: plain, saved: saved)
+                    readerAccess.itemKind(plain, url.path) { result in
+                        switch result {
+                        case .success(let info):
+                            continuation.resume(returning: (built, (info.canonicalPath, info.canonicalRoot)))
+                        case .failure:
+                            continuation.resume(returning: (built, nil))
+                        }
+                    }
                 }
             }
+        guard archiveOpening?.id == id else { return .givenUp }
+        let replacesAccess: Bool
+        if let authorizedRoot {
+            let parentPath = canonicalInfo.map {
+                ContainerLocation.normalizeCanonicalPath(URL(fileURLWithPath: $0.canonicalPath, isDirectory: false).deletingLastPathComponent().path)
+            } ?? ContainerLocation.normalizeCanonicalPath(url.deletingLastPathComponent().path)
+            let rootPath = canonicalInfo.map { ContainerLocation.normalizeCanonicalPath($0.canonicalRoot) }
+                ?? ContainerLocation.normalizeCanonicalPath(authorizedRoot.path)
+            replacesAccess = !ContainerLocation.isCanonicalPath(parentPath, insideCanonicalRoot: rootPath)
+        } else {
+            replacesAccess = true
         }
+        let access = replacesAccess && acquireSecurityScope ? await context.access.grantAsync(for: url) : nil
         guard archiveOpening?.id == id else { return .givenUp }
         let index: ArchiveIndexResult
         do {

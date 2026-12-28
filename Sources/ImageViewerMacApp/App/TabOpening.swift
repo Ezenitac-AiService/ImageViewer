@@ -90,7 +90,8 @@ extension MacViewerModel {
             let readerAccess = self.context.placeReader.access
             let (canonicalURL, placeAccess) = await Self.canonicalFavoriteViaReader(url: url, using: readerAccess)
             self.context.locations.forgetBookmark(of: url, canonicalPath: canonicalURL.path)
-            let access = TabAccess(grant: self.context.access.grant(for: url), root: canonicalURL, placeAccess: placeAccess)
+            let grant = await self.context.access.grantAsync(for: url)
+            let access = TabAccess(grant: grant, root: canonicalURL, placeAccess: placeAccess)
             self.openTabs([ClosedTabRecord(location: .folder(canonicalURL), currentItemID: nil, viewMode: mode, grant: access)])
         }
     }
@@ -108,10 +109,12 @@ extension MacViewerModel {
         } else {
             readerBookmark = try? reader.access.plainBookmark(authorizedRoot)
         }
+        let fallbackURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.path), isDirectory: !isArchive)
+        let fallbackRoot = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(authorizedRoot.path), isDirectory: true)
         guard let readerBookmark, !readerBookmark.isEmpty else {
             return isArchive
-                ? ContainerLocation.archive(url, authorizedRoot: authorizedRoot)
-                : ContainerLocation.folder(url, authorizedRoot: authorizedRoot)
+                ? ContainerLocation.canonicalArchive(fallbackURL, canonicalRoot: fallbackRoot)
+                : ContainerLocation.canonicalFolder(fallbackURL, canonicalRoot: fallbackRoot)
         }
         let result: Result<(kind: DiskItemKind, canonicalPath: String, canonicalRoot: String), DiskReadingError> =
             await withCheckedContinuation { continuation in
@@ -126,8 +129,8 @@ extension MacViewerModel {
                 : ContainerLocation.canonicalFolder(canonicalURL, canonicalRoot: canonicalRoot)
         case .failure:
             return isArchive
-                ? ContainerLocation.archive(url, authorizedRoot: authorizedRoot)
-                : ContainerLocation.folder(url, authorizedRoot: authorizedRoot)
+                ? ContainerLocation.canonicalArchive(fallbackURL, canonicalRoot: fallbackRoot)
+                : ContainerLocation.canonicalFolder(fallbackURL, canonicalRoot: fallbackRoot)
         }
     }
 

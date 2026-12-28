@@ -212,7 +212,7 @@ extension WindowCoordinator {
         guard (try? store.erase()) != nil else { return }
         notRestoredCount = list.omittedCount
         guard list.tabCount > 0 else { return }
-        let names = list.grants.map { MacBookmarkStore.expectedURL(of: $0) ?? URL(fileURLWithPath: "/-") }
+        let names = list.grants.map { MacBookmarkStore.expectedURL(of: $0) ?? URL(fileURLWithPath: "/-", isDirectory: true) }
         restoring = RestoringWindows(windows: list.windows.map { window in
             let places = window.tabs.map { tab in
                 ClosedTabRecord(url: SavedWindowList.expectedURL(tab, root: names[tab.grantIndex]) ?? names[tab.grantIndex], kind: tab.kind,

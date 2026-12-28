@@ -627,11 +627,6 @@ extension MacViewerModel {
         return "\(volume.fsID.val0):\(volume.fsID.val1)"
     }
 
-    static func volumeID(of url: URL) -> String? {
-        guard let value = try? url.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier else { return nil }
-        return String(describing: value)
-    }
-
     // MARK: Show Info (C9)
 
     public func showInfo(for items: [BrowserItem], anchorID: String? = nil) {

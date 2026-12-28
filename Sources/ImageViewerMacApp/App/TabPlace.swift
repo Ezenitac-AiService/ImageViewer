@@ -206,7 +206,7 @@ extension MacViewerModel {
         replaceAccess(with: access?.grant)
         authorizedParentRootURL = reason == .noAnswer ? nil : access?.root
         // Views look at the folder of the session. One that does not answer would stop the whole app.
-        let folder = reason == .noAnswer ? URL(fileURLWithPath: "/") : place.url
+        let folder = reason == .noAnswer ? URL(fileURLWithPath: "/", isDirectory: true) : place.url
         let mode: AccessMode = switch reason == .noAnswer ? .folder : place.kind {
         case .file: .singleFile(url: folder)
         case .archive: .archive(archiveURL: folder, entryCount: 0)
