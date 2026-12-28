@@ -30,7 +30,7 @@ final class InProcessArchiveTransport: DecoderXPCTransport, @unchecked Sendable 
         do {
             return try ZipArchiveReader.indexArchive(fileHandle: fileHandle, maxEntries: maxEntries, sortMode: sortMode)
         } catch {
-            throw ViewerError.decodeFailed
+            throw IsolatedImageDecoder.mapError(error)
         }
     }
 

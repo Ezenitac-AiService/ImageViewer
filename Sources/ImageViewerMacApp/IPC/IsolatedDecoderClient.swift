@@ -340,7 +340,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
                 }
                 guard let data, data.count <= Self.maxArchiveIndexBytes,
                       let decoded = try? JSONDecoder().decode(ArchiveIndexResult.self, from: data) else {
-                    continuation.resume(throwing: ViewerError.decodeFailed)
+                    continuation.resume(throwing: ViewerError.helperCrashed)
                     return
                 }
                 continuation.resume(returning: decoded)
@@ -387,7 +387,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
                       let data, data.count <= ColorSpacePayload.maxICCBytes + 16_384,
                       let decoded = try? JSONDecoder().decode(DecodedFrameMetadata.self, from: data),
                       decoded.generationID == generationID else {
-                    continuation.resume(throwing: ViewerError.decodeFailed)
+                    continuation.resume(throwing: ViewerError.helperCrashed)
                     return
                 }
                 do {
@@ -400,10 +400,8 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
                         limits: limits
                     )
                     continuation.resume(returning: IsolatedDecodedFrame(surface: surface as IOSurfaceRef, metadata: decoded))
-                } catch let err as ViewerError {
-                    continuation.resume(throwing: err)
                 } catch {
-                    continuation.resume(throwing: ViewerError.decodeFailed)
+                    continuation.resume(throwing: ViewerError.helperCrashed)
                 }
             }
         }
@@ -447,7 +445,7 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
                       let data, data.count <= ColorSpacePayload.maxICCBytes + 16_384,
                       let decoded = try? JSONDecoder().decode(DecodedFrameMetadata.self, from: data),
                       decoded.generationID == generationID else {
-                    continuation.resume(throwing: ViewerError.decodeFailed)
+                    continuation.resume(throwing: ViewerError.helperCrashed)
                     return
                 }
                 do {
@@ -460,10 +458,8 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
                         limits: limits
                     )
                     continuation.resume(returning: IsolatedDecodedFrame(surface: surface as IOSurfaceRef, metadata: decoded))
-                } catch let err as ViewerError {
-                    continuation.resume(throwing: err)
                 } catch {
-                    continuation.resume(throwing: ViewerError.decodeFailed)
+                    continuation.resume(throwing: ViewerError.helperCrashed)
                 }
             }
         }
@@ -567,13 +563,17 @@ public actor IsolatedDecoderClient {
         url: URL,
         generationID: UInt64,
         frameIndex: Int = 0,
-        limits: ResourceLimits = .default
+        limits: ResourceLimits = .default,
+        opensByUser: Bool = false
     ) async throws -> IsolatedDecodedFrame {
         let file = url.standardizedFileURL
 
         // Zero automatic retries on the same crashing/timed-out file (`FR-004`).
+        // A timed-out file may be read anew when the user opens it explicitly.
         if case .failed(let previousError, _) = healthState, lastFailedFile == file {
-            throw previousError
+            if !(opensByUser && previousError == .helperTimedOut) {
+                throw previousError
+            }
         }
 
         let handle = try OrdinaryFile.open(url)
@@ -742,16 +742,20 @@ public actor IsolatedDecoderClient {
                 )
             }
             guard frame.metadata.generationID == generationID else {
-                throw ViewerError.decodeFailed
+                throw ViewerError.helperCrashed
             }
-            try IOSurfaceValidator.validate(
-                surface: frame.surface,
-                expectedWidth: frame.metadata.pixelWidth,
-                expectedHeight: frame.metadata.pixelHeight,
-                declaredFormat: frame.metadata.declaredPixelFormat,
-                colorSpace: frame.metadata.colorSpace,
-                limits: limits
-            )
+            do {
+                try IOSurfaceValidator.validate(
+                    surface: frame.surface,
+                    expectedWidth: frame.metadata.pixelWidth,
+                    expectedHeight: frame.metadata.pixelHeight,
+                    declaredFormat: frame.metadata.declaredPixelFormat,
+                    colorSpace: frame.metadata.colorSpace,
+                    limits: limits
+                )
+            } catch {
+                throw ViewerError.helperCrashed
+            }
             frame.file = read
             frame.frameIndex = frameIndex
             return frame
@@ -782,7 +786,7 @@ public actor IsolatedDecoderClient {
 
         let transport = getOrSpawnTransport()
         do {
-            return try await withTimeout(timeoutDuration) {
+            let frame = try await withTimeout(timeoutDuration) {
                 try await transport.decodeArchiveThumbnail(
                     generationID: generationID,
                     fileHandle: handle,
@@ -792,6 +796,10 @@ public actor IsolatedDecoderClient {
                     limits: limits
                 )
             }
+            guard frame.metadata.generationID == generationID else {
+                throw ViewerError.helperCrashed
+            }
+            return frame
         } catch let err as ViewerError {
             if err == .helperCrashed || err == .helperTimedOut {
                 await drop(transport)
@@ -825,7 +833,15 @@ public actor IsolatedDecoderClient {
     }
 
     private func recognize<Reply: Sendable>(_ url: URL, _ shown: FileSnapshot, _ read: @escaping @Sendable (any DecoderXPCTransport, FileHandle) async throws -> Reply) async throws -> Reply {
-        guard let handle = try? OrdinaryFile.open(url) else { throw RecognitionError.imageChanged }
+        let handle: FileHandle
+        do {
+            handle = try OrdinaryFile.open(url)
+        } catch ViewerError.fileReadFailed {
+            guard FileSnapshot(of: url) == shown else { throw RecognitionError.imageChanged }
+            throw RecognitionError.failed
+        } catch {
+            throw RecognitionError.imageChanged
+        }
         defer { try? handle.close() }
         guard FileSnapshot(of: handle) == shown else { throw RecognitionError.imageChanged }
 
@@ -889,6 +905,15 @@ public actor IsolatedDecoderClient {
         if error == .helperCrashed || error == .helperTimedOut {
             metrics.crashRecoveryCount += 1
             await drop(transport)
+        }
+        if error == .fileReadFailed {
+            if lastFailedFile == file {
+                lastFailedFile = nil
+                healthState = .idle
+            } else if case .decoding = healthState {
+                healthState = .idle
+            }
+            return
         }
         lastFailedFile = file
         healthState = .failed(error: error, failedFileKey: LogRedactor.sanitize(file.lastPathComponent))

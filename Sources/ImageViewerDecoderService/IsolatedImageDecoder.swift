@@ -168,10 +168,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                 )
                 let encoded = try JSONEncoder().encode(result)
                 reply(encoded, nil)
-            } catch let err as ArchiveError {
-                reply(nil, NSNumber(value: Self.mapArchiveError(err).rawValue))
             } catch {
-                reply(nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                reply(nil, NSNumber(value: Self.mapError(error).rawValue))
             }
         }
     }
@@ -217,12 +215,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                 }
                 let encoded = try JSONEncoder().encode(envelope)
                 reply(surface as IOSurface, encoded, nil)
-            } catch let err as ArchiveError {
-                reply(nil, nil, NSNumber(value: Self.mapArchiveError(err).rawValue))
-            } catch let err as ViewerError {
-                reply(nil, nil, NSNumber(value: err.rawValue))
             } catch {
-                reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                reply(nil, nil, NSNumber(value: Self.mapError(error).rawValue))
             }
         }
     }
@@ -295,12 +289,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                 }
                 let encoded = try JSONEncoder().encode(envelope)
                 reply(surface as IOSurface, encoded, nil)
-            } catch let err as ArchiveError {
-                reply(nil, nil, NSNumber(value: Self.mapArchiveError(err).rawValue))
-            } catch let err as ViewerError {
-                reply(nil, nil, NSNumber(value: err.rawValue))
             } catch {
-                reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+                reply(nil, nil, NSNumber(value: Self.mapError(error).rawValue))
             }
         }
     }
@@ -361,10 +351,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                     answer.reply(nil, NSNumber(value: (error as? ViewerError ?? .decodeFailed).rawValue))
                 }
             }
-        } catch let error as ArchiveError {
-            reply(nil, NSNumber(value: Self.mapArchiveError(error).rawValue))
         } catch {
-            reply(nil, NSNumber(value: (error as? ViewerError ?? .decodeFailed).rawValue))
+            reply(nil, NSNumber(value: Self.mapError(error).rawValue))
         }
     }
 
@@ -382,6 +370,20 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         return UncheckedImage(value: try decodeCGImageAndEnvelope(data: data, format: format, generationID: 0, frameIndex: max(0, frameIndex), limits: limits).0)
     }
 
+    static func mapError(_ error: any Error) -> ViewerError {
+        if let viewerError = error as? ViewerError {
+            return viewerError
+        }
+        if let archiveError = error as? ArchiveError {
+            return mapArchiveError(archiveError)
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain {
+            return .fileReadFailed
+        }
+        return .decodeFailed
+    }
+
     private static func mapArchiveError(_ error: ArchiveError) -> ViewerError {
         switch error {
         case .zipBombExceeded, .tooManyEntries:
@@ -393,14 +395,20 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
 
     private func readBoundedData(from handle: FileHandle, maxBytes: Int64) throws -> Data {
         let cap = max(1, min(maxBytes, ResourceLimits.defaultMaxCompressedBytes))
-        try handle.seek(toOffset: 0)
-        guard let chunk = try handle.read(upToCount: Int(cap) + 1) else {
-            throw ViewerError.decodeFailed
+        do {
+            try handle.seek(toOffset: 0)
+            guard let chunk = try handle.read(upToCount: Int(cap) + 1) else {
+                throw ViewerError.decodeFailed
+            }
+            if Int64(chunk.count) > cap {
+                throw ViewerError.fileTooLarge
+            }
+            return chunk
+        } catch let err as ViewerError {
+            throw err
+        } catch {
+            throw ViewerError.fileReadFailed
         }
-        if Int64(chunk.count) > cap {
-            throw ViewerError.fileTooLarge
-        }
-        return chunk
     }
 
     private func inspectEnvelope(
