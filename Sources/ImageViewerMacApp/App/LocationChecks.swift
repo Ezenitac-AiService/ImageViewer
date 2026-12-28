@@ -132,11 +132,13 @@ final class LocationChecks {
         running[key] = (connectsVolume, [asker])
         let access = access
         let volumes = volumes
-        PlaceAccess.runBookmarkWork { [weak self] in
+        let thread = Thread { [weak self] in
             // `place` holds the access of a known location until the look has ended.
             let finding = Self.look(at: place, stored: stored, folder: folder, connectsVolume: connectsVolume, access: access, volumes: volumes)
             Task { @MainActor in self?.finish(key, finding) }
         }
+        thread.name = "Location check"
+        thread.start()
     }
 
     /// The answer within `limit`, or `noAnswer`.
