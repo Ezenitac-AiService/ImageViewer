@@ -27,7 +27,7 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 import release_parts as parts
 
 RECORDS = pathlib.Path("specs/019-tabs-and-vision-tools/measurements")
-PROCESSES = {"App": "ImageViewerMacApp", "Helper": "ImageViewerDecoderService"}
+PROCESSES = {"App": "ImageViewerMacApp", "Helper": "ImageViewerDecoderService", "Reader": "ImageViewerFileReaderService"}
 BY_HAND = """
 ## In the packaged app (fill in)
 
