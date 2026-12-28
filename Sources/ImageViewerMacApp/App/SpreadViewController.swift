@@ -205,6 +205,7 @@ extension MacViewerModel {
     func clearSpreadPartner() {
         spreadPartnerDecodeTask?.cancel()
         spreadPartnerDecodeTask = nil
+        endDecodeWaitingNotice(isPartner: true)
         secondaryImage = nil
         secondarySurface = nil
         secondaryEntryID = nil
@@ -235,6 +236,11 @@ extension MacViewerModel {
         let partnerURL = partnerEntry.url
         let partnerID = partnerEntry.id
         let expectedToken = generationToken ?? lastSpreadDecodeToken
+        let partnerNoticeID = beginDecodeWaitingNotice(
+            name: partnerEntry.id,
+            isSlideshowAdvance: false,
+            isPartner: true
+        )
 
         spreadPartnerDecodeTask = Task { [weak self] in
             let token = expectedToken
@@ -256,10 +262,14 @@ extension MacViewerModel {
                         limits: limits
                     )
                 }
-                guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
+                guard await coordinator.isCurrent(token), !Task.isCancelled else {
+                    self?.endDecodeWaitingNotice(id: partnerNoticeID, isPartner: true)
+                    return
+                }
                 await MainActor.run { [weak self] in
-                    guard let self,
-                          !Task.isCancelled,
+                    guard let self else { return }
+                    self.endDecodeWaitingNotice(id: partnerNoticeID, isPartner: true)
+                    guard !Task.isCancelled,
                           self.viewMode == .singleImage,
                           !self.isTabHidden,
                           self.session.entries.indices.contains(partnerIndex),
@@ -286,6 +296,7 @@ extension MacViewerModel {
                     self.secondaryEntryID = partnerID
                 }
             } catch {
+                self?.endDecodeWaitingNotice(id: partnerNoticeID, isPartner: true)
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 await MainActor.run { [weak self] in
                     guard let self,

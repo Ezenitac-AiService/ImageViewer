@@ -271,6 +271,14 @@ public final class MacViewerModel: ObservableObject {
     var isFinishingOperation = false
     /// The archive or folder that is being read while the window still shows something else (`019` T105, `027` T014).
     @Published var archiveOpening: ArchiveOpening?
+    /// Waiting notice for a picture or video whose decode takes longer than `1 s` (`027` T055).
+    @Published var decodeWaiting: DecodeWaitingNotice?
+    var decodeNoticeTask: Task<Void, Never>?
+    /// Waiting notice for the secondary spread page (`027` T055). Shown picture always takes priority.
+    @Published var spreadPartnerWaiting: DecodeWaitingNotice?
+    var spreadPartnerNoticeTask: Task<Void, Never>?
+    /// Refresh waiting notice text (`027` T023/T055). Shown only when no opening or decode waiting notice is visible.
+    @Published var refreshWaitingNotice: String?
     /// In-flight folder opening task, awaited by tests and helpers (`027` T013, T014).
     var folderOpeningTask: Task<OpeningOutcome, Never>?
     /// Generation token for external choices (`openSelectedURL`, `handleDroppedURLs`, `WindowCoordinator.open`).
@@ -323,6 +331,8 @@ public final class MacViewerModel: ObservableObject {
     let filePanel: FilePanelPresenting?
     let generationCoordinator = GenerationCoordinator()
     let isolatedDecoderClient: IsolatedDecoderClient
+    let backgroundDecoderClient: IsolatedDecoderClient
+    let archiveDecoderClient: IsolatedDecoderClient
     let trashOperator: TrashFileOperator
     let fileOrganizer: FileOrganizing
     let finderTagOperator: FinderTagging
@@ -373,7 +383,9 @@ public final class MacViewerModel: ObservableObject {
         settingsStore: @autoclosure () -> SettingsPersisting = SettingsStore(fileURL: SettingsStore.defaultContainerURL()),
         bookmarkStore: FolderBookmarkStoring = MacBookmarkStore(),
         filePanel: FilePanelPresenting? = nil,
-        isolatedDecoderClient: IsolatedDecoderClient = IsolatedDecoderClient(),
+        isolatedDecoderClient: IsolatedDecoderClient? = nil,
+        backgroundDecoderClient: IsolatedDecoderClient? = nil,
+        archiveDecoderClient: IsolatedDecoderClient? = nil,
         trashOperator: TrashFileOperator = SystemTrashFileOperator(),
         fileOrganizer: FileOrganizing = SystemFileOrganizer(),
         finderTagOperator: FinderTagging = SystemFinderTagOperator(),
@@ -381,19 +393,33 @@ public final class MacViewerModel: ObservableObject {
         archiveQualifier: ArchiveQualifying? = nil,
         thumbnailCoordinator: ThumbnailCoordinator = ThumbnailCoordinator()
     ) {
+        let context = context ?? ViewerAppContext(settingsStore: settingsStore())
+        let interactiveClient = isolatedDecoderClient ?? IsolatedDecoderClient(
+            placeReader: context.placeReader,
+            readingClass: .chosen
+        )
+        let backgroundClient = backgroundDecoderClient ?? isolatedDecoderClient ?? IsolatedDecoderClient(
+            placeReader: context.placeReader,
+            readingClass: .background
+        )
+        let archiveClient = archiveDecoderClient ?? isolatedDecoderClient ?? IsolatedDecoderClient(
+            placeReader: context.placeReader,
+            readingClass: .chosen
+        )
         self.thumbnailCoordinator = thumbnailCoordinator
         self.gallery = GalleryNavigationModel(
-            qualifier: archiveQualifier ?? XPCArchiveQualifier(client: isolatedDecoderClient)
+            qualifier: archiveQualifier ?? XPCArchiveQualifier(client: archiveClient)
         )
-        self.scanCoordinator = ContainerScanCoordinator(client: isolatedDecoderClient)
+        self.scanCoordinator = ContainerScanCoordinator(client: backgroundClient)
         self.bookmarkStore = bookmarkStore
         self.filePanel = filePanel
-        self.isolatedDecoderClient = isolatedDecoderClient
+        self.isolatedDecoderClient = interactiveClient
+        self.backgroundDecoderClient = backgroundClient
+        self.archiveDecoderClient = archiveClient
         self.trashOperator = trashOperator
         self.fileOrganizer = fileOrganizer
         self.finderTagOperator = finderTagOperator
         self.clipboardPresenter = clipboardPresenter ?? SystemClipboardAndFinderPresenter()
-        let context = context ?? ViewerAppContext(settingsStore: settingsStore())
         let settings = context.settings.settings
         self.context = context
         self.viewOptions = SessionViewOptions(defaults: settings)
@@ -1574,10 +1600,17 @@ public final class MacViewerModel: ObservableObject {
         isPictureOfCurrentItem = false
         endRecognition()
         decodeTask?.cancel()
+        endDecodeWaitingNotice(isPartner: false)
         clearSpreadPartner()
         waitingPasswordURL = nil
         if isNewImage { applyViewLocksForNewImage() }
         guard !isTabHidden else { return whileHidden.forgetItem() }  // decoded when the tab is shown
+        let decodeNoticeName = session.currentEntry?.id ?? url.lastPathComponent
+        let decodeNoticeID = beginDecodeWaitingNotice(
+            name: decodeNoticeName,
+            isSlideshowAdvance: isSlideshowAdvance,
+            isPartner: false
+        )
         if session.currentEntry?.mediaKind == .video {
             currentImage = nil
             currentSurface = nil
@@ -1588,6 +1621,7 @@ public final class MacViewerModel: ObservableObject {
                 muted: settings.videoMutedByDefault,
                 loop: settings.videoLoopEnabled
             )
+            endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
             return pictureDidLoad(error: isPlayable ? nil : .key("error.videoUnsupported"), opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
         }
         videoController.teardown()
@@ -1622,7 +1656,11 @@ public final class MacViewerModel: ObservableObject {
                     )
                 }
 
-                guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
+                guard await coordinator.isCurrent(token), !Task.isCancelled else {
+                    self?.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
+                    return
+                }
+                self?.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
 
                 let meta = frame.metadata.imageMetadata
 
@@ -1709,8 +1747,10 @@ public final class MacViewerModel: ObservableObject {
                     }
                 }
             } catch is CancellationError {
+                self?.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
                 return
             } catch let err as ViewerError {
+                self?.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 self?.currentImage = nil
                 self?.currentSurface = nil
@@ -1722,6 +1762,7 @@ public final class MacViewerModel: ObservableObject {
                     self?.pictureDidLoad(error: .error(err), opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
                 }
             } catch {
+                self?.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
                 guard await coordinator.isCurrent(token), !Task.isCancelled else { return }
                 self?.currentImage = nil
                 self?.currentSurface = nil
@@ -1731,10 +1772,12 @@ public final class MacViewerModel: ObservableObject {
         }
     }
 
-    /// Ends everything this window runs or holds when it closes, and when the app quits (`019`).
+    /// Ends everything this window runs or holds when it closes, and when the app quits (`019`, `027` T025).
     func endSession() {
         endRecognition()
         cancelActiveOpening()
+        endDecodeWaitingNotice(isPartner: false)
+        endDecodeWaitingNotice(isPartner: true)
         stopSlideshow()
         videoController.teardown()
         decodeTask?.cancel()
@@ -1750,8 +1793,17 @@ public final class MacViewerModel: ObservableObject {
         }
         context.settings.unregister(self)
         releaseActiveSecurityScope()
-        let client = isolatedDecoderClient
-        Task { await client.invalidate() }
+        var seen = Set<ObjectIdentifier>()
+        let uniqueClients = [isolatedDecoderClient, backgroundDecoderClient, archiveDecoderClient].filter {
+            seen.insert(ObjectIdentifier($0)).inserted
+        }
+        let thumbnails = thumbnailCoordinator
+        Task {
+            for client in uniqueClients {
+                await client.endSession()
+            }
+            await thumbnails.endSession()
+        }
     }
 
     public func releaseActiveSecurityScope() {
@@ -1867,7 +1919,11 @@ public struct MainViewerView: View {
                     if let missing = model.missingLocation {
                         MissingLocationView(model: model, location: missing)
                     } else if let waiting = model.waitingText {
-                        WaitingPlaceView(text: waiting)
+                        WaitingPlaceView(
+                            text: waiting,
+                            cancelTitle: model.localized("batch.cancel"),
+                            onCancel: { model.cancelWaitingForPlace() }
+                        )
                     } else if model.viewMode == .browser {
                         ThumbnailBrowserView(model: model, coordinator: model.thumbnailCoordinator)
                     } else if model.isTabHidden {
@@ -1979,7 +2035,9 @@ public struct MainViewerView: View {
                     GalleryNoticeOverlay(gallery: model.gallery)
 
                     if let notice = model.archiveOpeningNotice {
-                        ArchiveOpeningNotice(text: notice, cancelTitle: model.localized("batch.cancel")) { model.cancelArchiveOpening() }
+                        ArchiveOpeningNotice(text: notice, cancelTitle: model.localized("batch.cancel")) {
+                            model.cancelActiveWaitingNotice()
+                        }
                             .padding(.bottom, 72)  // above the brief notices
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }

@@ -67,6 +67,14 @@ struct PlaceOpening: Sendable {
     }
 }
 
+/// Waiting state for a picture, video, or secondary spread page whose decode exceeds `1 s` (`027` T055).
+struct DecodeWaitingNotice: Equatable, Sendable {
+    let id: UUID
+    let name: String
+    let isPartner: Bool
+    var isNoticeVisible: Bool
+}
+
 /// Compatibility alias so existing callers keep compiling until T014 migrates them to `PlaceOpening`.
 typealias ArchiveOpening = PlaceOpening
 
@@ -118,11 +126,115 @@ extension MacViewerModel {
 
     var isOpeningArchive: Bool { archiveOpening != nil }
 
-    /// Shown while a place has been opening for more than `openingNoticeDelay`.
+    /// Shown while a place, decode, or refresh has been waiting for more than `openingNoticeDelay`.
+    /// Priority (`027` T055): opening > primary decode > partner spread decode > refresh.
     var archiveOpeningNotice: String? {
-        guard let archiveOpening, archiveOpening.isNoticeVisible else { return nil }
-        let key = archiveOpening.kind == .search ? "tab.waiting" : "archive.opening.notice"
-        return String(format: localized(key), archiveOpening.name)
+        if let archiveOpening, archiveOpening.isNoticeVisible {
+            let key = archiveOpening.kind == .search ? "tab.waiting" : "archive.opening.notice"
+            return String(format: localized(key), archiveOpening.name)
+        }
+        if let decodeWaiting, decodeWaiting.isNoticeVisible {
+            return String(format: localized("tab.waiting"), decodeWaiting.name)
+        }
+        if let spreadPartnerWaiting, spreadPartnerWaiting.isNoticeVisible {
+            return String(format: localized("tab.waiting"), spreadPartnerWaiting.name)
+        }
+        if let refreshWaitingNotice {
+            return refreshWaitingNotice
+        }
+        return nil
+    }
+
+    /// Cancels whichever waiting notice currently holds priority in the overlay (`027` T055).
+    func cancelActiveWaitingNotice() {
+        if archiveOpening?.isNoticeVisible == true {
+            cancelArchiveOpening()
+        } else if decodeWaiting?.isNoticeVisible == true || spreadPartnerWaiting?.isNoticeVisible == true {
+            cancelDecodeWaiting()
+        } else {
+            refreshWaitingNotice = nil
+        }
+    }
+
+    /// Cancels the in-flight picture/video or partner spread decode notice without unselecting the item
+    /// or marking the file as failed so choosing it again reads it anew (`027` T055).
+    func cancelDecodeWaiting() {
+        if decodeWaiting?.isNoticeVisible == true {
+            decodeTask?.cancel()
+            decodeTask = nil
+            endDecodeWaitingNotice(isPartner: false)
+            endDecodeWaitingNotice(isPartner: true)
+            spreadPartnerDecodeTask?.cancel()
+            spreadPartnerDecodeTask = nil
+        } else if spreadPartnerWaiting?.isNoticeVisible == true {
+            spreadPartnerDecodeTask?.cancel()
+            spreadPartnerDecodeTask = nil
+            endDecodeWaitingNotice(isPartner: true)
+        }
+    }
+
+    @discardableResult
+    func beginDecodeWaitingNotice(
+        name: String,
+        isSlideshowAdvance: Bool,
+        isPartner: Bool,
+        clock: PlaceOpeningClock = MacViewerModel.openingNoticeClock,
+        delay: Duration = MacViewerModel.openingNoticeDelay
+    ) -> UUID {
+        endDecodeWaitingNotice(isPartner: isPartner)
+        let notice = DecodeWaitingNotice(
+            id: UUID(),
+            name: LogRedactor.sanitize(name),
+            isPartner: isPartner,
+            isNoticeVisible: false
+        )
+        if isPartner {
+            spreadPartnerWaiting = notice
+        } else {
+            decodeWaiting = notice
+        }
+        let task = Task { @MainActor [weak self] in
+            try? await clock.sleep(delay)
+            guard !Task.isCancelled, let self else { return }
+            if isPartner {
+                guard self.spreadPartnerWaiting?.id == notice.id else { return }
+                self.spreadPartnerWaiting?.isNoticeVisible = true
+                if !isSlideshowAdvance, !self.isTabHidden,
+                   self.archiveOpening?.isNoticeVisible != true,
+                   self.decodeWaiting?.isNoticeVisible != true {
+                    let text = String(format: self.localized("tab.waiting"), notice.name)
+                    self.gallery.announce(text, .low)
+                }
+            } else {
+                guard self.decodeWaiting?.id == notice.id else { return }
+                self.decodeWaiting?.isNoticeVisible = true
+                if !isSlideshowAdvance, !self.isTabHidden,
+                   self.archiveOpening?.isNoticeVisible != true {
+                    let text = String(format: self.localized("tab.waiting"), notice.name)
+                    self.gallery.announce(text, .low)
+                }
+            }
+        }
+        if isPartner {
+            spreadPartnerNoticeTask = task
+        } else {
+            decodeNoticeTask = task
+        }
+        return notice.id
+    }
+
+    func endDecodeWaitingNotice(id: UUID? = nil, isPartner: Bool) {
+        if isPartner {
+            if let id, spreadPartnerWaiting?.id != id { return }
+            spreadPartnerNoticeTask?.cancel()
+            spreadPartnerNoticeTask = nil
+            spreadPartnerWaiting = nil
+        } else {
+            if let id, decodeWaiting?.id != id { return }
+            decodeNoticeTask?.cancel()
+            decodeNoticeTask = nil
+            decodeWaiting = nil
+        }
     }
 
     /// The files of the window must stay where they are until the place is open.
@@ -535,7 +647,7 @@ extension MacViewerModel {
         guard archiveOpening?.id == id else { return .givenUp }
         let index: ArchiveIndexResult
         do {
-            index = try await isolatedDecoderClient.indexArchive(
+            index = try await archiveDecoderClient.indexArchive(
                 url: url,
                 generationID: 1,
                 maxEntries: ZipArchiveReader.maxAllowedEntries,
