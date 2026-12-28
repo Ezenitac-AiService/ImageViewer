@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct WindowRestoreTests {
     /// The next start of the app on the files and settings of `f`.
-    func nextRun(_ f: WindowFixture, locations: LocationAccess = LocationAccess()) -> WindowCoordinator {
+    func nextRun(_ f: WindowFixture, locations: LocationAccess = .direct) -> WindowCoordinator {
         let context = ViewerAppContext(settingsStore: f.files.store, locationAccess: locations)
         return WindowCoordinator(
             context: context,
@@ -58,6 +58,7 @@ struct WindowRestoreTests {
         // 7, 7, and 6 tabs; the third, first, and last one is in front.
         for (range, front) in [(0..<7, 2), (7..<14, 0), (14..<20, 5)] {
             c.open([folders[range.lowerBound]])
+            #expect(await f.shown())
             let host = try #require(c.controllers.last)
             for index in range.dropFirst().reversed() {
                 c.openBackgroundTab(place(folders[index], item: "y.png", mode: index.isMultiple(of: 2) ? .browser : .singleImage), behind: host)
@@ -102,9 +103,12 @@ struct WindowRestoreTests {
         c.open([f.files.archive, f.files.a.appendingPathComponent("img002.png")])
         #expect(await waitUntil { c.controllers[0].model.isArchiveSession })
         c.open([f.files.a])
+        #expect(await f.shown())
         let host = try #require(c.front.model)
         host.openTreeNodeInNewTab(f.files.nested, isArchive: false)
+        #expect(await f.shown())
         c.openInFrontWindow(f.files.a)
+        #expect(await f.shown())
         c.saveWindows()
         let next = nextRun(f)
         defer { close(next) }
@@ -117,7 +121,7 @@ struct WindowRestoreTests {
         #expect(nested.window.title == "nested")
         nested.window.tabGroup?.selectedWindow = nested.window
         next.updateVisibility()
-        #expect(await waitUntil { nested.model.madeFor == nil })
+        #expect(await waitUntil { nested.model.madeFor == nil && nested.model.archiveOpening == nil })
         #expect(nested.model.entryNames == ["inner.png"] && nested.model.authorizedParentRootURL?.lastPathComponent == "A")
     }
 
@@ -128,10 +132,12 @@ struct WindowRestoreTests {
         f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await f.shown())
         let first = try #require(c.controllers.first)
         for _ in 0..<39 { c.openBackgroundTab(place(f.files.nested), behind: first) }
         c.open([f.files.b])
         #expect(c.controllers.count == 41)
+        #expect(await f.shown())
         c.saveWindows()
         let list = try savedList(f)
         #expect(list.tabCount == 40 && list.omittedCount == 1)
@@ -156,6 +162,7 @@ struct WindowRestoreTests {
         defer { f.cleanUp() }
         f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         f.coordinator.open([f.files.b])
+        #expect(await f.shown())
         f.coordinator.saveWindows()
         // A bookmark follows a folder into the Trash.
         try FileManager.default.moveItem(at: f.files.b, to: try GalleryFixtureBuilder.makeFolder(".Trash", in: f.files.root).appendingPathComponent("B"))
@@ -171,13 +178,16 @@ struct WindowRestoreTests {
         defer { f.cleanUp() }
         f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         f.coordinator.open([f.files.a])
+        #expect(await f.shown())
         f.coordinator.saveWindows()
         let next = nextRun(f)
         defer { close(next) }
         next.open([f.files.b])
         await launch(next)
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.isTabHidden || ($0.madeFor == nil && $0.archiveOpening == nil) } })
         #expect(names(next) == [["B"], ["A"]])
         next.open([f.files.nested])
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.isTabHidden || ($0.madeFor == nil && $0.archiveOpening == nil) } })
         #expect(names(next).first == ["nested"] && next.controllers.count == 3)
     }
 
@@ -188,6 +198,7 @@ struct WindowRestoreTests {
         let settings = f.files.context.settings
         let file = try #require(f.files.context.savedWindows).fileURL
         f.coordinator.open([f.files.a])
+        #expect(await f.shown())
         f.coordinator.saveWindows()
         #expect(!FileManager.default.fileExists(atPath: file.path))
         settings.update { $0.restoreWindowsAndTabs = true }
@@ -208,6 +219,7 @@ struct WindowRestoreTests {
         defer { f.cleanUp() }
         f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         f.coordinator.open([f.files.a])
+        #expect(await f.shown())
         f.coordinator.openBackgroundTab(place(f.files.b))
         f.coordinator.saveWindows()
         let next = nextRun(f)
@@ -229,6 +241,7 @@ struct WindowRestoreTests {
         f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await f.shown())
         let folder = f.files.nested
         let archive = ContainerLocation.canonicalize(f.files.archive)
         let image = f.files.a.appendingPathComponent("img002.png")
@@ -280,10 +293,11 @@ struct WindowRestoreTests {
     // MARK: Locations without an answer (T114)
 
     /// Saves one window for each list of folders, the first tab in front, and returns what was saved.
-    private func save(_ windows: [[URL]], in f: WindowFixture) throws -> SavedWindowList {
+    private func save(_ windows: [[URL]], in f: WindowFixture) async throws -> SavedWindowList {
         f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         for folders in windows.reversed() {
             f.coordinator.open([folders[0]])
+            #expect(await f.shown())
             for folder in folders.dropFirst().reversed() { f.coordinator.openBackgroundTab(place(folder)) }
         }
         f.coordinator.saveWindows()
@@ -298,7 +312,7 @@ struct WindowRestoreTests {
         defer { f.cleanUp() }
         let folders = try (0..<40).map { try GalleryFixtureBuilder.makeFolder("t\($0)", in: f.files.root) }
         for folder in folders { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
-        let list = try save([Array(folders[..<20]), Array(folders[20...])], in: f)
+        let list = try await save([Array(folders[..<20]), Array(folders[20...])], in: f)
         #expect(list.tabCount == 40)
         let volume = SilentVolume(["*"])
         defer { volume.answer() }
@@ -328,7 +342,7 @@ struct WindowRestoreTests {
     func silentFront() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        _ = try save([[f.files.b, f.files.nested], [f.files.a]], in: f)
+        _ = try await save([[f.files.b, f.files.nested], [f.files.a]], in: f)
         let volume = SilentVolume(["B"])
         defer { volume.answer() }
         let next = nextRun(f, locations: volume.access)
@@ -340,6 +354,7 @@ struct WindowRestoreTests {
         #expect(await waitUntil { !a.session.entries.isEmpty } && b.session.entries.isEmpty)
         #expect(await waitUntil { b.missingLocation?.reason == .noAnswer })
         b.openSelectedURL(f.files.nested, acquireSecurityScope: false)
+        _ = await b.folderOpeningTask?.value
         #expect(b.missingLocation == nil && b.place?.url.lastPathComponent == "nested")
         volume.answer()
         #expect(await waitUntil { next.context.locations.runningCount == 0 })
@@ -353,7 +368,7 @@ struct WindowRestoreTests {
         let far = try GalleryFixtureBuilder.makeFolder("far", in: f.files.root)
         let gone = try GalleryFixtureBuilder.makeFolder("gone", in: f.files.root)
         try GalleryFixtureBuilder.writeImage("x.png", in: far)
-        _ = try save([[f.files.a, gone, far]], in: f)
+        _ = try await save([[f.files.a, gone, far]], in: f)
         try FileManager.default.removeItem(at: gone)
         let volume = SilentVolume()
         volume.unplug(["far"])
@@ -370,10 +385,10 @@ struct WindowRestoreTests {
     }
 
     @Test("A quit right after the start saves every tab again")
-    func quitAtOnce() throws {
+    func quitAtOnce() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        let list = try save([[f.files.b, f.files.nested], [f.files.a]], in: f)
+        let list = try await save([[f.files.b, f.files.nested], [f.files.a]], in: f)
         let volume = SilentVolume(["*"])
         defer { volume.answer() }
         let next = nextRun(f, locations: volume.access)
@@ -411,7 +426,7 @@ struct WindowRestoreTests {
     func quitWithEarlierBookmark() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        let list = try save([[f.files.b], [f.files.a]], in: f)
+        let list = try await save([[f.files.b], [f.files.a]], in: f)
         let volume = SilentVolume()
         defer { volume.answer() }
         let next = nextRun(f, locations: volume.access)
@@ -433,8 +448,8 @@ struct WindowRestoreTests {
     func quitWithRefusedBookmark() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        let list = try save([[f.files.b], [f.files.a]], in: f)
-        var access = LocationAccess()
+        let list = try await save([[f.files.b], [f.files.a]], in: f)
+        var access = LocationAccess.direct
         access.bookmark = { _ in throw CocoaError(.fileReadNoSuchFile) }
         let next = nextRun(f, locations: access)
         defer { close(next) }
@@ -455,7 +470,7 @@ struct WindowRestoreTests {
         #expect(await waitUntil { f.coordinator.controllers[0].model.session.currentEntry != nil })
         f.coordinator.saveWindows()
         let list = try savedList(f)
-        var access = LocationAccess()
+        var access = LocationAccess.direct
         access.bookmark = { _ in throw CocoaError(.fileReadNoSuchFile) }
         // The temporary folder has two paths, and outside it a location has one.
         access.folder = { [folder = access.folder] in
@@ -474,7 +489,7 @@ struct WindowRestoreTests {
     func quitWithReplacedFolder() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        _ = try save([[f.files.b], [f.files.a]], in: f)
+        _ = try await save([[f.files.b], [f.files.a]], in: f)
         let next = nextRun(f)
         defer { close(next) }
         await launch(next)
@@ -520,7 +535,7 @@ struct WindowRestoreTests {
     func unreadableLater() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        _ = try save([[f.files.a, f.files.b]], in: f)
+        _ = try await save([[f.files.a, f.files.b]], in: f)
         let next = nextRun(f)
         defer { close(next) }
         await launch(next)
@@ -556,6 +571,7 @@ struct WindowRestoreTests {
         // 7, 7, and 6 tabs; front tab in singleImage mode so a surface renders.
         for (range, front) in [(0..<7, 2), (7..<14, 0), (14..<20, 5)] {
             c.open([folders[range.lowerBound]])
+            #expect(await f.shown())
             let host = try #require(c.controllers.last)
             for index in range.dropFirst().reversed() {
                 c.openBackgroundTab(place(folders[index], item: "y.png", mode: .singleImage), behind: host)
@@ -590,6 +606,7 @@ struct WindowRestoreTests {
         }
         // Empty front folder in singleImage mode: no image will ever render.
         f.coordinator.open([empty])
+        #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.last)
         for folder in folders.reversed() {
             f.coordinator.openBackgroundTab(place(folder, mode: .browser), behind: host)
@@ -609,6 +626,7 @@ struct WindowRestoreTests {
         defer { f2.cleanUp() }
         f2.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         f2.coordinator.open([f2.files.a])
+        #expect(await f2.shown())
         f2.coordinator.front.model?.viewMode = .browser
         let host2 = try #require(f2.coordinator.controllers.last)
         for _ in 0..<5 { f2.coordinator.openBackgroundTab(place(f2.files.nested, mode: .browser), behind: host2) }
@@ -634,6 +652,7 @@ struct WindowRestoreTests {
         }
         for range in [0..<6, 6..<12] {
             f.coordinator.open([folders[range.lowerBound]])
+            #expect(await f.shown())
             let host = try #require(f.coordinator.controllers.last)
             for index in range.dropFirst().reversed() {
                 f.coordinator.openBackgroundTab(place(folders[index], mode: .singleImage), behind: host)
@@ -699,6 +718,7 @@ struct WindowRestoreTests {
             return folder
         }
         f.coordinator.open([folders[0]])
+        #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.last)
         for index in (1..<20).reversed() {
             f.coordinator.openBackgroundTab(place(folders[index], mode: .singleImage), behind: host)
@@ -733,6 +753,7 @@ struct WindowRestoreTests {
             return folder
         }
         f.coordinator.open([folders[0]])
+        #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.last)
         for index in (1..<20).reversed() {
             f.coordinator.openBackgroundTab(place(folders[index], mode: .singleImage), behind: host)
@@ -769,6 +790,7 @@ struct WindowRestoreTests {
             return folder
         }
         f.coordinator.open([folders[0]])
+        #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.last)
         for index in (1..<6).reversed() {
             f.coordinator.openBackgroundTab(place(folders[index], mode: .singleImage), behind: host)
@@ -791,6 +813,7 @@ struct WindowRestoreTests {
         let fresh = nextRun(f)
         defer { close(fresh) }
         fresh.open([f.files.a])
+        #expect(await waitUntil { fresh.sessions.allSatisfy { $0.isTabHidden || ($0.madeFor == nil && $0.archiveOpening == nil) } })
         #expect(fresh.frontController?.window.tabGroup?.isTabBarVisible == false)
     }
 
@@ -800,6 +823,7 @@ struct WindowRestoreTests {
         defer { f.cleanUp() }
         f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         f.coordinator.open([f.files.b])
+        #expect(await f.shown())
         f.coordinator.saveWindows()
 
         let next = nextRun(f)
@@ -822,6 +846,7 @@ struct WindowRestoreTests {
         try GalleryFixtureBuilder.writeImage("x.png", in: gone1)
         try GalleryFixtureBuilder.writeImage("x.png", in: gone2)
         f.coordinator.open([f.files.b])
+        #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.last)
         f.coordinator.openBackgroundTab(place(gone1, mode: .singleImage), behind: host)
         f.coordinator.openBackgroundTab(place(gone2, mode: .singleImage), behind: host)
@@ -858,6 +883,7 @@ struct WindowRestoreTests {
         }
         for folder in folders.reversed() {
             f.coordinator.open([folder])
+            #expect(await f.shown())
         }
         f.coordinator.saveWindows()
 
@@ -888,7 +914,7 @@ struct WindowRestoreTests {
         let b1 = try GalleryFixtureBuilder.makeFolder("b1", in: f.files.root)
         let finder = try GalleryFixtureBuilder.makeFolder("finder", in: f.files.root)
         for folder in [b0, b1, finder] { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
-        _ = try save([[b0], [b1]], in: f)
+        _ = try await save([[b0], [b1]], in: f)
 
         let volume = SilentVolume(["b0"])
         defer { volume.answer() }
@@ -900,6 +926,7 @@ struct WindowRestoreTests {
         #expect(next.front.model?.place?.url.lastPathComponent == "b1")
         // User opens a window from Finder while b0 is still silent.
         next.open([finder])
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.isTabHidden || ($0.madeFor == nil && $0.archiveOpening == nil) } })
         #expect(next.front.model?.place?.url.lastPathComponent == "finder")
         // Now b0 answers; it must not steal focus from the Finder window.
         volume.answer()
@@ -916,7 +943,7 @@ struct WindowRestoreTests {
         let d1 = try GalleryFixtureBuilder.makeFolder("d1", in: f.files.root)
         let finder = try GalleryFixtureBuilder.makeFolder("finder", in: f.files.root)
         for folder in [d0, d1, finder] { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
-        _ = try save([[d0], [d1]], in: f)
+        _ = try await save([[d0], [d1]], in: f)
 
         let next = nextRun(f)
         defer { close(next) }
@@ -926,6 +953,7 @@ struct WindowRestoreTests {
         #expect(restoredFirst.model.place?.url.lastPathComponent == "d0")
         // Open a Finder window, then close d0 before d1 is created.
         next.open([finder])
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.isTabHidden || ($0.madeFor == nil && $0.archiveOpening == nil) } })
         #expect(next.front.model?.place?.url.lastPathComponent == "finder")
         restoredFirst.window.close()
         #expect(await waitUntil(timeout: .seconds(5)) { next.pendingDeferredTabs == nil && next.controllers.count == 2 })
@@ -934,7 +962,7 @@ struct WindowRestoreTests {
 
     // MARK: Whole-window close vs close-tab by sender (T188)
 
-    private func saveEightTabWindow(in f: WindowFixture, prefix: String) throws -> [String] {
+    private func saveEightTabWindow(in f: WindowFixture, prefix: String) async throws -> [String] {
         f.files.context.settings.update { $0.restoreWindowsAndTabs = true }
         let folders = try (0..<8).map { index in
             let folder = try GalleryFixtureBuilder.makeFolder("\(prefix)\(index)", in: f.files.root)
@@ -942,6 +970,7 @@ struct WindowRestoreTests {
             return folder
         }
         f.coordinator.open([folders[0]])
+        #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.last)
         for index in (1..<8).reversed() {
             f.coordinator.openBackgroundTab(place(folders[index], mode: .singleImage), behind: host)
@@ -955,7 +984,7 @@ struct WindowRestoreTests {
     func draggedOutTabCloses() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        let saved = try saveEightTabWindow(in: f, prefix: "dr")
+        let saved = try await saveEightTabWindow(in: f, prefix: "dr")
         let next = nextRun(f)
         defer { close(next) }
         next.finishLaunching()
@@ -975,13 +1004,15 @@ struct WindowRestoreTests {
     func noticeAfterClosing(placed: Int) async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        let saved = try saveEightTabWindow(in: f, prefix: "no")
+        let saved = try await saveEightTabWindow(in: f, prefix: "no")
         try FileManager.default.removeItem(at: f.files.root.appendingPathComponent(saved[3]))
         let next = nextRun(f)
         defer { close(next) }
         next.open([f.files.b])
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.isTabHidden || ($0.madeFor == nil && $0.archiveOpening == nil) } })
         next.finishLaunching()
         #expect(await waitUntil { next.pendingDeferredTabs != nil && next.controllers.count >= placed + 1 })
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.isTabHidden || ($0.madeFor == nil && $0.archiveOpening == nil) } })
         #expect(next.pendingDeferredTabs?.remaining.isEmpty == false)
         let staying = try #require(next.controllers.first { $0.model.place?.url.lastPathComponent == "B" })
         let restored = try #require(next.controllers.first { $0 !== staying })
@@ -997,7 +1028,7 @@ struct WindowRestoreTests {
     func closingEarlyResetsTabBar(action: String, othersMissing: Bool) async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        let saved = try saveEightTabWindow(in: f, prefix: "bar")
+        let saved = try await saveEightTabWindow(in: f, prefix: "bar")
         if othersMissing {
             for name in saved[1..<7] { try FileManager.default.removeItem(at: f.files.root.appendingPathComponent(name)) }
         }
@@ -1018,6 +1049,7 @@ struct WindowRestoreTests {
         let fresh = nextRun(f)
         defer { close(fresh) }
         fresh.open([f.files.a])
+        #expect(await waitUntil { fresh.sessions.allSatisfy { $0.isTabHidden || ($0.madeFor == nil && $0.archiveOpening == nil) } })
         let isVisible = fresh.frontController?.window.tabGroup?.isTabBarVisible
         #expect(isVisible == false)
         // macOS remembers it beyond this run, and the other tests start without it.
@@ -1033,6 +1065,7 @@ struct WindowRestoreTests {
         let folders = try (0..<3).map { try GalleryFixtureBuilder.makeFolder("q\($0)", in: f.files.root) }
         for folder in folders { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
         f.coordinator.open([folders[0]])
+        #expect(await f.shown())
         let first = try #require(f.coordinator.controllers.last)
         for folder in folders.dropFirst().reversed() { f.coordinator.openBackgroundTab(place(folder, mode: .singleImage), behind: first) }
         f.coordinator.saveWindows()
@@ -1078,11 +1111,12 @@ struct WindowRestoreTests {
     func noticeAfterCloseAll() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        let saved = try saveEightTabWindow(in: f, prefix: "ca")
+        let saved = try await saveEightTabWindow(in: f, prefix: "ca")
         try FileManager.default.removeItem(at: f.files.root.appendingPathComponent(saved[3]))
         let next = nextRun(f)
         defer { close(next) }
         next.open([f.files.b])
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.isTabHidden || ($0.madeFor == nil && $0.archiveOpening == nil) } })
         next.finishLaunching()
         #expect(await waitUntil { next.pendingDeferredTabs != nil && next.controllers.count >= 4 })
         let staying = try #require(next.controllers.first { $0.model.place?.url.lastPathComponent == "B" })
@@ -1112,7 +1146,7 @@ struct WindowRestoreTests {
     func noticeWhenWindowStays() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        let saved = try saveEightTabWindow(in: f, prefix: "st")
+        let saved = try await saveEightTabWindow(in: f, prefix: "st")
         try FileManager.default.removeItem(at: f.files.root.appendingPathComponent(saved[3]))
         let next = nextRun(f)
         defer { close(next) }
@@ -1144,13 +1178,15 @@ struct WindowRestoreTests {
     func givenUpTabIsNotCounted() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        let saved = try saveEightTabWindow(in: f, prefix: "co")
+        let saved = try await saveEightTabWindow(in: f, prefix: "co")
         let volume = SilentVolume([saved[3]])
         let next = nextRun(f, locations: volume.access)
         defer { volume.answer(); close(next) }
         next.open([f.files.b])
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.isTabHidden || ($0.madeFor == nil && $0.archiveOpening == nil) } })
         next.finishLaunching()
         #expect(await waitUntil { next.controllers.count == 2 })
+        #expect(await waitUntil { next.sessions.allSatisfy { $0.isTabHidden || ($0.madeFor == nil && $0.archiveOpening == nil) } })
         #expect(next.restoring != nil)
         let restored = try #require(next.controllers.first { $0.model.place?.url.lastPathComponent == saved[0] })
         try f.pressCloseButton(of: restored.window)
@@ -1172,6 +1208,7 @@ struct WindowRestoreTests {
             let folders = try (0..<count).map { try GalleryFixtureBuilder.makeFolder("w\(window)t\($0)", in: f.files.root) }
             for folder in folders { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
             f.coordinator.open([folders[0]])
+            #expect(await f.shown())
             let host = try #require(f.coordinator.controllers.last)
             for folder in folders.dropFirst().reversed() { f.coordinator.openBackgroundTab(place(folder, mode: .singleImage), behind: host) }
             saved.formUnion(folders.map(\.lastPathComponent))
@@ -1196,7 +1233,7 @@ struct WindowRestoreTests {
     func wholeWindowCloseActions(action: String, midDrip: Bool) async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        let savedNames = try saveEightTabWindow(in: f, prefix: "wc\(midDrip ? "m" : "p")\(action.prefix(2))")
+        let savedNames = try await saveEightTabWindow(in: f, prefix: "wc\(midDrip ? "m" : "p")\(action.prefix(2))")
 
         let next = nextRun(f)
         defer { close(next) }
@@ -1228,7 +1265,7 @@ struct WindowRestoreTests {
     func closeTabActionsPreserveRemainingTabs(action: String, midDrip: Bool) async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
-        let savedNames = try saveEightTabWindow(in: f, prefix: "ct\(midDrip ? "m" : "p")\(action.prefix(2))")
+        let savedNames = try await saveEightTabWindow(in: f, prefix: "ct\(midDrip ? "m" : "p")\(action.prefix(2))")
         let expected = Array(savedNames.dropFirst())
 
         let next = nextRun(f)

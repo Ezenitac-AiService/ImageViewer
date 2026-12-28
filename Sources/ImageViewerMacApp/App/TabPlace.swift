@@ -47,7 +47,7 @@ extension MacViewerModel {
         let item = missingLocation?.currentItemID ?? session.currentEntry?.id
         switch session.accessMode {
         case .folder(let url, _):
-            guard url.path != "/" else { return nil }
+            guard url.path != "/" else { return pendingRestoredPlace }
             return ClosedTabRecord(location: .folder(shownPlace.url), currentItemID: item, viewMode: viewMode, grant: access)
         case .archive:
             let archive = shownPlace.url
@@ -66,7 +66,7 @@ extension MacViewerModel {
         let item = missingLocation?.currentItemID ?? session.currentEntry?.id
         switch session.accessMode {
         case .folder(let url, _):
-            guard url.path != "/" else { return nil }
+            guard url.path != "/" else { return pendingRestoredPlace }
             return ClosedTabRecord(location: .folder(canonicalize(url)), currentItemID: item, viewMode: viewMode, grant: access)
         case .archive(let url, _):
             let archive = canonicalize(url)
@@ -121,6 +121,7 @@ extension MacViewerModel {
         stopWaitingForPlace()
         missingLocation = nil
         madeFor = nil
+        pendingRestoredPlace = nil
     }
 
     /// Opens a location that has just answered.
@@ -141,6 +142,7 @@ extension MacViewerModel {
             // Outside an allowed folder the archive has its own grant, which the registry finds again.
             openArchive(url: place.url, acquireSecurityScope: access?.grant != nil, authorizedRoot: access?.root, selectedItemID: place.currentItemID)
         case .folder:
+            pendingRestoredPlace = place
             guard let id = beginPlaceOpening(url: place.url, kind: .folder) else { return }
             let task = Task { @MainActor [weak self] () -> OpeningOutcome in
                 guard let self else { return .givenUp }
@@ -152,6 +154,9 @@ extension MacViewerModel {
                     authorizedParentRoot: access?.root ?? place.url,
                     selectedItemID: place.currentItemID
                 )
+                if self.pendingRestoredPlace?.url == place.url {
+                    self.pendingRestoredPlace = nil
+                }
                 if outcome == .failed {
                     // It answered, but its content cannot be listed.
                     self.madeFor = place

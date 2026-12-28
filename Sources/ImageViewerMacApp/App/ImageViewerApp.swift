@@ -273,6 +273,8 @@ public final class MacViewerModel: ObservableObject {
     @Published var archiveOpening: ArchiveOpening?
     /// In-flight folder opening task, awaited by tests and helpers (`027` T013, T014).
     var folderOpeningTask: Task<OpeningOutcome, Never>?
+    /// Keeps a restored tab's place while `showPlace` reads its folder asynchronously (`027` T014).
+    var pendingRestoredPlace: ClosedTabRecord?
     var lostDetails: [LostDetails] = []
     /// The recursive mode the list still shows after the setting changed during a file operation.
     var deferredRecursiveListing: Bool?

@@ -20,6 +20,7 @@ struct WindowRoutingTests {
         #expect(c.controllers.count == 1)
         c.open([f.files.b])
         #expect(c.controllers.count == 2)
+        #expect(await f.shown())
         #expect(c.controllers[0].model.currentFolderURL == f.files.a)
         #expect(c.controllers[1].model.currentFolderURL == f.files.b)
         #expect(c.front.model === c.controllers[1].model)
@@ -51,7 +52,7 @@ struct WindowRoutingTests {
     }
 
     @Test("With \"New Tab\" each item from Finder opens a tab in front, at most 10, and a window when there is none (T052)")
-    func opensTabs() throws {
+    func opensTabs() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
@@ -59,6 +60,7 @@ struct WindowRoutingTests {
         c.open([f.files.a])
         #expect(c.controllers.count == 1)
         c.open([f.files.b, f.files.nested])
+        #expect(await f.shown())
         #expect(c.tabGroups.map { $0.map(\.model.currentFolderURL?.lastPathComponent) } == [["A", "B", "nested"]])
         #expect(c.front.model?.currentFolderURL == f.files.nested && c.front.model?.isTabHidden == false)
         #expect(c.controllers[0].model.isTabHidden)
@@ -116,13 +118,14 @@ struct WindowRoutingTests {
     }
 
     @Test("Open… replaces the front window's content, or opens a window when there is none")
-    func openPanel() throws {
+    func openPanel() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         f.coordinator.openInFrontWindow(f.files.a)
         #expect(f.coordinator.controllers.count == 1)
         f.coordinator.openInFrontWindow(f.files.b)
         #expect(f.coordinator.controllers.count == 1)
+        #expect(await f.shown())
         #expect(f.coordinator.front.model?.currentFolderURL == f.files.b)
     }
 
@@ -163,6 +166,7 @@ struct WindowRoutingTests {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         f.coordinator.open([f.files.a, f.files.b])
+        #expect(await f.shown())
         let (one, two) = (f.coordinator.controllers[0], f.coordinator.controllers[1])
         for controller in [one, two] { controller.model.viewMode = .browser }
         func key(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow) throws -> NSEvent {
@@ -193,10 +197,11 @@ struct WindowRoutingTests {
     }
 
     @Test("Fullscreen belongs to one window")
-    func fullscreen() throws {
+    func fullscreen() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         f.coordinator.open([f.files.a, f.files.b])
+        #expect(await f.shown())
         let (one, two) = (f.coordinator.controllers[0], f.coordinator.controllers[1])
         NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: one.window)
         #expect(one.model.isFullscreen && !two.model.isFullscreen)

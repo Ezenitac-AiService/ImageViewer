@@ -28,6 +28,7 @@ struct TabFlowTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await f.shown())
         let first = try #require(c.controllers.first)
         let b = try #require(c.openBackgroundTab(place(f.files.b, item: "img003.png")))
         c.openBackgroundTab(place(f.files.nested))
@@ -52,8 +53,10 @@ struct TabFlowTests {
         c.newTab()
         #expect(tabs(f) == ["-", "-"])
         c.openInFrontWindow(f.files.a)
+        #expect(await f.shown())
         c.front.model?.selectEntry(at: 2)
         c.newTab()
+        #expect(await f.shown())
         #expect(tabs(f) == ["-", "A", "A"])
         #expect(await f.shown())
         #expect(c.front.model === c.tabGroups[0][2].model)
@@ -149,9 +152,10 @@ struct TabFlowTests {
         defer { volume.answer() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await f.shown())
         for folder in [f.files.nested, f.files.b] {
             let tab = try #require(c.openTab(place(folder)))
-            #expect(await waitUntil { tab.model.madeFor == nil })
+            #expect(await waitUntil { tab.model.madeFor == nil && tab.model.archiveOpening == nil })
             tab.window.close()
         }
         volume.silence(["B"])
@@ -175,6 +179,7 @@ struct TabFlowTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await f.shown())
         c.openBackgroundTab(place(f.files.b))
         c.openBackgroundTab(place(f.files.nested))
         for controller in c.tabGroups[0] { controller.window.close() }
@@ -191,6 +196,7 @@ struct TabFlowTests {
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a])
+        #expect(await f.shown())
         let model = try #require(c.front.model)
         model.openArchive(url: f.files.archive)
         #expect(model.isOpeningArchive && model.place?.url.lastPathComponent == "A")
@@ -242,11 +248,12 @@ struct TabFlowTests {
     }
 
     @Test("Windows that the system joins as tabs keep their own sessions (\"Prefer tabs\" set to \"Always\")")
-    func joinedBySystem() throws {
+    func joinedBySystem() async throws {
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let c = f.coordinator
         c.open([f.files.a, f.files.b])
+        #expect(await f.shown())
         #expect(NSWindow.allowsAutomaticWindowTabbing)
         #expect(c.controllers.allSatisfy { $0.window.tabbingMode == .automatic && $0.window.tabbingIdentifier == ViewerWindowController.tabbingIdentifier })
         let (a, b) = (c.controllers[0], c.controllers[1])
