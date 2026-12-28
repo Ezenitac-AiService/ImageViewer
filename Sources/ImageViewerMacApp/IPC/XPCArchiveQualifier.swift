@@ -19,16 +19,8 @@ public struct XPCArchiveQualifier: ArchiveQualifying {
             )
             if index.entries.isEmpty { return .empty }
             return index.hasEncryptedEntries ? .encrypted : .hasImages
-        } catch let error as ViewerError {
-            switch error {
-            case .helperCrashed, .helperTimedOut, .helperUnavailable:
-                return .transientFailure
-            default:
-                // The helper reports empty and corrupt archives alike; neither qualifies (Q8).
-                return .corrupt
-            }
         } catch {
-            return .corrupt
+            return archiveErrorMessageKey(for: error) == "error.placeUnread" ? .transientFailure : .corrupt
         }
     }
 }

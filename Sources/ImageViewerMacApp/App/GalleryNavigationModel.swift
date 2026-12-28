@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ImageViewerCore
+import Synchronization
 
 /// Why a container was opened; every origin except `.history` and `.restore` records history (contract C2).
 public enum NavigationOrigin: Equatable, Sendable {
@@ -78,6 +79,8 @@ public final class GalleryNavigationModel: ObservableObject {
     /// does later gives them up (`019` T170).
     private var looks: [UUID: Look] = [:]
     var isLooking: Bool { !looks.isEmpty }
+    /// Ends an active `.search` `PlaceOpening` when a file command calls `giveUpLooks()` (`027` T018).
+    var onGiveUpSearch: (@MainActor () -> Void)?
     private var noticeClearTask: Task<Void, Never>?
     /// Speaks with VoiceOver. Every announcement of the window goes through this, so that tests hear it.
     var announce: @MainActor (String, AccessibilityAnnouncer.Priority) -> Void = { AccessibilityAnnouncer.announce($0, priority: $1) }
@@ -114,8 +117,10 @@ public final class GalleryNavigationModel: ObservableObject {
     /// Returns whether one of them would have led to another location.
     @discardableResult
     func giveUpLooks() -> Bool {
-        defer { looks = [:] }
-        return looks.values.contains(where: \.leadsThere)
+        let hadLeading = looks.values.contains(where: \.leadsThere)
+        looks = [:]
+        onGiveUpSearch?()
+        return hadLeading
     }
 
     func clearNotice() {
@@ -370,10 +375,62 @@ extension MacViewerModel {
         if let current = currentContainer, history.current?.location == current {
             history.updateCurrent(scrollAnchorID: session.currentEntry?.id, selectedItemID: session.currentEntry?.id)
         }
-        let isValid: (HistoryEntry) -> Bool = { entry in
-            entry.location.isInside(root: root) && FileManager.default.fileExists(atPath: entry.location.url.path)
+        let step = forward ? 1 : -1
+        var indices: [Int] = []
+        var idx = history.cursor + step
+        while history.entries.indices.contains(idx) {
+            if history.entries[idx].location.isInside(root: root) {
+                indices.append(idx)
+            }
+            idx += step
         }
-        let target = forward ? history.forward(isValid: isValid) : history.back(isValid: isValid)
+        guard !indices.isEmpty else { return }
+
+        let firstCandidate = history.entries[indices[0]]
+        guard let (openingID, cancellation) = beginSearchOpening(url: firstCandidate.location.url) else { return }
+        let reader = context.placeReader
+        let bookmark = await Self.makeSearchBookmark(for: root, reader: reader)
+        guard !cancellation.isCancelled, archiveOpening?.id == openingID else { return }
+        guard let bookmark else {
+            endSearchOpening(id: openingID)
+            diagnostic = .key("error.placeUnread", name: firstCandidate.location.displayName)
+            return
+        }
+
+        var chosenIndex: Int?
+        var unreadableName: String?
+        for candidateIndex in indices {
+            let entry = history.entries[candidateIndex]
+            let checkResult = await Self.checkHistoryEntry(
+                url: entry.location.url,
+                bookmark: bookmark,
+                reader: reader,
+                cancellation: cancellation
+            )
+            guard !cancellation.isCancelled, archiveOpening?.id == openingID else { return }
+            switch checkResult {
+            case .exists:
+                chosenIndex = candidateIndex
+            case .missing:
+                continue
+            case .unreadable:
+                unreadableName = entry.location.displayName
+            }
+            if chosenIndex != nil || unreadableName != nil { break }
+        }
+
+        guard archiveOpening?.id == openingID else { return }
+        endSearchOpening(id: openingID)
+        guard let chosenIndex else {
+            if let unreadableName {
+                diagnostic = .key("error.placeUnread", name: unreadableName)
+            }
+            return
+        }
+        let chosenEntry = history.entries[chosenIndex]
+        let target = forward
+            ? history.forward(isValid: { $0 == chosenEntry })
+            : history.back(isValid: { $0 == chosenEntry })
         guard let target else { return }
         await openContainer(target.location, origin: .history, selectedItemID: target.selectedItemID, restoreTo: leaving, history: history)
     }
@@ -385,22 +442,114 @@ extension MacViewerModel {
         gallery.arbiter.disarm()
         defer { askForWaitingPassword() }
         let found = await look(command, leadsThere: true, from: current, root: root, direction: direction)
-        guard found.isWanted, let target = found.target else { return }
-        await openContainer(target, origin: .jump, landing: .first)
-        sayOpened(target)
+        guard found.isWanted else { return }
+        switch found.result {
+        case .found(let target):
+            await openContainer(target, origin: .jump, landing: .first)
+            sayOpened(target)
+        case .unreadable(let name):
+            diagnostic = .key("error.placeUnread", name: name)
+        case .none:
+            break
+        }
     }
 
-    /// Finds the next folder or archive. The command is not wanted any more when a prompt, another opening, or a file
-    /// operation came meanwhile, also when it is over by now: the next key must not reach a file that nobody chose, and
-    /// the Undo step of the operation stays (`019` T170).
+    /// Finds the next folder or archive off the main actor and off Swift's cooperative pool (`027` T018).
+    /// When `leadsThere` is `true`, runs as a `PlaceOpening` of kind `.search` with `1 s` notice and `30 s` timeout.
+    /// Hint-only lookups (`leadsThere == false`) show no waiting text.
     private func look(
         _ command: GalleryCommand, leadsThere: Bool, from location: ContainerLocation, root: URL, direction: FolderNavigationDirection
-    ) async -> (target: ContainerLocation?, isWanted: Bool) {
+    ) async -> (result: SiblingSearchResult, isWanted: Bool) {
+        let searchSession: (openingID: UUID, cancellation: SearchCancellation)?
+        if leadsThere {
+            let savedArbiter = gallery.arbiter
+            // Must run before `gallery.beginLook(...)` because `beginPlaceOpening` calls `closeFilePrompts()`
+            // which calls `gallery.giveUpLooks()`.
+            guard let started = beginSearchOpening(url: location.url) else {
+                return (.none, false)
+            }
+            // Keep boundary-confirmation state intact when confirming a pending ←/→ hint.
+            if command == .nextItem || command == .previousItem {
+                gallery.arbiter = savedArbiter
+            }
+            searchSession = started
+        } else {
+            searchSession = nil
+        }
+
         let id = gallery.beginLook(direction, leadsThere: leadsThere, confirmsHint: settings.containerBoundaryBehavior == .confirmThenAdvance)
-        let target = await gallery.navigator.adjacent(
-            from: location, root: root, direction: direction, naturalSortMode: settings.naturalSortMode
-        )
-        return (target, gallery.endLook(id) && ShortcutGate.allows(command, context: shortcutContext))
+        let cancellation = searchSession?.cancellation ?? SearchCancellation()
+        let reader = context.placeReader
+        let readingClass: PlaceReadingClass = leadsThere ? .chosen : .background
+        let bookmark = await Self.makeSearchBookmark(for: root, reader: reader)
+        if cancellation.isCancelled {
+            _ = gallery.endLook(id)
+            return (.none, false)
+        }
+
+        let result: SiblingSearchResult
+        if let bookmark {
+            let listing = PlaceReaderSiblingListing(
+                reader: reader,
+                bookmark: bookmark,
+                readingClass: readingClass,
+                cancellation: cancellation
+            )
+            result = await gallery.navigator.searchAdjacent(
+                from: location,
+                root: root,
+                direction: direction,
+                naturalSortMode: settings.naturalSortMode,
+                listing: listing
+            )
+        } else {
+            let parentName = location.parentFolderURL?.lastPathComponent ?? location.displayName
+            result = .unreadable(name: parentName)
+        }
+
+        let openingStillActive: Bool
+        if let searchSession {
+            openingStillActive = !cancellation.isCancelled && archiveOpening?.id == searchSession.openingID
+            if openingStillActive {
+                endSearchOpening(id: searchSession.openingID)
+            }
+        } else {
+            openingStillActive = true
+        }
+        let stillWanted = gallery.endLook(id) && openingStillActive && ShortcutGate.allows(command, context: shortcutContext)
+        return (result, stillWanted)
+    }
+
+    private func beginSearchOpening(url: URL) -> (openingID: UUID, cancellation: SearchCancellation)? {
+        let clock = MacViewerModel.openingNoticeClock
+        let timeout = MacViewerModel.folderTimeoutDelay
+        guard let openingID = beginPlaceOpening(url: url, kind: .search, clock: clock, delay: MacViewerModel.openingNoticeDelay, timeout: timeout) else {
+            return nil
+        }
+        let cancellation = SearchCancellation()
+        archiveOpening?.cancelWait = { cancellation.cancel() }
+        gallery.onGiveUpSearch = { [weak self] in
+            guard let self, self.archiveOpening?.id == openingID else { return }
+            cancellation.cancel()
+            self.cancelActiveOpening()
+            self.askForWaitingPassword()
+        }
+        Task { @MainActor [weak self] in
+            try? await clock.sleep(timeout)
+            guard let self, let current = self.archiveOpening, current.id == openingID else { return }
+            cancellation.cancel()
+            self.cancelActiveOpening()
+            self.diagnostic = .key("missing.noAnswer", name: current.name)
+            if let tornDownVideoID = current.tornDownVideoID { self.restoreTornDownVideoIfCurrent(tornDownVideoID) }
+            self.askForWaitingPassword()
+        }
+        return (openingID, cancellation)
+    }
+
+    private func endSearchOpening(id: UUID) {
+        guard archiveOpening?.id == id else { return }
+        archiveOpening = nil
+        gallery.onGiveUpSearch = nil
     }
 
     /// Only when the window shows it: an opening can fail, be cancelled, refused, or overtaken (`019` T138).
@@ -452,7 +601,17 @@ extension MacViewerModel {
             guard found.isWanted, BoundaryAdvanceArbiter.isAtBoundary(
                 currentID: session.currentEntry?.id, navigationSet: navigationSet, direction: direction
             ) else { return }
-            target = found.target
+            switch found.result {
+            case .found(let loc):
+                target = loc
+            case .unreadable(let name):
+                if leadsThere {
+                    diagnostic = .key("error.placeUnread", name: name)
+                }
+                return
+            case .none:
+                target = nil
+            }
         }
 
         switch gallery.arbiter.handlePress(direction, isAtBoundary: true, target: target, behavior: behavior) {
@@ -527,5 +686,189 @@ extension MacViewerModel {
         guard gallery.arbiter.isArmed else { return }
         gallery.arbiter.disarm()
         if gallery.notice?.kind == .boundaryHint { gallery.notice = nil }
+    }
+
+    // MARK: - Search helpers (027 T018)
+
+    private enum HistoryCheckOutcome: Sendable {
+        case exists
+        case missing
+        case unreadable
+    }
+
+    private nonisolated static func makeSearchBookmark(for root: URL, reader: PlaceReader) async -> Data? {
+        await withCheckedContinuation { continuation in
+            let access = reader.access
+            let thread = Thread {
+                continuation.resume(returning: try? access.plainBookmark(root))
+            }
+            thread.name = "Search bookmark"
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
+    }
+
+    private nonisolated static func checkHistoryEntry(
+        url: URL,
+        bookmark: Data,
+        reader: PlaceReader,
+        cancellation: SearchCancellation
+    ) async -> HistoryCheckOutcome {
+        if cancellation.isCancelled { return .unreadable }
+        return await withCheckedContinuation { continuation in
+            let resolved = Mutex<Bool>(false)
+            let finish: @Sendable (HistoryCheckOutcome) -> Void = { outcome in
+                let shouldResume = resolved.withLock { done -> Bool in
+                    guard !done else { return false }
+                    done = true
+                    return true
+                }
+                if shouldResume { continuation.resume(returning: outcome) }
+            }
+            cancellation.register { finish(.unreadable) }
+            let access = reader.access
+            let thread = Thread {
+                if cancellation.isCancelled {
+                    finish(.unreadable)
+                    return
+                }
+                access.itemKind(bookmark, url.path) { result in
+                    switch result {
+                    case .success:
+                        finish(.exists)
+                    case .failure(.notFound), .failure(.unsupportedFormat):
+                        finish(.missing)
+                    case .failure:
+                        finish(.unreadable)
+                    }
+                }
+            }
+            thread.name = "History target check"
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
+    }
+}
+
+/// Thread-safe cancellation token shared by a `.search` `PlaceOpening` and its in-flight reader calls (`027` T018).
+private final class SearchCancellation: Sendable {
+    private struct State {
+        var cancelled = false
+        var handlers: [@Sendable () -> Void] = []
+        var waiterIDs: [UInt64] = []
+        var cancelWaiter: (@Sendable (UInt64) -> Void)?
+    }
+
+    private let state = Mutex<State>(State())
+
+    var isCancelled: Bool {
+        state.withLock { $0.cancelled }
+    }
+
+    func register(_ handler: @escaping @Sendable () -> Void) {
+        let callNow = state.withLock { s -> Bool in
+            if s.cancelled { return true }
+            s.handlers.append(handler)
+            return false
+        }
+        if callNow { handler() }
+    }
+
+    func registerWaiter(_ waiterID: UInt64, cancel: @escaping @Sendable (UInt64) -> Void) {
+        let callNow = state.withLock { s -> Bool in
+            if s.cancelled { return true }
+            s.cancelWaiter = cancel
+            s.waiterIDs.append(waiterID)
+            return false
+        }
+        if callNow { cancel(waiterID) }
+    }
+
+    func cancel() {
+        let (handlers, waiterIDs, cancelWaiter) = state.withLock { s -> ([@Sendable () -> Void], [UInt64], (@Sendable (UInt64) -> Void)?) in
+            guard !s.cancelled else { return ([], [], nil) }
+            s.cancelled = true
+            let h = s.handlers
+            let w = s.waiterIDs
+            let c = s.cancelWaiter
+            s.handlers.removeAll()
+            s.waiterIDs.removeAll()
+            s.cancelWaiter = nil
+            return (h, w, c)
+        }
+        if let cancelWaiter {
+            for id in waiterIDs { cancelWaiter(id) }
+        }
+        for handler in handlers { handler() }
+    }
+}
+
+/// `SiblingDirectoryListing` backed by `PlaceReader` so sibling searches never read the disk
+/// on the main actor or Swift's cooperative thread pool (`027` T018).
+private struct PlaceReaderSiblingListing: SiblingDirectoryListing {
+    let reader: PlaceReader
+    let bookmark: Data
+    let readingClass: PlaceReadingClass
+    let cancellation: SearchCancellation
+
+    func listDirectChildren(of folder: URL, sortMode: NaturalSortMode) async throws -> [SiblingChildEntry] {
+        if cancellation.isCancelled { throw PlaceReaderError.cancelled }
+        let result: Result<PlaceReading, PlaceReaderError> = await withCheckedContinuation { continuation in
+            let resolved = Mutex<Bool>(false)
+            let finish: @Sendable (Result<PlaceReading, PlaceReaderError>) -> Void = { outcome in
+                let shouldResume = resolved.withLock { done -> Bool in
+                    guard !done else { return false }
+                    done = true
+                    return true
+                }
+                if shouldResume { continuation.resume(returning: outcome) }
+            }
+            cancellation.register { finish(.failure(.cancelled)) }
+            let waiterID = reader.listFolder(
+                bookmark: bookmark,
+                url: folder,
+                recursive: false,
+                sortMode: sortMode,
+                readingClass: readingClass,
+                accessID: nil
+            ) { outcome in
+                finish(outcome)
+            }
+            let r = reader
+            cancellation.registerWaiter(waiterID) { id in
+                r.cancel(waiterID: id)
+            }
+        }
+
+        let reading = try result.get()
+        var children: [SiblingChildEntry] = []
+        children.reserveCapacity(reading.cards.count + reading.entries.count)
+        for item in reading.cards {
+            let kind: SiblingChildEntry.Kind
+            switch item.kind {
+            case .folder: kind = .folder
+            case .archive: kind = .archive
+            case .image, .video, .unsupported: continue
+            }
+            children.append(SiblingChildEntry(
+                url: reading.url.appendingPathComponent(item.id, isDirectory: kind == .folder),
+                name: item.name,
+                kind: kind
+            ))
+        }
+        for item in reading.entries where !item.id.contains("/") {
+            let kind: SiblingChildEntry.Kind
+            switch item.kind {
+            case .image: kind = .image
+            case .video: kind = .video
+            case .folder, .archive, .unsupported: continue
+            }
+            children.append(SiblingChildEntry(
+                url: reading.url.appendingPathComponent(item.id, isDirectory: false),
+                name: item.name,
+                kind: kind
+            ))
+        }
+        return children
     }
 }
