@@ -2114,6 +2114,7 @@ struct FolderRefreshTests {
         defer { MacViewerModel.openingNoticeClock = previousClock }
 
         let model = await f.session(showing: f.a)
+        await model.decodeTask?.value
         var announcements: [String] = []
         model.gallery.announce = { text, _ in announcements.append(text) }
 
