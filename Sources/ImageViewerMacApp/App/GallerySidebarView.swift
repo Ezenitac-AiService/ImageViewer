@@ -611,17 +611,12 @@ extension MacViewerModel {
     /// Tree click: folders and archive leaves open through `openContainer` (contract C2).
     public func openTreeNode(url: URL, isArchive: Bool) async {
         guard let root = authorizedParentRootURL else { return }
-        let location: ContainerLocation?
-        if let shown = shownPlace {
-            let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.path), isDirectory: false)
-            location = isArchive
-                ? ContainerLocation.canonicalArchive(canonicalURL, canonicalRoot: shown.root)
-                : ContainerLocation.canonicalFolder(canonicalURL, canonicalRoot: shown.root)
-        } else {
-            location = isArchive
-                ? ContainerLocation.archive(url, authorizedRoot: root)
-                : ContainerLocation.folder(url, authorizedRoot: root)
-        }
+        let canonicalRoot = shownPlace?.root
+            ?? URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(root.path), isDirectory: false)
+        let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.path), isDirectory: false)
+        let location = isArchive
+            ? ContainerLocation.canonicalArchive(canonicalURL, canonicalRoot: canonicalRoot)
+            : ContainerLocation.canonicalFolder(canonicalURL, canonicalRoot: canonicalRoot)
         guard let location else { return }
         await openContainer(location, origin: .user)
     }

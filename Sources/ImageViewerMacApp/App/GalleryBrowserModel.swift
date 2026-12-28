@@ -90,15 +90,10 @@ extension MacViewerModel {
         switch item.kind {
         case .folder:
             if let root = authorizedParentRootURL {
-                let location: ContainerLocation?
-                if let shown = shownPlace {
-                    let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(item.url.path), isDirectory: true)
-                    location = ContainerLocation.canonicalFolder(canonicalURL, canonicalRoot: shown.root)
-                        ?? ContainerLocation.folder(item.url, authorizedRoot: root)
-                } else {
-                    location = ContainerLocation.folder(item.url, authorizedRoot: root)
-                }
-                if let location {
+                let canonicalRoot = shownPlace?.root
+                    ?? URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(root.path), isDirectory: true)
+                let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(item.url.path), isDirectory: true)
+                if let location = ContainerLocation.canonicalFolder(canonicalURL, canonicalRoot: canonicalRoot) {
                     await openContainer(location, origin: .user)
                     return
                 }
@@ -106,15 +101,10 @@ extension MacViewerModel {
             openFolder(url: item.url, persistBookmark: false, acquireSecurityScope: false)
         case .archive:
             if let root = authorizedParentRootURL {
-                let location: ContainerLocation?
-                if let shown = shownPlace {
-                    let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(item.url.path), isDirectory: false)
-                    location = ContainerLocation.canonicalArchive(canonicalURL, canonicalRoot: shown.root)
-                        ?? ContainerLocation.archive(item.url, authorizedRoot: root)
-                } else {
-                    location = ContainerLocation.archive(item.url, authorizedRoot: root)
-                }
-                if let location {
+                let canonicalRoot = shownPlace?.root
+                    ?? URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(root.path), isDirectory: true)
+                let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(item.url.path), isDirectory: false)
+                if let location = ContainerLocation.canonicalArchive(canonicalURL, canonicalRoot: canonicalRoot) {
                     await openContainer(location, origin: .user)
                     return
                 }
