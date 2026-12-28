@@ -16,6 +16,7 @@ struct TabInputTests {
     private func browser(_ f: WindowFixture) async throws -> ViewerWindowController {
         f.coordinator.open([f.files.a])
         let controller = try #require(f.coordinator.controllers.first)
+        _ = await controller.model.folderOpeningTask?.value
         controller.model.viewMode = .browser
         await controller.model.scanCoordinator.waitUntilIdle()
         return controller

@@ -12,7 +12,7 @@ final class WindowFixture {
     let delegate = ImageViewerAppDelegate()
 
     init(organizer: FileOrganizing = SystemFileOrganizer(), trash: TrashFileOperator? = nil, allowsTabs: Bool = true,
-         locations: LocationAccess = LocationAccess(), makeWindow: @escaping @MainActor () -> NSWindow = { OffscreenWindow() }) throws {
+         locations: LocationAccess = .direct, makeWindow: @escaping @MainActor () -> NSWindow = { OffscreenWindow() }) throws {
         let files = try SessionFixture.build(locations: locations)
         self.files = files
         coordinator = WindowCoordinator(
@@ -48,7 +48,7 @@ final class WindowFixture {
 
     /// Waits until the front tab of each window shows its location: it opens once that location has answered (T114).
     func shown() async -> Bool {
-        await waitUntil { self.coordinator.sessions.allSatisfy { $0.isTabHidden || $0.madeFor == nil } }
+        await waitUntil { self.coordinator.sessions.allSatisfy { $0.isTabHidden || ($0.madeFor == nil && $0.archiveOpening == nil) } }
     }
 
     /// `⌘⇧T`, until the answer of the location is there.
