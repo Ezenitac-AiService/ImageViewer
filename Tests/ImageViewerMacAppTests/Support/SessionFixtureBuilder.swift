@@ -96,4 +96,20 @@ extension MacViewerModel {
 
     var entryNames: [String] { session.entries.map(\.url.lastPathComponent) }
     func items(_ names: String...) -> [BrowserItem] { browserItems.filter { names.contains($0.name) } }
+
+    /// Awaits completion of any in-flight `videoController` check (`027` T026/T027).
+    /// Returns `true` when the player is created within `timeout`, `false` otherwise.
+    @discardableResult
+    func waitForVideoPlayer(timeout: Duration = .seconds(5)) async -> Bool {
+        await waitUntil(timeout: timeout) {
+            !self.videoController.isChecking && (self.videoController.player != nil || self.videoController.lastError != nil)
+        }
+        return videoController.player != nil
+    }
+
+    /// Awaits completion of an in-flight `videoController` check regardless of whether it succeeds or fails.
+    @discardableResult
+    func waitForVideoCheck(timeout: Duration = .seconds(5)) async -> Bool {
+        await waitUntil(timeout: timeout) { !self.videoController.isChecking }
+    }
 }

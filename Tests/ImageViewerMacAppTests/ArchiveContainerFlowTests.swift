@@ -597,6 +597,7 @@ struct ArchiveContainerFlowTests {
         _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
         let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
         model.selectEntry(at: videoIndex)
+        _ = await model.waitForVideoPlayer()
         #expect(model.session.currentEntry?.mediaKind == .video)
         #expect(model.videoController.player != nil)
 
@@ -605,6 +606,7 @@ struct ArchiveContainerFlowTests {
         #expect(model.videoController.player == nil)
 
         model.cancelRename()
+        _ = await model.waitForVideoPlayer()
         #expect(!model.isRenamePresented)
         #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
         #expect(model.videoController.player != nil)
@@ -621,6 +623,7 @@ struct ArchiveContainerFlowTests {
         _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
         model.selectEntry(at: videoIndex)
+        _ = await model.waitForVideoPlayer()
         let originalPlayer = try #require(model.videoController.player)
 
         let archiveB = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
@@ -648,6 +651,7 @@ struct ArchiveContainerFlowTests {
         _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
         model.selectEntry(at: videoIndex)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.player != nil)
 
         model.requestRename()
@@ -658,6 +662,7 @@ struct ArchiveContainerFlowTests {
         let opened = await model.openFolderAndWait(url: missingFolder, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         #expect(!opened)
         #expect(!model.isRenamePresented)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
         #expect(model.videoController.player != nil)
         #expect(model.diagnosticMessage == String(format: model.localized("missing.notFound"), missingFolder.lastPathComponent))
@@ -671,6 +676,7 @@ struct ArchiveContainerFlowTests {
         _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
         model.selectEntry(at: videoIndex)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.player != nil)
 
         model.requestRename()
@@ -681,6 +687,7 @@ struct ArchiveContainerFlowTests {
         gate.open()
         await model.openContainer(archiveB, origin: .user)
         #expect(!model.isRenamePresented)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
         #expect(model.videoController.player != nil)
         #expect(model.diagnosticMessage == model.localized("error.archiveCorrupt"))
@@ -700,6 +707,7 @@ struct ArchiveContainerFlowTests {
         #expect(await waitUntil { gate.waitingCount == 1 })
         model.selectEntry(at: index == 0 ? 1 : 0)
         model.selectEntry(at: index)
+        _ = await model.waitForVideoPlayer()
         if model.videoController.isPlaying { model.videoController.togglePlayPause() }
         let player = try #require(model.videoController.player)
         model.cancelArchiveOpening()
@@ -732,6 +740,7 @@ struct ArchiveContainerFlowTests {
         }
         let message = model.diagnosticMessage
         #expect(message != nil && trash.trashedNames.isEmpty)
+        _ = await model.waitForVideoPlayer()
         #expect(model.session.currentEntry?.id == "clip.mp4" && model.videoController.player != nil)
         model.cancelArchiveOpening()
         gate.open()
@@ -772,6 +781,8 @@ struct ArchiveContainerFlowTests {
             #expect(!(await model.openFolderAndWait(url: tree.parent.appendingPathComponent("none"), persistBookmark: false, acquireSecurityScope: false,
                                                     authorizedParentRoot: tree.parent)))
         }
+        #expect(!model.isOpeningArchive)
+        _ = await model.waitForVideoPlayer()
         #expect(!model.isOpeningArchive && model.videoController.player != nil)
         gate.open()
         await opening?.value
@@ -786,6 +797,7 @@ struct ArchiveContainerFlowTests {
         _ = await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false, authorizedParentRoot: tree.parent)
         let videoIndex = try #require(model.session.entries.firstIndex { $0.id == "clip.mp4" })
         model.selectEntry(at: videoIndex)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.player != nil)
 
         // 1. Cancel slow archive open
@@ -800,6 +812,7 @@ struct ArchiveContainerFlowTests {
         gate.open()
         await opening.value
         #expect(!model.isRenamePresented)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
         #expect(model.videoController.player != nil)
 
@@ -813,6 +826,7 @@ struct ArchiveContainerFlowTests {
         #expect(model.isArchivePasswordPresented)
         await model.cancelArchivePasswordAndRestore()
         #expect(!model.isArchivePasswordPresented)
+        _ = await model.waitForVideoPlayer()
         #expect(model.videoController.activeURL?.lastPathComponent == videoURL.lastPathComponent)
         #expect(model.videoController.player != nil)
     }

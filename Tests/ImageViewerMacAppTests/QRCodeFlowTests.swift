@@ -468,10 +468,12 @@ struct QRCodeFlowTests {
         let model = f.session()
         model.settings.videoAutoplayEnabled = true
         model.openSingleVideo(url: clip)
+        _ = await model.waitForVideoPlayer()
         try #require(model.videoController.isPlaying)
         if hasPrompt { model.requestRename() }
         model.hideTab()
         model.showTab()
+        _ = await model.waitForVideoPlayer()
         #expect(model.hasOpenPrompt == hasPrompt && model.videoController.player != nil && model.videoController.isPlaying == !hasPrompt)
     }
 
@@ -484,6 +486,7 @@ struct QRCodeFlowTests {
         model.settings.videoAutoplayEnabled = true
         model.viewMode = .singleImage
         model.selectEntry(at: 0)
+        _ = await model.waitForVideoPlayer()
         try #require(model.session.currentEntry?.mediaKind == .video && model.videoController.isPlaying)
         let player = try #require(model.videoController.player)
         #expect(await waitUntil { player.currentItem?.status == .readyToPlay && player.rate > 0 })  // only then it has a position
@@ -492,6 +495,7 @@ struct QRCodeFlowTests {
         #expect(model.videoController.isPlaying)
         model.hideTab()
         model.showTab()
+        _ = await model.waitForVideoPlayer()
         #expect(model.hasOpenPrompt == hasPrompt && model.videoController.player != nil && model.videoController.isPlaying == !hasPrompt)
     }
 

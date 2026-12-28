@@ -167,14 +167,14 @@ struct HiddenTabTests {
         let clip = try await GalleryFixtureBuilder.writeClip("a.mp4", in: f.a, frames: 240)
         let model = f.session()
         model.openSingleVideo(url: clip)
-        let first = try #require(model.videoController.player)
+        let first = try #require(await model.waitForVideoPlayer() ? model.videoController.player : nil)
         #expect(await waitUntil { first.currentItem?.status == .readyToPlay })
         await first.seek(to: CMTime(seconds: 3, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         if !isPlaying { model.videoController.togglePlayPause() }
         model.hideTab()
         #expect(model.videoController.player == nil && first.rate == 0)
         model.showTab()
-        let second = try #require(model.videoController.player)
+        let second = try #require(await model.waitForVideoPlayer() ? model.videoController.player : nil)
         #expect(second !== first && model.videoController.isPlaying == isPlaying)
         #expect(await waitUntil { (second.currentItem?.currentTime().seconds ?? 0) >= 2.9 })
         if isPlaying { #expect(await waitUntil { second.rate > 0 }) } else { #expect(second.rate == 0) }
