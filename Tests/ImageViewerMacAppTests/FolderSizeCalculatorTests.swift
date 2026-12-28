@@ -9,7 +9,8 @@ struct FolderSizeCalculatorTests {
     func exactSum() async throws {
         let tree = try SelectionFixtureBuilder.build()
         defer { tree.cleanUp() }
-        let result = try await FolderSizeCalculator.sum([tree.nested], root: tree.folder)
+        let reader = PlaceReader(access: .direct)
+        let result = try await FolderSizeCalculator.sum([tree.nested], root: tree.folder, using: reader, bookmark: nil)
         #expect(result.bytes == tree.nestedBytes)
         #expect(!result.isPartial)
     }

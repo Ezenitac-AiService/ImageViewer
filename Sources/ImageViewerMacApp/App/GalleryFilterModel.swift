@@ -111,6 +111,7 @@ extension MacViewerModel {
     /// Concurrent settings changes made while lookups run are preserved.
     public func addFolderToFavoritesAsync(_ folder: URL, timeout: Duration = .seconds(2)) async {
         let access = context.locations.access
+        let readerAccess = context.placeReader.access
         let existingFavorites = settings.favoriteFolders
         let preCreatedBookmark: Data? = {
             if let current = currentFolderURL,
@@ -130,21 +131,29 @@ extension MacViewerModel {
 
         let prepared: Result<(canonicalPath: String, displayName: String, bookmark: Data), FavoritesError> =
             await Self.runOnDedicatedThread(name: "Favorite add", timeout: timeout) {
-                let canonical = access.canonicalize(folder)
-                guard access.state(canonical, .folder) == .available else {
-                    return .failure(.notAFolder)
-                }
+                let normalizedURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(folder.path), isDirectory: true)
                 let bookmark: Data
                 if let preCreatedBookmark {
                     bookmark = preCreatedBookmark
                 } else {
                     do {
-                        bookmark = try access.bookmark(canonical)
+                        bookmark = try access.bookmark(normalizedURL)
                     } catch {
                         return .failure(.notAFolder)
                     }
                 }
-                return .success((canonical.path, canonical.lastPathComponent, bookmark))
+                switch Self.queryItemKind(bookmark: bookmark, path: normalizedURL.path, access: readerAccess) {
+                case .success(let info):
+                    guard info.kind == .folder else { return .failure(.notAFolder) }
+                    return .success((info.canonicalPath, URL(fileURLWithPath: info.canonicalPath).lastPathComponent, bookmark))
+                case .failure(.bookmarkUnresolvable):
+                    guard access.state(normalizedURL, .folder) == .available else {
+                        return .failure(.notAFolder)
+                    }
+                    return .success((normalizedURL.path, normalizedURL.lastPathComponent, bookmark))
+                case .failure:
+                    return .failure(.notAFolder)
+                }
             } ?? .failure(.notAFolder)
 
         switch prepared {
@@ -341,16 +350,26 @@ extension MacViewerModel {
             return
         }
         let access = context.locations.access
+        let readerAccess = context.placeReader.access
         let prepared: Result<(displayName: String, bookmark: Data), FavoritesError> =
             await Self.runOnDedicatedThread(name: "Favorite reauthorize", timeout: timeout) {
-                let canonical = access.canonicalize(folder)
-                guard access.state(canonical, .folder) == .available else {
+                let normalizedURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(folder.path), isDirectory: true)
+                let bookmark: Data
+                do {
+                    bookmark = try access.bookmark(normalizedURL)
+                } catch {
                     return .failure(.notAFolder)
                 }
-                do {
-                    let bookmark = try access.bookmark(canonical)
-                    return .success((canonical.lastPathComponent, bookmark))
-                } catch {
+                switch Self.queryItemKind(bookmark: bookmark, path: normalizedURL.path, access: readerAccess) {
+                case .success(let info):
+                    guard info.kind == .folder else { return .failure(.notAFolder) }
+                    return .success((URL(fileURLWithPath: info.canonicalPath).lastPathComponent, bookmark))
+                case .failure(.bookmarkUnresolvable):
+                    guard access.state(normalizedURL, .folder) == .available else {
+                        return .failure(.notAFolder)
+                    }
+                    return .success((normalizedURL.lastPathComponent, bookmark))
+                case .failure:
                     return .failure(.notAFolder)
                 }
             } ?? .failure(.notAFolder)
@@ -396,7 +415,7 @@ extension MacViewerModel {
                         guard let resolved = try? access.resolveFavorite(favorite.bookmark, false) else {
                             return nil
                         }
-                        return access.canonicalize(resolved.url).path
+                        return ContainerLocation.normalizeCanonicalPath(resolved.url.path)
                     } ?? nil
                 }
             }
@@ -406,6 +425,21 @@ extension MacViewerModel {
             }
             return paths
         }
+    }
+
+    private nonisolated static func queryItemKind(
+        bookmark: Data,
+        path: String,
+        access: LocationAccess
+    ) -> Result<(kind: DiskItemKind, canonicalPath: String, canonicalRoot: String), DiskReadingError> {
+        let done = DispatchSemaphore(value: 0)
+        let box = Mutex<Result<(kind: DiskItemKind, canonicalPath: String, canonicalRoot: String), DiskReadingError>?>(nil)
+        access.itemKind(bookmark, path) { result in
+            box.withLock { $0 = result }
+            done.signal()
+        }
+        done.wait()
+        return box.withLock { $0 } ?? .failure(.readFailed)
     }
 
     private static func runOnDedicatedThread<T: Sendable>(
