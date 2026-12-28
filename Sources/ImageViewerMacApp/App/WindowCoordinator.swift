@@ -40,7 +40,7 @@ func lookUpExternalItems(
             }
             guard let (idx, url) = next else { break }
 
-            let thread = Thread {
+            PlaceAccess.runBookmarkWork {
                 let complete: @Sendable (ExternalItemLookup) -> Void = { lookup in
                     let cont: CheckedContinuation<[ExternalItemLookup], Never>? = state.withLock { s in
                         s.results[idx] = lookup
@@ -82,9 +82,6 @@ func lookUpExternalItems(
                     }
                 }
             }
-            thread.name = "ExternalItemLookup"
-            thread.qualityOfService = .userInitiated
-            thread.start()
         }
     }
 
