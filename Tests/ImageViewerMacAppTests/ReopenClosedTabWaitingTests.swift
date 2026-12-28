@@ -100,6 +100,8 @@ struct ReopenClosedTabWaitingTests {
         #expect(c.closedTabs.records.map(\.url.lastPathComponent) == ["B", "nested"])
 
         // Silence B and press ⌘⇧T twice so the second press waits behind B.
+        // Let in-flight async lookup from opening/closing `nested` and `B` finish before snapshotting `looksBefore`.
+        try await Task.sleep(for: .milliseconds(150))
         volume.silence(["B"])
         let looksBefore = volume.looks(at: "nested")
         c.reopenClosedTab()

@@ -169,17 +169,84 @@ struct RecognitionFlowTests {
         }
     }
 
+    private final class RecognitionEndTracker: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _endRecognitionsCount = 0
+        private var _endCount = 0
+        var endRecognitionsCount: Int { lock.withLock { _endRecognitionsCount } }
+        var endCount: Int { lock.withLock { _endCount } }
+        func recordEndRecognitions() { lock.withLock { _endRecognitionsCount += 1 } }
+        func recordEnd() { lock.withLock { _endCount += 1 } }
+    }
+
+    private final class TrackingRecognitionTransport: DecoderXPCTransport, @unchecked Sendable {
+        private let base: RecognitionFlowTransport
+        private let tracker: RecognitionEndTracker
+
+        init(base: RecognitionFlowTransport, tracker: RecognitionEndTracker) {
+            self.base = base
+            self.tracker = tracker
+        }
+
+        func recognizeText(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognitionReply {
+            try await base.recognizeText(generationID: generationID, fileHandle: fileHandle, source: source, limits: limits)
+        }
+        func readCodes(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognizedCodesReply {
+            try await base.readCodes(generationID: generationID, fileHandle: fileHandle, source: source, limits: limits)
+        }
+        func endRecognitions() async {
+            tracker.recordEndRecognitions()
+            await base.endRecognitions()
+        }
+        func invalidate() async { await base.invalidate() }
+        func end() async {
+            tracker.recordEnd()
+            await base.end()
+        }
+        func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+            try await base.decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, limits: limits)
+        }
+        func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+            try await base.decodeArchiveEntry(generationID: generationID, fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData, frameIndex: frameIndex, limits: limits)
+        }
+        func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+            try await base.decodeThumbnail(generationID: generationID, fileHandle: fileHandle, maxPixelSize: maxPixelSize, limits: limits)
+        }
+        func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+            try await base.decodeArchiveThumbnail(generationID: generationID, fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData, maxPixelSize: maxPixelSize, limits: limits)
+        }
+        func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata {
+            try await base.inspectMetadata(generationID: generationID, fileHandle: fileHandle, limits: limits)
+        }
+        func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult {
+            try await base.indexArchive(generationID: generationID, fileHandle: fileHandle, maxEntries: maxEntries, sortMode: sortMode)
+        }
+    }
+
     @Test("A running recognition stops when the image is left, and its late answer never appears", arguments: Ending.allCases)
     func leavingWhileRunning(ending: Ending) async throws {
         let f = try SessionFixture.build()
         defer { f.cleanUp() }
-        let model = await showing(f)
+        let tracker = RecognitionEndTracker()
+        let desk = self.desk
+        let model = MacViewerModel(
+            context: f.context,
+            isolatedDecoderClient: IsolatedDecoderClient {
+                TrackingRecognitionTransport(base: RecognitionFlowTransport(desk: desk), tracker: tracker)
+            },
+            trashOperator: f.trash,
+            clipboardPresenter: clipboard
+        )
+        _ = await model.openFolderAndWait(url: f.a, persistBookmark: false, acquireSecurityScope: false)
+        #expect(await waitUntil { model.currentSurface != nil })
         await start(model)
         let late = desk.questions[0]
         try await end(model, ending, f)
         #expect(model.recognition == .idle && model.recognitionNotice == nil)
-        #expect(await waitUntil { desk.closed == 1 }, "its connection is closed")
+        #expect(await waitUntil { tracker.endRecognitionsCount == 1 }, "endRecognitions is sent when leaving")
+        #expect(tracker.endCount == 0, "its connection stays open until the helper returns")
         late.answer(.success(.sample("too late")))
+        #expect(await waitUntil { tracker.endCount == 1 }, "its connection is closed after returning")
         try await Task.sleep(for: .milliseconds(40))
         #expect(model.recognition == .idle && model.gallery.notice?.kind != .recognition)
         #expect(!model.endRecognition(), "Esc has nothing to end any more")
