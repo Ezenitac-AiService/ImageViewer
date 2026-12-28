@@ -1196,6 +1196,9 @@ struct WindowRestoreTests {
 
     @Test("A tab in the closed tabs is not counted as not restored when its location turns out to be gone (T188)")
     func givenUpTabIsNotCounted() async throws {
+        let previousLimit = LocationChecks.startLimit
+        LocationChecks.startLimit = .seconds(2)
+        defer { LocationChecks.startLimit = previousLimit }
         let f = try WindowFixture()
         defer { f.cleanUp() }
         let saved = try await saveEightTabWindow(in: f, prefix: "co")

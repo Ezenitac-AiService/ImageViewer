@@ -2,6 +2,7 @@ import Foundation
 import IOSurface
 import ImageViewerCore
 import Synchronization
+import os
 
 /// Narrow transport abstraction enabling deterministic fault-injection testing of
 /// `IsolatedDecoderClient` without mocking owned domain logic (`Constitution IV`).
@@ -1732,16 +1733,15 @@ public actor IsolatedDecoderClient {
             }
         }
 
+        let box = OSAllocatedUnfairLock<Result<OpenedFile, Error>?>(initialState: nil)
         let opened: OpenedFile = try await withCheckedThrowingContinuation { continuation in
             reader.openFile(bookmark: bookmark, url: url, readingClass: self.readingClass) { result in
-                switch result {
-                case .success(let file):
-                    continuation.resume(returning: file)
-                case .failure(let error):
-                    continuation.resume(throwing: Self.mapReaderError(error))
-                }
+                let mapped: Result<OpenedFile, Error> = result.mapError(Self.mapReaderError)
+                box.withLock { $0 = mapped }
+                continuation.resume(with: mapped)
             }
         }
+        _ = box.withLock { $0 }
         return OpenedInput(opened: opened, rawHandle: nil, diskSnapshot: opened.snapshot, fileSnapshot: FileSnapshot(of: opened.handle))
     }
 

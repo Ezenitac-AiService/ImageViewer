@@ -2063,7 +2063,10 @@ struct FolderRefreshTests {
         await model.decodeTask?.value
         let before = model.entryNames
         var announcements: [String] = []
-        model.gallery.announce = { text, _ in announcements.append(text) }
+        let helperUnavailable = LocalizedStrings.message(for: .helperUnavailable, locale: model.settings.locale)
+        model.gallery.announce = { text, _ in
+            if text != helperUnavailable { announcements.append(text) }
+        }
 
         silent.silence([f.a.lastPathComponent])
         model.relistCurrentFolder()

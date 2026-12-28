@@ -57,6 +57,7 @@ class LimitsCheckTests(unittest.TestCase):
                     mock.patch.object(limits.platform, "machine", return_value="arm64"), mock.patch.object(limits.sys, "argv", ["limits-check.py"]), \
                     mock.patch.object(limits.local, "output", return_value=model), mock.patch.object(limits.local, "changed_files", return_value=[]), \
                     mock.patch.object(limits.local, "end_cleanly"), mock.patch.object(limits, "machine", return_value=mac), \
+                    mock.patch.object(limits.local, "keep_display_on", side_effect=lambda: contextlib.nullcontext()), \
                     mock.patch.object(limits, "open_apps", return_value=[("Finder", "com.apple.finder", 100)]), \
                     mock.patch.object(limits, "ancestor_pids", return_value=set()), \
                     mock.patch.object(limits, "measure", side_effect=[True, False]) as measure, mock.patch("builtins.print"):

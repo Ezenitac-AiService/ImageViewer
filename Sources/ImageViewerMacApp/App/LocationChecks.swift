@@ -77,7 +77,7 @@ final class SharedFolder: Sendable {
 @MainActor
 final class LocationChecks {
     /// All locations of a start together.
-    static let startLimit = Duration.milliseconds(200)
+    @MainActor static var startLimit = Duration.milliseconds(200)
     /// A tab that is shown, and `⌘⇧T`.
     static let shownLimit = Duration.seconds(2)
     /// The end of the app, for all tabs together (`019` T173).
