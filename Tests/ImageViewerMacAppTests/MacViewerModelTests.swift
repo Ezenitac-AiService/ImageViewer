@@ -43,7 +43,7 @@ struct MacViewerModelTests {
 
     @Test("Rotation and zoom reset to defaults on image switch")
     @MainActor
-    func rotationAndZoomResetOnSwitch() throws {
+    func rotationAndZoomResetOnSwitch() async throws {
         let (dir, settingsURL) = makeTempSettings()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -52,8 +52,8 @@ struct MacViewerModelTests {
         try pngHeader.write(to: dir.appendingPathComponent("a.png"))
         try pngHeader.write(to: dir.appendingPathComponent("b.png"))
 
-        let model = MacViewerModel(settingsStore: SettingsStore(fileURL: settingsURL))
-        model.openFolder(url: dir, persistBookmark: false)
+        let model = MacViewerModel(context: ViewerAppContext(settingsStore: SettingsStore(fileURL: settingsURL), locationAccess: .direct))
+        await model.openFolderAndWait(url: dir, persistBookmark: false)
         model.zoomBy(factor: 2.5)
         model.rotateClockwise()
         #expect(model.session.zoomScale > 1.0)

@@ -29,7 +29,7 @@ struct QRCodeFlowTests {
     private func showing(_ f: SessionFixture, _ contents: String...) async -> MacViewerModel {
         let model = MacViewerModel(context: f.context, isolatedDecoderClient: desk.client(), trashOperator: f.trash, clipboardPresenter: clipboard)
         model.addressOpener = opener
-        model.openFolder(url: f.a, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: f.a, persistBookmark: false, acquireSecurityScope: false)
         #expect(await waitUntil { model.currentSurface != nil })
         await read(model, contents)
         return model
@@ -610,6 +610,7 @@ struct QRCodeFlowTests {
         await Prompt.rename.open(in: model)
         model.renameBaseNameInput = "other"
         #expect(model.handleDroppedURLs([f.b]))
+        _ = await model.folderOpeningTask?.value
         await model.scanCoordinator.waitUntilIdle()
         #expect(!model.hasOpenPrompt && model.session.entries.first?.url.deletingLastPathComponent().lastPathComponent == "B")
         #expect(FileManager.default.fileExists(atPath: f.a.appendingPathComponent("img001.png").path))

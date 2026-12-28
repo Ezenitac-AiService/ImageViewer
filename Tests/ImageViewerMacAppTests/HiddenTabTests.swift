@@ -74,7 +74,7 @@ struct HiddenTabTests {
     private func session(_ f: SessionFixture, _ transport: CountingDecodeTransport, showing folder: URL) async -> MacViewerModel {
         let model = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { transport }),
                                    trashOperator: f.trash, clipboardPresenter: RevealRecorder())
-        model.openFolder(url: folder, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: folder, persistBookmark: false, acquireSecurityScope: false)
         await model.scanCoordinator.waitUntilIdle()
         return model
     }

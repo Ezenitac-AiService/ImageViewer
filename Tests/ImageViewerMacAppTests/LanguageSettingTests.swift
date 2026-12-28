@@ -131,7 +131,7 @@ struct LanguageSettingTests {
             model.updateGallerySettings { $0.locale = .ko }
             #expect(model.diagnosticMessage == String(format: ko["group.failedAt"]!, "a1.png", ko["error.organizeCollision"]!))
 
-            model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+            await model.openFolderAndWait(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
             model.addFolderToFavorites(tree.folderA)
             model.addFolderToFavorites(tree.folderA)
             #expect(model.gallery.notice?.text == ko["favorites.error.duplicate"])
@@ -159,7 +159,7 @@ struct LanguageSettingTests {
     @Test("Finder tag names written to files follow macOS, not the app language")
     func finderTagNames() async throws {
         try await withModel { model, tree in
-            model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+            await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
             let system = model.localized("tag.red")
             let file = try #require(model.session.currentEntry?.url)
             for locale in [AppLocale.ko, .en] {
@@ -192,7 +192,7 @@ struct LanguageSettingTests {
         let ko = try table("ko")
         try await withModel { model, tree in
             model.updateGallerySettings { $0.locale = .ko }
-            model.openFolder(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+            await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
             model.newFolderPrompt = NewFolderPromptState(name: "", error: nil, itemIDs: [])
             await model.confirmNewFolder()
             #expect(model.newFolderPrompt?.error == ko["error.organizeInvalidName"])

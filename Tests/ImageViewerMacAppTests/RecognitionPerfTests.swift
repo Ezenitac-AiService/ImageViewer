@@ -18,7 +18,7 @@ struct RecognitionPerfTests {
         let lines = (0..<20).flatMap { _ in [RecognitionFixtureBuilder.korean[1], RecognitionFixtureBuilder.english[0], RecognitionFixtureBuilder.mixed[1]].map { "\($0) \($0)" } }
         try RecognitionFixtureBuilder.write(RecognitionFixtureBuilder.page(lines, size: CGSize(width: 4_000, height: 3_000), fontSize: 34), to: folder.appendingPathComponent("page.png"))
         let model = MacViewerModel(context: f.context, isolatedDecoderClient: RecognitionFlowTransport.Desk(reads: true).client(), trashOperator: f.trash, clipboardPresenter: RevealRecorder())
-        model.openFolder(url: folder, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: folder, persistBookmark: false, acquireSecurityScope: false)
         #expect(await waitUntil { model.currentSurface != nil })
         let overlay = RecognitionOverlayView(frame: CGRect(x: 0, y: 0, width: 1_200, height: 900))
 
