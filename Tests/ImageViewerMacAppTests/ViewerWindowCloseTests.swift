@@ -15,10 +15,11 @@ struct ViewerWindowCloseTests {
 
     @Test("The app's own window: the close button and Close Window close all its tabs, Close closes one (T188)",
           arguments: CloseAction.allCases, [1, 3])
-    func appWindowCloses(action: CloseAction, tabs: Int) throws {
+    func appWindowCloses(action: CloseAction, tabs: Int) async throws {
         let f = try WindowFixture(makeWindow: WindowFixture.appWindow)
         defer { f.cleanUp() }
         f.coordinator.open([f.files.a])
+        #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.first)
         for _ in 1..<tabs { f.coordinator.openBackgroundTab(try #require(host.model.place), behind: host) }
         #expect(f.coordinator.controllers.count == tabs && f.coordinator.tabGroups.count == 1)
@@ -43,6 +44,7 @@ struct ViewerWindowCloseTests {
         for folder in folders { try GalleryFixtureBuilder.writeImage("x.png", in: folder) }
         f.coordinator.open([f.files.a])
         f.coordinator.open([folders[0]])
+        #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.last)
         for folder in folders.dropFirst().reversed() {
             f.coordinator.openBackgroundTab(.init(url: folder, kind: .folder, currentItemID: nil, viewMode: .singleImage, grant: nil), behind: host)
@@ -62,6 +64,7 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.a])
+        #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.first)
         for _ in 0..<2 { f.coordinator.openBackgroundTab(try #require(host.model.place), behind: host) }
         let items = host.model.browserItems.filter { $0.entry != nil }
@@ -81,6 +84,7 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.a])
+        #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.first)
         // Stands for a waiting tab, which would come when only this tab closes.
         var tabCloses = 0
@@ -105,6 +109,7 @@ struct ViewerWindowCloseTests {
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.b])
         f.coordinator.open([f.files.a])
+        #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.last)
         f.coordinator.openBackgroundTab(try #require(host.model.place), behind: host)
         let items = host.model.browserItems.filter { $0.entry != nil }
@@ -119,7 +124,7 @@ struct ViewerWindowCloseTests {
     }
 
     @Test("A sheet in any tab keeps the whole window open (T188)")
-    func sheetKeepsWholeWindow() throws {
+    func sheetKeepsWholeWindow() async throws {
         final class SheetWindow: ViewerWindow {
             var openSheet: NSWindow?
             override var attachedSheet: NSWindow? { openSheet }
@@ -129,6 +134,7 @@ struct ViewerWindowCloseTests {
         })
         defer { f.cleanUp() }
         f.coordinator.open([f.files.a])
+        #expect(await f.shown())
         let host = try #require(f.coordinator.controllers.first)
         f.coordinator.openBackgroundTab(try #require(host.model.place), behind: host)
         let hidden = try #require(f.coordinator.controllers.last?.window as? SheetWindow)
@@ -161,6 +167,7 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.a, f.files.b])
+        #expect(await f.shown())
         let (first, second) = (f.coordinator.controllers[0], f.coordinator.controllers[1])
         let model = first.model
         let items = model.browserItems.filter { $0.entry != nil }
@@ -191,11 +198,13 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.a])
+        #expect(await f.shown())
         let owner = f.coordinator.controllers[0]
         let items = owner.model.browserItems.filter { $0.entry != nil }
         let batch = Task { await owner.model.copyItems(items, to: dest) }
         #expect(await waitUntil { organizer.hasStarted })
         f.coordinator.open([f.files.b, f.files.nested])
+        #expect(await f.shown())
         let (late, other) = (f.coordinator.controllers[1], f.coordinator.controllers[2])
         #expect(!late.model.canPerform(.trash))
         late.window.performClose(nil)
@@ -221,6 +230,7 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.a])
+        #expect(await f.shown())
         let owner = f.coordinator.controllers[0]
         let items = owner.model.browserItems.filter { $0.entry != nil }
         let batch = Task { await owner.model.copyItems(items, to: dest) }
@@ -241,6 +251,7 @@ struct ViewerWindowCloseTests {
         defer { f.cleanUp() }
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.files.root)
         f.coordinator.open([f.files.a, f.files.b])
+        #expect(await f.shown())
         let owner = f.coordinator.controllers[0].model
         var replies: [Bool] = []
         f.delegate.replyToTerminate = { replies.append($0) }
