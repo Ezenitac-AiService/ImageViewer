@@ -11,6 +11,10 @@ final class SilentVolume: Sendable {
         var unplugged: Set<String> = []
         var looks: [String: Int] = [:]
         var connecting: [Bool] = []
+        var now: Date = Date(timeIntervalSinceReferenceDate: 1_000_000)
+        var releasedCopies: [UInt64] = []
+        var endedAccesses: [UInt64] = []
+        var nextCopyID: UInt64 = 1
     }
 
     private let condition = NSCondition()
@@ -18,6 +22,11 @@ final class SilentVolume: Sendable {
 
     /// The names of the items that are silent. "*" stands for all.
     init(_ silent: Set<String> = []) { state = Mutex(State(silent: silent)) }
+
+    var now: Date { state.withLock { $0.now } }
+    func advance(by seconds: TimeInterval) { state.withLock { $0.now = $0.now.addingTimeInterval(seconds) } }
+    var releasedCopies: [UInt64] { state.withLock { $0.releasedCopies } }
+    var endedAccesses: [UInt64] { state.withLock { $0.endedAccesses } }
 
     func looks(at name: String) -> Int { state.withLock { $0.looks[name] ?? 0 } }
     /// Whether each bookmark so far was allowed to connect its volume.
@@ -38,7 +47,7 @@ final class SilentVolume: Sendable {
     }
 
     var access: LocationAccess {
-        var access = LocationAccess()
+        var access = LocationAccess.direct
         access.folder = { [self] bookmark, connects in
             state.withLock { $0.connecting.append(connects) }
             let name = MacBookmarkStore.expectedURL(of: bookmark)?.lastPathComponent ?? ""
@@ -58,9 +67,55 @@ final class SilentVolume: Sendable {
             look(at: url.lastPathComponent)
             return try MacBookmarkStore().createBookmark(for: url)
         }
+        access.plainBookmark = { [self] url in
+            look(at: url.lastPathComponent)
+            return try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        }
         access.canonicalize = { [self] url in
             look(at: url.lastPathComponent)
             return ContainerLocation.canonicalize(url)
+        }
+        access.itemKind = { [self] bookmark, targetPath, completion in
+            look(at: URL(fileURLWithPath: targetPath, isDirectory: false).lastPathComponent)
+            LocationAccess.direct.itemKind(bookmark, targetPath, completion)
+        }
+        access.listFolder = { [self] bookmark, targetPath, recursive, sortMode, completion in
+            look(at: URL(fileURLWithPath: targetPath, isDirectory: true).lastPathComponent)
+            LocationAccess.direct.listFolder(bookmark, targetPath, recursive, sortMode, completion)
+        }
+        access.openFile = { [self] bookmark, targetPath, completion in
+            look(at: URL(fileURLWithPath: targetPath, isDirectory: false).lastPathComponent)
+            LocationAccess.direct.openFile(bookmark, targetPath) { result in
+                switch result {
+                case .success(let opened):
+                    let copyID = self.state.withLock { s -> UInt64 in
+                        let id = s.nextCopyID
+                        s.nextCopyID += 1
+                        return id
+                    }
+                    completion(.success((opened.handle, opened.snapshot, copyID)))
+                case .failure(let error):
+                    completion(.failure(error))
+                }
+            }
+        }
+        access.releaseFileCopy = { [self] copyID in
+            state.withLock { $0.releasedCopies.append(copyID) }
+        }
+        access.fileState = { [self] bookmark, targetPath, completion in
+            look(at: URL(fileURLWithPath: targetPath, isDirectory: false).lastPathComponent)
+            LocationAccess.direct.fileState(bookmark, targetPath, completion)
+        }
+        access.readLeadingBytes = { [self] bookmark, targetPath, maxBytes, completion in
+            look(at: URL(fileURLWithPath: targetPath, isDirectory: false).lastPathComponent)
+            LocationAccess.direct.readLeadingBytes(bookmark, targetPath, maxBytes, completion)
+        }
+        access.folderSize = { [self] bookmark, targetPath, completion in
+            look(at: URL(fileURLWithPath: targetPath, isDirectory: true).lastPathComponent)
+            LocationAccess.direct.folderSize(bookmark, targetPath, completion)
+        }
+        access.endAccess = { [self] accessID in
+            state.withLock { $0.endedAccesses.append(accessID) }
         }
         return access
     }
