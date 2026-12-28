@@ -1002,9 +1002,17 @@ struct DecoderClientRotationAndBoundsTests {
             bookmarkProvider: { _ in bookmark }
         )
 
-        let first = Task { try await client.decodeThumbnail(url: files[0], generationID: 1) }
+        let entry = ArchiveEntryDescriptor(
+            id: "a.png", displayName: "a.png", localHeaderOffset: 0, compressedSize: 4, uncompressedSize: 4,
+            compressionMethod: 0, generalPurposeFlags: 0, crc32: 0, isEncrypted: false
+        )
+        let first = Task {
+            try await client.decodeArchiveThumbnail(url: files[0], generationID: 1, descriptor: entry, passwordData: nil)
+        }
         #expect(await waitUntil { factory.transports.first?.callIDs.contains(1) == true })
-        let second = Task { try await client.decodeThumbnail(url: files[1], generationID: 2) }
+        let second = Task {
+            try await client.decodeArchiveThumbnail(url: files[1], generationID: 2, descriptor: entry, passwordData: nil)
+        }
         first.cancel()
 
         // Must NOT rotate before timeout despite abandonment + standingDelay.

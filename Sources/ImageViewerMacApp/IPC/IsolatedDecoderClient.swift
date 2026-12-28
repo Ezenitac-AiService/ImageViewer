@@ -611,6 +611,7 @@ public actor IsolatedDecoderClient {
         let isInteractive: Bool
         let isDecodeFrame: Bool
         let isInspectMetadata: Bool
+        let allowsConcurrency: Bool
         let opensByUser: Bool
         let placeKey: String?
         let execute: @Sendable (DecoderXPCTransport, OpenedInput) async throws -> any Sendable
@@ -634,6 +635,7 @@ public actor IsolatedDecoderClient {
             isInteractive: Bool,
             isDecodeFrame: Bool,
             isInspectMetadata: Bool,
+            allowsConcurrency: Bool,
             opensByUser: Bool,
             placeKey: String?,
             input: OpenedInput,
@@ -648,6 +650,7 @@ public actor IsolatedDecoderClient {
             self.isInteractive = isInteractive
             self.isDecodeFrame = isDecodeFrame
             self.isInspectMetadata = isInspectMetadata
+            self.allowsConcurrency = allowsConcurrency
             self.opensByUser = opensByUser
             self.placeKey = placeKey
             self.input = input
@@ -675,14 +678,15 @@ public actor IsolatedDecoderClient {
         let id: UInt64
         let transport: DecoderXPCTransport
         var active: QueuedCall?
-        /// Metadata-only `inspectMetadata` calls may run concurrently on the same slot (`T110`).
-        var activeMetadataCalls: [UInt64: QueuedCall] = [:]
+        /// Calls that may run concurrently on the same slot without blocking behind `active`:
+        /// metadata-only `inspectMetadata` (`T110`) and `decodeThumbnail`.
+        var activeConcurrentCalls: [UInt64: QueuedCall] = [:]
         var waiting: [QueuedCall] = []
         var retired = false
         var hasEndedForRotation = false
         var isInvalidated = false
 
-        var hasActiveCalls: Bool { active != nil || !activeMetadataCalls.isEmpty }
+        var hasActiveCalls: Bool { active != nil || !activeConcurrentCalls.isEmpty }
 
         init(id: UInt64, transport: DecoderXPCTransport) {
             self.id = id
@@ -801,6 +805,7 @@ public actor IsolatedDecoderClient {
             isInteractive: false,
             isDecodeFrame: false,
             isInspectMetadata: true,
+            allowsConcurrency: true,
             opensByUser: false
         ) { transport, input in
             try await transport.inspectMetadata(generationID: generationID, fileHandle: input.handle, limits: limits)
@@ -819,6 +824,7 @@ public actor IsolatedDecoderClient {
             canonicalFile: file,
             isInteractive: false,
             isDecodeFrame: false,
+            allowsConcurrency: true,
             opensByUser: false
         ) { transport, input in
             try await transport.decodeThumbnail(
@@ -1145,10 +1151,10 @@ public actor IsolatedDecoderClient {
                     placeReader?.markHelperFileAbandoned(id: active.standingID, for: active.url, placeKey: active.placeKey)
                 }
             }
-            for metaCall in current.activeMetadataCalls.values {
-                metaCall.isAbandoned = true
-                if metaCall.standingElapsed {
-                    placeReader?.markHelperFileAbandoned(id: metaCall.standingID, for: metaCall.url, placeKey: metaCall.placeKey)
+            for concurrentCall in current.activeConcurrentCalls.values {
+                concurrentCall.isAbandoned = true
+                if concurrentCall.standingElapsed {
+                    placeReader?.markHelperFileAbandoned(id: concurrentCall.standingID, for: concurrentCall.url, placeKey: concurrentCall.placeKey)
                 }
             }
             if current.hasActiveCalls {
@@ -1207,6 +1213,7 @@ public actor IsolatedDecoderClient {
         isInteractive: Bool,
         isDecodeFrame: Bool,
         isInspectMetadata: Bool = false,
+        allowsConcurrency: Bool = false,
         opensByUser: Bool,
         operation: @escaping @Sendable (DecoderXPCTransport, OpenedInput) async throws -> T
     ) async throws -> T {
@@ -1236,6 +1243,7 @@ public actor IsolatedDecoderClient {
                     isInteractive: isInteractive,
                     isDecodeFrame: isDecodeFrame,
                     isInspectMetadata: isInspectMetadata,
+                    allowsConcurrency: allowsConcurrency,
                     opensByUser: opensByUser,
                     placeKey: placeKey,
                     input: input,
@@ -1275,8 +1283,8 @@ public actor IsolatedDecoderClient {
         }
 
         if let slot = activeSlot {
-            if call.isInspectMetadata {
-                startMetadataCall(call, on: slot)
+            if call.allowsConcurrency {
+                startConcurrentCall(call, on: slot)
                 return
             }
             slot.waiting.append(call)
@@ -1295,15 +1303,15 @@ public actor IsolatedDecoderClient {
 
         let slot = spawnSlot()
         activeSlot = slot
-        if call.isInspectMetadata {
-            startMetadataCall(call, on: slot)
+        if call.allowsConcurrency {
+            startConcurrentCall(call, on: slot)
         } else {
             slot.waiting.append(call)
             pump(slot)
         }
     }
 
-    private func startMetadataCall(_ call: QueuedCall, on slot: ConnectionSlot) {
+    private func startConcurrentCall(_ call: QueuedCall, on slot: ConnectionSlot) {
         guard !slot.retired, !slot.isInvalidated else { return }
         if call.isAbandoned {
             call.releaseInput()
@@ -1320,7 +1328,7 @@ public actor IsolatedDecoderClient {
             return
         }
 
-        slot.activeMetadataCalls[call.id] = call
+        slot.activeConcurrentCalls[call.id] = call
         call.startClock = ContinuousClock.now
 
         let standingSleep = self.effectiveStandingSleep
@@ -1426,7 +1434,7 @@ public actor IsolatedDecoderClient {
 
     private func activeCall(id callID: UInt64, in slot: ConnectionSlot) -> QueuedCall? {
         if let active = slot.active, active.id == callID { return active }
-        return slot.activeMetadataCalls[callID]
+        return slot.activeConcurrentCalls[callID]
     }
 
     private func markCallerCancelled(callID: UInt64) {
@@ -1450,11 +1458,11 @@ public actor IsolatedDecoderClient {
                 }
                 return
             }
-            if let metaCall = slot.activeMetadataCalls[callID] {
-                metaCall.isAbandoned = true
-                metaCall.wasCallerCancelled = true
-                if metaCall.standingElapsed {
-                    placeReader?.markHelperFileAbandoned(id: metaCall.standingID, for: metaCall.url, placeKey: metaCall.placeKey)
+            if let concurrentCall = slot.activeConcurrentCalls[callID] {
+                concurrentCall.isAbandoned = true
+                concurrentCall.wasCallerCancelled = true
+                if concurrentCall.standingElapsed {
+                    placeReader?.markHelperFileAbandoned(id: concurrentCall.standingID, for: concurrentCall.url, placeKey: concurrentCall.placeKey)
                 }
                 return
             }
@@ -1519,8 +1527,8 @@ public actor IsolatedDecoderClient {
             call = active
             slot.active = nil
             slot.hasEndedForRotation = true
-        } else if let metaCall = slot.activeMetadataCalls.removeValue(forKey: callID) {
-            call = metaCall
+        } else if let concurrentCall = slot.activeConcurrentCalls.removeValue(forKey: callID) {
+            call = concurrentCall
         } else {
             return
         }
@@ -1601,6 +1609,17 @@ public actor IsolatedDecoderClient {
             for item in pending {
                 item.releaseInput()
                 item.finish(.failure(ViewerError.helperCrashed))
+            }
+            let remainingConcurrent = Array(slot.activeConcurrentCalls.values)
+            slot.activeConcurrentCalls.removeAll()
+            for item in remainingConcurrent {
+                item.standingTimer?.cancel()
+                item.standingTimer = nil
+                item.timeoutTimer?.cancel()
+                item.timeoutTimer = nil
+                placeReader?.clearHelperFileStanding(id: item.standingID, for: item.url)
+                item.releaseInput()
+                item.finish(.failure(item.wasCallerCancelled ? CancellationError() : ViewerError.helperCrashed))
             }
             if activeSlot === slot { activeSlot = nil }
             retiringSlots.removeAll { $0 === slot }
