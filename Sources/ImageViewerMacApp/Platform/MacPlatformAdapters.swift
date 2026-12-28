@@ -91,10 +91,9 @@ extension MacBookmarkStore {
         if let volumeCheck {
             return volumeCheck(volume, named.volumeUUIDString)
         }
-        guard let present = try? URL(fileURLWithPath: volume.path).resourceValues(forKeys: keys),
-              present.volume?.standardizedFileURL.path == volume.standardizedFileURL.path else { return false }
-        guard let known = named.volumeUUIDString, let current = present.volumeUUIDString else { return true }
-        return known == current
+        let volumes = MountedVolumes()
+        guard volumes.refresh(), let present = volumes.volume(for: volume) else { return false }
+        return present.mountPath == MountedVolume.normalizedPath(volume.path)
     }
 }
 

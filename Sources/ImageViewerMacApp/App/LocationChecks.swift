@@ -187,7 +187,7 @@ final class LocationChecks {
     func forgetBookmark(of url: URL, canonicalPath: String? = nil) {
         guard !lastBookmarks.isEmpty else { return }
         lastBookmarks[url.path] = nil
-        lastBookmarks[canonicalPath ?? access.canonicalize(url).path] = nil
+        lastBookmarks[canonicalPath ?? ContainerLocation.normalizeCanonicalPath(url.path)] = nil
     }
 
     // MARK: Quitting (T173)
@@ -295,11 +295,11 @@ final class LocationChecks {
         func normalized(_ state: LocationState, for url: URL) -> LocationState {
             (state == .notFound && volumes.isDisconnectedMount(for: url)) ? .noAnswer : state
         }
-        func missing(_ state: LocationState, _ url: URL) -> Finding {
+        func missing(_ state: LocationState, _ url: URL, bookmark: Data? = nil) -> Finding {
             switch normalized(state, for: url) {
-            case .unreadable: .missing(.unreadable, nearestParent: nearestFolder(above: url))
+            case .unreadable: .missing(.unreadable, nearestParent: nearestFolder(above: url, bookmark: bookmark, access: access))
             case .noAnswer: .missing(.noAnswer, nearestParent: nil)  // its folders do not answer either
-            case .available, .notFound: .missing(.notFound, nearestParent: nearestFolder(above: url))
+            case .available, .notFound: .missing(.notFound, nearestParent: nearestFolder(above: url, bookmark: bookmark, access: access))
             }
         }
         guard let stored else {
@@ -307,16 +307,43 @@ final class LocationChecks {
             return state == .available ? .available(nil) : missing(state, place.url)
         }
         switch folder.value({ access.folder(stored.bookmark, connectsVolume) }) {
-        case .gone: return .missing(.notFound, nearestParent: nearestFolder(above: place.url), bookmarkGone: true)
+        case .gone: return .missing(.notFound, nearestParent: nearestFolder(above: place.url, bookmark: stored.bookmark, access: access), bookmarkGone: true)
         case .notConnected: return missing(.noAnswer, place.url)
         case .found(let allowed):
             let hasAccess = allowed.startAccessingSecurityScopedResource()
             defer { if hasAccess { allowed.stopAccessingSecurityScopedResource() } }
-            let root = ContainerLocation.canonicalize(allowed)
+            let root = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(allowed.path), isDirectory: true)
             let found = access.item(stored.tab, root)
-            guard let url = found.url else { return missing(found.state, SavedWindowList.expectedURL(stored.tab, root: root) ?? root) }
+            guard let url = found.url else { return missing(found.state, SavedWindowList.expectedURL(stored.tab, root: root) ?? root, bookmark: stored.bookmark) }
             return .available(StoredFind(url: url, allowed: allowed, root: root))
         }
+    }
+
+    private nonisolated static func nearestFolder(above url: URL, bookmark: Data?, access: LocationAccess) -> URL? {
+        guard let bookmark, !bookmark.isEmpty else {
+            return nearestFolder(above: url)
+        }
+        var candidate = url.deletingLastPathComponent()
+        while candidate.path != "/" {
+            let done = DispatchSemaphore(value: 0)
+            let outcomeBox = Mutex<Result<(kind: DiskItemKind, canonicalPath: String, canonicalRoot: String), DiskReadingError>?>(nil)
+            access.itemKind(bookmark, candidate.path) { result in
+                outcomeBox.withLock { $0 = result }
+                done.signal()
+            }
+            done.wait()
+            switch outcomeBox.withLock({ $0 }) {
+            case .success(let info) where info.kind == .folder:
+                return candidate
+            case .failure(.serviceUnavailable), .failure(.bookmarkUnresolvable), .none:
+                return nearestFolder(above: url)
+            case .failure(.pathEscapeRejected):
+                return nil
+            case .success, .failure:
+                candidate = candidate.deletingLastPathComponent()
+            }
+        }
+        return nil
     }
 
     /// The nearest folder above `url` that exists, or `nil` when that is only `/`.

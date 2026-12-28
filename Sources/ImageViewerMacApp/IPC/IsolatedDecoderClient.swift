@@ -1767,7 +1767,11 @@ public actor IsolatedDecoderClient {
         let bookmark: Data
         if let provided = bookmarkProvider?(url) {
             bookmark = provided
-        } else if let plain = try? reader.access.plainBookmark(url) {
+        } else if let plain = await withCheckedContinuation({ (continuation: CheckedContinuation<Data?, Never>) in
+            PlaceAccess.runBookmarkWork {
+                continuation.resume(returning: try? reader.access.plainBookmark(url))
+            }
+        }) {
             bookmark = plain
         } else {
             return false
