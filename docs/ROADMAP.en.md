@@ -2,7 +2,7 @@
 
 # ImageViewer Roadmap, Analysis & Research Record
 
-> Last updated: `2026-12-28` (`main` @ `9c6186a`, Constitution `v8.0.0`)
+> Last updated: `2026-12-29` (`dev/027-post-release-followups`, Constitution `v8.1.0`)
 > Durable reference restoring project status, verified research findings, and deferred milestones across sessions.
 
 ---
@@ -63,8 +63,8 @@
    - Manual desktop checks: Finder `Reveal`, sandboxed `NSOpenPanel`, cross-app `Cmd+V`, `AXUIElement`/VoiceOver
 4. **`025-perf-harness` — Apple Silicon Benchmark Harness** (formerly `021-perf-harness`)
    - Automated measurement for 10,000-file first image `<= 1 s`, control latency `<= 100 ms`, memory target `<= 470 MB`
-5. **`019` follow-up — a volume that stops answering while its list is read (`T198`)**
-   - The list of a folder is read on the main thread of the app, which stops meanwhile. A known limit of `2.0.0-alpha.2`, to be corrected after it
+5. **`019` follow-up — a volume that stops answering while its list is read (`027` US1 implemented, remaining limits)**
+   - Folder listings and file reads moved to the read-only `FileReaderService.xpc` with a `30 s` limit. Remaining limits: file commands (Rename, Move, Trash, tags, New Folder) are not yet covered by this limit, and quitting during `AVFoundation` video/thumbnail/length reads, active file commands, or external item choices on a silent volume can prevent immediate relaunch until the volume answers.
 6. **Deferred / `Unavailable` Formats**
    - `.webm` (unavailable until `022`)
    - `.7z`, `.rar` extended archives (requires GPLv3/security audit & dependency decision)

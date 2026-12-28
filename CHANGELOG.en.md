@@ -4,6 +4,32 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.0.0-alpha.3] - 2026-12-29 (non-blocking reads on silent volumes, release and check tools)
+
+Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-29 under Constitution `v8.1.0`.
+
+### Added
+- **Read-only isolated process (`FileReaderService.xpc`, `027`)**: Folder listings and file reads now run in a separate read-only sandboxed process (`FileReaderService.xpc`, `app-sandbox` only), so the main app, other windows, and local folders keep responding when an external disk or network volume stops answering.
+
+### Fixed
+- **Wait limit on silent volumes (`027` US1)**: Reading a folder on a volume that stops answering waits up to `30 s`, then stops and shows an error. The previous content, other windows, and local folders keep working, and a notice with Cancel appears after `1 s`. If `FileReaderService.xpc` ends unexpectedly, the app recovers immediately and keeps opening local folders.
+- **Keep tag name when adding release records (`027` US2)**: `packaging/verify/release-build.py --add-records` now sends `tag_name` with the release body and verifies the pre-release mark, so records can be added to a draft release without manual repair.
+- **Keep display awake during checks (`027` US2)**: `packaging/verify/local-check.py` and `packaging/verify/limits-check.py` now manage `caffeinate -dimsu -w` in a session of their own and clean it up on exit (skipped for `--documents` and `memory`).
+
+### Known limits
+- The `30 s` time limit does not yet apply to file commands (Rename, Move, Trash, tags, New Folder).
+- If you quit while reading a video, thumbnail, or length with `AVFoundation` on a silent volume, while a file command is active, or while an external item is chosen on that volume, the app may not start again immediately until the volume answers.
+
+### Not checked by a person
+- `H2`: VoiceOver announces the hint at the first and last picture
+- `H3`: Pointer hides in fullscreen
+- `H4`: Time to open a folder on a real network volume (margin against the `30 s` limit)
+- `H5`–`H8`: Interactive GUI checks in the packaged app for the four two-page arrangements, Auto When Wide, solo wide/GIF pairing, and per-tab spread settings
+- `H9`: Visual truncation check for two-page texts and VoiceOver reading the page indicator
+- `H10`: VoiceOver in an archive containing animated images
+- `H11`: First launch on a clean Mac (or Mac mini) after downloading with a browser
+- `H12`: Whether tab commands and fullscreen stay present across `20` openings of the View menu on the Mac mini
+
 ## [2.0.0-alpha.2] - 2026-12-28 (two-page view, `macOS 27.3` or later, and stability fixes)
 
 Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-28 under Constitution `v6.1.0`–`v8.0.0`.
