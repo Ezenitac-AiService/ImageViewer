@@ -13,6 +13,7 @@ from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 APP, HELPER = "Contents/MacOS/ImageViewerMacApp", "Contents/XPCServices/DecoderService.xpc/Contents/MacOS/ImageViewerDecoderService"
+READER = "Contents/XPCServices/FileReaderService.xpc/Contents/MacOS/ImageViewerFileReaderService"
 # In place of `swift build`: programs with debug information, as the real ones have it.
 SWIFT = """#!/bin/bash
 set -e
@@ -20,7 +21,7 @@ case " $* " in *" --show-bin-path "*) echo "$PWD/built"; exit 0 ;; esac
 mkdir -p built
 echo 'int a_function_of_the_app(void) { return 0; } int main(void) { return a_function_of_the_app(); }' > built/a.c
 clang -arch arm64 -g -c built/a.c -o built/a.o
-for name in ImageViewerMacApp ImageViewerDecoderService; do clang -arch arm64 -g built/a.o -o "built/$name"; done
+for name in ImageViewerMacApp ImageViewerDecoderService ImageViewerFileReaderService; do clang -arch arm64 -g built/a.o -o "built/$name"; done
 """
 
 
@@ -53,14 +54,18 @@ class BundleTests(unittest.TestCase):
         return self.run_there("bash", "packaging/verify/assert-macos-bundle.sh", self.app)
 
     def sign(self) -> None:
-        for bundle, name in ((self.app / "Contents/XPCServices/DecoderService.xpc", "DecoderService"), (self.app, "ImageViewer")):
+        for bundle, name in (
+            (self.app / "Contents/XPCServices/DecoderService.xpc", "DecoderService"),
+            (self.app / "Contents/XPCServices/FileReaderService.xpc", "FileReaderService"),
+            (self.app, "ImageViewer"),
+        ):
             result = self.run_there("codesign", "--force", "--options", "runtime", "--sign", "-", "--entitlements", f"packaging/macos/{name}.entitlements", bundle)
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_the_packaged_programs_hold_no_path_of_this_mac(self) -> None:
         result = self.run_there("bash", "packaging/macos/package-macos.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for name in (APP, HELPER):
+        for name in (APP, HELPER, READER):
             built = (self.root / "built" / pathlib.Path(name).name).read_bytes()
             packaged = (self.app / name).read_bytes()
             # Without this the test would prove nothing.
@@ -86,10 +91,44 @@ class BundleTests(unittest.TestCase):
             # The message can go into a public record.
             self.assertNotIn(str(pathlib.Path.home()), result.stderr)
         note.unlink()
-        for name in (APP, HELPER):
+        for name in (APP, HELPER, READER):
             shutil.copy(self.root / "built" / pathlib.Path(name).name, self.app / name)
             self.sign()
             self.assertNotEqual(self.check().returncode, 0, name)
+
+    def test_refuses_bad_file_reader_service(self) -> None:
+        result = self.run_there("bash", "packaging/macos/package-macos.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reader_xpc = self.app / "Contents/XPCServices/FileReaderService.xpc"
+        reader_plist = reader_xpc / "Contents/Info.plist"
+        original_plist = reader_plist.read_text(encoding="utf-8")
+
+        # Wrong LSMinimumSystemVersion
+        reader_plist.write_text(original_plist.replace("27.3", "27.2"), encoding="utf-8")
+        self.sign()
+        self.assertNotEqual(self.check().returncode, 0)
+        reader_plist.write_text(original_plist, encoding="utf-8")
+
+        # Forbidden entitlement on FileReaderService.xpc
+        bad_ent = self.root / "bad.entitlements"
+        bad_ent.write_text(
+            '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+            '<key>com.apple.security.app-sandbox</key><true/>'
+            '<key>com.apple.security.files.user-selected.read-write</key><true/>'
+            '</dict></plist>',
+            encoding="utf-8",
+        )
+        res = self.run_there("codesign", "--force", "--options", "runtime", "--sign", "-", "--entitlements", bad_ent, reader_xpc)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        res = self.run_there("codesign", "--force", "--options", "runtime", "--sign", "-", "--entitlements", "packaging/macos/ImageViewer.entitlements", self.app)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotEqual(self.check().returncode, 0)
+
+        # Missing FileReaderService.xpc
+        shutil.rmtree(reader_xpc)
+        res = self.run_there("codesign", "--force", "--options", "runtime", "--sign", "-", "--entitlements", "packaging/macos/ImageViewer.entitlements", self.app)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotEqual(self.check().returncode, 0)
 
 
 if __name__ == "__main__":

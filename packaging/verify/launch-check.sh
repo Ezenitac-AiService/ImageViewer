@@ -60,7 +60,7 @@ leave() {
   kill -KILL "${APP_PID}" 2>/dev/null || true
 }
 # Of the app and of its helper. Only the names.
-reports() { (cd "${HOME}/Library/Logs/DiagnosticReports" 2>/dev/null && ls | grep -E '^ImageViewer(MacApp|DecoderService)' || true) }
+reports() { (cd "${HOME}/Library/Logs/DiagnosticReports" 2>/dev/null && ls | grep -E '^ImageViewer(MacApp|DecoderService|FileReaderService)' || true) }
 REPORTS_BEFORE="$(reports)"
 trap leave EXIT
 trap 'exit 1' HUP INT TERM

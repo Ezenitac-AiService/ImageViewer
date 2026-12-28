@@ -704,5 +704,48 @@ class CommandTests(unittest.TestCase):
             self.assertIn("test_b.py:2 can skip itself", broken.stderr)
 
 
+class FileReaderBoundaryTests(unittest.TestCase):
+    """027 T060: FileReaderService.xpc and DiskReading.swift stay strictly read-only with app-sandbox alone."""
+
+    def setUp(self) -> None:
+        self.verifier = load_verifier()
+
+    def test_refuses_write_move_delete_and_extra_entitlements(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(
+                root,
+                "packaging/macos/FileReaderService.entitlements",
+                '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+                '<key>com.apple.security.app-sandbox</key><true/>'
+                '<key>com.apple.security.files.user-selected.read-write</key><true/>'
+                '</dict></plist>',
+            )
+            _write(root, "Sources/ImageViewerFileReaderService/main.swift", 'try Data().write(to: url)\n')
+            _write(root, "Sources/ImageViewerCore/IPC/DiskReading.swift", 'try FileManager.default.removeItem(at: url)\n')
+            errors = self.verifier.check_file_reader_boundary(root)
+            joined = "\n".join(errors)
+            self.assertIn("FileReaderService.entitlements", joined)
+            self.assertIn("Sources/ImageViewerFileReaderService/main.swift", joined)
+            self.assertIn("Sources/ImageViewerCore/IPC/DiskReading.swift", joined)
+
+    def test_accepts_sandbox_only_and_read_only_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _write(
+                root,
+                "packaging/macos/FileReaderService.entitlements",
+                '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'
+                '<key>com.apple.security.app-sandbox</key><true/>'
+                '</dict></plist>',
+            )
+            _write(root, "Sources/ImageViewerFileReaderService/main.swift", 'let fd = Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)\n')
+            _write(root, "Sources/ImageViewerCore/IPC/DiskReading.swift", 'let x = try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)\n')
+            self.assertEqual(self.verifier.check_file_reader_boundary(root), [])
+
+    def test_plist_baselines_include_file_reader_service(self) -> None:
+        self.assertIn("packaging/macos/FileReaderService.Info.plist.in", self.verifier.BASELINE_PLIST_TEMPLATES)
+
+
 if __name__ == "__main__":
     unittest.main()
