@@ -932,6 +932,7 @@ extension MacViewerModel {
         guard missingLocation == nil,
               viewMode == .singleImage,
               videoController.player == nil,
+              !videoController.isChecking,
               let entry = session.currentEntry,
               entry.mediaKind == .video,
               entry.id == videoID else { return }
@@ -948,16 +949,18 @@ extension MacViewerModel {
             if let waiterID = opening.waiterID { context.placeReader.cancel(waiterID: waiterID) }
             archiveOpening = nil
             if let tornDownVideoID = opening.tornDownVideoID {
-                let wasAway = videoController.player == nil
+                let wasAway = videoController.player == nil && !videoController.isChecking
                 restoreTornDownVideoIfCurrent(tornDownVideoID)
-                if wasAway, videoController.isPlaying { videoController.togglePlayPause() }  // the prompt opens now
+                if wasAway { videoController.pauseForPrompt() }  // the prompt opens now
             }
             diagnostic = .key("archive.opening.givenUp", name: opening.name)
         } else if wasMoving {
             diagnostic = .key("container.givenUp")
         } else {
+            if videoController.isChecking { videoController.pauseForPrompt() }
             return
         }
+        if videoController.isChecking { videoController.pauseForPrompt() }
     }
 
     /// Asks again for the password that was wrong. Nobody asked for this prompt just now, so it gives nothing up: it waits

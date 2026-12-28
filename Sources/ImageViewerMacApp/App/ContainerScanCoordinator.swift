@@ -831,21 +831,31 @@ public final class ContainerScanCoordinator: ObservableObject {
         guard !isSuspended, entry.mediaKind == .video, videoDurations[entry.id] == nil, durationTasks[entry.id] == nil else { return }
         let url = entry.url
         let id = entry.id
+        let reader = self.placeReader
+        let bookmark = self.rootBookmark
         durationsAsked += 1
         let number = durationsAsked
         durationTasks[id] = (number, Task { [weak self] in
-            let seconds = await Self.readDuration(of: url)
+            let seconds = await Self.readDuration(of: url, placeReader: reader, bookmark: bookmark)
             guard let self, durationTasks[id]?.number == number else { return }
             durationTasks[id] = nil
             if let seconds, seconds.isFinite, seconds >= 0 { videoDurations[id] = seconds }
         })
     }
 
-    /// The same check as for playing and thumbnails comes first: macOS never parses a file that only has the name of a
-    /// video, or a symbolic link (`V3`, `019` T195). Reads the file away from the main actor.
-    @concurrent private nonisolated static func readDuration(of url: URL) async -> Double? {
-        guard (try? VideoMagicByteSniffer.detect(url: url)) != nil, !Task.isCancelled else { return nil }
-        return (try? await AVURLAsset(url: url).load(.duration)).map(CMTimeGetSeconds)
+    /// The same check as for playing and thumbnails comes first via `PlaceReader` off the main actor:
+    /// macOS never parses a file that only has the name of a video, or a symbolic link (`V3`, `019` T195,
+    /// `027` R7, T027). `AVFoundation` concurrency is bounded to `<= 8` even after callers give up.
+    private nonisolated static func readDuration(of url: URL, placeReader: PlaceReader?, bookmark: Data?) async -> Double? {
+        let checkResult = await VideoReadingGate.checkVideoLeadingBytes(
+            url: url,
+            placeReader: placeReader,
+            bookmark: bookmark
+        )
+        guard case .success = checkResult, !Task.isCancelled else { return nil }
+        return await VideoReadingGate.shared.run { () async -> Double? in
+            (try? await AVURLAsset(url: url).load(.duration)).map(CMTimeGetSeconds)
+        } ?? nil
     }
 
     /// Gives up the durations, and the reading of them, for the IDs that `isGone` names.

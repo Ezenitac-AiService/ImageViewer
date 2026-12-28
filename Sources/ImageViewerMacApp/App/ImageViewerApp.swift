@@ -407,10 +407,11 @@ public final class MacViewerModel: ObservableObject {
             readingClass: .chosen
         )
         self.thumbnailCoordinator = thumbnailCoordinator
+        self.thumbnailCoordinator.configure(placeReader: context.placeReader, bookmark: nil)
         self.gallery = GalleryNavigationModel(
             qualifier: archiveQualifier ?? XPCArchiveQualifier(client: archiveClient)
         )
-        self.scanCoordinator = ContainerScanCoordinator(client: backgroundClient)
+        self.scanCoordinator = ContainerScanCoordinator(client: backgroundClient, placeReader: context.placeReader)
         self.bookmarkStore = bookmarkStore
         self.filePanel = filePanel
         self.isolatedDecoderClient = interactiveClient
@@ -544,13 +545,23 @@ public final class MacViewerModel: ObservableObject {
         showNoPicture()
         setUndoableAction(nil)
         pictureWillLoad(session.currentEntry, opensByUser: true)
-        let isPlayable = videoController.load(
+        videoController.load(
             url: url,
-            autoplay: settings.videoAutoplayEnabled,
+            autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
             muted: settings.videoMutedByDefault,
-            loop: settings.videoLoopEnabled
-        )
-        pictureDidLoad(error: isPlayable ? nil : .key("error.videoUnsupported"), opensByUser: true)
+            loop: settings.videoLoopEnabled,
+            placeReader: context.placeReader,
+            bookmark: (activePlaceAccess ?? activeAccess?.placeAccess)?.forReader,
+            isHidden: isTabHidden
+        ) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success:
+                self.pictureDidLoad(error: nil, opensByUser: true)
+            case .failure(let error):
+                self.pictureDidLoad(error: VideoPlayerController.errorMessage(for: error), opensByUser: true)
+            }
+        }
     }
 
     public func toggleSpaceAction() {
@@ -1615,14 +1626,25 @@ public final class MacViewerModel: ObservableObject {
             currentImage = nil
             currentSurface = nil
             currentInfo = nil
-            let isPlayable = videoController.load(
+            videoController.load(
                 url: url,
                 autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
                 muted: settings.videoMutedByDefault,
-                loop: settings.videoLoopEnabled
-            )
-            endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
-            return pictureDidLoad(error: isPlayable ? nil : .key("error.videoUnsupported"), opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
+                loop: settings.videoLoopEnabled,
+                placeReader: context.placeReader,
+                bookmark: (activePlaceAccess ?? activeAccess?.placeAccess)?.forReader,
+                isHidden: isTabHidden
+            ) { [weak self] result in
+                guard let self else { return }
+                self.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
+                switch result {
+                case .success:
+                    self.pictureDidLoad(error: nil, opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
+                case .failure(let error):
+                    self.pictureDidLoad(error: VideoPlayerController.errorMessage(for: error), opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
+                }
+            }
+            return
         }
         videoController.teardown()
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
@@ -2034,9 +2056,13 @@ public struct MainViewerView: View {
 
                     GalleryNoticeOverlay(gallery: model.gallery)
 
-                    if let notice = model.archiveOpeningNotice {
+                    if let notice = model.archiveOpeningNotice ?? model.folderRefreshNotice {
                         ArchiveOpeningNotice(text: notice, cancelTitle: model.localized("batch.cancel")) {
-                            model.cancelActiveWaitingNotice()
+                            if model.archiveOpeningNotice != nil {
+                                model.cancelActiveWaitingNotice()
+                            } else {
+                                model.cancelFolderRefresh()
+                            }
                         }
                             .padding(.bottom, 72)  // above the brief notices
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

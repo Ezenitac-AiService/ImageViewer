@@ -22,6 +22,8 @@ public final class ThumbnailCoordinator: ObservableObject {
 
     private let client: IsolatedDecoderClient
     private let volumes: MountedVolumes
+    private var placeReader: PlaceReader?
+    private var rootBookmark: Data?
     private var cache = ThumbnailLRUCache<NSImage>(profile: .strip)
     private var browserCache = ThumbnailLRUCache<NSImage>(profile: .browser)
     /// Bumped by `resetForNewSession()`: cards that stay on screen must request again.
@@ -53,10 +55,17 @@ public final class ThumbnailCoordinator: ObservableObject {
 
     public init(
         client: IsolatedDecoderClient = IsolatedDecoderClient(timeoutDuration: .seconds(10)),
-        volumes: MountedVolumes = MountedVolumes()
+        volumes: MountedVolumes = MountedVolumes(),
+        placeReader: PlaceReader? = nil
     ) {
         self.client = client
         self.volumes = volumes
+        self.placeReader = placeReader
+    }
+
+    func configure(placeReader: PlaceReader, bookmark: Data?) {
+        self.placeReader = placeReader
+        self.rootBookmark = bookmark
     }
 
     /// Set while the tab is hidden: its cards stay in the view tree and would load again (`019` FR-011).
@@ -395,29 +404,36 @@ public final class ThumbnailCoordinator: ObservableObject {
     }
 
     /// Generates a bounded video preview thumbnail using the modern async `image(at:)` API
-    /// (avoiding `macOS 15`-deprecated synchronous `copyCGImage`, `016`, `V1`).
+    /// (avoiding `macOS 15`-deprecated synchronous `copyCGImage`, `016`, `V1`), checking the file
+    /// off the main actor via `PlaceReader` and bounding `AVFoundation` concurrency to `<= 8` (`027` R7, T027).
     private func generateVideoThumbnail(url: URL, entryID: String, generationID: UInt64, key: ThumbnailCacheKey, profile: ThumbnailCacheProfile) async {
-        guard url.isFileURL,
-              (try? PathGuard.rejectSymlink(at: url)) != nil,
-              (try? VideoMagicByteSniffer.detect(url: url)) != nil else {
+        let checkResult = await VideoReadingGate.checkVideoLeadingBytes(
+            url: url,
+            placeReader: placeReader,
+            bookmark: rootBookmark
+        )
+        guard isCurrent(entryID: entryID, generationID: generationID) else { return }
+        guard case .success = checkResult else {
             states[entryID] = .failedPlaceholder
             return
         }
-        let asset = AVURLAsset(url: url)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: key.maxPixelSize, height: key.maxPixelSize)
-        do {
-            let (cgImage, _) = try await generator.image(at: .zero)
-            guard isCurrent(entryID: entryID, generationID: generationID) else { return }
-            let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
-            let byteEstimate = Int64(max(1, cgImage.bytesPerRow * cgImage.height))
-            store(nsImage, for: key, byteCount: byteEstimate, profile: profile)
-            images[entryID] = nsImage
-            states[entryID] = .ready
-        } catch {
-            guard isCurrent(entryID: entryID, generationID: generationID) else { return }
+        let maxSize = CGSize(width: key.maxPixelSize, height: key.maxPixelSize)
+        let cgImage: CGImage? = await VideoReadingGate.shared.run { () async -> CGImage? in
+            let asset = AVURLAsset(url: url)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = maxSize
+            return try? await generator.image(at: .zero).image
+        } ?? nil
+        guard isCurrent(entryID: entryID, generationID: generationID) else { return }
+        guard let cgImage else {
             states[entryID] = .failedPlaceholder
+            return
         }
+        let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        let byteEstimate = Int64(max(1, cgImage.bytesPerRow * cgImage.height))
+        store(nsImage, for: key, byteCount: byteEstimate, profile: profile)
+        images[entryID] = nsImage
+        states[entryID] = .ready
     }
 }
