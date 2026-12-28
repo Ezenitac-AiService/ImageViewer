@@ -566,7 +566,7 @@ public actor IsolatedDecoderClient {
         limits: ResourceLimits = .default,
         opensByUser: Bool = false
     ) async throws -> IsolatedDecodedFrame {
-        let file = url.standardizedFileURL
+        let file = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.path), isDirectory: false)
 
         // Zero automatic retries on the same crashing/timed-out file (`FR-004`).
         // A timed-out file may be read anew when the user opens it explicitly.

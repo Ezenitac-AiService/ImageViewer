@@ -11,7 +11,38 @@ import UniformTypeIdentifiers
 /// Info HUD, sidebar, and live slideshow transitions (`008-core-viewer-ux`).
 @MainActor
 public final class MacViewerModel: ObservableObject {
-    @Published public var session: ViewerSession
+    @Published public var session: ViewerSession {
+        didSet { syncShownPlaceForArchiveTransition(from: oldValue.accessMode) }
+    }
+
+    /// Keeps `shownPlace` consistent when `ArchiveOpeningController` switches `session.accessMode`
+    /// to `.archive` without directly updating `shownPlace` (`027` T009).
+    private func syncShownPlaceForArchiveTransition(from previousMode: AccessMode) {
+        guard case .archive(let url, _) = session.accessMode, let shown = shownPlace else { return }
+        let normalized = ContainerLocation.normalizeCanonicalPath(url.path)
+        guard shown.path != normalized else { return }
+        let parent = ContainerLocation.normalizeCanonicalPath(url.deletingLastPathComponent().path)
+        if case .folder = previousMode, shown.path == parent {
+            shownPlace = ShownPlace(
+                url: URL(fileURLWithPath: FolderChange.join(shown.path, url.lastPathComponent), isDirectory: false),
+                root: shown.root,
+                isWritable: false
+            )
+        } else if case .archive = previousMode {
+            let shownParent = ContainerLocation.normalizeCanonicalPath(shown.url.deletingLastPathComponent().path)
+            if shownParent == parent {
+                shownPlace = ShownPlace(
+                    url: URL(fileURLWithPath: FolderChange.join(shownParent, url.lastPathComponent), isDirectory: false),
+                    root: shown.root,
+                    isWritable: false
+                )
+            } else {
+                shownPlace = nil
+            }
+        } else {
+            shownPlace = nil
+        }
+    }
     /// Identifies this window or tab for the file-operation lock and change notices (`019`).
     public let id = UUID()
     /// What this window shares with the others (`019`).
@@ -291,8 +322,12 @@ public final class MacViewerModel: ObservableObject {
     var addressOpener: any WebAddressOpening = SystemWebAddressOpener()
     /// Set while this window's folder or archive no longer exists.
     @Published public internal(set) var missingLocation: MissingLocation?
+    /// Cached canonical location and writability of what this window shows (`027` T009).
+    @Published public var shownPlace: ShownPlace?
+    /// Cached mount table (`getfsstat` + `MNT_NOWAIT`) for disk-free volume identity checks (`027` T009).
+    var mountedVolumes = MountedVolumes()
     /// Canonical path of the listed folder, kept because a removed folder cannot be resolved.
-    private(set) var listedRootPath: String?
+    var listedRootPath: String? { shownPlace?.path }
     var relistTask: Task<Void, Never>?
     var relistRequests = 0
     private var fileLockForwarder: AnyCancellable?
@@ -419,6 +454,8 @@ public final class MacViewerModel: ObservableObject {
         if !keepsAccess { takeAccess(to: acquireSecurityScope ? url : nil) }
         leavePlace()
         forgetDetails()
+        let parent = ContainerLocation.canonicalize(url.deletingLastPathComponent())
+        shownPlace = ShownPlace(url: parent, root: parent, isWritable: FileManager.default.isWritableFile(atPath: parent.path))
         session = ViewerSession(
             accessMode: .singleFile(url: url),
             entries: [ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 0, mediaKind: .video)],
@@ -463,6 +500,8 @@ public final class MacViewerModel: ObservableObject {
         if !keepsAccess { takeAccess(to: acquireSecurityScope ? url : nil) }
         leavePlace()
         forgetDetails()
+        let parent = ContainerLocation.canonicalize(url.deletingLastPathComponent())
+        shownPlace = ShownPlace(url: parent, root: parent, isWritable: FileManager.default.isWritableFile(atPath: parent.path))
         session = ViewerSession(
             accessMode: .singleFile(url: url),
             entries: [ImageEntry(id: url.lastPathComponent, url: url, detectedFormat: nil, fileSizeBytes: 0)],
@@ -509,9 +548,10 @@ public final class MacViewerModel: ObservableObject {
             }
             stopSlideshow()
             videoController.teardown()
+            let canonicalURL = ContainerLocation.canonicalize(url)
             if authorizedParentRoot == nil {
                 replaceAccess(with: access)
-                context.locations.forgetBookmark(of: url)
+                context.locations.forgetBookmark(of: url, canonicalPath: canonicalURL.path)
             }
             authorizedParentRootURL = authorizedParentRoot ?? url
             gallery.pendingRestore = nil
@@ -536,7 +576,10 @@ public final class MacViewerModel: ObservableObject {
                 isSidebarVisible: session.isSidebarVisible
             )
             leavePlace()
-            listedRootPath = ContainerLocation.canonicalize(url).path
+            let canonicalRoot = authorizedParentRoot.map(ContainerLocation.canonicalize) ?? canonicalURL
+            let writable = FileManager.default.isWritableFile(atPath: canonicalURL.path)
+            mountedVolumes.refresh()
+            shownPlace = ShownPlace(url: canonicalURL, root: canonicalRoot, isWritable: writable)
             thumbnailCoordinator.resetForNewSession()
             startCaptureDateLoadingIfNeeded()
             clearActiveArchivePassword()
@@ -767,7 +810,7 @@ public final class MacViewerModel: ObservableObject {
         if settings.confirmBeforeTrash {
             makeWayForPrompt()
             videoController.teardown()
-            promptFiles = WatchedFiles([entry.url])
+            promptFiles = WatchedFiles([entry.url], knownFolders: knownCanonicalFolders)
             trashConfirmation = captured
         } else {
             videoController.teardown()
@@ -927,7 +970,7 @@ public final class MacViewerModel: ObservableObject {
             added: returned, changesContainers: action.affectsContainers, undoes: operation
         )
         removeLeftEntries(change)
-        var canonical = CanonicalPaths()
+        var canonical = CanonicalPaths(knownFolders: knownCanonicalFolders)
         session.insertRestoredEntries(restored.filter { covers($0.entry.url, &canonical) })
         startCaptureDateLoadingIfNeeded()
         undoFiles = WatchedFiles()  // the step is used up
@@ -972,7 +1015,7 @@ public final class MacViewerModel: ObservableObject {
 
     /// Shows a file that Undo put back, unless the list no longer covers it (`019` T097).
     private func showRestored(_ entry: ImageEntry, at index: Int) {
-        var canonical = CanonicalPaths()
+        var canonical = CanonicalPaths(knownFolders: knownCanonicalFolders)
         guard covers(entry.url, &canonical) else { return }
         decodeTask?.cancel()
         session.insertRestoredEntry(entry, at: min(index, session.entries.count))
@@ -1261,7 +1304,7 @@ public final class MacViewerModel: ObservableObject {
                            retaining access: FolderAccessGrant? = nil) {
         lastUndoableAction = action
         undoOperation = operation
-        undoFiles = files ?? WatchedFiles(action?.presentURLs ?? [])
+        undoFiles = files ?? WatchedFiles(action?.presentURLs ?? [], knownFolders: knownCanonicalFolders)
         isUndoListRecursive = isRecursiveEffective
         undoDestinationAccess = access
     }
@@ -1285,7 +1328,8 @@ public final class MacViewerModel: ObservableObject {
         switch session.accessMode {
         case .singleFile(let authorizedURL):
             isSingleFile = true
-            guard target.url.standardizedFileURL == authorizedURL.standardizedFileURL,
+            guard ContainerLocation.normalizeCanonicalPath(target.url.path)
+                    == ContainerLocation.normalizeCanonicalPath(authorizedURL.path),
                   (try? PathGuard.rejectSymlink(at: target.url)) != nil else {
                 diagnostic = .key("error.trashOutsideRoot")
                 return

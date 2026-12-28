@@ -42,14 +42,28 @@ struct CanonicalPaths {
     private var folders: [String: String] = [:]
     private var last: (folder: String, prefix: String) = ("", "/")
 
+    init(knownFolders: [String: String] = [:]) {
+        self.folders = knownFolders
+    }
+
     mutating func path(of url: URL) -> String {
         let path = url.path
         guard let slash = path.utf8.lastIndex(of: UInt8(ascii: "/")) else { return FolderChange.path(of: url) }
         let folder = path[..<slash]
         if folder != last.folder {
             let key = String(folder)
-            let prefix = folders[key] ?? FolderChange.join(ContainerLocation.canonicalize(URL(fileURLWithPath: key.isEmpty ? "/" : key)).path, "")
-            folders[key] = prefix
+            let normalized = ContainerLocation.normalizeCanonicalPath(key.isEmpty ? "/" : key)
+            let prefix: String
+            if let known = folders[key] {
+                prefix = known
+            } else if let known = folders[normalized] {
+                prefix = known
+                folders[key] = known
+            } else {
+                prefix = FolderChange.join(ContainerLocation.canonicalize(URL(fileURLWithPath: normalized, isDirectory: true)).path, "")
+                folders[key] = prefix
+                folders[normalized] = prefix
+            }
             last = (key, prefix)
         }
         return last.prefix + path[path.utf8.index(after: slash)...]
@@ -61,8 +75,8 @@ struct WatchedFiles: Sendable {
     private(set) var paths: [String]
     private var watches: [FileWatch]
 
-    init(_ urls: [URL] = []) {
-        var canonical = CanonicalPaths()
+    init(_ urls: [URL] = [], knownFolders: [String: String] = [:]) {
+        var canonical = CanonicalPaths(knownFolders: knownFolders)
         paths = urls.map(\.path)
         watches = urls.map { FileWatch(path: canonical.path(of: $0)) }
     }
@@ -126,12 +140,21 @@ extension MacViewerModel {
 
     /// Reports what an operation of this window did: to its own prompts and Undo step, also when no
     /// other window is open, and to the other windows.
+    /// Known canonical folder prefixes for disk-free `CanonicalPaths` lookup (`027` T010).
+    var knownCanonicalFolders: [String: String] {
+        guard let shownPlace else { return [:] }
+        var map: [String: String] = [shownPlace.path: FolderChange.join(shownPlace.path, "")]
+        map[shownPlace.rootPath] = FolderChange.join(shownPlace.rootPath, "")
+        return map
+    }
+
     @discardableResult
     func publishChange(directories: [URL] = [], removed: [URL] = [], renamed: [URL: URL] = [:], added: [URL] = [],
                        tags: [URL: Set<FinderColorTag>] = [:], changesContainers: Bool = false,
                        undoes: OperationID? = nil) -> FolderChange {
         let change = Self.makeChange(directories: directories, removed: removed, renamed: renamed, added: added, tags: tags,
-                                     changesContainers: changesContainers, origin: id, undoes: undoes)
+                                     changesContainers: changesContainers, origin: id, undoes: undoes,
+                                     knownFolders: knownCanonicalFolders)
         publish(change)
         return change
     }
@@ -187,20 +210,27 @@ extension MacViewerModel {
         isFinishingOperation = true
         defer { isFinishingOperation = false }
         let origin = id
+        let known = knownCanonicalFolders
         return await Task.detached(priority: .userInitiated) {
             (Self.makeChange(directories: directories, removed: removed, added: added, changesContainers: changesContainers,
-                             origin: origin, undoes: undoes), WatchedFiles(files))
+                             origin: origin, undoes: undoes, knownFolders: known),
+             WatchedFiles(files, knownFolders: known))
         }.value
     }
 
     nonisolated static func makeChange(
         directories: [URL], removed: [URL], renamed: [URL: URL] = [:], added: [URL], tags: [URL: Set<FinderColorTag>] = [:],
-        changesContainers: Bool, origin: UUID, undoes: OperationID?
+        changesContainers: Bool, origin: UUID, undoes: OperationID?, knownFolders: [String: String] = [:]
     ) -> FolderChange {
-        var canonical = CanonicalPaths()
+        var canonical = CanonicalPaths(knownFolders: knownFolders)
         func path(_ url: URL) -> String { canonical.path(of: url) }
+        let directoryPaths: Set<String> = Set(directories.map { url in
+            let normalized = ContainerLocation.normalizeCanonicalPath(url.path)
+            if knownFolders[normalized] != nil { return normalized }
+            return ContainerLocation.canonicalize(url).path
+        })
         return FolderChange(
-            directories: Set(directories.map { ContainerLocation.canonicalize($0).path }),
+            directories: directoryPaths,
             removed: Set(removed.map(path)),
             renamed: Dictionary(renamed.map { (path($0), path($1)) }, uniquingKeysWith: { a, _ in a }),
             added: Set(added.map(path)),
@@ -243,14 +273,14 @@ extension MacViewerModel {
                 if isTabHidden { isListStale = true } else { Task { await rescanCards() } }
             }
         case .archive(let url, _):
-            let path = FolderChange.path(of: url)
+            let path = shownPlace?.path ?? FolderChange.path(of: url)
             if change.removes(path) { loseLocation(url, path: path, by: change) }
         case .singleFile(let url):
-            let path = FolderChange.path(of: url)
+            let path = shownPlace.map { FolderChange.join($0.path, url.lastPathComponent) } ?? FolderChange.path(of: url)
             if change.removes(path) {
                 loseLocation(url, path: path, by: change)
             } else if let renamed = change.renamed[path] {
-                followSingleFileRename(url, to: URL(fileURLWithPath: renamed).lastPathComponent)
+                followSingleFileRename(url, to: (renamed as NSString).lastPathComponent)
             }
         }
     }
@@ -258,12 +288,13 @@ extension MacViewerModel {
     /// A Rename prompt belongs to one file: it follows that file, and closes when the file is gone.
     private func updateRenamePrompt(for change: FolderChange) {
         guard isRenamePresented, let target = renameTarget else { return }
-        let path = FolderChange.path(of: target.url)
+        var canonical = CanonicalPaths(knownFolders: knownCanonicalFolders)
+        let path = canonical.path(of: target.url)
         if change.removes(path) {
             cancelRename(reloadVideo: false)
             diagnostic = .key("error.trashMissing")
         } else if let renamed = change.renamed[path] {
-            let name = URL(fileURLWithPath: renamed).lastPathComponent
+            let name = (renamed as NSString).lastPathComponent
             renameTarget = target.relocated(to: target.url.deletingLastPathComponent().appendingPathComponent(name, isDirectory: false))
         }
     }
@@ -302,10 +333,16 @@ extension MacViewerModel {
 
     /// The folder that the IDs of the list are relative to. An archive has none.
     private var canonicalListRoot: String? {
+        if let shownPlace {
+            switch session.accessMode {
+            case .folder, .singleFile: return shownPlace.path
+            case .archive: return nil
+            }
+        }
         switch session.accessMode {
-        case .folder(let url, _): listedRootPath ?? ContainerLocation.canonicalize(url).path
-        case .singleFile(let url): ContainerLocation.canonicalize(url.deletingLastPathComponent()).path
-        case .archive: nil
+        case .folder(let url, _): return ContainerLocation.canonicalize(url).path
+        case .singleFile(let url): return ContainerLocation.canonicalize(url.deletingLastPathComponent()).path
+        case .archive: return nil
         }
     }
 
@@ -598,10 +635,21 @@ extension MacViewerModel {
     /// system's folder panel asks for it.
     public func openNearestParent() async {
         guard let missing = missingLocation else { return }
-        if let parent = missing.nearestParent, let root = authorizedParentRootURL,
-           let location = ContainerLocation.folder(parent, authorizedRoot: root) {
-            await openContainer(location, origin: .goUp)
-        } else if let folder = filePanel?.chooseParentFolder(suggestedURL: missing.nearestParent) {
+        if let parent = missing.nearestParent, let root = authorizedParentRootURL {
+            let location: ContainerLocation?
+            if let shown = shownPlace {
+                let canonicalParent = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(parent.path), isDirectory: false)
+                location = ContainerLocation.canonicalFolder(canonicalParent, canonicalRoot: shown.root)
+                    ?? ContainerLocation.folder(parent, authorizedRoot: root)
+            } else {
+                location = ContainerLocation.folder(parent, authorizedRoot: root)
+            }
+            if let location {
+                await openContainer(location, origin: .goUp)
+                return
+            }
+        }
+        if let folder = filePanel?.chooseParentFolder(suggestedURL: missing.nearestParent) {
             openFolder(url: folder, persistBookmark: true, acquireSecurityScope: true)
         }
     }

@@ -40,7 +40,24 @@ struct StoredTab: Sendable {
 extension MacViewerModel {
     /// The location that this tab shows, never one that is still being opened. A tab that has shown nothing
     /// yet counts with the one that it was made for; an empty tab has none.
-    var place: ClosedTabRecord? { place(canonicalize: ContainerLocation.canonicalize) }
+    var place: ClosedTabRecord? {
+        if let madeFor { return madeFor }
+        guard let shownPlace else { return place(canonicalize: ContainerLocation.canonicalize) }
+        let access = TabAccess(grant: activeAccess, root: authorizedParentRootURL)
+        let item = missingLocation?.currentItemID ?? session.currentEntry?.id
+        switch session.accessMode {
+        case .folder(let url, _):
+            guard url.path != "/" else { return nil }
+            return ClosedTabRecord(location: .folder(shownPlace.url), currentItemID: item, viewMode: viewMode, grant: access)
+        case .archive:
+            let archive = shownPlace.url
+            return ClosedTabRecord(location: .archive(archive, parentFolder: archive.deletingLastPathComponent()),
+                                   currentItemID: item, viewMode: viewMode, grant: access)
+        case .singleFile(let url):
+            return ClosedTabRecord(location: .folder(shownPlace.url),
+                                   currentItemID: url.lastPathComponent, viewMode: viewMode, grant: access, openedAsSingleFile: true)
+        }
+    }
 
     /// `canonicalize` asks the volume, which can take any time.
     func place(canonicalize: (URL) -> URL) -> ClosedTabRecord? {

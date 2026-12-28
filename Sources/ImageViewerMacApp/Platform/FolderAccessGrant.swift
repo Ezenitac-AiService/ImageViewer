@@ -1,4 +1,5 @@
 import Foundation
+import ImageViewerCore
 import Synchronization
 
 /// Sandbox access to one folder or file, shared by every window, tab, and Undo step that needs it
@@ -64,7 +65,7 @@ public final class FolderAccessRegistry {
         placeAccess: PlaceAccess?,
         onEnd: (@Sendable () -> Void)? = nil
     ) -> FolderAccessGrant? {
-        let key = url.standardizedFileURL.path
+        let key = ContainerLocation.normalizeCanonicalPath(url.path)
         if let existing = grants[key]?.value {
             if let placeAccess, existing.placeAccess == nil {
                 existing.setPlaceAccess(placeAccess)

@@ -26,8 +26,19 @@ extension MacViewerModel {
 
     /// A folder of the sidebar tree, which lies in the allowed folder.
     func openTreeNodeInNewTab(_ url: URL, isArchive: Bool) {
-        guard !isBrowserInputBlocked, let root = authorizedParentRootURL,
-              let location = isArchive ? ContainerLocation.archive(url, authorizedRoot: root) : .folder(url, authorizedRoot: root) else { return }
+        guard !isBrowserInputBlocked, let root = authorizedParentRootURL else { return }
+        let location: ContainerLocation?
+        if let shown = shownPlace {
+            let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.path), isDirectory: false)
+            location = isArchive
+                ? ContainerLocation.canonicalArchive(canonicalURL, canonicalRoot: shown.root)
+                : ContainerLocation.canonicalFolder(canonicalURL, canonicalRoot: shown.root)
+        } else {
+            location = isArchive
+                ? ContainerLocation.archive(url, authorizedRoot: root)
+                : ContainerLocation.folder(url, authorizedRoot: root)
+        }
+        guard let location else { return }
         openTabs([ClosedTabRecord(location: location, currentItemID: nil, viewMode: viewMode, grant: ownAccess)])
     }
 
@@ -48,7 +59,15 @@ extension MacViewerModel {
                                    viewMode: .singleImage, grant: here.grant, openedAsSingleFile: here.openedAsSingleFile)
         }
         guard let root = authorizedParentRootURL else { return nil }
-        let location: ContainerLocation? = item.kind == .folder ? .folder(item.url, authorizedRoot: root) : .archive(item.url, authorizedRoot: root)
+        let location: ContainerLocation?
+        if let shown = shownPlace {
+            let canonicalURL = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(item.url.path), isDirectory: false)
+            location = item.kind == .folder
+                ? ContainerLocation.canonicalFolder(canonicalURL, canonicalRoot: shown.root)
+                : ContainerLocation.canonicalArchive(canonicalURL, canonicalRoot: shown.root)
+        } else {
+            location = item.kind == .folder ? .folder(item.url, authorizedRoot: root) : .archive(item.url, authorizedRoot: root)
+        }
         return location.map { ClosedTabRecord(location: $0, currentItemID: nil, viewMode: viewMode, grant: ownAccess) }
     }
 }
