@@ -211,4 +211,49 @@ struct IsolatedImageDecoderTests {
             #expect(decode(handle).error == .decodeFailed)
         }
     }
+
+    @Test("endRecognitions replies after running recognitions return and replies immediately when idle (T025)")
+    func endRecognitionsRepliesAfterReturning() async throws {
+        let decoder = IsolatedImageDecoder()
+        // When idle, endRecognitions replies immediately.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            decoder.endRecognitions {
+                continuation.resume()
+            }
+        }
+
+        // Start a recognition on a real PNG, then call endRecognitions and verify both complete cleanly.
+        let data = try png(width: 64, height: 48)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("iv-endrec-\(UUID().uuidString).png")
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+
+        let events = NSLock()
+        var recognitionReturned = false
+        var endReturnedAfterRecognition = false
+
+        decoder.recognizeText(
+            generationID: 11,
+            fileHandle: handle,
+            frameIndex: 0,
+            descriptorData: nil,
+            passwordData: nil,
+            maxPixelCount: limits.maxPixelCount,
+            maxCompressedBytes: limits.maxCompressedFileBytes
+        ) { _, _ in
+            events.withLock { recognitionReturned = true }
+        }
+
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            decoder.endRecognitions {
+                events.withLock {
+                    endReturnedAfterRecognition = recognitionReturned
+                }
+                continuation.resume()
+            }
+        }
+        #expect(events.withLock { endReturnedAfterRecognition })
+    }
 }

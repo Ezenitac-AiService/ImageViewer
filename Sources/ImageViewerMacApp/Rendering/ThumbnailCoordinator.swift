@@ -102,6 +102,12 @@ public final class ThumbnailCoordinator: ObservableObject {
         inFlightTasks.removeAll()
     }
 
+    /// Closes this coordinator's thumbnail client except any connection that still has an unanswered request (`027` R7, T025).
+    public func endSession() async {
+        cancelAll()
+        await client.endSession()
+    }
+
     public func requestThumbnail(for entry: ImageEntry) {
         requestThumbnail(for: entry, pixelSize: ThumbnailCacheKey.defaultPixelSize, profile: .strip)
     }
