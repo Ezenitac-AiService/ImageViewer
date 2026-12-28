@@ -140,16 +140,15 @@ struct DecoderTimeoutTests {
         let transport = SilentTransport()
         let client = IsolatedDecoderClient(timeoutDuration: .seconds(300)) { transport }
         let cancelled = Task { try await Operation.decodeThumbnail.run(client, url) }
-        try await waitUntil("first call active on serialized connection") { transport.pendingCount == 1 }
         let other = Task { try await Operation.decodeThumbnail.run(client, url) }
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil("both calls pending") { transport.pendingCount == 2 }
 
         cancelled.cancel()
         try await Task.sleep(for: .milliseconds(100))
         #expect(transport.invalidateCount == 0)
-        #expect(transport.pendingCount == 1)
+        #expect(transport.pendingCount == 2)
 
-        // The helper ends the active call: the cancelled one reports cancellation and the queued one reports helperCrashed.
+        // The helper ends both calls: only the cancelled one reports a cancellation.
         transport.failPending()
         await #expect(throws: CancellationError.self) { try await cancelled.value }
         await #expect(throws: ViewerError.helperCrashed) { try await other.value }
