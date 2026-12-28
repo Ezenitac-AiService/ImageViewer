@@ -10,9 +10,50 @@ struct LocationAccess: Sendable {
     var item: @Sendable (SavedWindowList.Tab, URL) -> (url: URL?, state: LocationState) = { SavedWindowList.resolve($0, root: $1) }
     /// A location that the app knows already.
     var state: @Sendable (URL, SavedWindowList.Tab.Kind) -> LocationState = { .of($0, isFolder: $1 == .folder) }
-    /// A new bookmark for a folder, and a path without symlinks. Both ask the volume.
+    /// App-side bookmark creation (security-scoped for saving, plain for handing to `FileReaderService.xpc`),
+    /// and canonicalization (`027` contract C4).
     var bookmark: @Sendable (URL) throws -> Data = { try MacBookmarkStore().createBookmark(for: $0) }
+    var plainBookmark: @Sendable (URL) throws -> Data = {
+        try $0.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
     var canonicalize: @Sendable (URL) -> URL = { ContainerLocation.canonicalize($0) }
+    /// App-side favorite resolution and security-scope start/end (`027` contract C4, research R3).
+    var resolveFavorite: @Sendable (Data, Bool) throws -> ResolvedFolderBookmark = { data, connectsVolume in
+        let options: URL.BookmarkResolutionOptions = connectsVolume
+            ? [.withSecurityScope]
+            : [.withSecurityScope, .withoutUI, .withoutMounting]
+        var isStale = false
+        let url = try URL(resolvingBookmarkData: data, options: options, relativeTo: nil, bookmarkDataIsStale: &isStale)
+        return ResolvedFolderBookmark(url: url, isStale: isStale)
+    }
+    var startAccess: @Sendable (URL) -> Bool = { $0.startAccessingSecurityScopedResource() }
+    var stopAccess: @Sendable (URL) -> Void = { $0.stopAccessingSecurityScopedResource() }
+
+    /// Reader questions routed to `FileReaderService.xpc` (`027` R3, T006).
+    var itemKind: @Sendable (Data, String, @escaping @Sendable (Result<(kind: DiskItemKind, canonicalPath: String, canonicalRoot: String), DiskReadingError>) -> Void) -> Void = {
+        FileReaderClient.shared.itemKind(bookmark: $0, targetPath: $1, completion: $2)
+    }
+    var listFolder: @Sendable (Data, String, Bool, NaturalSortMode, @escaping @Sendable (Result<DiskReadingListingReply, DiskReadingError>) -> Void) -> Void = {
+        FileReaderClient.shared.listFolder(bookmark: $0, targetPath: $1, recursive: $2, sortMode: $3, completion: $4)
+    }
+    var openFile: @Sendable (Data, String, @escaping @Sendable (Result<(handle: FileHandle, snapshot: DiskFileSnapshot, copyID: UInt64), DiskReadingError>) -> Void) -> Void = {
+        FileReaderClient.shared.openFile(bookmark: $0, targetPath: $1, completion: $2)
+    }
+    var releaseFileCopy: @Sendable (UInt64) -> Void = {
+        FileReaderClient.shared.releaseFileCopy(copyID: $0)
+    }
+    var fileState: @Sendable (Data, String, @escaping @Sendable (Result<DiskFileState, DiskReadingError>) -> Void) -> Void = {
+        FileReaderClient.shared.fileState(bookmark: $0, targetPath: $1, completion: $2)
+    }
+    var readLeadingBytes: @Sendable (Data, String, Int, @escaping @Sendable (Result<Data, DiskReadingError>) -> Void) -> Void = {
+        FileReaderClient.shared.readLeadingBytes(bookmark: $0, targetPath: $1, maxBytes: $2, completion: $3)
+    }
+    var folderSize: @Sendable (Data, String, @escaping @Sendable (Result<Int64, DiskReadingError>) -> Void) -> Void = {
+        FileReaderClient.shared.folderSize(bookmark: $0, targetPath: $1, completion: $2)
+    }
+    var endAccess: @Sendable (UInt64) -> Void = {
+        FileReaderClient.shared.endAccess(accessID: $0)
+    }
 }
 
 /// The folder of one bookmark for all tabs that share it: the first check resolves it, the others wait for that
