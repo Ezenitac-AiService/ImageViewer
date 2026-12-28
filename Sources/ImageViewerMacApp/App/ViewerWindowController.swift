@@ -72,7 +72,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     func loadContentIfNeeded() {
         guard !(window.contentView is NSHostingView<ViewerWindowRoot>) else { return }
         let content = NSHostingView(rootView: ViewerWindowRoot(model: model))
-        content.sizingOptions = []  // the user sizes the window, not its content
+        content.sizingOptions = [.minSize]  // preserve minimum size without resizing the window to its content
         window.contentView = content
     }
 
