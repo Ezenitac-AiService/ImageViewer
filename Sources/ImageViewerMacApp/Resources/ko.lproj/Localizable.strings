@@ -79,6 +79,7 @@
 "error.archiveEmpty" = "압축 파일에 지원하는 이미지가 없습니다.";
 "error.archiveWrongPassword" = "비밀번호가 올바르지 않습니다.";
 "error.archiveCorrupt" = "손상되었거나 지원하지 않는 압축 파일입니다.";
+"error.placeUnread" = "“%@” 항목을 읽지 못했습니다. 나중에 다시 시도해 주세요.";
 "error.archiveReadOnly" = "압축 파일 내부 항목은 삭제할 수 없습니다.";
 "menu.browserMode" = "썸네일 브라우저 전환";
 "menu.prevFolder" = "이전 폴더/압축 파일";
@@ -355,7 +356,7 @@
 
 /* 019 windows and tabs */
 "batch.busyElsewhere" = "다른 창에서 파일 작업을 하고 있습니다. 끝나면 다시 사용할 수 있습니다.";
-"archive.opening.wait" = "압축 파일이 열린 뒤 다시 시도하세요.";
+"archive.opening.wait" = "폴더나 압축 파일이 열린 뒤 다시 시도하세요.";
 "archive.opening.notice" = "“%@” 여는 중…";
 "archive.opening.givenUp" = "질문이나 입력 창이 열려 “%@” 열기를 취소했습니다.";
 "missing.message" = "“%@”이(가) 다른 창에서 옮겨지거나 휴지통으로 이동했습니다.";
