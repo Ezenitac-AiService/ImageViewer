@@ -1000,7 +1000,7 @@ struct SessionFileChangeTests {
         let two = f.session()
         two.openSelectedURL(file)
         #expect(await waitUntil { two.entryNames == [file.lastPathComponent] })
-        #expect(log.withLock { $0 } == access)
+        #expect(await waitUntil { log.withLock { $0 } == access })
         if renamedFirst {
             one.requestRename(try #require(one.items(file.lastPathComponent).first?.entry))
             one.renameBaseNameInput = "renamed"
@@ -1017,7 +1017,7 @@ struct SessionFileChangeTests {
         if video { #expect(await two.waitForVideoPlayer()) }
         #expect(two.videoController.activeURL?.lastPathComponent == (video ? file.lastPathComponent : nil))
         #expect(two.activeSecurityScopedURL != nil)
-        #expect(log.withLock { $0 } == access)
+        #expect(await waitUntil { log.withLock { $0 } == access })
     }
 
     @Test("A video stops when another window trashes it, the last item of the folder (T086)")

@@ -88,6 +88,24 @@ if answer is None:
 print(json.dumps(answer))
 '''
 
+CAFFEINATE = r'''
+import os, sys, time
+arguments = sys.argv[1:]
+pid = None
+for index, word in enumerate(arguments):
+    if word == "-w" and index + 1 < len(arguments):
+        pid = int(arguments[index + 1])
+while True:
+    if pid is not None:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            sys.exit(0)
+        except PermissionError:
+            pass
+    time.sleep(0.05)
+'''
+
 PACKAGE = """#!/usr/bin/env bash
 set -e
 cd "$(dirname "$0")/../.."
@@ -128,7 +146,7 @@ class Project:
         self.programs.mkdir()
         self.calls.write_text("", encoding="utf-8")
         self.github.write_text(json.dumps({"answers": {}, "asked": [], "changes": {}, "refuses": 0}), encoding="utf-8")
-        for name, code in [("swift", SWIFT), ("gh", GH)]:
+        for name, code in [("swift", SWIFT), ("gh", GH), ("caffeinate", CAFFEINATE)]:
             (self.programs / f"{name}.py").write_text(code, encoding="utf-8")
             (self.programs / name).write_text(f'#!/bin/sh\nexec "{sys.executable}" "{self.programs / name}.py" "$@"\n', encoding="utf-8")
             (self.programs / name).chmod(0o755)
