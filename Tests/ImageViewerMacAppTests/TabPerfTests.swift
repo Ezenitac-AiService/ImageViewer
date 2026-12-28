@@ -37,7 +37,7 @@ struct TabPerfTests {
         for folder in folders { try largeImage(folder.appendingPathComponent("photo.jpg")) }
         func tab(_ folder: URL) async -> MacViewerModel {
             let model = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { transport }), trashOperator: f.trash)
-            model.openFolder(url: folder, persistBookmark: false, acquireSecurityScope: false)
+            await model.openFolderAndWait(url: folder, persistBookmark: false, acquireSecurityScope: false)
             _ = await waitUntil { model.currentSurface != nil }
             return model
         }
@@ -86,17 +86,19 @@ struct TabPerfTests {
         let timings = try await BlockTimings.run(limit: limit) { timings in
             let tree = try SelectionFixtureBuilder.buildFlat(count: 10_000)
             defer { tree.cleanUp() }
-            let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")))
+            let context = ViewerAppContext(settingsStore: SettingsStore(fileURL: tree.root.appendingPathComponent("s.json")), locationAccess: .direct)
             let client = IsolatedDecoderClient(transportFactory: { InProcessArchiveTransport() })
-            @MainActor func session() -> MacViewerModel {
+            @MainActor func session() async -> MacViewerModel {
                 let model = MacViewerModel(context: context, isolatedDecoderClient: client, trashOperator: FolderTrashOperator(trash: tree.trash))
-                model.openFolder(url: tree.folder, persistBookmark: false, acquireSecurityScope: false)
+                await model.openFolderAndWait(url: tree.folder, persistBookmark: false, acquireSecurityScope: false)
                 model.viewMode = .browser
                 return model
             }
-            let (front, hidden) = (session(), session())
+            let front = await session()
+            let hidden = await session()
             // Every further tab on the folder has the same work to do (SC-010).
-            let others = (0..<4).map { _ in session() }
+            var others: [MacViewerModel] = []
+            for _ in 0..<4 { others.append(await session()) }
             for tab in [hidden] + others {
                 #expect(tab.selectAllBrowserItems())
                 tab.hideTab()

@@ -52,7 +52,7 @@ struct ThumbnailBrowserFlowTests {
 
     @MainActor
     @Test("Browser toggle, single-click open, and R1 sibling-folder guard without parent grant")
-    func browserToggleAndFolderJumpGuard() throws {
+    func browserToggleAndFolderJumpGuard() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("browser-flow-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data([0x89, 0x50, 0x4E, 0x47]).write(to: dir.appendingPathComponent("1.png"))
@@ -60,8 +60,8 @@ struct ThumbnailBrowserFlowTests {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let store = SettingsStore(fileURL: dir.appendingPathComponent("settings.json"))
-        let model = MacViewerModel(settingsStore: store)
-        model.openFolder(url: dir, persistBookmark: false)
+        let model = MacViewerModel(context: ViewerAppContext(settingsStore: store, locationAccess: .direct))
+        await model.openFolderAndWait(url: dir, persistBookmark: false)
 
         #expect(model.viewMode == .singleImage)
         model.toggleBrowserMode()
@@ -79,17 +79,17 @@ struct ThumbnailBrowserFlowTests {
 @Suite("017 Gallery browser cards and layouts (T033, SC-002)", .serialized)
 @MainActor
 struct GalleryBrowserCardTests {
-    private func folderModel() throws -> (GalleryFixtureBuilder.SiblingTree, MacViewerModel) {
+    private func folderModel() async throws -> (GalleryFixtureBuilder.SiblingTree, MacViewerModel) {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         let model = GalleryTestModel.make(settingsDir: tree.root)
-        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
         return (tree, model)
     }
 
     @Test("Hosted browser at 640/1280 pt in every layout keeps every card frame inside the bounds",
           arguments: [BrowserLayoutStyle.grid, .waterfall, .justified], [CGFloat(640), 1280])
     func hostedLayouts(style: BrowserLayoutStyle, width: CGFloat) async throws {
-        let (tree, model) = try folderModel()
+        let (tree, model) = try await folderModel()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         await model.scanCoordinator.waitUntilIdle()
         model.updateGallerySettings { $0.browserLayoutStyle = style }
@@ -122,8 +122,8 @@ struct GalleryBrowserCardTests {
     }
 
     @Test("showCardMetadataLine toggles the second line")
-    func metadataLine() throws {
-        let (tree, model) = try folderModel()
+    func metadataLine() async throws {
+        let (tree, model) = try await folderModel()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let withLine = model.browserCardTextHeight
         model.updateGallerySettings { $0.showCardMetadataLine = !$0.showCardMetadataLine }
@@ -134,10 +134,11 @@ struct GalleryBrowserCardTests {
     @Test("folderPreviewStyle selects collage (4), cover (1) or icon (none)", arguments: [
         (FolderPreviewStyle.collage, 2), (.singleCover, 1), (.icon, 0),
     ])
-    func folderPreviews(style: FolderPreviewStyle, expected: Int) throws {
-        let (tree, model) = try folderModel()
+    func folderPreviews(style: FolderPreviewStyle, expected: Int) async throws {
+        let (tree, model) = try await folderModel()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         model.updateGallerySettings { $0.folderPreviewStyle = style }
+        await model.scanCoordinator.waitUntilIdle()
         let id = try #require(model.scanCoordinator.containers.first { $0.url.lastPathComponent == "A" }?.id)
         #expect((model.scanCoordinator.folderPreviewURLs[id] ?? []).count == expected)
         #expect(ContainerScanCoordinator.directImageURLs(in: tree.folderA, limit: 4, sortMode: .windowsCompatible).map(\.lastPathComponent) == ["a1.png", "a2.png"])
@@ -145,7 +146,7 @@ struct GalleryBrowserCardTests {
 
     @Test("An encrypted archive card gets a lock badge only: no cover, no password prompt")
     func encryptedArchiveCard() async throws {
-        let (tree, model) = try folderModel()
+        let (tree, model) = try await folderModel()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         await model.scanCoordinator.waitUntilIdle()
         let item = try #require(model.browserItems.first { $0.url.lastPathComponent == "C.cbz" })
@@ -159,7 +160,7 @@ struct GalleryBrowserCardTests {
 
     @Test("Results from a superseded scan are dropped (zero late writes, SC-006)")
     func staleGenerationDropped() async throws {
-        let (tree, model) = try folderModel()
+        let (tree, model) = try await folderModel()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let scan = model.scanCoordinator
         scan.scan(folder: tree.parent, sortMode: .windowsCompatible, previewStyle: .collage)
@@ -173,7 +174,7 @@ struct GalleryBrowserCardTests {
 
     @Test("↓ in the browser moves the selection by row and clamps at the last row")
     func browserRowSelection() async throws {
-        let (tree, model) = try folderModel()
+        let (tree, model) = try await folderModel()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         model.viewMode = .browser
         model.browserContentWidth = 640
@@ -193,13 +194,13 @@ struct GalleryBrowserCardTests {
 @MainActor
 struct RecursiveContainerCardTests {
     @Test("Recursive ON lists only flattened media; OFF lists containers first")
-    func recursiveHidesContainers() throws {
+    func recursiveHidesContainers() async throws {
         let tree = try GalleryFixtureBuilder.buildSiblingTree()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let model = GalleryTestModel.make(settingsDir: tree.root)
         try GalleryFixtureBuilder.writeImage("top.png", in: tree.parent)
 
-        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
         #expect(model.browserItems.contains { $0.kind.isContainer })
 
         model.updateSettings(
@@ -208,7 +209,7 @@ struct RecursiveContainerCardTests {
             locale: model.settings.locale,
             recursiveSubfoldersEnabled: true
         )
-        model.openFolder(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
+        await model.openFolderAndWait(url: tree.parent, persistBookmark: false, acquireSecurityScope: false)
         let items = model.browserItems
         #expect(!items.isEmpty)
         #expect(items.allSatisfy { !$0.kind.isContainer })
