@@ -155,12 +155,12 @@ struct PlaceSearchOpeningTests {
         _ = try GalleryFixtureBuilder.writeArchive("unreadable.zip", in: root, data: GalleryFixtureBuilder.imageZip())
 
         let client = IsolatedDecoderClient { ErrorArchiveTransport(error: .fileReadFailed) }
-        let coordinator = ContainerScanCoordinator(client: client)
-        coordinator.scan(folder: root, sortMode: .windowsCompatible, previewStyle: .icon)
-        await coordinator.waitUntilIdle()
+        let model = makeModel(settingsDir: root, client: client)
+        _ = await model.openFolderAndWait(url: root, persistBookmark: false)
+        await model.scanCoordinator.waitUntilIdle()
 
-        #expect(coordinator.archiveStates["unreadable.zip"] == .transientFailure)
-        #expect(coordinator.archiveStates["unreadable.zip"] != .corrupt)
+        #expect(model.scanCoordinator.archiveStates["unreadable.zip"] == .transientFailure)
+        #expect(model.scanCoordinator.archiveStates["unreadable.zip"] != .corrupt)
     }
 
     // MARK: - Search PlaceOpening: Waiting text, Cancel, 30 s timeout
