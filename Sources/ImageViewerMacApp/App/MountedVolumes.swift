@@ -119,7 +119,7 @@ public final class MountedVolumes: Sendable {
 
         let capacity = Int(count) + 4
         let byteCount = Int32(capacity * MemoryLayout<FS>.stride)
-        var buffer = Array<FS>(repeating: FS(), count: capacity)
+        var buffer = [FS](repeating: FS(), count: capacity)
         let actual = buffer.withUnsafeMutableBufferPointer { ptr in
             getfsstat(ptr.baseAddress, byteCount, MNT_NOWAIT)
         }
