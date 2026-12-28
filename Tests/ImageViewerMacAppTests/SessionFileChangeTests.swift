@@ -1289,8 +1289,14 @@ struct SessionFileChangeTests {
 
     /// A session showing `A` whose archives are read only when `gate` is opened.
     private func gated(_ f: SessionFixture, _ gate: ArchiveGate, pictures: ArchiveGate = ArchiveGate(), showing folder: URL? = nil, clipboard: RevealRecorder? = nil) async -> MacViewerModel {
-        let model = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
-                                   trashOperator: f.trash, clipboardPresenter: clipboard ?? RevealRecorder())
+        let model = MacViewerModel(
+            context: f.context,
+            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(pictures: pictures) }),
+            backgroundDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(pictures: pictures) }),
+            archiveDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(gate: gate, pictures: pictures) }),
+            trashOperator: f.trash,
+            clipboardPresenter: clipboard ?? RevealRecorder()
+        )
         _ = await model.openFolderAndWait(url: folder ?? f.a, persistBookmark: false, acquireSecurityScope: true)
         await model.scanCoordinator.waitUntilIdle()
         model.viewMode = .browser
@@ -1911,8 +1917,13 @@ struct SessionFileChangeTests {
         for name in ["x1", "x2", "x3"] { try GalleryFixtureBuilder.makeFolder(name, in: f.a) }
         let dates = ArchiveGate()
         let one = await f.session(showing: f.a)
-        let two = MacViewerModel(context: f.context, isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(dates: dates) }),
-                                 trashOperator: f.trash)
+        let two = MacViewerModel(
+            context: f.context,
+            isolatedDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport() }),
+            backgroundDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport(dates: dates) }),
+            archiveDecoderClient: IsolatedDecoderClient(transportFactory: { GatedArchiveTransport() }),
+            trashOperator: f.trash
+        )
         _ = await two.openFolderAndWait(url: f.a, persistBookmark: false)
         two.viewMode = .browser
         dates.close()

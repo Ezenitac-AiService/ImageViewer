@@ -647,6 +647,8 @@ extension MacViewerModel {
         selectionInfo = summary
         let folders = items.filter { $0.kind == .folder }.map(\.url)
         let root = shownPlace?.root ?? authorizedParentRootURL ?? currentFolderURL
+        let placeReader = context.placeReader
+        let bookmark = (activePlaceAccess ?? activeAccess?.placeAccess)?.forReader
         let single = items.count == 1 && items[0].kind == .image ? items[0] : nil
         guard !folders.isEmpty || single != nil else { return }
         selectionInfoTask = Task { @MainActor [weak self] in
@@ -662,7 +664,7 @@ extension MacViewerModel {
             }
             guard !folders.isEmpty, let root else { return }
             do {
-                let result = try await FolderSizeCalculator.sum(folders, root: root)
+                let result = try await FolderSizeCalculator.sum(folders, root: root, using: placeReader, bookmark: bookmark)
                 guard !Task.isCancelled else { return }
                 summary.updateFolderBytes(.complete(result.bytes), isPartial: result.isPartial)
             } catch is CancellationError {

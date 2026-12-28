@@ -138,8 +138,10 @@ struct GalleryBrowserCardTests {
         let (tree, model) = try await folderModel()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         model.updateGallerySettings { $0.folderPreviewStyle = style }
+        #expect(await waitUntil { model.relistTask == nil })
         await model.scanCoordinator.waitUntilIdle()
         let id = try #require(model.scanCoordinator.containers.first { $0.url.lastPathComponent == "A" }?.id)
+        #expect(await waitUntil { (model.scanCoordinator.folderPreviewURLs[id] ?? []).count == expected })
         #expect((model.scanCoordinator.folderPreviewURLs[id] ?? []).count == expected)
         #expect(ContainerScanCoordinator.directImageURLs(in: tree.folderA, limit: 4, sortMode: .windowsCompatible).map(\.lastPathComponent) == ["a1.png", "a2.png"])
     }
@@ -163,8 +165,9 @@ struct GalleryBrowserCardTests {
         let (tree, model) = try await folderModel()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let scan = model.scanCoordinator
-        scan.scan(folder: tree.parent, sortMode: .windowsCompatible, previewStyle: .collage)
-        scan.scan(folder: tree.folderA, sortMode: .windowsCompatible, previewStyle: .collage)
+        let stale = Task { await scan.rescan(folder: tree.parent, sortMode: .windowsCompatible, previewStyle: .collage) }
+        await model.openFolderAndWait(url: tree.folderA, persistBookmark: false, acquireSecurityScope: false)
+        _ = await stale.value
         await scan.waitUntilIdle()
         try await Task.sleep(for: .milliseconds(100))
         #expect(scan.containers.isEmpty)
