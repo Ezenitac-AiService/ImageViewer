@@ -51,6 +51,20 @@ extension MacViewerModel {
         )
     }
 
+    /// Whether two-page layout is actively in effect for the current viewport (`028`, FR-002, FR-003).
+    /// Returns `true` for `.twoPage`, or `.autoWhenWide` when the viewport satisfies the wide threshold;
+    /// returns `false` for explicit `.single` or `.autoWhenWide` narrowed to single-page layout.
+    public var isSpreadLayoutActive: Bool {
+        switch viewOptions.pageLayoutMode {
+        case .single:
+            return false
+        case .twoPage:
+            return true
+        case .autoWhenWide:
+            return SpreadPlanner.isViewportWide(spreadViewportSize)
+        }
+    }
+
     /// Reading-order page counter label (e.g., `"1–2 / 10"` LTR, `"2–1 / 10"` RTL, `"1 / 10"` solo).
     public var spreadDisplayLabel: String? {
         guard let spread = activeSpread else { return nil }

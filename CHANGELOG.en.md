@@ -4,6 +4,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Two-page view mouse wheel navigation & zoom (`028` US1, `H5`)**: Added a window-scoped local scroll monitor in `ScrollCaptureNSView` so wheel navigation, zoom, `Option` inversion, LTR/RTL reading direction, and horizontal scrolling work in two-page mode just like single-page mode.
+- **Standalone page indicator in active two-page layout (`028` US1, `020` FR-014)**: Display the page indicator (`1 / 7`) and matching VoiceOver label for standalone pages (cover, wide, animated, video, or unpaired final page) while two-page layout is active. Hide it when `Auto When Wide` narrows to single-page layout.
+- **English Settings `Filename Sort Order` picker width (`028` US1)**: Widened the `Filename Sort Order` picker (`180 pt` → `240 pt`) so English option values such as `Windows-Compatible (Default)` display completely without truncation at the default Settings window width. (Verified the adjacent language picker fits within `180 pt` in both Korean and English.)
+
+### Changed
+- **Reconcile `024` & `025` milestones (`028` US3)**: Updated `docs/ROADMAP.md` and `docs/ROADMAP.en.md` against the `Macmini9,1` (`f13bd89`) measurement record and `027` verification results to separate satisfied items, externally gated items, and remaining open work.
+
 ## [2.0.0-alpha.4] - 2026-12-29 (color profile residual risk, manual check results)
 
 Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-29 under Constitution `v8.1.0`.

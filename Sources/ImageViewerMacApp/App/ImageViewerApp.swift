@@ -1982,6 +1982,7 @@ public struct MainViewerView: View {
                             onWheelNavigate: { action in
                                 Task { await model.navigateSpreadStep(action == .next ? .next : .previous) }
                             },
+                            onWheelZoom: { scale, pan in model.zoomAnchored(scale: scale, pan: pan) },
                             onDoubleClick: { model.toggleFullscreen() },
                             onEdgeClick: { edge in Task { await model.runEdgeClick(edge) } }
                         )
@@ -2043,8 +2044,8 @@ public struct MainViewerView: View {
                     .allowsHitTesting(false)
 
                     if model.viewMode == .singleImage,
-                       let spreadLabel = model.spreadDisplayLabel,
-                       model.activeSpread?.isPaired == true {
+                       model.isSpreadLayoutActive,
+                       let spreadLabel = model.spreadDisplayLabel {
                         Text(spreadLabel)
                             .font(.caption.monospacedDigit().weight(.medium))
                             .padding(.horizontal, 10)
@@ -2409,7 +2410,7 @@ public struct SettingsView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 180)
+                    .frame(width: 240)
                 }
 
                 Divider()
