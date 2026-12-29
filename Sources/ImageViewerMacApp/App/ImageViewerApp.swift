@@ -2410,7 +2410,7 @@ public struct SettingsView: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 180)
+                    .frame(width: 240)
                 }
 
                 Divider()
