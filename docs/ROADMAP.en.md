@@ -2,7 +2,7 @@
 
 # ImageViewer Roadmap, Analysis & Research Record
 
-> Last updated: `2026-12-29` (`dev/027-post-release-followups`, Constitution `v8.1.0`)
+> Last updated: `2026-12-29` (`feat/028-us3-reconciliation`, Constitution `v8.1.0`)
 > Durable reference restoring project status, verified research findings, and deferred milestones across sessions.
 
 ---
@@ -56,13 +56,13 @@
    - Explore and implement `.webm` video playback using Apple Silicon hardware decoding
 2. **`023` — Korean Subtitle Handling (reserved)**
    - Evaluate video subtitle display and Korean subtitle encoding/rendering quality
-3. **`024-release-hardening` — Signing, Notarization & Manual Acceptance** (formerly `020-release-hardening`)
-   - Developer ID signing & Apple notarization (persistent cross-rebuild bookmarks)
-   - Physical HDR/EDR hardware brightness verification
-   - Real `JXL`/`EXR`/`PSD`/`DDS`/`HDR`/video fixture visual verification
-   - Manual desktop checks: Finder `Reveal`, sandboxed `NSOpenPanel`, cross-app `Cmd+V`, `AXUIElement`/VoiceOver
-4. **`025-perf-harness` — Apple Silicon Benchmark Harness** (formerly `021-perf-harness`)
-   - Automated measurement for 10,000-file first image `<= 1 s`, control latency `<= 100 ms`, memory target `<= 470 MB`
+3. **`024-release-hardening` — Signing, Notarization & Manual Acceptance** (formerly `020-release-hardening`, reconciled in `028` US3)
+   - **Satisfied (`1`)**: Sandboxed `.app` bookmark size check (`017` `T066`/`H1`, `04191d7`, `Mac17,2`, `macOS 27.3.1`, `800 B` bookmark / `settings.json` `2165 B <= 4096 B`)
+   - **Gated on external account, hardware, or human check (`8`)**: Developer ID signing & Apple notarization, physical HDR/EDR display brightness verification, real `JXL`/`EXR`/`PSD`/`DDS`/`HDR`/video fixture visual verification, fullscreen pointer return on real mouse movement (`H3`; auto-hide verified), VoiceOver speech checks (`H2`, `H9`, `H10`), real network volume (`H4`), clean-Mac first launch (`H11`), Mac mini View menu across 20 openings (`H12`)
+   - **Open (`1`)**: Manual desktop acceptance records for Finder `Reveal`, sandboxed `NSOpenPanel`, and cross-app `Cmd+V`
+4. **`025-perf-harness` — Apple Silicon Benchmark Harness** (formerly `021-perf-harness`, reconciled in `028` US3)
+   - **Satisfied (`6`, `f13bd89`, `Macmini9,1`, `8 GB`, `macOS 27.3.1`, Swift `6.4.4`, all met at attempt 1)**: 10,000-entry first screen `706 ms` (`<= 1 s`), `openFolder` 10,000 pictures to first shown `746 ms` (`<= 1 s`), filter per keystroke `8.23 ms` (`<= 100 ms`), layout/cache/header/info/new-folder/selection/lookup budgets, all measured main-actor control latencies max `92.9 ms` (`<= 100 ms`), memory growth after `100` silent tries `0 MB` (`<= 10 MB`)
+   - **Open (`2`)**: Standing `<= 470 MB` peak-memory automated gate (currently only interactive `footprint` output exists in `limits-check.py memory`), and syncing the remaining `11` timing rows plus interactive part 2 from M1
 5. **`019` follow-up — a volume that stops answering while its list is read (`027` US1 implemented, remaining limits)**
    - Folder listings and file reads moved to the read-only `FileReaderService.xpc` with a `30 s` limit. Remaining limits: file commands (Rename, Move, Trash, tags, New Folder) are not yet covered by this limit, and quitting during `AVFoundation` video/thumbnail/length reads, active file commands, or external item choices on a silent volume can prevent immediate relaunch until the volume answers.
 6. **Deferred / `Unavailable` Formats**
