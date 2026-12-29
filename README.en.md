@@ -4,7 +4,7 @@
 
 ![ImageViewer app icon and horizontal banner on a dark slate-indigo background](docs/assets/github-banner.png)
 
-`macOS 27.3+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.3`
+`macOS 27.3+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.4`
 
 A fast, secure native Apple Silicon macOS viewer for images, comic archives, and videos.
 
