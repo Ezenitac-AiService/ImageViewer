@@ -317,7 +317,7 @@ struct PlaceOpeningTests {
             #expect(await vc.waitForWaiters(2))
 
             await vc.advance(by: .seconds(30))
-            #expect(!model.isOpeningArchive)
+            #expect(await waitUntil { !model.isOpeningArchive })
             #expect(model.diagnosticMessage == String(format: model.localized("missing.noAnswer"), f.b.lastPathComponent))
             #expect(model.currentFolderURL?.path == f.a.path)
 

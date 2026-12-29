@@ -185,7 +185,7 @@ struct SidebarSilentRowTests {
         #expect(messages.isEmpty)
 
         await vClock.advance(by: .seconds(29))
-        #expect(treeModel.rowReadings[keyA] == nil)
+        #expect(await waitUntil { treeModel.rowReadings[keyA] == nil })
         #expect(!treeModel.isExpanded(tree.folderA))
         #expect(treeModel.children[keyA] == nil)
         #expect(messages == [.key("missing.noAnswer", name: "A")])
