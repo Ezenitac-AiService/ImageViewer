@@ -33,7 +33,6 @@ This app is not notarized by Apple, so macOS blocks it at first. Try to open it 
 - 외장 디스크나 네트워크 볼륨이 응답하지 않을 때 폴더 읽기는 최대 `30초`까지 기다린 뒤 중단하고 오류를 표시하며, 다른 창과 로컬 폴더는 계속 사용할 수 있습니다. / When an external disk or a network volume stops answering, reading a folder waits up to `30 s`, then stops and shows an error while other windows and local folders keep working.
 - 파일 명령(이름 변경, 이동, 휴지통, 태그, 새 폴더)에는 이 시간 제한이 아직 적용되지 않습니다. / This time limit does not yet apply to file commands (Rename, Move, Trash, tags, new folder).
 - 응답하지 않는 볼륨에서 `AVFoundation`으로 동영상·썸네일·길이를 읽고 있거나, 파일 명령이 실행 중이거나, 외부 항목을 선택하고 있던 상태에서 앱을 종료하면 볼륨이 다시 응답할 때까지 앱을 즉시 다시 시작할 수 없을 수 있습니다. / If you quit while reading a video, thumbnail, or length with `AVFoundation` on a silent volume, while a file command is active, or while an external item is chosen on that volume, the app may not be started again immediately until the volume answers.
-- 2페이지 보기에서 마우스 휠로 페이지가 넘어가지 않고(`H5`), 단독 페이지일 때 페이지 표시기가 누락됩니다. 영어 설정의 `Filename Sort Order` 값도 잘려 표시됩니다. / Mouse wheel scrolling does not turn pages in two-page view (`H5`), the page indicator is missing on standalone pages in two-page mode, and the `Filename Sort Order` value is truncated in English Settings.
 
 ## 서명과 보안 / Signing and security
 
