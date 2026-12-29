@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import CoreVideo
 import Foundation
@@ -446,6 +447,298 @@ struct SpreadFlowTests {
         #expect(model.secondaryEntryID == "other_partner.png")
         #expect(model.secondarySurface != nil)
         model.endSession()
+    }
+
+    // MARK: - 028 T003: Two-page scroll monitor & standalone page indicator
+
+    private func makeScrollEvent(
+        window: NSWindow?,
+        locationInWindow: CGPoint = CGPoint(x: 200, y: 200),
+        deltaX: Int32 = 0,
+        deltaY: Int32 = 0,
+        precise: Bool = false,
+        phase: NSEvent.Phase = [],
+        momentumPhase: NSEvent.Phase = [],
+        optionDown: Bool = false,
+        timestamp: TimeInterval = 1.0
+    ) -> NSEvent {
+        let cgEvent = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: precise ? .pixel : .line,
+            wheelCount: 2,
+            wheel1: deltaY,
+            wheel2: deltaX,
+            wheel3: 0
+        )!
+        if optionDown {
+            cgEvent.flags = .maskAlternate
+        }
+        cgEvent.setIntegerValueField(.scrollWheelEventIsContinuous, value: precise ? 1 : 0)
+        // Use NSEvent created from CGEvent for deltas/flags; fall back to matching synthetic properties via helper struct.
+        let nsEvent = NSEvent(cgEvent: cgEvent)!
+        _ = (window, locationInWindow, phase, momentumPhase, timestamp)
+        return nsEvent
+    }
+
+    @Test("ScrollCaptureNSView keeps hitTest nil and manages local scroll monitor lifecycle")
+    func scrollCaptureMonitorLifecycle() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let view = ScrollCaptureNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        #expect(view.hitTest(NSPoint(x: 400, y: 300)) == nil)
+        #expect(!view.hasScrollMonitor)
+
+        window.contentView?.addSubview(view)
+        view.viewDidMoveToWindow()
+        #expect(view.hasScrollMonitor)
+
+        view.viewWillMove(toWindow: nil)
+        #expect(!view.hasScrollMonitor)
+    }
+
+    @Test("ScrollCaptureNSView routes vertical and horizontal wheel events for LTR and RTL")
+    func scrollCaptureVerticalAndHorizontalRouting() {
+        let view = ScrollCaptureNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        view.contentSize = CGSize(width: 800, height: 600)
+        view.mouseOptions = CanvasMouseOptions(wheelMode: .navigate, wheelSensitivity: 3)
+
+        var actions: [WheelNavigationAction] = []
+        view.onWheelNavigate = { actions.append($0) }
+
+        // Discrete vertical scroll down -> next
+        view.readingDirection = .leftToRight
+        let downInput = ScrollInputSnapshot(
+            deltaX: 0, deltaY: -12, hasPreciseScrollingDeltas: false,
+            isPhased: false, isMomentum: false, optionDown: false,
+            locationInView: CGPoint(x: 400, y: 300), timestamp: 1.0
+        )
+        #expect(view.handleScrollInput(downInput))
+        #expect(actions.last == .next)
+
+        // Discrete vertical scroll up -> previous (past 0.15s cooldown)
+        let upInput = ScrollInputSnapshot(
+            deltaX: 0, deltaY: 12, hasPreciseScrollingDeltas: false,
+            isPhased: false, isMomentum: false, optionDown: false,
+            locationInView: CGPoint(x: 400, y: 300), timestamp: 2.0
+        )
+        #expect(view.handleScrollInput(upInput))
+        #expect(actions.last == .previous)
+
+        // Horizontal scroll right in LTR -> next
+        let rightLTR = ScrollInputSnapshot(
+            deltaX: 12, deltaY: 0, hasPreciseScrollingDeltas: false,
+            isPhased: false, isMomentum: false, optionDown: false,
+            locationInView: CGPoint(x: 400, y: 300), timestamp: 3.0
+        )
+        #expect(view.handleScrollInput(rightLTR))
+        #expect(actions.last == .next)
+
+        // Horizontal scroll right in RTL -> previous
+        view.readingDirection = .rightToLeft
+        let rightRTL = ScrollInputSnapshot(
+            deltaX: 12, deltaY: 0, hasPreciseScrollingDeltas: false,
+            isPhased: false, isMomentum: false, optionDown: false,
+            locationInView: CGPoint(x: 400, y: 300), timestamp: 4.0
+        )
+        #expect(view.handleScrollInput(rightRTL))
+        #expect(actions.last == .previous)
+    }
+
+    @Test("ScrollCaptureNSView respects sensitivity, Option-invert, horizontal zoom gate, and onWheelZoom")
+    func scrollCaptureZoomAndOptionInvert() {
+        let view = ScrollCaptureNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        view.contentSize = CGSize(width: 800, height: 600)
+        view.transform = ViewTransform(zoomScale: 1.0, panOffset: .zero, fitMode: .fitToWindow, quarterTurns: 0)
+
+        var zoomCalls: [(Double, CGPoint)] = []
+        var navCalls: [WheelNavigationAction] = []
+        view.onWheelZoom = { scale, pan in zoomCalls.append((scale, pan)) }
+        view.onWheelNavigate = { navCalls.append($0) }
+
+        // Navigate mode + Option held -> zoom callback fires
+        view.mouseOptions = CanvasMouseOptions(wheelMode: .navigate, wheelSensitivity: 3)
+        let optionZoom = makeScrollEvent(window: nil, deltaY: 10, optionDown: true, timestamp: 1.0)
+        #expect(view.handleScrollWheel(optionZoom))
+        #expect(zoomCalls.count == 1)
+        #expect(zoomCalls[0].0 > 1.0)
+
+        // Zoom mode: horizontal scroll must NOT navigate
+        view.mouseOptions = CanvasMouseOptions(wheelMode: .zoom, wheelSensitivity: 3)
+        let horizInZoom = makeScrollEvent(window: nil, deltaX: 12, timestamp: 2.0)
+        #expect(!view.handleScrollWheel(horizInZoom))
+        #expect(navCalls.isEmpty)
+
+        // Zoom mode + Option held -> navigates
+        let optionNav = makeScrollEvent(window: nil, deltaY: -12, optionDown: true, timestamp: 3.0)
+        #expect(view.handleScrollWheel(optionNav))
+        #expect(navCalls.last == .next)
+
+        // Higher sensitivity yields larger zoom factor than lower sensitivity
+        var lowZoomScale: Double = 1.0
+        var highZoomScale: Double = 1.0
+        view.mouseOptions = CanvasMouseOptions(wheelMode: .zoom, wheelSensitivity: 1)
+        view.onWheelZoom = { scale, _ in lowZoomScale = scale }
+        #expect(view.handleScrollWheel(makeScrollEvent(window: nil, deltaY: 5, timestamp: 4.0)))
+
+        view.mouseOptions = CanvasMouseOptions(wheelMode: .zoom, wheelSensitivity: 5)
+        view.onWheelZoom = { scale, _ in highZoomScale = scale }
+        #expect(view.handleScrollWheel(makeScrollEvent(window: nil, deltaY: 5, timestamp: 5.0)))
+        #expect(highZoomScale > lowZoomScale)
+    }
+
+    @Test("ScrollCaptureNSView splits phased trackpad events from discrete wheel and pans when zoomed")
+    func scrollCaptureTrackpadSplitAndZoomedPan() {
+        let view = ScrollCaptureNSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        view.contentSize = CGSize(width: 800, height: 600)
+        view.mouseOptions = CanvasMouseOptions(wheelMode: .zoom, wheelSensitivity: 3)
+
+        var zoomCalls = 0
+        var panDeltas: [CGPoint] = []
+        view.onWheelZoom = { _, _ in zoomCalls += 1 }
+        view.onPanDelta = { panDeltas.append($0) }
+
+        // Phased trackpad event in zoom mode takes legacy path, NOT wheel zoom.
+        let trackpadInput = ScrollInputSnapshot(
+            deltaX: 0,
+            deltaY: -15,
+            hasPreciseScrollingDeltas: true,
+            isPhased: true,
+            isMomentum: false,
+            optionDown: false,
+            locationInView: CGPoint(x: 400, y: 300),
+            timestamp: 1.0
+        )
+        _ = view.handleScrollInput(trackpadInput)
+        #expect(zoomCalls == 0)
+
+        // When zoomed in with navigate effective mode, scroll pans instead of navigating.
+        view.isZoomedIn = true
+        view.mouseOptions = CanvasMouseOptions(wheelMode: .navigate, wheelSensitivity: 3)
+        let panInput = ScrollInputSnapshot(
+            deltaX: 8,
+            deltaY: -6,
+            hasPreciseScrollingDeltas: false,
+            isPhased: false,
+            isMomentum: false,
+            optionDown: false,
+            locationInView: CGPoint(x: 400, y: 300),
+            timestamp: 2.0
+        )
+        #expect(view.handleScrollInput(panInput))
+        #expect(panDeltas == [CGPoint(x: 8, y: 6)])
+
+        // Trackpad zoomed pan also emits pan delta.
+        let trackpadPan = ScrollInputSnapshot(
+            deltaX: -4,
+            deltaY: 5,
+            hasPreciseScrollingDeltas: true,
+            isPhased: true,
+            isMomentum: false,
+            optionDown: false,
+            locationInView: CGPoint(x: 400, y: 300),
+            timestamp: 3.0
+        )
+        #expect(view.handleScrollInput(trackpadPan))
+        #expect(panDeltas.last == CGPoint(x: -4, y: -5))
+    }
+
+    @Test("ScrollCaptureNSView monitor ignores events outside bounds, when hidden, or from another window")
+    func scrollCaptureWindowAndBoundsScoping() {
+        let hostWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let otherWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let view = ScrollCaptureNSView(frame: NSRect(x: 100, y: 100, width: 400, height: 300))
+        hostWindow.contentView?.addSubview(view)
+
+        #expect(view.shouldMonitorEvent(eventWindow: hostWindow, locationInWindow: NSPoint(x: 200, y: 200)))
+        #expect(!view.shouldMonitorEvent(eventWindow: otherWindow, locationInWindow: NSPoint(x: 200, y: 200)))
+        #expect(!view.shouldMonitorEvent(eventWindow: hostWindow, locationInWindow: NSPoint(x: 50, y: 50)))
+
+        view.isHidden = true
+        #expect(!view.shouldMonitorEvent(eventWindow: hostWindow, locationInWindow: NSPoint(x: 200, y: 200)))
+    }
+
+    @Test("Standalone page indicator visibility tracks isSpreadLayoutActive across solo cases and single modes")
+    func standalonePageIndicatorVisibility() {
+        let model = makeModel(entryCount: 7)
+        let dir = model.session.entries[0].url.deletingLastPathComponent()
+
+        // Configure 7 entries under shiftedEvenOdd:
+        // 0: portrait cover (solo)
+        // 1, 2: paired portraits
+        // 3: wide landscape (solo)
+        // 4: animated GIF (solo)
+        // 5: video (solo)
+        // 6: unpaired last portrait (solo)
+        let entries: [ImageEntry] = [
+            ImageEntry(id: "01.png", url: dir.appendingPathComponent("01.png"), detectedFormat: .png, fileSizeBytes: 1024, mediaKind: .image),
+            ImageEntry(id: "02.png", url: dir.appendingPathComponent("02.png"), detectedFormat: .png, fileSizeBytes: 1024, mediaKind: .image),
+            ImageEntry(id: "03.png", url: dir.appendingPathComponent("03.png"), detectedFormat: .png, fileSizeBytes: 1024, mediaKind: .image),
+            ImageEntry(id: "04_wide.png", url: dir.appendingPathComponent("04_wide.png"), detectedFormat: .png, fileSizeBytes: 1024, mediaKind: .image),
+            ImageEntry(id: "05_anim.gif", url: dir.appendingPathComponent("05_anim.gif"), detectedFormat: .gif, fileSizeBytes: 1024, mediaKind: .image),
+            ImageEntry(id: "06_video.mp4", url: dir.appendingPathComponent("06_video.mp4"), detectedFormat: nil, fileSizeBytes: 1024, mediaKind: .video),
+            ImageEntry(id: "07.png", url: dir.appendingPathComponent("07.png"), detectedFormat: .png, fileSizeBytes: 1024, mediaKind: .image),
+        ]
+        model.session = ViewerSession(accessMode: .folder(rootURL: dir, bookmarkState: .active), entries: entries, currentIndex: 0)
+        model.knownSpreadMetadata = [
+            "01.png": ImageMetadata(format: .png, pixelWidth: 800, pixelHeight: 1200, frameCount: 1, fileSizeBytes: 1024),
+            "02.png": ImageMetadata(format: .png, pixelWidth: 800, pixelHeight: 1200, frameCount: 1, fileSizeBytes: 1024),
+            "03.png": ImageMetadata(format: .png, pixelWidth: 800, pixelHeight: 1200, frameCount: 1, fileSizeBytes: 1024),
+            "04_wide.png": ImageMetadata(format: .png, pixelWidth: 1800, pixelHeight: 1000, frameCount: 1, fileSizeBytes: 1024),
+            "05_anim.gif": ImageMetadata(format: .gif, pixelWidth: 800, pixelHeight: 1200, frameCount: 5, fileSizeBytes: 1024),
+            "07.png": ImageMetadata(format: .png, pixelWidth: 800, pixelHeight: 1200, frameCount: 1, fileSizeBytes: 1024),
+        ]
+
+        // Explicit single-page mode hides the indicator.
+        model.setPageLayoutMode(.single)
+        #expect(!model.isSpreadLayoutActive)
+
+        // autoWhenWide narrowed below 1.2 hides the indicator.
+        model.setPageLayoutMode(.autoWhenWide)
+        model.spreadViewportSize = CGSize(width: 800, height: 1000)
+        #expect(!model.isSpreadLayoutActive)
+
+        // autoWhenWide widened above 1.2 shows the indicator.
+        model.spreadViewportSize = CGSize(width: 1600, height: 1000)
+        #expect(model.isSpreadLayoutActive)
+
+        // Two-page mode with shiftedEvenOdd: cover, wide, animated, video, and unpaired last page are all solo.
+        model.setPageLayoutMode(.twoPage)
+        model.setSpreadPairingOffset(.shiftedEvenOdd)
+        let soloCases: [(index: Int, expectedLabel: String)] = [
+            (0, "1 / 7"),
+            (3, "4 / 7"),
+            (4, "5 / 7"),
+            (5, "6 / 7"),
+            (6, "7 / 7"),
+        ]
+        for (idx, expected) in soloCases {
+            model.selectEntry(at: idx)
+            #expect(model.isSpreadLayoutActive)
+            #expect(model.activeSpread == .solo(index: idx))
+            #expect(model.spreadDisplayLabel == expected)
+            #expect(!model.spreadVoiceOverLabel.isEmpty)
+            let expectedVO = SpreadPlanner.voiceOverLabel(
+                for: .solo(index: idx),
+                totalCount: 7,
+                soloFormat: model.localized("spread.voiceOver.solo"),
+                pairFormat: model.localized("spread.voiceOver.pair")
+            )
+            #expect(model.spreadVoiceOverLabel == expectedVO)
+        }
     }
 }
 
