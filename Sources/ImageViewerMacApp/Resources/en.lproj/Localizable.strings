@@ -429,3 +429,14 @@
 "message.andOthers" = "%d more";
 "tab.waiting" = "Waiting for “%@”…";
 "message.close" = "Close Message";
+"fileCommand.waiting" = "Waiting for file operation to respond…";
+"fileCommand.timedOutUnverified" = "The file operation stopped because the volume did not respond. Because the final file state could not be verified, Undo was cleared for this tab.";
+"fileCommand.rollbackUnverified" = "Rollback could not be completed because the volume did not respond. Because the final file state could not be verified, Undo was cleared for this tab.";
+"fileCommand.tooManyWaiting" = "Too many file operations are already waiting on this volume. Wait or retry once it responds.";
+"fileCommand.quit.title" = "A file operation has not finished";
+"fileCommand.quit.message" = "A file operation is still waiting on an unresponsive volume and its state could not be verified. You can keep waiting or quit anyway.";
+"fileCommand.quit.keepWaiting" = "Keep Waiting";
+"fileCommand.quit.quitAnyway" = "Quit Anyway";
+"fileCommand.close.title" = "A file operation has not finished";
+"fileCommand.close.message" = "A file operation is still waiting on an unresponsive volume and its state could not be verified. You can keep waiting or close this window anyway.";
+"fileCommand.close.closeAnyway" = "Close Anyway";
