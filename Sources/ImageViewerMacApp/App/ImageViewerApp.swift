@@ -444,7 +444,7 @@ public final class MacViewerModel: ObservableObject {
             .map(\.isRunning)
             .removeDuplicates()
             .sink { [weak self] _ in self?.objectWillChange.send() }
-        fileLockForwarder = context.fileLock.$owner.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
+        fileLockForwarder = context.fileLock.$owners.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         // The tag filter, the sidebar, and the Info HUD show tags that the scan has read (`019` T109).
         fileDetailsForwarder = scanCoordinator.$mediaInfo.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         // Menu enablement (Back/Forward) observes the viewer model only.
