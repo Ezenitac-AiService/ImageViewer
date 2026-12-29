@@ -17,9 +17,14 @@ struct FolderRefresh: Sendable {
 }
 
 private nonisolated(unsafe) var folderRefreshKey: UInt8 = 0
+private nonisolated(unsafe) var heldVolumeLockKeysKey: UInt8 = 0
 
 private final class FolderRefreshBox {
     var value = FolderRefresh()
+}
+
+private final class HeldVolumeLockKeysBox {
+    var value: [VolumeLockKey]?
 }
 
 /// The folder or archive of a window is gone: another window trashed or moved it (`019`, spec Edge
@@ -134,13 +139,43 @@ struct WatchedFiles: Sendable {
 extension MacViewerModel {
     // MARK: The lock
 
+    private var heldVolumeLockKeys: [VolumeLockKey]? {
+        get { (objc_getAssociatedObject(self, &heldVolumeLockKeysKey) as? HeldVolumeLockKeysBox)?.value }
+        set {
+            if let existing = objc_getAssociatedObject(self, &heldVolumeLockKeysKey) as? HeldVolumeLockKeysBox {
+                existing.value = newValue
+            } else if newValue != nil {
+                let box = HeldVolumeLockKeysBox()
+                box.value = newValue
+                objc_setAssociatedObject(self, &heldVolumeLockKeysKey, box, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            }
+        }
+    }
+
+    /// Resolves the `VolumeLockKey` for `url` using this model's `mountedVolumes`.
+    func volumeLockKey(for url: URL) -> VolumeLockKey {
+        VolumeLockKey.resolve(for: url, in: mountedVolumes)
+    }
+
+    /// Resolves the `VolumeLockKey` for the currently active folder, archive, or file location.
+    var activeVolumeLockKey: VolumeLockKey {
+        switch session.accessMode {
+        case .folder(let root, _):
+            return volumeLockKey(for: root)
+        case .archive(let url, _):
+            return volumeLockKey(for: url)
+        case .singleFile(let url):
+            return volumeLockKey(for: url)
+        }
+    }
+
     /// Why file commands are off here, or `nil`: the list of a returned tab is being updated, or another
-    /// window changes files.
+    /// window changes files on the same volume.
     public var fileCommandBlockedReason: String? { fileCommandBlockedKey.map(localized) }
 
     private var fileCommandBlockedKey: String? {
         if isCatchingUp { return "tab.updating" }
-        return context.fileLock.isHeld(byOtherThan: id) ? "batch.busyElsewhere" : nil
+        return context.fileLock.isHeld(byOtherThan: id, on: activeVolumeLockKey) ? "batch.busyElsewhere" : nil
     }
 
     /// Explains a refused file command. Returns `true` when it was refused.
@@ -150,18 +185,35 @@ extension MacViewerModel {
         return true
     }
 
-    /// Claims the right to change files. Every `true` needs one `endFileOperation()`.
+    /// Claims the right to change files on the active volume key. Every `true` needs one `endFileOperation()`.
     func beginFileOperation() -> Bool {
+        beginFileOperation(on: [activeVolumeLockKey])
+    }
+
+    /// Claims the right to change files on the specified volume keys. Every `true` needs one `endFileOperation()`.
+    func beginFileOperation(on keys: [VolumeLockKey]) -> Bool {
         guard !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return false }
-        guard context.fileLock.acquire(by: id) else {
+        let targetKeys = keys.isEmpty ? [activeVolumeLockKey] : Array(Set(keys)).sorted()
+        guard context.fileLock.acquire(by: id, on: targetKeys) else {
             diagnostic = .key("batch.busy")
             return false
         }
+        heldVolumeLockKeys = targetKeys
         gallery.giveUpLooks()
         return true
     }
 
-    func endFileOperation() { context.fileLock.release(by: id) }
+    func endFileOperation() {
+        let keys = heldVolumeLockKeys ?? [activeVolumeLockKey]
+        heldVolumeLockKeys = nil
+        context.fileLock.release(by: id, on: keys)
+    }
+
+    func endFileOperation(on keys: [VolumeLockKey]) {
+        let targetKeys = keys.isEmpty ? (heldVolumeLockKeys ?? [activeVolumeLockKey]) : Array(Set(keys)).sorted()
+        heldVolumeLockKeys = nil
+        context.fileLock.release(by: id, on: targetKeys)
+    }
 
     // MARK: Telling the others
 
@@ -205,7 +257,15 @@ extension MacViewerModel {
         updateSelection(for: change)
         updateDetails(for: change)
         updateFolderPreviews(for: change)
-        context.fileLock.settle()
+        let settleKeys: [VolumeLockKey]
+        if let held = heldVolumeLockKeys {
+            settleKeys = held
+        } else if context.fileLock.owner(on: .unknownFallback) == id {
+            settleKeys = [.unknownFallback]
+        } else {
+            settleKeys = [activeVolumeLockKey]
+        }
+        context.fileLock.settle(on: settleKeys)
         // Files that this window put into a subfolder it lists (`019` T106). Without subfolders its own
         // operations never add a file that the list does not have already.
         if case .folder = session.accessMode, let root = listedRootPath, isRecursiveEffective,
@@ -545,6 +605,7 @@ extension MacViewerModel {
 
     private func runRelisting() async {
         let lock = context.fileLock
+        let lockKey = activeVolumeLockKey
         let clock = MacViewerModel.openingNoticeClock
         let noticeDelay = MacViewerModel.openingNoticeDelay
         let timeoutDelay = MacViewerModel.folderTimeoutDelay
@@ -553,11 +614,11 @@ extension MacViewerModel {
         while served != relistRequests, !Task.isCancelled {
             // The window's own files are between two places until its operation ends.
             // The `30 s` timer pauses while waiting for a file operation.
-            if lock.owner == id {
+            if lock.owner(on: lockKey) == id || lock.owner(on: .unknownFallback) == id {
                 folderRefresh.readingSince = nil
                 folderRefresh.isNoticeVisible = false
                 folderRefresh.isWaitingAnnouncementPending = false
-                await lock.waitUntilSettled()
+                await lock.waitUntilSettled(on: lockKey)
             }
             guard !Task.isCancelled else { return }
             served = relistRequests
@@ -692,8 +753,8 @@ extension MacViewerModel {
             switch result {
             case .failure(let error):
                 guard error != .cancelled else { continue }
-                if lock.isMovingFiles || read != lock.settledCount {
-                    await lock.waitUntilSettled()
+                if lock.isMovingFiles(on: lockKey) || read != lock.settledCount {
+                    await lock.waitUntilSettled(on: lockKey)
                     served = nil
                     continue
                 }
@@ -702,7 +763,7 @@ extension MacViewerModel {
 
             case .success(let payload):
                 let (reading, builtEntries, prepared) = payload
-                guard read == lock.settledCount, !lock.isMovingFiles(for: id) else {
+                guard read == lock.settledCount, !lock.isMovingFiles(for: id, on: lockKey) else {
                     served = nil
                     continue
                 }
@@ -730,9 +791,9 @@ extension MacViewerModel {
                 shownPlace = ShownPlace(url: reading.url, root: reading.root, isWritable: reading.isWritable)
                 applyListing(sortedForBrowser(builtEntries))
                 startCaptureDateLoadingIfNeeded()
-                if lock.isMovingFiles {
-                    // Another window moves files. If it has to put them back, this listing misses some.
-                    await lock.waitUntilSettled()
+                if lock.isMovingFiles(on: lockKey) {
+                    // Another window moves files on this volume. If it has to put them back, this listing misses some.
+                    await lock.waitUntilSettled(on: lockKey)
                     served = nil
                 }
             }
@@ -768,7 +829,8 @@ extension MacViewerModel {
     /// operation running transitions to `showMissingPlace(..., reason: .notFound)` with `madeFor` set.
     private func checkShownFolderMissing(_ root: URL, bookmark: Data, readSettledCount read: Int) async -> Bool {
         let lock = context.fileLock
-        guard !lock.isMovingFiles, lock.settledCount == read else { return false }
+        let lockKey = volumeLockKey(for: root)
+        guard !lock.isMovingFiles(on: lockKey), lock.settledCount == read else { return false }
         let readerAccess = context.placeReader.access
         let kindResult: Result<(kind: DiskItemKind, canonicalPath: String, canonicalRoot: String), DiskReadingError> =
             await withCheckedContinuation { continuation in
@@ -782,7 +844,7 @@ extension MacViewerModel {
                 thread.start()
             }
         guard currentFolderURL == root, missingLocation == nil else { return false }
-        guard !lock.isMovingFiles, lock.settledCount == read else { return false }
+        guard !lock.isMovingFiles(on: lockKey), lock.settledCount == read else { return false }
         mountedVolumes.refresh()
         guard !mountedVolumes.isDisconnectedMount(for: root) else {
             reportRefreshMessageOnce(.key("missing.noAnswer", name: LogRedactor.sanitize(root.lastPathComponent)))
@@ -803,7 +865,7 @@ extension MacViewerModel {
                 thread.start()
             }
             guard currentFolderURL == root, missingLocation == nil else { return false }
-            guard !lock.isMovingFiles, lock.settledCount == read else { return false }
+            guard !lock.isMovingFiles(on: lockKey), lock.settledCount == read else { return false }
             mountedVolumes.refresh()
             guard !mountedVolumes.isDisconnectedMount(for: root) else {
                 reportRefreshMessageOnce(.key("missing.noAnswer", name: LogRedactor.sanitize(root.lastPathComponent)))

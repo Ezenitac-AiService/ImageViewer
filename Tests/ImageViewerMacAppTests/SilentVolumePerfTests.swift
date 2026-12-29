@@ -449,4 +449,136 @@ struct SilentVolumePerfTests {
         factory.releaseAll()
         _ = try? await stuckTask.value
     }
+
+    /// Thread-safe manual clock for deterministic file-command timeout measurements.
+    private final class ManualClock: MonotonicClock, @unchecked Sendable {
+        private let state = Mutex(ContinuousClock.now)
+
+        func now() -> ContinuousClock.Instant {
+            state.withLock { $0 }
+        }
+
+        func advance(by duration: Duration) {
+            state.withLock { $0 = $0.advanced(by: duration) }
+        }
+    }
+
+    /// Reusable semaphore gate simulating blocking OS filesystem calls.
+    private final class BlockingCommandGate: Sendable {
+        private let started = DispatchSemaphore(value: 0)
+        private let release = DispatchSemaphore(value: 0)
+
+        func enter() {
+            started.signal()
+            release.wait()
+        }
+
+        func waitUntilStarted(count: Int, timeout: DispatchTimeInterval = .seconds(5)) -> Bool {
+            for _ in 0..<count {
+                if started.wait(timeout: .now() + timeout) != .success {
+                    return false
+                }
+            }
+            return true
+        }
+
+        func releaseAll(count: Int) {
+            for _ in 0..<count {
+                release.signal()
+            }
+        }
+    }
+
+    @Test("Saturated silent volume (8 standing calls) leaves healthy volume <= 100 ms (028 T021, SC-003, SC-005)")
+    func saturatedSilentVolumeKeepsHealthyVolumeFast() async throws {
+        let gate = BlockingCommandGate()
+        let executor = FileCommandExecutor(timeout: .milliseconds(50))
+        let reactLimit = PerfBudget.scaled(.milliseconds(100))
+
+        // Saturate volume A with 8 standing calls using a short injectable timeout.
+        // Detached so the tasks do not wait on @MainActor while we wait on the semaphore.
+        let saturatedTasks = (0..<FileCommandExecutor.maxStandingPerVolume).map { _ in
+            Task.detached {
+                try? await executor.run(volumeKey: "silent-vol-a") { () -> Void in
+                    gate.enter()
+                }
+            }
+        }
+
+        #expect(gate.waitUntilStarted(count: FileCommandExecutor.maxStandingPerVolume))
+        #expect(executor.standingCount(on: "silent-vol-a") == FileCommandExecutor.maxStandingPerVolume)
+
+        // Ensure the 9th call on saturated volume A fails immediately while calls stand.
+        await #expect(throws: FileCommandError.tooManyWaiting) {
+            try await executor.run(volumeKey: "silent-vol-a") { 1 }
+        }
+
+        // Measure healthy volume B execution while volume A is fully saturated.
+        let healthyStart = ContinuousClock.now
+        let healthyValue = try await executor.run(volumeKey: "healthy-vol-b") { "ok" }
+        let healthyElapsed = healthyStart.duration(to: .now)
+        PerfBudget.report("healthy volume response while silent volume saturated", healthyElapsed, limit: reactLimit)
+
+        #expect(healthyValue == "ok")
+        #expect(healthyElapsed <= reactLimit, "healthy volume took \(healthyElapsed), limit \(reactLimit)")
+
+        gate.releaseAll(count: FileCommandExecutor.maxStandingPerVolume)
+        for task in saturatedTasks {
+            await task.value
+        }
+        #expect(await waitUntil(timeout: .seconds(5)) { executor.totalStandingCount == 0 })
+    }
+
+    @Test("Repeated timed-out file commands stay within <= 10 MB memory growth (028 T021, SC-005)")
+    func repeatedTimedOutFileCommandsMemoryBudget() async throws {
+        let clock = ManualClock()
+        let gate = BlockingCommandGate()
+        let triggerTimeout = Mutex(false)
+        let executor = FileCommandExecutor(
+            clock: clock,
+            timeout: .seconds(30),
+            sleep: { duration in
+                if triggerTimeout.withLock({ $0 }) {
+                    clock.advance(by: duration)
+                } else {
+                    try await Task.sleep(for: .seconds(60))
+                }
+            }
+        )
+
+        // Warm up before taking baseline memory footprint.
+        let warmup = try await executor.run(volumeKey: "silent-vol-a") { 1 }
+        #expect(warmup == 1)
+        await MainActorProbe.waitForQuiet()
+
+        triggerTimeout.withLock { $0 = true }
+        let baselineBytes = footprintBytes()
+        let memoryLimitBytes = PerfBudget.scaled(10_000_000)
+        let batchSize = FileCommandExecutor.maxStandingPerVolume
+        let batches = 12 // 96 timed-out commands total.
+
+        for _ in 0..<batches {
+            for _ in 0..<batchSize {
+                await #expect(throws: FileCommandError.timedOutUnverified) {
+                    try await executor.run(volumeKey: "silent-vol-a") { () -> Void in
+                        gate.enter()
+                    }
+                }
+            }
+            #expect(gate.waitUntilStarted(count: batchSize))
+            #expect(executor.standingCount(on: "silent-vol-a") == batchSize)
+
+            gate.releaseAll(count: batchSize)
+            #expect(await waitUntil(timeout: .seconds(5)) { executor.totalStandingCount == 0 })
+        }
+
+        let finalBytes = footprintBytes()
+        let deltaBytes = max(0, finalBytes - baselineBytes)
+        let deltaMB = Double(deltaBytes) / 1_000_000.0
+        let limitMB = Double(memoryLimitBytes) / 1_000_000.0
+
+        PerfBudget.report("memory growth after \(batches * batchSize) timed-out file commands", deltaMB, limit: limitMB, unit: "MB")
+        #expect(deltaBytes <= memoryLimitBytes, "memory grew by \(deltaMB) MB (limit \(limitMB) MB)")
+        #expect(executor.totalStandingCount == 0)
+    }
 }

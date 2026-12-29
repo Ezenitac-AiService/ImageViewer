@@ -164,9 +164,9 @@ struct LanguageSettingTests {
             let file = try #require(model.session.currentEntry?.url)
             for locale in [AppLocale.ko, .en] {
                 model.updateGallerySettings { $0.locale = locale }
-                model.toggleColorTag(.red)
+                await model.toggleColorTagAsync(.red)
                 #expect(try SystemFinderTagOperator().readTagNames(at: file) == [system])
-                model.toggleColorTag(.red)
+                await model.toggleColorTagAsync(.red)
             }
         }
     }

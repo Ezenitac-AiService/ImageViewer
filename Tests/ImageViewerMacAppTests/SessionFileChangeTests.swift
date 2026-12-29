@@ -39,21 +39,21 @@ struct SessionFileChangeTests {
         one.selectEntry(at: 3)
         one.requestRename()
         one.renameBaseNameInput = "renamed"
-        one.confirmRename()
+        await one.confirmRenameAsync()
         #expect(two.session.currentEntry?.id == "renamed.png")
         #expect(two.session.transform == zoom)
         await one.undoAndWait()
         #expect(two.session.currentEntry?.id == "img004.png")
 
         one.viewMode = .singleImage
-        one.moveCurrentToFolder(destinationFolderURL: f.nested)
+        await one.moveCurrentToFolderAsync(destinationFolderURL: f.nested)
         #expect(!two.entryNames.contains("img004.png"))
         #expect(two.session.currentEntry?.id == "img005.png")
         await one.undoAndWait()
         #expect(await waitUntil { two.entryNames == SessionFixture.names })
 
         let three = await f.session(showing: f.nested)
-        one.copyCurrentToFolder(destinationFolderURL: f.nested)
+        await one.copyCurrentToFolderAsync(destinationFolderURL: f.nested)
         #expect(await waitUntil { three.entryNames.count == 2 })
         #expect(try three.entryNames == onDisk(f.nested))
     }
@@ -93,9 +93,9 @@ struct SessionFileChangeTests {
         two.selectEntry(at: 2)
         two.requestRename()
         two.renameBaseNameInput = "two"
-        two.confirmRename()
+        await two.confirmRenameAsync()
         #expect(!three.canPerform(.undo))
-        three.undoLastAction()
+        await three.undoLastActionAsync()
         await one.undoAndWait()
         #expect(await waitUntil { one.entryNames.contains("img001.png") })
         #expect(try onDisk(f.a).contains("two.png"))
@@ -166,7 +166,7 @@ struct SessionFileChangeTests {
         let target = try #require(one.trashConfirmation?.url.lastPathComponent)
         await two.requestBatchTrash(two.items(target))
         await two.confirmBatchTrash()
-        one.confirmMoveToTrash()
+        await one.confirmMoveToTrashAsync()
         #expect(one.trashConfirmation == nil)
         #expect(f.trash.trashedNames.filter { $0 == target }.count == 1)
         #expect(one.fileActionMessage != nil)
@@ -204,10 +204,10 @@ struct SessionFileChangeTests {
         case .renamed:
             one.requestRename(try #require(one.items("img003.png").first?.entry))
             one.renameBaseNameInput = "elsewhere"
-            one.confirmRename()
+            await one.confirmRenameAsync()
             #expect(two.isRenamePresented && two.renameBaseNameInput == "typed")
             #expect(two.renameTarget?.url.lastPathComponent == "elsewhere.png")
-            two.confirmRename()
+            await two.confirmRenameAsync()
             #expect(!two.isRenamePresented)
             #expect(try onDisk(f.a) == (others + ["typed.png"]).sorted())
             #expect(two.entryNames.sorted() == (others + ["typed.png"]).sorted())
@@ -215,7 +215,7 @@ struct SessionFileChangeTests {
         }
         #expect(!two.isRenamePresented)
         #expect(two.diagnosticMessage == two.localized("error.trashMissing"))
-        two.confirmRename()
+        await two.confirmRenameAsync()
         #expect(try onDisk(f.a) == others)
         #expect(two.entryNames == others)
     }
@@ -246,10 +246,10 @@ struct SessionFileChangeTests {
 
     private func confirm(_ prompt: FilePrompt, in model: MacViewerModel) async {
         switch prompt {
-        case .trashOne: model.confirmMoveToTrash()
+        case .trashOne: await model.confirmMoveToTrashAsync()
         case .trashSeveral: await model.confirmBatchTrash()
         case .newFolder: await model.confirmNewFolder()
-        case .rename: model.confirmRename()
+        case .rename: await model.confirmRenameAsync()
         }
     }
 
@@ -343,7 +343,7 @@ struct SessionFileChangeTests {
         try await ask(.trashOne, in: one)
         try await changeElsewhere(change, "img001.png", in: two, to: GalleryFixtureBuilder.makeFolder("dest", in: f.root))
         let before = f.trash.trashedNames
-        one.confirmMoveToTrash()
+        await one.confirmMoveToTrashAsync()
         #expect(one.diagnosticMessage == one.localized("error.trashMissing"))
         #expect(f.trash.trashedNames == before)
     }
@@ -363,7 +363,7 @@ struct SessionFileChangeTests {
             model.promptFiles = WatchedFiles([outside])
             model.trashConfirmation = TrashConfirmationState(entryID: "img001.png", url: outside)
         }
-        model.confirmMoveToTrash()
+        await model.confirmMoveToTrashAsync()
         #expect(model.diagnosticMessage == model.localized("error.trashOutsideRoot"))
         #expect(f.trash.trashedNames.isEmpty)
     }
@@ -377,14 +377,14 @@ struct SessionFileChangeTests {
             await model.requestBatchTrash(items)
             await model.confirmBatchTrash()
         case .moved: await model.moveItems(items, to: dest)
-        case .renamed: try rename(name, to: "elsewhere", in: model)
+        case .renamed: try await rename(name, to: "elsewhere", in: model)
         }
     }
 
-    private func rename(_ name: String, to base: String, in model: MacViewerModel) throws {
+    private func rename(_ name: String, to base: String, in model: MacViewerModel) async throws {
         model.requestRename(try #require(model.browserItems.first { $0.name == name }?.entry))
         model.renameBaseNameInput = base
-        model.confirmRename()
+        await model.confirmRenameAsync()
         #expect(!model.isRenamePresented, "\(model.renameError ?? "")")
     }
 
@@ -444,7 +444,7 @@ struct SessionFileChangeTests {
         #expect(try stranger != data("img001.png", in: f.a))
         try await ask(prompt, in: one)
         try await changeElsewhere(change, "img001.png", in: two, to: dest)
-        try rename("img003.png", to: "img001", in: two)
+        try await rename("img003.png", to: "img001", in: two)
         #expect(one.entryNames.contains("img001.png"))
         await confirm(prompt, in: one)
         #expect(try data("img001.png", in: f.a) == stranger)
@@ -484,7 +484,7 @@ struct SessionFileChangeTests {
         let three = await f.session(showing: f.a)
         let first = try data("img001.png", in: f.a)
         try await changeElsewhere(.trashed, "img001.png", in: three, to: f.b)
-        try rename("img003.png", to: "img001", in: two)
+        try await rename("img003.png", to: "img001", in: two)
         try await ask(prompt, in: one)
         try await changeElsewhere(.trashed, "img001.png", in: two, to: f.b)
         await three.undoAndWait()
@@ -506,7 +506,7 @@ struct SessionFileChangeTests {
         try await ask(prompt, in: one)
         await two.moveItems(two.items("img001.png", "img004.png"), to: dest)
         #expect(try onDisk(dest) == ["img001.png"])
-        try rename("img003.png", to: "img001", in: two)
+        try await rename("img003.png", to: "img001", in: two)
         await confirm(prompt, in: one)
         #expect(try data("img001.png", in: f.a) == stranger)
         #expect(try onDisk(f.a).contains("img002.png"))
@@ -531,7 +531,7 @@ struct SessionFileChangeTests {
     private func perform(_ step: Step, in model: MacViewerModel, _ f: SessionFixture) async throws -> (folder: URL, name: String) {
         switch step {
         case .rename:
-            try rename("img001.png", to: "typed", in: model)
+            try await rename("img001.png", to: "typed", in: model)
             return (f.a, "typed.png")
         case .moveOne:
             await model.moveItems(model.items("img001.png"), to: f.nested)
@@ -557,7 +557,7 @@ struct SessionFileChangeTests {
         try stranger.write(to: extra)
         let two = await f.session(showing: place.folder)
         try await changeElsewhere(change, place.name, in: two, to: GalleryFixtureBuilder.makeFolder("dest", in: f.root))
-        try rename("extra.png", to: String(place.name.dropLast(4)), in: two)
+        try await rename("extra.png", to: String(place.name.dropLast(4)), in: two)
         await one.undoAndWait()
         #expect(try data(place.name, in: place.folder) == stranger)
         #expect(try !onDisk(f.a).contains("img001.png"))
@@ -596,7 +596,7 @@ struct SessionFileChangeTests {
         let three = await f.session(showing: f.a)
         let first = try data("img001.png", in: f.a)
         try await changeElsewhere(.trashed, "img001.png", in: three, to: f.b)
-        try rename("img002.png", to: "img001", in: one)
+        try await rename("img002.png", to: "img001", in: one)
         try await changeElsewhere(.trashed, "img001.png", in: two, to: f.b)
         await three.undoAndWait()
         await one.undoAndWait()
@@ -628,12 +628,12 @@ struct SessionFileChangeTests {
         let dest = try GalleryFixtureBuilder.makeFolder("dest", in: f.root)
         let one = await f.session(showing: f.a, organizer: FailingFileOrganizer(failingNames: ["img004.png"], failRollbackNames: ["typed.png"]))
         let two = onlyWindow ? nil : await f.session(showing: f.a)
-        try rename("img001.png", to: "typed", in: one)
+        try await rename("img001.png", to: "typed", in: one)
         await one.moveItems(one.items("typed.png", "img004.png"), to: dest)
         #expect(try onDisk(dest) == ["typed.png"])
         let stranger = try data("img003.png", in: f.a)
         if let two {
-            try rename("img003.png", to: "typed", in: two)
+            try await rename("img003.png", to: "typed", in: two)
         } else {
             try stranger.write(to: f.a.appendingPathComponent("typed.png"))
         }
@@ -692,10 +692,10 @@ struct SessionFileChangeTests {
         let one = await f.session(showing: f.a)
         let two = await f.session(showing: f.a)
         for name in ["img001.png", "img002.png", "nested"] { one.browserSelection.toggle(name) }
-        try rename("img001.png", to: "typed", in: two)
+        try await rename("img001.png", to: "typed", in: two)
         #expect(one.browserSelection.ids == ["typed.png", "img002.png", "nested"])
         try await changeElsewhere(.trashed, "img002.png", in: two, to: f.b)
-        try rename("img003.png", to: "img002", in: two)
+        try await rename("img003.png", to: "img002", in: two)
         #expect(one.browserSelection.ids == ["typed.png", "nested"])
         #expect(one.selectedBrowserItems.map(\.name).sorted() == ["nested", "typed.png"])
     }
@@ -744,7 +744,7 @@ struct SessionFileChangeTests {
             switch change {
             case .trash: await model.runBatchTrash([try item(name), try item(names[step * 3 + 1])])
             case .trashOne: await model.runBatchTrash([try item(name)])
-            case .rename: try rename(name, to: "renamed\(step)", in: model)
+            case .rename: try await rename(name, to: "renamed\(step)", in: model)
             case .undo: await model.undoAndWait()
             case .rolledBack: await model.moveItems([try item(name), try item(names[1_400])], to: dest)
             }
@@ -904,7 +904,7 @@ struct SessionFileChangeTests {
             #expect(await waitUntil { model.entryNames == [url.lastPathComponent] })
             model.requestRename()
             model.renameBaseNameInput = "typed"
-            model.confirmRename()
+            await model.confirmRenameAsync()
             return (model, await f.session(showing: f.a), "typed." + url.pathExtension)
         }
     }
@@ -1004,7 +1004,7 @@ struct SessionFileChangeTests {
         if renamedFirst {
             one.requestRename(try #require(one.items(file.lastPathComponent).first?.entry))
             one.renameBaseNameInput = "renamed"
-            one.confirmRename()
+            await one.confirmRenameAsync()
             file = f.a.appendingPathComponent("renamed").appendingPathExtension(file.pathExtension)
         }
         await one.requestBatchTrash(one.items(file.lastPathComponent))
@@ -1090,7 +1090,7 @@ struct SessionFileChangeTests {
         #expect(await waitUntil { two.entryNames == ["img002.png"] })
         one.requestRename(try #require(one.items("img002.png").first?.entry))
         one.renameBaseNameInput = "renamed"
-        one.confirmRename()
+        await one.confirmRenameAsync()
         #expect(two.missingLocation == nil && two.entryNames == ["renamed.png"])
         #expect(two.session.accessMode == .singleFile(url: f.a.appendingPathComponent("renamed.png")))
     }
@@ -1167,11 +1167,11 @@ struct SessionFileChangeTests {
         one.context.settings.update { $0.confirmBeforeTrash = false }
         if selected { one.browserSelection.toggle("img001.png") } else { one.browserSelectedID = "img001.png" }
         one.toggleBrowserMode()
-        if trashes { await one.perform(.trash) } else { one.moveCurrentToFolder(destinationFolderURL: dest) }
+        if trashes { await one.perform(.trash) } else { await one.moveCurrentToFolderAsync(destinationFolderURL: dest) }
         #expect(try !onDisk(f.a).contains("img001.png"))
         #expect(one.browserSelection.isEmpty && one.browserSelectionLabel == nil && one.browserSelectedID == nil)
 
-        try rename("img003.png", to: "img001", in: two)
+        try await rename("img003.png", to: "img001", in: two)
         one.viewMode = .browser
         #expect(one.selectedBrowserItems.isEmpty && one.browserHighlightedID == "img002.png")
         await one.perform(.trash)
@@ -1189,7 +1189,7 @@ struct SessionFileChangeTests {
         model.browserSelection.toggle("img001.png")
         model.browserSelectedID = "img001.png"
         await model.perform(.trash)
-        model.confirmMoveToTrash()
+        await model.confirmMoveToTrashAsync()
         #expect(f.trash.trashedNames == ["img001.png"])
         #expect(model.browserSelection.isEmpty && model.browserSelectedID == nil)
     }
@@ -1202,11 +1202,11 @@ struct SessionFileChangeTests {
         model.browserSelectedID = "img002.png"
         await model.runBatchTrash(model.items("img001.png", "img002.png"))
         #expect(model.browserSelectedID == nil)
-        try rename("img004.png", to: "img002", in: model)
+        try await rename("img004.png", to: "img002", in: model)
         #expect(model.browserSelectedID == nil && model.browserSelection.isEmpty)
         model.browserSelectedID = "img005.png"
         model.browserSelection.toggle("img005.png")
-        try rename("img005.png", to: "typed", in: model)
+        try await rename("img005.png", to: "typed", in: model)
         #expect(model.browserSelectedID == "typed.png" && model.browserSelection.ids == ["typed.png"])
         await model.undoAndWait()
         #expect(model.browserSelectedID == "img005.png" && model.browserSelection.ids == ["img005.png"])
@@ -1250,9 +1250,9 @@ struct SessionFileChangeTests {
         let items = Array(model.browserItems.filter { $0.name.hasPrefix("img") }.prefix(count))
         let folder: String
         switch operation {
-        case .move where count == 1: model.moveCurrentToFolder(destinationFolderURL: f.nested); folder = "nested"
+        case .move where count == 1: await model.moveCurrentToFolderAsync(destinationFolderURL: f.nested); folder = "nested"
         case .move: await model.moveItems(items, to: f.nested); folder = "nested"
-        case .copy where count == 1: model.copyCurrentToFolder(destinationFolderURL: f.nested); folder = "nested"
+        case .copy where count == 1: await model.copyCurrentToFolderAsync(destinationFolderURL: f.nested); folder = "nested"
         case .copy: await model.copyItems(items, to: f.nested); folder = "nested"
         case .newFolder:
             model.requestNewFolderFromSelection(items)
@@ -1337,8 +1337,8 @@ struct SessionFileChangeTests {
             await operation()
             return model.diagnosticMessage == wait
         }
-        #expect(await isRefused { model.moveCurrentToFolder() })
-        #expect(await isRefused { model.copyCurrentToFolder() })
+        #expect(await isRefused { await model.moveCurrentToFolderAsync() })
+        #expect(await isRefused { await model.copyCurrentToFolderAsync() })
         #expect(await isRefused { await model.moveItems(several) })
         #expect(await isRefused { await model.copyItems(several) })
         #expect(await isRefused { await model.undoAndWait() })
@@ -1671,7 +1671,7 @@ struct SessionFileChangeTests {
             }
         }
         check("img001.png", first, sizes.0, tagged: true)
-        try rename("img001.png", to: "typed", in: one)
+        try await rename("img001.png", to: "typed", in: one)
         check("typed.png", first, sizes.0, tagged: true)
         await one.undoAndWait()
         check("img001.png", first, sizes.0, tagged: true)
@@ -1682,7 +1682,7 @@ struct SessionFileChangeTests {
         check("img001.png", first, sizes.0, tagged: true)
 
         await one.runBatchTrash(one.items("img001.png"))
-        try rename("img002.png", to: "img001", in: one)
+        try await rename("img002.png", to: "img001", in: one)
         check("img001.png", second, sizes.1, tagged: false)
         for model in [one, two] {
             model.toggleTagFilter(.red)
@@ -1743,7 +1743,7 @@ struct SessionFileChangeTests {
             #expect(await seconds("three.mp4", in: model) == 3)
         }
 
-        try rename("three.mp4", to: "typed", in: one)
+        try await rename("three.mp4", to: "typed", in: one)
         for model in [one, two] { #expect(shownSeconds("typed.mp4", in: model) == 3 && shownSeconds("three.mp4", in: model) == nil) }
         await one.undoAndWait()
         for model in [one, two] { #expect(shownSeconds("three.mp4", in: model) == 3 && shownSeconds("typed.mp4", in: model) == nil) }
@@ -1755,7 +1755,7 @@ struct SessionFileChangeTests {
         for model in [one, two] { #expect(await seconds("one.mp4", in: model) == 1) }
 
         await one.runBatchTrash(one.items("one.mp4"))
-        try rename("three.mp4", to: "one", in: one)
+        try await rename("three.mp4", to: "one", in: one)
         for model in [one, two] {
             #expect(shownSeconds("one.mp4", in: model) == 3)
             #expect(await seconds("one.mp4", in: model) == 3)
@@ -1784,13 +1784,13 @@ struct SessionFileChangeTests {
         // From here on the test keeps the main actor, so the files are read, but the replies have to wait.
         holdMainActor(for: 0.3)
         if renamesOnly {
-            try rename("one.mp4", to: "other", in: one)
+            try await rename("one.mp4", to: "other", in: one)
         } else {
             one.selectEntry(at: try #require(one.session.entries.firstIndex { $0.id == "one.mp4" }))
             one.requestMoveToTrash()
-            one.confirmMoveToTrash()
+            await one.confirmMoveToTrashAsync()
         }
-        try rename("three.mp4", to: "one", in: one)
+        try await rename("three.mp4", to: "one", in: one)
         for model in [one, two] {
             #expect(model.items("one.mp4").count == 1)
             #expect(await seconds("one.mp4", in: model) == 3)
@@ -1872,7 +1872,7 @@ struct SessionFileChangeTests {
             one.publishChange(removed: [folder], changesContainers: true)  // `two` lists its cards now
             try await Task.sleep(for: .milliseconds(step * 3))
             await one.runBatchTrash(one.items("img001.png"))
-            try rename(names[step + 1], to: "img001", in: one)
+            try await rename(names[step + 1], to: "img001", in: one)
             try await Task.sleep(for: .milliseconds(150))
             #expect(two.items("img001.png").first?.modifiedAt == date, "step \(step)")
         }

@@ -3,6 +3,42 @@ import Combine
 import Foundation
 import ImageViewerCore
 
+/// Outcome presented when an active file command outlives the `2 s` quit/close wait (`028` FR-008a).
+public enum QuitDecision: Equatable, Sendable {
+    case finishedCleanly
+    case quitAnyway
+    case keepWaiting
+}
+
+/// Identifies whether the bounded wait prompt is for quitting the app (`⌘Q`) or closing one window/tab (`⌘W`).
+public enum QuitPromptKind: Equatable, Sendable {
+    case quit
+    case closeWindow
+}
+
+@MainActor
+enum QuitWaitResult: Equatable, Sendable {
+    case finished(Bool)
+    case timedOut
+}
+
+@MainActor
+private final class QuitWaitState {
+    private var continuation: CheckedContinuation<QuitWaitResult, Never>?
+
+    init(continuation: CheckedContinuation<QuitWaitResult, Never>) {
+        self.continuation = continuation
+    }
+
+    @discardableResult
+    func finish(_ result: QuitWaitResult) -> Bool {
+        guard let continuation else { return false }
+        self.continuation = nil
+        continuation.resume(returning: result)
+        return true
+    }
+}
+
 /// Application delegate: opens what Finder and the Dock send, and routes keys and mouse buttons to
 /// the window they belong to (`019` contract C2).
 @MainActor
@@ -12,6 +48,14 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     lazy var sessions: () -> [MacViewerModel] = { [unowned self] in coordinator.sessions }
     /// AppKit's answer channel for a delayed quit (tests record the reply instead).
     var replyToTerminate: @MainActor (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
+    /// Maximum wait before asking the user to keep waiting or quit anyway (`028` FR-008a).
+    var quitWait: Duration = .seconds(2)
+    /// Prompt shown when active file commands outlive `quitWait` (tests inject a non-blocking closure).
+    var quitPrompt: @MainActor (QuitPromptKind, AppLocale, NSWindow?) async -> QuitDecision = { kind, locale, window in
+        await ImageViewerAppDelegate.presentQuitPrompt(kind: kind, locale: locale, over: window)
+    }
+    /// Last decision resolved by `applicationShouldTerminate(_:)` (useful for tests/diagnostics).
+    private(set) var lastQuitDecision: QuitDecision?
     private var mouseMonitor: Any?
     private var keyMonitor: Any?
     private var moveMonitor: Any?
@@ -174,17 +218,89 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    /// A file operation always ends safely before the app quits (`018` T099, FR-015a).
-    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let working = sessions().filter(\.batchRunner.isRunning)
-        guard !working.isEmpty else { return .terminateNow }
-        Task {
-            var ended = true
-            for model in working where await !model.endFileOperationsForQuit() {
-                ended = false
-                model.window?.makeKeyAndOrderFront(nil)  // it shows what could not be put back
+    /// Waits at most `timeout` for `operation` to complete, returning `.timedOut` immediately when
+    /// the deadline expires without waiting on any hung underlying call.
+    @MainActor
+    static func waitForQuitOperations(
+        timeout: Duration,
+        operation: @escaping @MainActor () async -> Bool
+    ) async -> QuitWaitResult {
+        await withCheckedContinuation { continuation in
+            let state = QuitWaitState(continuation: continuation)
+            let timeoutTask = Task { @MainActor in
+                do {
+                    try await Task.sleep(for: timeout)
+                    state.finish(.timedOut)
+                } catch {}
             }
-            replyToTerminate(ended)
+            Task { @MainActor in
+                let ended = await operation()
+                timeoutTask.cancel()
+                state.finish(.finished(ended))
+            }
+        }
+    }
+
+    /// Presents the localized `Keep Waiting` (default safe button) / `Quit Anyway` or `Close Anyway`
+    /// alert when a file command does not finish within `quitWait` (`028` FR-008a, contract C3).
+    @MainActor
+    static func presentQuitPrompt(kind: QuitPromptKind, locale: AppLocale, over window: NSWindow? = nil) async -> QuitDecision {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        switch kind {
+        case .quit:
+            alert.messageText = AppLanguage.text("fileCommand.quit.title", in: locale)
+            alert.informativeText = AppLanguage.text("fileCommand.quit.message", in: locale)
+            alert.addButton(withTitle: AppLanguage.text("fileCommand.quit.keepWaiting", in: locale))
+            let destructive = alert.addButton(withTitle: AppLanguage.text("fileCommand.quit.quitAnyway", in: locale))
+            destructive.hasDestructiveAction = true
+        case .closeWindow:
+            alert.messageText = AppLanguage.text("fileCommand.close.title", in: locale)
+            alert.informativeText = AppLanguage.text("fileCommand.close.message", in: locale)
+            alert.addButton(withTitle: AppLanguage.text("fileCommand.quit.keepWaiting", in: locale))
+            let destructive = alert.addButton(withTitle: AppLanguage.text("fileCommand.close.closeAnyway", in: locale))
+            destructive.hasDestructiveAction = true
+        }
+        if let window, window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+        }
+        let response = alert.runModal()
+        return response == .alertSecondButtonReturn ? .quitAnyway : .keepWaiting
+    }
+
+    /// A file operation always ends safely before the app quits (`018` T099, FR-015a; `028` FR-008a).
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let working = sessions().filter(\.hasActiveFileCommand)
+        guard !working.isEmpty else { return .terminateNow }
+        for model in working { model.batchRunner.cancel() }
+        let waitDuration = quitWait
+        let prompt = quitPrompt
+        Task {
+            let outcome = await Self.waitForQuitOperations(timeout: waitDuration) {
+                var ended = true
+                for model in working where await !model.endFileOperationsForQuit() {
+                    ended = false
+                    model.window?.makeKeyAndOrderFront(nil)  // it shows what could not be put back
+                }
+                return ended
+            }
+            switch outcome {
+            case .finished(let ended):
+                lastQuitDecision = .finishedCleanly
+                replyToTerminate(ended)
+            case .timedOut:
+                let active = working.first(where: \.hasActiveFileCommand) ?? working.first
+                let locale = active?.settings.locale ?? coordinator.front.model?.settings.locale ?? .system
+                let decision = await prompt(.quit, locale, active?.window)
+                lastQuitDecision = decision
+                switch decision {
+                case .keepWaiting:
+                    active?.window?.makeKeyAndOrderFront(nil)
+                    replyToTerminate(false)
+                case .quitAnyway, .finishedCleanly:
+                    replyToTerminate(true)
+                }
+            }
         }
         return .terminateLater
     }

@@ -104,13 +104,16 @@ public final class ViewerAppContext {
     let locations: LocationChecks
     let placeReader: PlaceReader
     let fileLock = FileOperationLock()
+    let fileCommandExecutor: FileCommandExecutor
     /// `windows.json` beside the settings file (FR-008a).
     let savedWindows: SavedWindowListStore?
 
     init(settingsStore: SettingsPersisting = SettingsStore(fileURL: SettingsStore.defaultContainerURL()),
-         access: FolderAccessRegistry = FolderAccessRegistry(), locationAccess: LocationAccess = LocationAccess()) {
+         access: FolderAccessRegistry = FolderAccessRegistry(), locationAccess: LocationAccess = LocationAccess(),
+         fileCommandExecutor: FileCommandExecutor = FileCommandExecutor()) {
         settings = AppSettingsHub(store: settingsStore)
         self.access = access
+        self.fileCommandExecutor = fileCommandExecutor
         placeReader = PlaceReader(access: locationAccess)
         locations = LocationChecks(access: locationAccess, grants: access, volumes: placeReader.volumes)
         savedWindows = (settingsStore as? SettingsStore).map {

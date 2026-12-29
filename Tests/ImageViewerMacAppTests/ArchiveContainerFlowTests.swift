@@ -81,10 +81,10 @@ struct ArchiveContainerFlowTests {
         model.requestMoveToTrash()
         #expect(model.trashConfirmation == nil && model.diagnosticMessage == readOnly)
         model.diagnosticMessage = nil
-        model.moveCurrentToFolder(destinationFolderURL: tree.root)
+        await model.moveCurrentToFolderAsync(destinationFolderURL: tree.root)
         #expect(model.diagnosticMessage == readOnly)
         model.diagnosticMessage = nil
-        model.toggleColorTag(.red)
+        await model.toggleColorTagAsync(.red)
         #expect(model.diagnosticMessage == readOnly)
     }
 
@@ -298,10 +298,11 @@ struct ArchiveContainerFlowTests {
         case .confirmedRename:
             model.requestRename()
             model.renameBaseNameInput = "new"
-            model.confirmRename()
+            await model.confirmRenameAsync()
         case .confirmedTrash:
             model.settings.confirmBeforeTrash = false
             model.requestMoveToTrash()
+            await model.waitForActiveFileCommand()
         case .otherFolder: await model.openContainer(other, origin: .user)
         case .typing: model.isTextInputFocused = true
         case .nothing: break
@@ -525,7 +526,7 @@ struct ArchiveContainerFlowTests {
         model.requestRename(other)
         #expect(model.diagnosticMessage != nil)
         model.renameBaseNameInput = "renamed"
-        model.confirmRename()  // takes the message away and does not decode the picture again
+        await model.confirmRenameAsync()  // takes the message away and does not decode the picture again
         #expect(!model.isRenamePresented && model.diagnosticMessage == nil)
         pictures.open()
         await model.decodeTask?.value
@@ -733,13 +734,14 @@ struct ArchiveContainerFlowTests {
             model.requestMoveToTrash()
             #expect(model.trashConfirmation != nil)
             #expect(model.context.fileLock.acquire(by: UUID()))  // another window works now
-            model.confirmMoveToTrash()
+            await model.confirmMoveToTrashAsync()
         } else {
             gate.close()
             let archive = try #require(ContainerLocation.archive(tree.archiveB, authorizedRoot: tree.parent))
             opening = Task { _ = await model.openContainer(archive, origin: .user) }
             #expect(await waitUntil { gate.waitingCount == 1 })
             model.requestMoveToTrash()
+            await model.waitForActiveFileCommand()
         }
         let message = model.diagnosticMessage
         #expect(message != nil && trash.trashedNames.isEmpty)

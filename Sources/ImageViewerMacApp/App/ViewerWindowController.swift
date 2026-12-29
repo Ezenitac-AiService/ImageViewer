@@ -41,6 +41,16 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     weak var knownTabGroup: NSWindowTabGroup?
     private var titleUpdates: AnyCancellable?
     private var isEndingOperation = false
+    /// Maximum wait before asking the user to keep waiting or close anyway (`028` FR-008a).
+    var quitWait: Duration = .seconds(2)
+    /// Prompt shown when an active file command outlives `quitWait` (tests inject a non-blocking closure).
+    var quitPrompt: @MainActor (QuitPromptKind, AppLocale, NSWindow?) async -> QuitDecision = { kind, locale, window in
+        await ImageViewerAppDelegate.presentQuitPrompt(kind: kind, locale: locale, over: window)
+    }
+    /// Set once the user explicitly chooses "Close Anyway" so the immediate follow-up close bypasses the wait.
+    private var forceCloseConfirmed = false
+    /// Last decision resolved by `windowShouldClose(_:)` (useful for tests/diagnostics).
+    private(set) var lastQuitDecision: QuitDecision?
     /// It closes in this step, or once its running operation has ended.
     var isAboutToClose: Bool { isClosingWholeWindow || isEndingOperation }
 
@@ -140,19 +150,50 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     }
 
     /// A window that changes files ends its operation safely first and closes afterwards, so its
-    /// progress and messages stay visible (`018` T099).
+    /// progress and messages stay visible (`018` T099; `028` FR-008a).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if model.batchRunner.isRunning {
+        if forceCloseConfirmed {
+            forceCloseConfirmed = false
+            if !isClosingWholeWindow {
+                onBeforePerformClose(self)
+            }
+            return true
+        }
+        if model.hasActiveFileCommand {
             guard !isEndingOperation else { return false }
             isEndingOperation = true
+            // Request cancel synchronously before the async Task hop so callers/tests releasing
+            // an in-flight item immediately after `windowShouldClose` always enter rollback (`019` T188).
+            model.batchRunner.cancel()
+            let waitDuration = quitWait
+            let prompt = quitPrompt
             Task {
-                let ended = await model.endFileOperationsForQuit()
-                isEndingOperation = false
+                let outcome = await ImageViewerAppDelegate.waitForQuitOperations(timeout: waitDuration) {
+                    await self.model.endFileOperationsForQuit()
+                }
                 // The user may have asked for the whole window meanwhile.
                 let wholeWindow = isClosingWholeWindow
-                isClosingWholeWindow = false
-                guard ended else { return onStaysOpen() }
-                if wholeWindow { closeWithWholeWindow() } else { window.performClose(nil) }
+                switch outcome {
+                case .finished(let ended):
+                    isEndingOperation = false
+                    isClosingWholeWindow = false
+                    lastQuitDecision = .finishedCleanly
+                    guard ended else { return onStaysOpen() }
+                    if wholeWindow { closeWithWholeWindow() } else { window.performClose(nil) }
+                case .timedOut:
+                    let decision = await prompt(.closeWindow, model.settings.locale, window)
+                    isEndingOperation = false
+                    isClosingWholeWindow = false
+                    lastQuitDecision = decision
+                    switch decision {
+                    case .keepWaiting:
+                        window.makeKeyAndOrderFront(nil)
+                        onStaysOpen()
+                    case .quitAnyway, .finishedCleanly:
+                        forceCloseConfirmed = true
+                        if wholeWindow { closeWithWholeWindow() } else { window.performClose(nil) }
+                    }
+                }
             }
             return false
         }

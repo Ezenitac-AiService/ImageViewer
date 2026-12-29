@@ -83,19 +83,21 @@ extension MacViewerModel {
 
     public func perform(_ command: FileCommand) async {
         guard canPerform(command) else { return }
-        if command == .undo { return undoLastAction() }
+        if command == .undo { return await undoLastActionAsync() }
         if command == .copyImage { return await copyCurrentImage() }
         switch fileCommandTarget {
         case .nothing:
             if command == .reveal { revealCurrentInFinder() }
         case .current:
             switch command {
-            case .trash: requestMoveToTrash()
+            case .trash:
+                requestMoveToTrash()
+                await waitForActiveFileCommand()
             case .reveal: revealCurrentInFinder()
             case .copyFile: await copyCurrentFile()
             case .rename: requestRename()
-            case .move: moveCurrentToFolder()
-            case .copy: copyCurrentToFolder()
+            case .move: await moveCurrentToFolderAsync()
+            case .copy: await copyCurrentToFolderAsync()
             case .undo, .copyImage, .tags: break
             }
         case .items(let items):

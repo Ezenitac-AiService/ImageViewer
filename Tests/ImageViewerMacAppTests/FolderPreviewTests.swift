@@ -178,7 +178,7 @@ struct FolderPreviewTests {
         inside.selectEntry(at: try #require(inside.session.entries.firstIndex { $0.id == "6.png" }))
         inside.requestRename()
         inside.renameBaseNameInput = "1"
-        inside.confirmRename()
+        await inside.confirmRenameAsync()
         #expect(await waitUntil(timeout: Self.limit) { shown("sub", in: above) == [6, 2, 4, 5] })
         await inside.undoAndWait()
         #expect(await waitUntil(timeout: Self.limit) { shown("sub", in: above) == [2, 4, 5, 6] })
@@ -201,7 +201,7 @@ struct FolderPreviewTests {
         let inside = await f.session(showing: f.other)
         inside.selectEntry(at: 0)
         inside.viewMode = .singleImage
-        inside.moveCurrentToFolder(destinationFolderURL: f.base.b)
+        await inside.moveCurrentToFolderAsync(destinationFolderURL: f.base.b)
         #expect(await waitUntil(timeout: Self.limit) { shown("other", in: above).isEmpty })
         await inside.undoAndWait()
         #expect(await waitUntil(timeout: Self.limit) { shown("other", in: above) == [20] })
@@ -215,7 +215,7 @@ struct FolderPreviewTests {
         let model = await f.session(showing: f.top)
         model.selectEntry(at: 0)
         model.viewMode = .singleImage
-        model.moveCurrentToFolder(destinationFolderURL: f.sub)
+        await model.moveCurrentToFolderAsync(destinationFolderURL: f.sub)
         #expect(await waitUntil(timeout: Self.limit) { shown("sub", in: model) == [0, 1, 2, 3] })
         await model.undoAndWait()
         #expect(await waitUntil(timeout: Self.limit) { shown("sub", in: model) == [1, 2, 3, 4] })

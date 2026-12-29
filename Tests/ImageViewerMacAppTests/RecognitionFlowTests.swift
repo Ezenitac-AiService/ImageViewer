@@ -410,16 +410,18 @@ struct RecognitionFlowTests {
         model.rotateClockwise()
         let transform = model.session.transform
         switch action {
-        case "trash": model.requestMoveToTrash()
+        case "trash":
+            model.requestMoveToTrash()
+            await model.waitForActiveFileCommand()
         case "move":
             try Data("in the way".utf8).write(to: f.a.appendingPathComponent(url.lastPathComponent))
-            model.moveCurrentToFolder(destinationFolderURL: f.a)
+            await model.moveCurrentToFolderAsync(destinationFolderURL: f.a)
         default:
             let folder = url.deletingLastPathComponent().path
             model.requestRename()
             model.renameBaseNameInput = "new"
             try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
-            model.confirmRename()
+            await model.confirmRenameAsync()
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
             #expect(model.renameError != nil)
         }

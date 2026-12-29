@@ -429,3 +429,14 @@
 "message.andOthers" = "외 %d개";
 "tab.waiting" = "“%@” 응답을 기다리는 중…";
 "message.close" = "메시지 닫기";
+"fileCommand.waiting" = "파일 작업 응답을 기다리는 중…";
+"fileCommand.timedOutUnverified" = "저장소 응답이 없어 파일 작업을 중단했습니다. 실제 변경 여부를 확인하지 못했으므로 이 탭의 실행 취소를 비웠습니다.";
+"fileCommand.rollbackUnverified" = "저장소 응답이 없어 되돌리기를 완료하지 못했습니다. 실제 파일 상태를 확인하지 못했으므로 이 탭의 실행 취소를 비웠습니다.";
+"fileCommand.tooManyWaiting" = "이 저장소에서 응답을 기다리는 파일 작업이 너무 많아 새 작업을 시작할 수 없습니다.";
+"fileCommand.quit.title" = "파일 작업이 아직 끝나지 않았습니다";
+"fileCommand.quit.message" = "응답이 없는 저장소에서 파일 작업이 진행 중이며 결과를 확인하지 못했습니다. 계속 기다리거나 지금 종료할 수 있습니다.";
+"fileCommand.quit.keepWaiting" = "계속 기다리기";
+"fileCommand.quit.quitAnyway" = "그래도 종료";
+"fileCommand.close.title" = "파일 작업이 아직 끝나지 않았습니다";
+"fileCommand.close.message" = "응답이 없는 저장소에서 파일 작업이 진행 중이며 결과를 확인하지 못했습니다. 계속 기다리거나 지금 이 창을 닫을 수 있습니다.";
+"fileCommand.close.closeAnyway" = "그래도 닫기";

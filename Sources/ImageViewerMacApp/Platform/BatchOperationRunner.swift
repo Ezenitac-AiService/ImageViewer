@@ -41,6 +41,8 @@ public final class BatchOperationRunner: ObservableObject {
         case completed
         case rolledBack
         case rollbackFailed([BatchFailure])
+        case timedOutUnverified
+        case rollbackUnverified
 
         public var isRunning: Bool {
             switch self {
@@ -61,6 +63,10 @@ public final class BatchOperationRunner: ObservableObject {
         case rolledBack(failedItemName: String?, error: Error?)
         /// The rollback stopped at a failing step; both errors are reported, nothing is deleted.
         case rollbackFailed([BatchFailure])
+        /// Waiting ended at the timeout deadline before completion could be verified (`028` FR-007, FR-008).
+        case timedOutUnverified
+        /// Rollback could not confirm completion on a silent volume (`028` FR-008).
+        case rollbackUnverified
     }
 
     @Published public private(set) var state: State = .idle {
@@ -79,6 +85,7 @@ public final class BatchOperationRunner: ObservableObject {
 
     public let progressDelay: Duration
     private let clock: MonotonicClock
+    private let fileCommandExecutor: FileCommandExecutor
     private var cancelRequested = false
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
     private var startedAt: ContinuousClock.Instant
@@ -87,10 +94,15 @@ public final class BatchOperationRunner: ObservableObject {
     /// A rollback cannot be cancelled either.
     public var canCancel: Bool { kind != .undo && kind != .tag && rollbackProgress == nil }
 
-    public init(clock: MonotonicClock = SystemMonotonicClock(), progressDelay: Duration = .seconds(1)) {
+    public init(
+        clock: MonotonicClock = SystemMonotonicClock(),
+        progressDelay: Duration = .seconds(1),
+        fileCommandExecutor: FileCommandExecutor = FileCommandExecutor()
+    ) {
         self.clock = clock
         self.startedAt = clock.now()
         self.progressDelay = progressDelay
+        self.fileCommandExecutor = fileCommandExecutor
     }
 
     public var isRunning: Bool { state.isRunning }
@@ -115,9 +127,11 @@ public final class BatchOperationRunner: ObservableObject {
 
     /// `perform`, `rollback`, and `finalRollback` run off the main actor, one item at a time, so
     /// progress and Cancel stay responsive while a single slow item is in flight (T070).
+    /// Every OS call is bounded by `fileCommandExecutor` (`028` FR-005, FR-007, FR-009).
     public func run<Item: Sendable, Done: Sendable>(
         kind: Kind,
         items: [Item],
+        volumeKey: VolumeLockKey = .unknownFallback,
         name: (Item) -> String,
         perform: @escaping @Sendable (Item) throws -> Done,
         rollback: @escaping @Sendable (Done) throws -> Void,
@@ -132,9 +146,11 @@ public final class BatchOperationRunner: ObservableObject {
         // Names are read up front: the caller's closure is not `Sendable`, so nothing async may hold it.
         let names = items.map(name)
         var done: [Done] = []
+        let executor = fileCommandExecutor
         func undoAll(failedName: String? = nil, error: Error? = nil) async -> Outcome<Done> {
-            await rollBack(zip(names, done).map { ($0, $1) }, rollback: rollback, finalRollback: finalRollback,
-                           finalRollbackName: finalRollbackName, failedName: failedName, error: error)
+            await rollBack(zip(names, done).map { ($0, $1) }, volumeKey: volumeKey, rollback: rollback,
+                           finalRollback: finalRollback, finalRollbackName: finalRollbackName,
+                           failedName: failedName, error: error)
         }
         state = .running(done: 0, total: items.count)
         let ticker = Task { @MainActor [weak self, progressDelay] in
@@ -150,10 +166,16 @@ public final class BatchOperationRunner: ObservableObject {
         }
 
         for (index, item) in items.enumerated() {
-            await Task.yield()
+            if index > 0 { await Task.yield() }
             if cancelRequested || Task.isCancelled { return await undoAll() }
             do {
-                done.append(try await Self.offMain { try perform(item) })
+                done.append(try await executor.run(volumeKey: volumeKey) { try perform(item) })
+            } catch FileCommandError.timedOutUnverified {
+                state = .timedOutUnverified
+                return .timedOutUnverified
+            } catch FileCommandError.tooManyWaiting {
+                state = .timedOutUnverified
+                return .timedOutUnverified
             } catch {
                 state = .failing
                 return await undoAll(failedName: LogRedactor.sanitize(names[index]), error: error)
@@ -184,11 +206,13 @@ public final class BatchOperationRunner: ObservableObject {
     /// also off the main actor, for work that needs the whole list.
     func performAll<Item: Sendable, Context: Sendable, Done: Sendable>(
         _ items: [Item],
+        volumeKey: VolumeLockKey = .unknownFallback,
         prepare: @escaping @Sendable ([Item]) -> Context,
         perform: @escaping @Sendable (Int, Item, Context) throws -> Done
     ) async -> [Result<Done, Error>] {
         let counter = ProgressCounter()
         let total = items.count
+        let executor = fileCommandExecutor
         let ticker = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(50))
@@ -199,15 +223,21 @@ public final class BatchOperationRunner: ObservableObject {
             }
         }
         defer { ticker.cancel() }
-        return await Task.detached(priority: .userInitiated) {
-            let context = prepare(items)
-            return items.enumerated().map { index, item in
-                autoreleasepool {
-                    defer { counter.increment() }
-                    return Result { try perform(index, item, context) }
+        do {
+            return try await executor.run(volumeKey: volumeKey) {
+                let context = prepare(items)
+                return items.enumerated().map { index, item in
+                    autoreleasepool {
+                        defer { counter.increment() }
+                        return Result { try perform(index, item, context) }
+                    }
                 }
             }
-        }.value
+        } catch let error as FileCommandError {
+            return items.map { _ in .failure(error) }
+        } catch {
+            return items.map { _ in .failure(error) }
+        }
     }
 
     /// Ends a `begin`: other file actions are available again.
@@ -227,12 +257,14 @@ public final class BatchOperationRunner: ObservableObject {
 
     private func rollBack<Done: Sendable>(
         _ done: [(name: String, value: Done)],
+        volumeKey: VolumeLockKey,
         rollback: @escaping @Sendable (Done) throws -> Void,
         finalRollback: (@Sendable () throws -> Void)?,
         finalRollbackName: String,
         failedName: String?,
         error: Error?
     ) async -> Outcome<Done> {
+        let executor = fileCommandExecutor
         var errors: [BatchFailure] = []
         if let failedName, let partial = error as? PartialCopyError {
             // The failed item could not be cleaned up: stop here and report both errors (T084).
@@ -246,7 +278,10 @@ public final class BatchOperationRunner: ObservableObject {
         for (count, item) in done.reversed().enumerated() {
             let value = item.value
             do {
-                try await Self.offMain { try rollback(value) }
+                try await executor.run(volumeKey: volumeKey) { try rollback(value) }
+            } catch FileCommandError.timedOutUnverified, FileCommandError.tooManyWaiting {
+                state = .rollbackUnverified
+                return .rollbackUnverified
             } catch let rollbackError {
                 errors.append(BatchFailure(itemName: item.name, error: rollbackError))
                 state = .rollbackFailed(errors)
@@ -257,7 +292,10 @@ public final class BatchOperationRunner: ObservableObject {
         }
         if let finalRollback {
             do {
-                try await Self.offMain(finalRollback)
+                try await executor.run(volumeKey: volumeKey, finalRollback)
+            } catch FileCommandError.timedOutUnverified, FileCommandError.tooManyWaiting {
+                state = .rollbackUnverified
+                return .rollbackUnverified
             } catch let rollbackError {
                 errors.append(BatchFailure(itemName: finalRollbackName, error: rollbackError))
                 state = .rollbackFailed(errors)

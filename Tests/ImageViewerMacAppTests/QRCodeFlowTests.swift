@@ -449,11 +449,11 @@ struct QRCodeFlowTests {
         let other = await f.session(showing: f.a)
         if isTrash {
             other.requestMoveToTrash()
-            other.confirmMoveToTrash()
+            await other.confirmMoveToTrashAsync()
         } else {
             other.requestRename()
             other.renameBaseNameInput = "new"
-            other.confirmRename()
+            await other.confirmRenameAsync()
         }
         #expect(await waitUntil { model.addressConfirmation == nil })
         model.openConfirmedAddress()
