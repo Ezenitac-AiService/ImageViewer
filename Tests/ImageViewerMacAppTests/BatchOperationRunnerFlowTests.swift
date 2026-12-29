@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
-import os
 import SwiftUI
 import Testing
+import os
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
 

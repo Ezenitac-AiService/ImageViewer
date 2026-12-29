@@ -1,7 +1,7 @@
 import Dispatch
 import Foundation
-import Synchronization
 import ImageViewerCore
+import Synchronization
 
 /// Errors surfaced by `FileCommandExecutor` when a volume stalls or saturates.
 public enum FileCommandError: Error, Equatable, Sendable {

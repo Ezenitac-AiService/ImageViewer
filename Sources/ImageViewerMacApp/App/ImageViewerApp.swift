@@ -150,6 +150,7 @@ public final class MacViewerModel: ObservableObject {
     public let batchRunner: BatchOperationRunner
     /// Unified single-item off-main-actor command tracking (`028` FR-005, FR-006, FR-008a).
     private var activeSingleCommandTask: Task<Void, Never>?
+    private var activeSingleCommandGeneration: UInt64 = 0
     private var activeSingleCommandDepth = 0
     @Published public private(set) var isSingleCommandWaitingNoticeVisible = false
     /// `true` while any batch or single-item file command is running on this window/tab (`028` FR-008a).
@@ -165,12 +166,14 @@ public final class MacViewerModel: ObservableObject {
         await batchRunner.waitUntilIdle()
     }
     func launchSingleCommand(_ work: @escaping @MainActor () async -> Void) {
+        activeSingleCommandGeneration &+= 1
+        let generation = activeSingleCommandGeneration
         let previous = activeSingleCommandTask
         activeSingleCommandTask = Task { @MainActor [weak self] in
             if let previous { await previous.value }
             guard let self else { return }
             await work()
-            if self.activeSingleCommandDepth == 0 {
+            if self.activeSingleCommandGeneration == generation && self.activeSingleCommandDepth == 0 {
                 self.activeSingleCommandTask = nil
             }
         }
