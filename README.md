@@ -4,7 +4,7 @@
 
 ![어두운 슬레이트 인디고 배경 위 ImageViewer 앱 아이콘과 가로형 배너](docs/assets/github-banner.png)
 
-`macOS 27.3+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.3`
+`macOS 27.3+ arm64` · `Swift 6` · `GPL-3.0-only` · `Dependencies: 0` · `2.0.0-alpha.4`
 
 빠르고 안전하게 사진·만화 압축 파일·동영상을 탐색하는 Apple Silicon macOS 네이티브 뷰어입니다.
 

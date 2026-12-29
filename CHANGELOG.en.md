@@ -4,6 +4,28 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.0.0-alpha.4] - 2026-12-29 (color profile residual risk, manual check results)
+
+Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-29 under Constitution `v8.1.0`.
+
+### Changed
+- **Document color profile residual risk (`027` `T048`)**: Updated [SECURITY.md](SECURITY.md) and [SECURITY.en.md](SECURITY.en.md) to document the accepted residual risk of passing embedded ICC profiles (capped at `1 MB`) from `DecoderService.xpc` to the main app (`DisplayP3` 8-bit gamut clipping vs `ExtendedLinearP3` 16-bit M1 `150 MP` latency). No app code changed.
+
+### Known limits
+- The `30 s` time limit does not yet apply to file commands (Rename, Move, Trash, tags, New Folder).
+- If you quit while reading a video, thumbnail, or length with `AVFoundation` on a silent volume, while a file command is active, or while an external item is chosen on that volume, the app may not start again immediately until the volume answers.
+- Mouse wheel scrolling (up/down) does not turn pages while two pages are shown (`H5`, deferred to a future milestone).
+- The page indicator (`1 / 7`) is missing when a single page stands alone in two-page mode (`020` FR-014, deferred to a future milestone).
+- In English Settings, the value of `Filename Sort Order` is truncated (`Windows-Compatible…`, deferred to a future milestone).
+
+### Not checked by a person
+- `H2`: VoiceOver announces the hint at the first and last picture
+- `H4`: Time to open a folder on a real network volume (margin against the `30 s` limit)
+- `H9` (VoiceOver): VoiceOver reading the page indicator
+- `H10`: VoiceOver in an archive containing animated images
+- `H11`: First launch on a clean Mac (or Mac mini) after downloading with a browser
+- `H12`: Whether tab commands and fullscreen stay present across `20` openings of the View menu on the Mac mini
+
 ## [2.0.0-alpha.3] - 2026-12-29 (non-blocking reads on silent volumes, release and check tools)
 
 Modification notice under GPLv3 §5(a): modified by `Ezenitac-AiService` up to 2026-12-29 under Constitution `v8.1.0`.
