@@ -166,7 +166,7 @@ public final class BatchOperationRunner: ObservableObject {
         }
 
         for (index, item) in items.enumerated() {
-            await Task.yield()
+            if index > 0 { await Task.yield() }
             if cancelRequested || Task.isCancelled { return await undoAll() }
             do {
                 done.append(try await executor.run(volumeKey: volumeKey) { try perform(item) })
