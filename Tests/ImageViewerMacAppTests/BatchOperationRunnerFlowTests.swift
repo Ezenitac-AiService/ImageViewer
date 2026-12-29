@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import SwiftUI
 import Testing
 @testable import ImageViewerCore
@@ -365,7 +366,7 @@ struct BatchOperationRunnerFlowTests {
         trash.failOn("img001.png")
         let model = await SelectionTestModel.make(tree: tree, organizer: PartialCopyOrganizer(), trash: trash)
         model.updateGallerySettings { $0.locale = locale }
-        model.copyCurrentToFolder(destinationFolderURL: destination)
+        await model.copyCurrentToFolderAsync(destinationFolderURL: destination)
         try expectLocalizedFailure(model, names: ["img001.png"])
     }
 
@@ -556,6 +557,109 @@ struct BatchOperationRunnerFlowTests {
         #expect(model.entryTags["img003.png"] == [.blue])
         #expect(model.diagnosticMessage == model.localized("error.tagFailed"))
     }
+
+    // MARK: 028 T014 (FR-006, FR-007, FR-008)
+
+    @Test("028 T014: Batch timeout ends with timedOutUnverified, clears Undo slot, and never deletes files")
+    func batchTimeoutUnverifiedClearsUndo() async throws {
+        let tree = try SelectionFixtureBuilder.build()
+        defer { tree.cleanUp() }
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let executor = FileCommandExecutor(timeout: .milliseconds(80))
+        let runner = BatchOperationRunner(fileCommandExecutor: executor)
+        let model = await SelectionTestModel.make(tree: tree, trash: FolderTrashOperator(trash: tree.trash))
+        model.setUndoableAction(.rename(entryID: "img001.png", originalURL: tree.images[0], renamedURL: tree.images[0]))
+        let outcome = await runner.run(
+            kind: .move,
+            items: [tree.images[0]],
+            volumeKey: VolumeLockKey(mountPath: "/Volumes/Silent", fsID: nil),
+            name: { $0.lastPathComponent },
+            perform: { _ in gate.wait() },
+            rollback: { _ in }
+        )
+        guard case .timedOutUnverified = outcome else {
+            Issue.record("Expected timedOutUnverified, got \(outcome)")
+            return
+        }
+        #expect(runner.state == .timedOutUnverified)
+        #expect(exists(tree.images[0]))  // never unlinked on timeout
+        model.reportBatch(outcome)
+        #expect(model.diagnosticMessage == model.localized("fileCommand.timedOutUnverified"))
+    }
+
+    @Test("028 T014: Rollback timeout ends with rollbackUnverified and reports honest warning")
+    func rollbackTimeoutUnverified() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let executor = FileCommandExecutor(timeout: .milliseconds(80))
+        let runner = BatchOperationRunner(fileCommandExecutor: executor)
+        let callCount = OSAllocatedUnfairLock(initialState: 0)
+        let outcome = await runner.run(
+            kind: .move,
+            items: ["a.png", "b.png"],
+            volumeKey: VolumeLockKey(mountPath: "/Volumes/Silent", fsID: nil),
+            name: { $0 },
+            perform: { item in
+                let idx = callCount.withLock { n -> Int in n += 1; return n }
+                if idx == 2 { throw FileOrganizationError.failed }
+                return item
+            },
+            rollback: { (_: String) in gate.wait() }
+        )
+        guard case .rollbackUnverified = outcome else {
+            Issue.record("Expected rollbackUnverified, got \(outcome)")
+            return
+        }
+        #expect(runner.state == .rollbackUnverified)
+    }
+
+    @Test("028 T014: Single-item timeout clears Undo slot and never touches the original file")
+    func singleItemTimeoutClearsUndo() async throws {
+        let tree = try SelectionFixtureBuilder.build()
+        defer { tree.cleanUp() }
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let executor = FileCommandExecutor(timeout: .milliseconds(80))
+        let settingsURL = tree.root.appendingPathComponent("settings.json")
+        let context = ViewerAppContext(
+            settingsStore: SettingsStore(fileURL: settingsURL),
+            locationAccess: .direct,
+            fileCommandExecutor: executor
+        )
+        let model = MacViewerModel(
+            context: context,
+            trashOperator: FolderTrashOperator(trash: tree.trash),
+            fileOrganizer: BlockingFileOrganizer(gate: gate)
+        )
+        #expect(await model.openFolderAndWait(url: tree.images[0].deletingLastPathComponent(), persistBookmark: false))
+        let entry = try #require(model.session.entries.first)
+        model.setUndoableAction(.rename(entryID: entry.id, originalURL: entry.url, renamedURL: entry.url))
+        model.requestRename(entry)
+        model.renameBaseNameInput = "renamed"
+        await model.confirmRenameAsync()
+        #expect(model.lastUndoableAction == nil)
+        #expect(model.diagnosticMessage == model.localized("fileCommand.timedOutUnverified"))
+        #expect(exists(entry.url))
+    }
+
+    @Test("028 T014: Negative mount-table cases (nil/disconnected) fail closed to unknownFallback")
+    func negativeMountCasesFailClosed() {
+        let nilTable = MountedVolumes(provider: { nil })
+        #expect(VolumeLockKey.resolve(for: URL(fileURLWithPath: "/Volumes/Missing/a.png"), in: nilTable) == .unknownFallback)
+        let mounted = MountedVolume(mountPath: "/Volumes/Ext", fsID: VolumeFSID(val0: 7, val1: 9), isLocal: false)
+        let disconnected = MountedVolumes(provider: { [mounted] })
+        disconnected.refresh()
+        #expect(VolumeLockKey.resolve(for: URL(fileURLWithPath: "/Volumes/Ext/a.png"), in: nilTable) == .unknownFallback)
+    }
+}
+
+private final class BlockingFileOrganizer: FileOrganizing, @unchecked Sendable {
+    let gate: DispatchSemaphore
+    init(gate: DispatchSemaphore) { self.gate = gate }
+    func renameItem(at sourceURL: URL, to destinationURL: URL) throws { gate.wait() }
+    func moveItem(at sourceURL: URL, to destinationURL: URL) throws { gate.wait() }
+    func copyItem(at sourceURL: URL, to destinationURL: URL) throws { gate.wait() }
 }
 
 /// A copy that leaves a partial file behind and then fails.

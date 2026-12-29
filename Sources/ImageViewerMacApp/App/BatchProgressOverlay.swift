@@ -1,3 +1,4 @@
+import AppKit
 import ImageViewerCore
 import SwiftUI
 
@@ -46,10 +47,27 @@ public struct BatchProgressOverlay: View {
             .shadow(radius: 12)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.updatesFrequently)
+            .onAppear {
+                Self.announce("\(localize("batch.progress.title.\(titleKey)")). \(text)")
+            }
         } else if case .cancelling = runner.state {
             Text(localize("batch.rollingBack"))
                 .padding(14)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         }
+    }
+
+    /// Posts an explicit VoiceOver announcement when the `1 s` waiting/progress notice appears (`028` FR-006).
+    @MainActor
+    static func announce(_ message: String) {
+        guard let app = NSApp else { return }
+        NSAccessibility.post(
+            element: app,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue,
+            ]
+        )
     }
 }

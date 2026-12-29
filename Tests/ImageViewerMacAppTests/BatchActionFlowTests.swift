@@ -74,7 +74,7 @@ struct BatchActionFlowTests {
         await model.requestBatchTrash([card])
         #expect(model.trashConfirmation?.url.lastPathComponent == "img001.png")
         #expect(model.diagnosticMessage != model.localized("error.archiveReadOnly"))
-        model.confirmMoveToTrash()
+        await model.confirmMoveToTrashAsync()
         #expect(trash.trashedNames == ["img001.png"])
         #expect(!exists(tree.images[0]))
         #expect(model.lastTrashedRecord?.isSingleFileMode == true)

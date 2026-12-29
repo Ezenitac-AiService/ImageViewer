@@ -67,10 +67,10 @@ struct MessageBarTests {
     enum Action: CaseIterable { case tag, copy }
 
     /// A file action that fails. The copy leaves a file at the destination, which its message names.
-    private func fail(_ action: Action, in model: MacViewerModel, _ f: SessionFixture) throws -> String {
+    private func fail(_ action: Action, in model: MacViewerModel, _ f: SessionFixture) async throws -> String {
         switch action {
-        case .tag: model.toggleColorTag(.red)
-        case .copy: model.copyCurrentToFolder(destinationFolderURL: f.b)
+        case .tag: await model.toggleColorTagAsync(.red)
+        case .copy: await model.copyCurrentToFolderAsync(destinationFolderURL: f.b)
         }
         let message = try #require(model.diagnosticMessage)
         if action == .copy { #expect(message.contains("img00")) }
@@ -93,7 +93,7 @@ struct MessageBarTests {
         defer { f.cleanUp() }
         let model = await showing(f, organizer: action == .copy ? leavingOrganizer(f) : SystemFileOrganizer())
         await hold(1, in: model)
-        let message = try fail(action, in: model, f)
+        let message = try await fail(action, in: model, f)
         await answer(model)
         #expect(model.currentSurface != nil && model.diagnosticMessage == message)
         // The next picture that the user opens takes it away.
@@ -107,7 +107,7 @@ struct MessageBarTests {
         defer { f.cleanUp() }
         let model = await showing(f, organizer: action == .copy ? leavingOrganizer(f) : SystemFileOrganizer())
         await hold(1, in: model)
-        let message = try fail(action, in: model, f)
+        let message = try await fail(action, in: model, f)
         await answer(model)
         #expect(model.currentSurface == nil && model.diagnosticMessage == message)
         model.diagnostic = nil
@@ -123,7 +123,7 @@ struct MessageBarTests {
         defer { f.cleanUp() }
         let model = await showing(f)
         await hold(1, in: model)
-        _ = try fail(.tag, in: model, f)
+        _ = try await fail(.tag, in: model, f)
         await answer(model)
         await open(2, in: model)
         #expect(model.currentSurface != nil && model.diagnosticMessage == nil)
@@ -139,15 +139,15 @@ struct MessageBarTests {
         let ear = await listen(to: model)
         await turn()
         ear.texts = []
-        let message = try fail(.tag, in: model, f)
-        _ = try fail(.tag, in: model, f)
+        let message = try await fail(.tag, in: model, f)
+        _ = try await fail(.tag, in: model, f)
         await turn()
         model.closeMessage()
         await turn()
         #expect(model.diagnosticMessage == pictureError(model) && ear.texts == [message])
         model.closeMessage()
         #expect(model.diagnosticMessage == nil)
-        _ = try fail(.tag, in: model, f)
+        _ = try await fail(.tag, in: model, f)
         await open(2, in: model)
         #expect(model.diagnosticMessage == nil && model.currentSurface != nil)
     }
@@ -158,7 +158,7 @@ struct MessageBarTests {
         defer { f.cleanUp() }
         for name in SessionFixture.names.dropFirst() { try FileManager.default.removeItem(at: f.a.appendingPathComponent(name)) }
         let model = await showing(f)
-        _ = try fail(.tag, in: model, f)
+        _ = try await fail(.tag, in: model, f)
         model.requestNewFolderFromSelection(model.browserItems.filter { $0.name == "img001.png" })
         #expect(await model.confirmNewFolder() != nil)
         await model.decodeTask?.value
@@ -175,7 +175,7 @@ struct MessageBarTests {
         await turn()
         ear.texts = []
         if byHiding {
-            _ = try fail(.tag, in: model, f)
+            _ = try await fail(.tag, in: model, f)
             await turn()
             for _ in 0..<2 {  // the second one comes before the first one has its answer
                 model.hideTab()
@@ -214,7 +214,7 @@ struct MessageBarTests {
         let other = await f.session(showing: f.a)
         other.requestRename(other.session.entries.first)
         other.renameBaseNameInput = "img001b"
-        other.confirmRename()
+        await other.confirmRenameAsync()
         #expect(await waitUntil { model.session.currentEntry?.url.lastPathComponent == "img001b.png" })
         await model.decodeTask?.value
         await turn()
@@ -233,15 +233,17 @@ struct MessageBarTests {
         let first = model.currentSurface?.metadata.generationID
         await hold(1, in: model)
         switch action {
-        case .trash: model.requestMoveToTrash()
+        case .trash:
+            model.requestMoveToTrash()
+            await model.waitForActiveFileCommand()
         case .move:
             try Data("in the way".utf8).write(to: f.b.appendingPathComponent("img002.png"))
-            model.moveCurrentToFolder(destinationFolderURL: f.b)
+            await model.moveCurrentToFolderAsync(destinationFolderURL: f.b)
         case .rename:
             model.requestRename()
             model.renameBaseNameInput = "new"
             try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: f.a.path)
-            model.confirmRename()
+            await model.confirmRenameAsync()
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: f.a.path)
             #expect(model.renameError != nil)
         }
@@ -288,9 +290,9 @@ struct MessageBarTests {
         let f = try fixture()
         defer { f.cleanUp() }
         let model = await showing(f)
-        let message = try fail(.tag, in: model, f)
+        let message = try await fail(.tag, in: model, f)
         await hold(1, in: model)
-        #expect(try fail(.tag, in: model, f) == message)
+        #expect(try await fail(.tag, in: model, f) == message)
         await answer(model)
         #expect(model.diagnosticMessage == message)
     }
@@ -300,12 +302,12 @@ struct MessageBarTests {
         let f = try fixture(damaged: 3)
         defer { f.cleanUp() }
         let model = await showing(f)
-        let message = try fail(.tag, in: model, f)
+        let message = try await fail(.tag, in: model, f)
         await hold(1, in: model)
         #expect(model.diagnosticMessage == message)
         await answer(model)
         #expect(model.diagnosticMessage == nil)
-        _ = try fail(.tag, in: model, f)
+        _ = try await fail(.tag, in: model, f)
         await open(2, in: model)
         #expect(model.diagnosticMessage == pictureError(model))
         await open(3, in: model)
@@ -319,7 +321,7 @@ struct MessageBarTests {
         let f = try fixture(damaged: 3)
         defer { f.cleanUp() }
         let model = await showing(f, organizer: action == .copy ? leavingOrganizer(f) : SystemFileOrganizer())
-        let message = try fail(action, in: model, f)
+        let message = try await fail(action, in: model, f)
         for _ in 0..<3 {  // the second one cannot be decoded
             model.nextImage(isSlideshowAdvance: true)
             await model.decodeTask?.value
@@ -383,7 +385,7 @@ struct MessageBarTests {
         await model.openFolderAndWait(url: f.nested, persistBookmark: false)
         await model.decodeTask?.value
         #expect(model.diagnosticMessage == pictureError(model))
-        if hasFileMessage { model.toggleColorTag(.red) }
+        if hasFileMessage { await model.toggleColorTagAsync(.red) }
         let other = await f.session(showing: f.a)
         await other.requestBatchTrash(other.items("nested"))
         await other.confirmBatchTrash()
@@ -397,7 +399,7 @@ struct MessageBarTests {
         defer { f.cleanUp() }
         try await GalleryFixtureBuilder.writeClip("img002.mp4", in: f.a)
         let model = await showing(f)
-        let message = try fail(.tag, in: model, f)
+        let message = try await fail(.tag, in: model, f)
         let index = try #require(model.session.entries.firstIndex { $0.mediaKind == .video })
         try #require(index == 1)
         if userOpens { model.selectEntry(at: index) } else { model.nextImage(isSlideshowAdvance: true) }
@@ -426,10 +428,10 @@ struct MessageBarTests {
         defer { f.cleanUp() }
         let model = await showing(f)
         let ear = await listen(to: model)
-        let message = try fail(.tag, in: model, f)
+        let message = try await fail(.tag, in: model, f)
         await turn()
         #expect(ear.texts == [message])
-        _ = try fail(.tag, in: model, f)
+        _ = try await fail(.tag, in: model, f)
         await turn()
         #expect(ear.texts == [message, message])
         model.updateGallerySettings { $0.locale = model.settings.locale == .ko ? .en : .ko }
@@ -465,7 +467,7 @@ struct MessageBarTests {
         // Waiting behind a message.
         await open(0, in: model)
         await hold(1, in: model)
-        let message = try fail(.tag, in: model, f)
+        let message = try await fail(.tag, in: model, f)
         await answer(model)
         await turn()
         #expect(ear.texts == [pictureError(model), message])
@@ -474,7 +476,7 @@ struct MessageBarTests {
         #expect(ear.texts == [pictureError(model), message, pictureError(model)])
         // Waiting behind a message, but shown by the slideshow.
         await open(0, in: model)
-        _ = try fail(.tag, in: model, f)
+        _ = try await fail(.tag, in: model, f)
         await turn()
         model.nextImage(isSlideshowAdvance: true)
         await model.decodeTask?.value
@@ -490,7 +492,7 @@ struct MessageBarTests {
         let model = await showing(f)
         let ear = await listen(to: model)
         if isSaidBefore {
-            _ = try fail(.tag, in: model, f)
+            _ = try await fail(.tag, in: model, f)
             await turn()
             model.hideTab()
         } else {
@@ -563,7 +565,7 @@ struct MessageBarTests {
         defer { hosted.window.close() }
         let before = try await hosted.pixels()
         let canvas = model.canvasViewportSize
-        _ = try fail(.tag, in: model, f)
+        _ = try await fail(.tag, in: model, f)
         let during = try await hosted.pixels()
         #expect(before != during)
         if isFullscreen { #expect(model.canvasViewportSize == canvas && !model.isTopHovering) }
@@ -581,7 +583,7 @@ struct MessageBarTests {
         let hosted = Hosted(MainViewerView(model: model), size: Self.size)
         defer { hosted.window.close() }
         await hold(1, in: model)
-        let message = try fail(.tag, in: model, f)
+        let message = try await fail(.tag, in: model, f)
         await answer(model)
         try await AccessibilityTree.enabled {
             await hosted.layout()
@@ -665,7 +667,7 @@ struct MessageBarTests {
         defer { f.cleanUp() }
         try await withKeys(f) { model, press, window in
             #expect(!model.isMessageButtonFocused && model.allows(.slideshow))
-            _ = try fail(.tag, in: model, f)
+            _ = try await fail(.tag, in: model, f)
             // AppKit answers Tab with this, but only in the key window, which no window of a test can be.
             for _ in 0..<12 where !model.isMessageButtonFocused {
                 window.selectNextKeyView(nil)
@@ -700,7 +702,7 @@ struct MessageBarTests {
         let f = try fixture()
         defer { f.cleanUp() }
         try await withKeys(f) { model, press, window in
-            let message = try fail(.tag, in: model, f)
+            let message = try await fail(.tag, in: model, f)
             if isClosed { model.closeMessage() }
             #expect(!model.isMessageButtonFocused)
             #expect(ShortcutGate.allows(.nextItem, context: model.shortcutContext) && ShortcutGate.allows(.previousItem, context: model.shortcutContext))

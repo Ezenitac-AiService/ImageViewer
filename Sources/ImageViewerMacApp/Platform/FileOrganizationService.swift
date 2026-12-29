@@ -336,6 +336,10 @@ public enum GroupIntoFolderOutcome: Equatable, Sendable {
     case rolledBack(failedItemName: String?, error: FileOrganizationError?)
     /// Rollback itself failed: nothing more was touched (no deletes, no overwrites).
     case rollbackFailed(errors: [BatchFailure])
+    /// Waiting ended at the timeout deadline before completion could be verified (`028` FR-007, FR-008).
+    case timedOutUnverified
+    /// Rollback could not confirm completion on a silent volume (`028` FR-008).
+    case rollbackUnverified
 }
 
 /// Creates the folder, moves each file into it, and rolls back on failure or cancel
@@ -354,6 +358,7 @@ public struct GroupIntoFolderExecutor {
         entries: [(entry: ImageEntry, index: Int)],
         folderName: String,
         in parent: URL,
+        volumeKey: VolumeLockKey = .unknownFallback,
         runner: BatchOperationRunner,
         onState: (GroupExecutorState) -> Void = { _ in }
     ) async -> GroupIntoFolderOutcome {
@@ -373,6 +378,7 @@ public struct GroupIntoFolderExecutor {
         let outcome = await runner.run(
             kind: .group,
             items: entries,
+            volumeKey: volumeKey,
             name: { $0.entry.url.lastPathComponent },
             perform: { item -> GroupedMove in
                 let destination = folderURL.appendingPathComponent(item.entry.url.lastPathComponent, isDirectory: false)
@@ -394,6 +400,10 @@ public struct GroupIntoFolderExecutor {
             return .rolledBack(failedItemName: name, error: err)
         case .rollbackFailed(let errors):
             return .rollbackFailed(errors: errors)
+        case .timedOutUnverified:
+            return .timedOutUnverified
+        case .rollbackUnverified:
+            return .rollbackUnverified
         }
     }
 }

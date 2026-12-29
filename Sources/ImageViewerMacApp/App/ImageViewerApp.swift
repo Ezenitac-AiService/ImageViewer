@@ -147,7 +147,55 @@ public final class MacViewerModel: ObservableObject {
         didSet { if browserSelection != oldValue { closeSelectionInfo() } }
     }
     /// `018` batch runner shared by batch actions and New Folder from Selection (FR-015a).
-    public let batchRunner = BatchOperationRunner()
+    public let batchRunner: BatchOperationRunner
+    /// Unified single-item off-main-actor command tracking (`028` FR-005, FR-006, FR-008a).
+    private var activeSingleCommandTask: Task<Void, Never>?
+    private var activeSingleCommandDepth = 0
+    @Published public private(set) var isSingleCommandWaitingNoticeVisible = false
+    /// `true` while any batch or single-item file command is running on this window/tab (`028` FR-008a).
+    public var hasActiveFileCommand: Bool {
+        batchRunner.isRunning || activeSingleCommandDepth > 0 || activeSingleCommandTask != nil || isFinishingOperation
+    }
+    /// Waits until both active batch and single-item file commands finish.
+    public func waitForActiveFileCommand() async {
+        while let task = activeSingleCommandTask {
+            await task.value
+            if activeSingleCommandTask == nil { break }
+        }
+        await batchRunner.waitUntilIdle()
+    }
+    func launchSingleCommand(_ work: @escaping @MainActor () async -> Void) {
+        let previous = activeSingleCommandTask
+        activeSingleCommandTask = Task { @MainActor [weak self] in
+            if let previous { await previous.value }
+            guard let self else { return }
+            await work()
+            if self.activeSingleCommandDepth == 0 {
+                self.activeSingleCommandTask = nil
+            }
+        }
+    }
+    func runSingleFileCommand<T: Sendable>(
+        volumeKey: VolumeLockKey,
+        _ operation: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        activeSingleCommandDepth += 1
+        let noticeText = localized("fileCommand.waiting")
+        let ticker = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self, self.activeSingleCommandDepth > 0 else { return }
+            self.isSingleCommandWaitingNoticeVisible = true
+            BatchProgressOverlay.announce(noticeText)
+        }
+        defer {
+            ticker.cancel()
+            activeSingleCommandDepth = max(0, activeSingleCommandDepth - 1)
+            if activeSingleCommandDepth == 0 {
+                isSingleCommandWaitingNoticeVisible = false
+            }
+        }
+        return try await context.fileCommandExecutor.run(volumeKey: volumeKey, operation)
+    }
     /// `018` New Folder from Selection prompt (contract C8).
     @Published public var newFolderPrompt: NewFolderPromptState?
     /// `018` batch Trash confirmation (contract C7).
@@ -423,6 +471,7 @@ public final class MacViewerModel: ObservableObject {
         self.clipboardPresenter = clipboardPresenter ?? SystemClipboardAndFinderPresenter()
         let settings = context.settings.settings
         self.context = context
+        self.batchRunner = BatchOperationRunner(fileCommandExecutor: context.fileCommandExecutor)
         self.viewOptions = SessionViewOptions(defaults: settings)
         self.hasPendingZoomClampNotice = context.settings.takeZoomClampNotice()
         self.gallery.locale = settings.locale
@@ -880,8 +929,10 @@ public final class MacViewerModel: ObservableObject {
             trashConfirmation = captured
         } else {
             videoController.teardown()
-            executeMoveToTrash(target: captured, persistRememberChoice: false)
-            restoreTornDownVideoIfCurrent(captured.entryID)  // when nothing was moved
+            launchSingleCommand { [weak self] in
+                await self?.executeMoveToTrashAsync(target: captured, persistRememberChoice: false)
+                self?.restoreTornDownVideoIfCurrent(captured.entryID)  // when nothing was moved
+            }
         }
     }
 
@@ -914,6 +965,12 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func confirmMoveToTrash() {
+        launchSingleCommand { [weak self] in
+            await self?.confirmMoveToTrashAsync()
+        }
+    }
+
+    public func confirmMoveToTrashAsync() async {
         guard let state = trashConfirmation, !isTrashInFlight else { return }
         let persistSuppress = state.rememberChoice
         trashConfirmation = nil
@@ -924,7 +981,7 @@ public final class MacViewerModel: ObservableObject {
             diagnostic = .key("error.trashMissing")
             return
         }
-        executeMoveToTrash(target: state, persistRememberChoice: persistSuppress)
+        await executeMoveToTrashAsync(target: state, persistRememberChoice: persistSuppress)
     }
 
     public func undoLastTrash() {
@@ -932,7 +989,28 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func undoLastAction() {
-        guard !isBrowserInputBlocked, missingLocation == nil, let action = lastUndoableAction, beginFileOperation() else { return }
+        // Multi-item Undo starts `batchRunner.begin(.undo)` immediately so callers (tests/menus/quit)
+        // observe `batchRunner.isRunning == true` without an extra Task hop.
+        if !isBrowserInputBlocked, missingLocation == nil, let action = lastUndoableAction {
+            switch action {
+            case .batch, .groupIntoFolder, .containerTrash, .containerMove:
+                if beginFileOperation(on: undoLockKeys(for: action)) {
+                    undoMultiItemRecord(action)
+                }
+                return
+            default:
+                break
+            }
+        }
+        launchSingleCommand { [weak self] in
+            await self?.undoLastActionAsync()
+        }
+    }
+
+    public func undoLastActionAsync() async {
+        guard !isBrowserInputBlocked, missingLocation == nil, let action = lastUndoableAction else { return }
+        let lockKeys = undoLockKeys(for: action)
+        guard beginFileOperation(on: lockKeys) else { return }
         // Another file may have the name by now. A step about one file waits until that file is back.
         if action.itemCount == 1, !undoFiles.areAllPresent {
             diagnostic = .key("error.trashMissing")
@@ -940,33 +1018,92 @@ public final class MacViewerModel: ObservableObject {
         }
         switch action {
         case .batch, .groupIntoFolder, .containerTrash, .containerMove:
-            undoMultiItemRecord(action)  // ends the operation when its files are back
+            await undoMultiItemRecordAsync(action)  // ends the operation when its files are back
             return
         default:
             break
         }
         defer { endFileOperation() }
+        let primaryKey = lockKeys.first ?? .unknownFallback
         switch action {
-        case .trash(_, _, _, _, let isSingleFileMode):
+        case .trash(let entry, let originalIndex, let originalURL, let trashedURL, let isSingleFileMode):
             if isSingleFileMode {
                 diagnostic = .key("error.trashUndoFinder")
                 return
             }
+            let trash = trashOperator
             do {
-                try restoreUndoRecord(action)
+                try await runSingleFileCommand(volumeKey: primaryKey) {
+                    try trash.restoreFromTrash(at: trashedURL, to: originalURL)
+                }
+                showRestored(entry, at: originalIndex)
+                publishChange(added: [originalURL], undoes: undoOperation)
                 setUndoableAction(nil)
                 diagnostic = nil
+            } catch FileCommandError.timedOutUnverified {
+                setUndoableAction(nil)
+                diagnostic = .key("fileCommand.timedOutUnverified")
+            } catch FileCommandError.tooManyWaiting {
+                setUndoableAction(nil)
+                diagnostic = .key("fileCommand.tooManyWaiting")
             } catch let err as TrashDeletionError {
                 diagnostic = .trash(err)
             } catch {
                 diagnostic = .key("error.trashUndoFinder")
             }
 
-        case .rename, .move:
+        case .rename(let oldEntryID, let originalURL, let renamedURL):
+            let listed = session.entries.first { $0.url == renamedURL }
+            let newEntryID = listed?.id ?? renamedURL.lastPathComponent
+            let isCurrent = listed != nil && listed?.id == session.currentEntry?.id
+            if isCurrent { decodeTask?.cancel() }
+            let organizer = fileOrganizer
             do {
-                try restoreUndoRecord(action)
+                try await runSingleFileCommand(volumeKey: primaryKey) {
+                    try organizer.renameItem(at: renamedURL, to: originalURL)
+                }
+                publishChange(renamed: [renamedURL: originalURL], undoes: undoOperation)
+                if let restoredEntry = listed?.relocated(to: originalURL) {
+                    thumbnailCoordinator.purgeThumbnail(for: newEntryID)
+                    session.replaceEntry(id: newEntryID, with: restoredEntry)
+                    followRename(from: newEntryID, to: oldEntryID)
+                    followOwnSingleFile(from: renamedURL, to: originalURL)
+                    if isCurrent { scheduleDecode(url: originalURL, isSlideshowAdvance: false) }
+                }
                 setUndoableAction(nil)
                 diagnostic = nil
+            } catch FileCommandError.timedOutUnverified {
+                setUndoableAction(nil)
+                diagnostic = .key("fileCommand.timedOutUnverified")
+                resumePicture()
+            } catch FileCommandError.tooManyWaiting {
+                setUndoableAction(nil)
+                diagnostic = .key("fileCommand.tooManyWaiting")
+                resumePicture()
+            } catch let err as FileOrganizationError {
+                diagnostic = .organize(err)
+                resumePicture()
+            } catch {
+                diagnostic = .key("error.organizeFailed")
+                resumePicture()
+            }
+
+        case .move(let entry, let originalIndex, let originalURL, let movedURL):
+            let organizer = fileOrganizer
+            do {
+                try await runSingleFileCommand(volumeKey: primaryKey) {
+                    try organizer.moveItem(at: movedURL, to: originalURL)
+                }
+                removeLeftEntries(publishChange(removed: [movedURL], added: [originalURL], undoes: undoOperation))
+                showRestored(entry, at: originalIndex)
+                setUndoableAction(nil)
+                diagnostic = nil
+            } catch FileCommandError.timedOutUnverified {
+                setUndoableAction(nil)
+                diagnostic = .key("fileCommand.timedOutUnverified")
+            } catch FileCommandError.tooManyWaiting {
+                setUndoableAction(nil)
+                diagnostic = .key("fileCommand.tooManyWaiting")
             } catch let err as FileOrganizationError {
                 diagnostic = .organize(err)
             } catch {
@@ -978,23 +1115,47 @@ public final class MacViewerModel: ObservableObject {
         }
     }
 
+    private func undoLockKeys(for action: UndoableActionRecord) -> [VolumeLockKey] {
+        switch action {
+        case .trash(_, _, let originalURL, _, _), .containerTrash(let originalURL, _):
+            return [volumeLockKey(for: originalURL)]
+        case .rename(_, let originalURL, let renamedURL):
+            return [volumeLockKey(for: originalURL), volumeLockKey(for: renamedURL)]
+        case .move(_, _, let originalURL, let movedURL), .containerMove(let originalURL, let movedURL):
+            return [volumeLockKey(for: originalURL), volumeLockKey(for: movedURL)]
+        case .groupIntoFolder(let folderURL, _):
+            return [volumeLockKey(for: folderURL)]
+        case .batch(let records):
+            let urls = records.flatMap(\.presentURLs)
+            return urls.isEmpty ? [activeVolumeLockKey] : urls.map { volumeLockKey(for: $0) }
+        }
+    }
+
     /// Partial Undo (`018` follow-up Q3: A): restores every restorable item, never overwrites,
     /// never re-trashes, reports the failed count and the first three names, and clears the slot.
     /// The files are restored off the main actor and the session changes once (T081, FR-015b).
     private func undoMultiItemRecord(_ action: UndoableActionRecord) {
-        let records: [UndoableActionRecord]
-        var groupFolder: URL?
-        if case .groupIntoFolder(let folderURL, let moves) = action {
-            groupFolder = folderURL
-            records = moves.reversed().map {
-                .move(entry: $0.entry, originalIndex: $0.originalIndex, originalURL: $0.originalURL, movedURL: $0.movedURL)
-            }
-        } else {
-            records = action.undoReplayOrder
-        }
+        let (records, groupFolder) = Self.multiItemUndoPlan(for: action)
         guard batchRunner.begin(.undo, total: records.count) else { return endFileOperation() }
         decodeTask?.cancel()
         Task { await performMultiItemUndo(action, records: records, groupFolder: groupFolder) }
+    }
+
+    private func undoMultiItemRecordAsync(_ action: UndoableActionRecord) async {
+        let (records, groupFolder) = Self.multiItemUndoPlan(for: action)
+        guard batchRunner.begin(.undo, total: records.count) else { return endFileOperation() }
+        decodeTask?.cancel()
+        await performMultiItemUndo(action, records: records, groupFolder: groupFolder)
+    }
+
+    private static func multiItemUndoPlan(for action: UndoableActionRecord) -> ([UndoableActionRecord], URL?) {
+        if case .groupIntoFolder(let folderURL, let moves) = action {
+            let records: [UndoableActionRecord] = moves.reversed().map {
+                .move(entry: $0.entry, originalIndex: $0.originalIndex, originalURL: $0.originalURL, movedURL: $0.movedURL)
+            }
+            return (records, folderURL)
+        }
+        return (action.undoReplayOrder, nil)
     }
 
     private func performMultiItemUndo(_ action: UndoableActionRecord, records: [UndoableActionRecord], groupFolder: URL?) async {
@@ -1214,17 +1375,26 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func confirmRename() {
+        launchSingleCommand { [weak self] in
+            await self?.confirmRenameAsync()
+        }
+    }
+
+    public func confirmRenameAsync() async {
         guard isRenamePresented, let entry = renameTarget else { return }
         if isArchiveSession {
             cancelRename(reloadVideo: false)
             diagnostic = .key("error.archiveReadOnly")
             return
         }
-        guard beginFileOperation() else { return cancelRename() }
-        defer { endFileOperation() }
         let originalURL = entry.url
+        let lockKey = volumeLockKey(for: originalURL)
+        guard beginFileOperation(on: [lockKey]) else { return cancelRename() }
+        defer { endFileOperation() }
+        let input = renameBaseNameInput
+        let organizer = fileOrganizer
         do {
-            let renamedURL = try RenameFilenameValidator.buildRenamedURL(for: originalURL, newBaseName: renameBaseNameInput)
+            let renamedURL = try RenameFilenameValidator.buildRenamedURL(for: originalURL, newBaseName: input)
             // Cancel in-flight decode & purge stale thumbnail cache before renaming (`A2`).
             // Compare URLs: another folder opened meanwhile can list an equal name.
             let isCurrent = originalURL == session.currentEntry?.url
@@ -1232,7 +1402,9 @@ public final class MacViewerModel: ObservableObject {
             if isCurrent { decodeTask?.cancel() }
             if isListed { thumbnailCoordinator.purgeThumbnail(for: entry.id) }
 
-            try fileOrganizer.renameItem(at: originalURL, to: renamedURL)
+            try await runSingleFileCommand(volumeKey: lockKey) {
+                try organizer.renameItem(at: originalURL, to: renamedURL)
+            }
             let change = publishChange(renamed: [originalURL: renamedURL])
             let updatedEntry = entry.relocated(to: renamedURL)
             let newID = updatedEntry.id
@@ -1245,6 +1417,16 @@ public final class MacViewerModel: ObservableObject {
             cancelRename(reloadVideo: false)
             diagnostic = nil
             if isCurrent { scheduleDecode(url: renamedURL, isSlideshowAdvance: false) }
+        } catch FileCommandError.timedOutUnverified {
+            setUndoableAction(nil)
+            renameFailure = .key("fileCommand.timedOutUnverified")
+            diagnostic = .key("fileCommand.timedOutUnverified")
+            resumePicture()
+        } catch FileCommandError.tooManyWaiting {
+            setUndoableAction(nil)
+            renameFailure = .key("fileCommand.tooManyWaiting")
+            diagnostic = .key("fileCommand.tooManyWaiting")
+            resumePicture()
         } catch let err as FileOrganizationError {
             renameFailure = .organize(err)
             resumePicture()
@@ -1255,6 +1437,12 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func moveCurrentToFolder(destinationFolderURL: URL? = nil) {
+        launchSingleCommand { [weak self] in
+            await self?.moveCurrentToFolderAsync(destinationFolderURL: destinationFolderURL)
+        }
+    }
+
+    public func moveCurrentToFolderAsync(destinationFolderURL: URL? = nil) async {
         guard !isBrowserInputBlocked, !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return }
         if isArchiveSession {
             diagnostic = .key("error.archiveReadOnly")
@@ -1263,18 +1451,24 @@ public final class MacViewerModel: ObservableObject {
         guard let entry = session.currentEntry else { return }
         stopSlideshow()
         let pickedFolder = destinationFolderURL ?? clipboardPresenter.chooseDestinationFolder(suggestedURL: entry.url.deletingLastPathComponent())
-        guard let folderURL = pickedFolder, beginFileOperation() else { return }
+        guard let folderURL = pickedFolder else { return }
+        let sourceKey = volumeLockKey(for: entry.url)
+        let destKey = volumeLockKey(for: folderURL)
+        guard beginFileOperation(on: [sourceKey, destKey]) else { return }
         defer { endFileOperation() }
 
         let access = context.access.grant(for: folderURL)
         defer { withExtendedLifetime(access) {} }
         let destinationURL = folderURL.appendingPathComponent(entry.url.lastPathComponent, isDirectory: false)
+        let organizer = fileOrganizer
         do {
             // Cancel in-flight decode & purge stale thumbnail cache before moving (`A2`).
             decodeTask?.cancel()
             thumbnailCoordinator.purgeThumbnail(for: entry.id)
 
-            try fileOrganizer.moveItem(at: entry.url, to: destinationURL)
+            try await runSingleFileCommand(volumeKey: sourceKey) {
+                try organizer.moveItem(at: entry.url, to: destinationURL)
+            }
             let change = publishChange(removed: [entry.url], added: [destinationURL])
             if let removed = session.removeEntry(id: entry.id) {
                 // Retain destination folder security scope while `.move` occupies Undo slot (`A3`).
@@ -1290,6 +1484,14 @@ public final class MacViewerModel: ObservableObject {
             } else {
                 showNoPicture()
             }
+        } catch FileCommandError.timedOutUnverified {
+            setUndoableAction(nil)
+            diagnostic = .key("fileCommand.timedOutUnverified")
+            resumePicture()
+        } catch FileCommandError.tooManyWaiting {
+            setUndoableAction(nil)
+            diagnostic = .key("fileCommand.tooManyWaiting")
+            resumePicture()
         } catch let err as FileOrganizationError {
             diagnostic = .organize(err)
             resumePicture()
@@ -1300,6 +1502,12 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func copyCurrentToFolder(destinationFolderURL: URL? = nil) {
+        launchSingleCommand { [weak self] in
+            await self?.copyCurrentToFolderAsync(destinationFolderURL: destinationFolderURL)
+        }
+    }
+
+    public func copyCurrentToFolderAsync(destinationFolderURL: URL? = nil) async {
         guard !isBrowserInputBlocked, !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return }
         if isArchiveSession {
             diagnostic = .key("error.archiveReadOnly")
@@ -1307,15 +1515,28 @@ public final class MacViewerModel: ObservableObject {
         }
         guard let entry = session.currentEntry else { return }
         let pickedFolder = destinationFolderURL ?? clipboardPresenter.chooseDestinationFolder(suggestedURL: entry.url.deletingLastPathComponent())
-        guard let folderURL = pickedFolder, beginFileOperation() else { return }
+        guard let folderURL = pickedFolder else { return }
+        let sourceKey = volumeLockKey(for: entry.url)
+        let destKey = volumeLockKey(for: folderURL)
+        guard beginFileOperation(on: [sourceKey, destKey]) else { return }
         defer { endFileOperation() }
         let access = context.access.grant(for: folderURL)
         defer { withExtendedLifetime(access) {} }
         let destinationURL = folderURL.appendingPathComponent(entry.url.lastPathComponent, isDirectory: false)
+        let organizer = fileOrganizer
+        let trash = trashOperator
         do {
-            try fileOrganizer.copyItem(at: entry.url, to: destinationURL, cleaningUpWith: trashOperator)
+            try await runSingleFileCommand(volumeKey: destKey) {
+                try organizer.copyItem(at: entry.url, to: destinationURL, cleaningUpWith: trash)
+            }
             publishChange(added: [destinationURL])
             diagnostic = nil
+        } catch FileCommandError.timedOutUnverified {
+            setUndoableAction(nil)
+            diagnostic = .key("fileCommand.timedOutUnverified")
+        } catch FileCommandError.tooManyWaiting {
+            setUndoableAction(nil)
+            diagnostic = .key("fileCommand.tooManyWaiting")
         } catch let err as FileOrganizationError {
             diagnostic = .organize(err)
         } catch let err as PartialCopyError {
@@ -1326,21 +1547,39 @@ public final class MacViewerModel: ObservableObject {
     }
 
     public func toggleColorTag(_ color: FinderColorTag, for entry: ImageEntry? = nil) {
+        launchSingleCommand { [weak self] in
+            await self?.toggleColorTagAsync(color, for: entry)
+        }
+    }
+
+    public func toggleColorTagAsync(_ color: FinderColorTag, for entry: ImageEntry? = nil) async {
         guard !isBrowserInputBlocked, !refuseWhileOthersWork() else { return }
         if isArchiveSession {
             diagnostic = .key("error.archiveReadOnly")
             return
         }
-        guard let target = entry ?? session.currentEntry, beginFileOperation() else { return }
+        guard let target = entry ?? session.currentEntry else { return }
+        let lockKey = volumeLockKey(for: target.url)
+        guard beginFileOperation(on: [lockKey]) else { return }
         defer { endFileOperation() }
+        let operatorCopy = finderTagOperator
+        let preferred = AppLanguage.text("tag.\(color.rawValue)", in: .system)  // file data, as Finder writes it
         do {
-            let existing = try finderTagOperator.readTagNames(at: target.url)
-            let preferred = AppLanguage.text("tag.\(color.rawValue)", in: .system)  // file data, as Finder writes it
-            let updated = FinderColorTag.toggleTag(color, in: existing, preferredName: preferred)
-            try finderTagOperator.writeTagNames(updated, at: target.url)
+            let updated = try await runSingleFileCommand(volumeKey: lockKey) {
+                let existing = try operatorCopy.readTagNames(at: target.url)
+                let next = FinderColorTag.toggleTag(color, in: existing, preferredName: preferred)
+                try operatorCopy.writeTagNames(next, at: target.url)
+                return next
+            }
             entryTags[target.id] = FinderColorTag.canonicalSet(from: updated)
             publishChange(tags: [target.url: FinderColorTag.canonicalSet(from: updated)])
             diagnostic = nil
+        } catch FileCommandError.timedOutUnverified {
+            setUndoableAction(nil)
+            diagnostic = .key("fileCommand.timedOutUnverified")
+        } catch FileCommandError.tooManyWaiting {
+            setUndoableAction(nil)
+            diagnostic = .key("fileCommand.tooManyWaiting")
         } catch {
             diagnostic = .key("error.tagFailed")
         }
@@ -1375,44 +1614,82 @@ public final class MacViewerModel: ObservableObject {
         undoDestinationAccess = access
     }
 
-    private func executeMoveToTrash(target: TrashConfirmationState, persistRememberChoice: Bool) {
-        guard !isTrashInFlight, beginFileOperation() else { return }
+    private func executeMoveToTrashAsync(target: TrashConfirmationState, persistRememberChoice: Bool) async {
+        let lockKey = volumeLockKey(for: target.url)
+        guard !isTrashInFlight, beginFileOperation(on: [lockKey]) else { return }
         isTrashInFlight = true
         defer {
             isTrashInFlight = false
             endFileOperation()
         }
 
-        // Asked of the item itself, so a symlink keeps its own message below.
-        guard (try? FileManager.default.attributesOfItem(atPath: target.url.path)) != nil else {
-            diagnostic = .key("error.trashMissing")
+        let accessMode = session.accessMode
+        let targetURL = target.url
+        let trash = trashOperator
+        // Pre-checks (`attributesOfItem`, `PathGuard`, `canonicalize`) and Trash move run off `@MainActor`.
+        enum TrashStepResult: Sendable {
+            case missing
+            case outsideRoot
+            case archiveReadOnly
+            case canonicalPath(String)
+        }
+        let check: TrashStepResult
+        do {
+            check = try await runSingleFileCommand(volumeKey: lockKey) {
+                guard (try? FileManager.default.attributesOfItem(atPath: targetURL.path)) != nil else {
+                    return .missing
+                }
+                switch accessMode {
+                case .singleFile(let authorizedURL):
+                    guard ContainerLocation.normalizeCanonicalPath(targetURL.path)
+                            == ContainerLocation.normalizeCanonicalPath(authorizedURL.path),
+                          (try? PathGuard.rejectSymlink(at: targetURL)) != nil else {
+                        return .outsideRoot
+                    }
+                case .folder(let rootURL, _):
+                    guard (try? PathGuard.validateContainedRegularFile(targetURL, inside: rootURL)) != nil else {
+                        return .outsideRoot
+                    }
+                case .archive:
+                    return .archiveReadOnly
+                }
+                return .canonicalPath(ContainerLocation.canonicalize(targetURL).path)
+            }
+        } catch FileCommandError.timedOutUnverified {
+            setUndoableAction(nil)
+            diagnostic = .key("fileCommand.timedOutUnverified")
+            return
+        } catch FileCommandError.tooManyWaiting {
+            setUndoableAction(nil)
+            diagnostic = .key("fileCommand.tooManyWaiting")
+            return
+        } catch {
+            diagnostic = .key("error.trashFailed")
             return
         }
 
-        // Validate regular file strictly inside authorized scope (`FR-008`).
         let isSingleFile: Bool
-        switch session.accessMode {
-        case .singleFile(let authorizedURL):
-            isSingleFile = true
-            guard ContainerLocation.normalizeCanonicalPath(target.url.path)
-                    == ContainerLocation.normalizeCanonicalPath(authorizedURL.path),
-                  (try? PathGuard.rejectSymlink(at: target.url)) != nil else {
-                diagnostic = .key("error.trashOutsideRoot")
-                return
-            }
-        case .folder(let rootURL, _):
-            isSingleFile = false
-            guard (try? PathGuard.validateContainedRegularFile(target.url, inside: rootURL)) != nil else {
-                diagnostic = .key("error.trashOutsideRoot")
-                return
-            }
-        case .archive:
+        switch accessMode {
+        case .singleFile: isSingleFile = true
+        case .folder: isSingleFile = false
+        case .archive: isSingleFile = false
+        }
+        let targetCanonicalPath: String
+        switch check {
+        case .missing:
+            diagnostic = .key("error.trashMissing")
+            return
+        case .outsideRoot:
+            diagnostic = .key("error.trashOutsideRoot")
+            return
+        case .archiveReadOnly:
             diagnostic = .key("error.archiveReadOnly")
             return
+        case .canonicalPath(let path):
+            targetCanonicalPath = path
         }
         // The subfolder option may have taken it out of the list meanwhile (`019` T097).
-        let targetCanonicalPath = ContainerLocation.canonicalize(target.url).path
-        guard session.entries.contains(where: { $0.url.path == target.url.path || ContainerLocation.canonicalize($0.url).path == targetCanonicalPath }) else {
+        guard session.entries.contains(where: { $0.url.path == targetURL.path || ContainerLocation.canonicalize($0.url).path == targetCanonicalPath }) else {
             diagnostic = .key("error.notListed")
             return
         }
@@ -1422,8 +1699,10 @@ public final class MacViewerModel: ObservableObject {
         thumbnailCoordinator.purgeThumbnail(for: target.entryID)
 
         do {
-            let trashedURL = try trashOperator.moveToTrash(at: target.url)
-            let change = publishChange(removed: [target.url])
+            let trashedURL = try await runSingleFileCommand(volumeKey: lockKey) {
+                try trash.moveToTrash(at: targetURL)
+            }
+            let change = publishChange(removed: [targetURL])
             if persistRememberChoice {
                 updateSettings(
                     maxPixelMegapixels: settings.maxPixelMegapixels,
@@ -1433,7 +1712,7 @@ public final class MacViewerModel: ObservableObject {
                 )
             }
             if let removed = session.removeEntry(id: target.entryID) {
-                setUndoableAction(.trash(entry: removed.entry, originalIndex: removed.index, originalURL: target.url,
+                setUndoableAction(.trash(entry: removed.entry, originalIndex: removed.index, originalURL: targetURL,
                                          trashedURL: trashedURL, isSingleFileMode: isSingleFile), operation: change.operation)
             }
             diagnostic = nil
@@ -1442,6 +1721,14 @@ public final class MacViewerModel: ObservableObject {
             } else {
                 showNoPicture()
             }
+        } catch FileCommandError.timedOutUnverified {
+            setUndoableAction(nil)
+            diagnostic = .key("fileCommand.timedOutUnverified")
+            resumePicture()
+        } catch FileCommandError.tooManyWaiting {
+            setUndoableAction(nil)
+            diagnostic = .key("fileCommand.tooManyWaiting")
+            resumePicture()
         } catch let err as TrashDeletionError {
             diagnostic = .trash(err)
             if let entry = session.entries.first(where: { $0.id == target.entryID }) {
@@ -1568,9 +1855,13 @@ public final class MacViewerModel: ObservableObject {
     /// open with the message.
     func endFileOperationsForQuit() async -> Bool {
         batchRunner.cancel()
-        await batchRunner.waitUntilIdle()
-        if case .rollbackFailed = batchRunner.state { return false }
-        return true
+        await waitForActiveFileCommand()
+        switch batchRunner.state {
+        case .rollbackFailed, .timedOutUnverified, .rollbackUnverified:
+            return false
+        default:
+            return true
+        }
     }
 
     /// Nothing is shown and nothing is waited for: the canvas says how to open something.
@@ -2141,6 +2432,14 @@ public struct MainViewerView: View {
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(model.hasOpenPrompt ? .isModal : [])
             BatchProgressOverlay(runner: model.batchRunner, localize: model.localized)
+            if model.isSingleCommandWaitingNoticeVisible {
+                Text(model.localized("fileCommand.waiting"))
+                    .padding(14)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .shadow(radius: 8)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
         }
         .onDrop(of: [.fileURL], isTargeted: $model.isDropTargeted) { providers in
             // Cap inspected providers to prevent DoS on massive drops (`FR-003`, `T037`).

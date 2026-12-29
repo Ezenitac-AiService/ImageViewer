@@ -206,7 +206,7 @@ struct FileOperationLockTests {
         #expect(model.isTrashConfirmationPresented)
         let other = UUID()
         #expect(f.context.fileLock.acquire(by: other, on: [targetKey]))
-        if count == 1 { model.confirmMoveToTrash() } else { await model.confirmBatchTrash() }
+        if count == 1 { await model.confirmMoveToTrashAsync() } else { await model.confirmBatchTrash() }
         #expect(!model.isTrashConfirmationPresented)
         #expect(f.trash.trashedNames.isEmpty)
         #expect(model.fileActionMessage == model.localized("batch.busyElsewhere"))
@@ -229,7 +229,7 @@ struct FileOperationLockTests {
         model.viewMode = .singleImage
         model.requestMoveToTrash()
         #expect(model.isTrashConfirmationPresented)
-        model.confirmMoveToTrash()
+        await model.confirmMoveToTrashAsync()
         #expect(!model.isTrashConfirmationPresented)
         #expect(!f.trash.trashedNames.isEmpty)
         #expect(f.context.fileLock.owner(on: distinctKey) == other)

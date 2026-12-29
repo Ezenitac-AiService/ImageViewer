@@ -141,8 +141,8 @@ extension MacViewerModel {
 
     /// Presses `⌘Z` and waits until the Undo (which may run off the main actor) has finished.
     func undoAndWait() async {
-        undoLastAction()
-        _ = await waitUntil(timeout: .seconds(120)) { !self.batchRunner.isRunning }
+        await undoLastActionAsync()
+        await waitForActiveFileCommand()
     }
 
     /// Toggles a tag and waits until every file has been written.

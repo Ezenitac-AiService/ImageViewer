@@ -173,13 +173,15 @@ extension MacViewerModel {
             diagnostic = .key("error.archiveReadOnly")
             return
         }
-        guard !items.isEmpty, !batchRunner.isRunning, beginFileOperation() else { return }
+        guard !items.isEmpty, !batchRunner.isRunning, beginFileOperation(on: [volumeLockKey(for: items[0].url)]) else { return }
         defer { endFileOperation() }
         decodeTask?.cancel()
         let trash = trashOperator
+        let key = volumeLockKey(for: items[0].url)
         let outcome = await batchRunner.run(
             kind: .trash,
             items: items,
+            volumeKey: key,
             name: { $0.name },
             perform: { item -> BatchRelocation in
                 guard (try? PathGuard.validateContainedItem(item.url, inside: rootURL)) != nil else {
@@ -207,15 +209,18 @@ extension MacViewerModel {
         stopSlideshow()
         guard let folderURL = destinationFolderURL
             ?? clipboardPresenter.chooseDestinationFolder(suggestedURL: items[0].url.deletingLastPathComponent()),
-            !isBrowserInputBlocked, beginFileOperation()
+            !isBrowserInputBlocked,
+            beginFileOperation(on: [volumeLockKey(for: items[0].url), volumeLockKey(for: folderURL)])
         else { return }
         defer { endFileOperation() }
         let access = context.access.grant(for: folderURL)
         decodeTask?.cancel()
         let organizer = fileOrganizer
+        let key = volumeLockKey(for: items[0].url)
         let outcome = await batchRunner.run(
             kind: .move,
             items: items,
+            volumeKey: key,
             name: { $0.name },
             perform: { item -> BatchRelocation in
                 let destination = folderURL.appendingPathComponent(item.url.lastPathComponent, isDirectory: false)
@@ -239,16 +244,19 @@ extension MacViewerModel {
         guard !items.isEmpty, !isBrowserInputBlocked, !refuseWhileOthersWork(), !refuseWhileOpeningArchive() else { return }
         guard let folderURL = destinationFolderURL
             ?? clipboardPresenter.chooseDestinationFolder(suggestedURL: items[0].url.deletingLastPathComponent()),
-            !isBrowserInputBlocked, beginFileOperation()
+            !isBrowserInputBlocked,
+            beginFileOperation(on: [volumeLockKey(for: items[0].url), volumeLockKey(for: folderURL)])
         else { return }
         defer { endFileOperation() }
         let access = context.access.grant(for: folderURL)
         defer { withExtendedLifetime(access) {} }
         let organizer = fileOrganizer
         let trash = trashOperator
+        let key = volumeLockKey(for: folderURL)
         let outcome = await batchRunner.run(
             kind: .copy,
             items: items,
+            volumeKey: key,
             name: { $0.name },
             perform: { item -> URL in
                 let destination = folderURL.appendingPathComponent(item.url.lastPathComponent, isDirectory: false)
@@ -264,6 +272,7 @@ extension MacViewerModel {
         case .completed(let copies): publishChange(added: copies, changesContainers: hasContainers)
         case .rollbackFailed: publishChange(directories: [folderURL], changesContainers: hasContainers)
         case .rolledBack: break
+        case .timedOutUnverified, .rollbackUnverified: setUndoableAction(nil)
         }
         reportBatch(outcome)
         applyDeferredRecursiveListing()
@@ -277,7 +286,7 @@ extension MacViewerModel {
             diagnostic = .key("error.archiveReadOnly")
             return
         }
-        guard !items.isEmpty, !isBrowserInputBlocked, !batchRunner.isRunning, beginFileOperation() else { return }
+        guard !items.isEmpty, !isBrowserInputBlocked, !batchRunner.isRunning, beginFileOperation(on: [volumeLockKey(for: items[0].url)]) else { return }
         guard batchRunner.begin(.tag, total: items.count) else { return endFileOperation() }
         Task { await applyColorTag(color, to: items) }
     }
@@ -286,8 +295,10 @@ extension MacViewerModel {
     private func applyColorTag(_ color: FinderColorTag, to items: [BrowserItem]) async {
         let operatorCopy = finderTagOperator
         let preferredName = AppLanguage.text("tag.\(color.rawValue)", in: .system)  // file data, as Finder writes it
+        let key = items.first.map { volumeLockKey(for: $0.url) } ?? .unknownFallback
         let results = await batchRunner.performAll(
             items,
+            volumeKey: key,
             prepare: { items -> (names: [[String]?], shouldAdd: Bool) in
                 let names = items.map { item in autoreleasepool { try? operatorCopy.readTagNames(at: item.url) } }
                 let allHaveIt = names.allSatisfy { $0.map { FinderColorTag.canonicalSet(from: $0).contains(color) } ?? true }
@@ -316,7 +327,16 @@ extension MacViewerModel {
         }
         entryTags = mediaTags
         scanCoordinator.updateContainerTags(containerTags)
-        diagnostic = failed ? .key("error.tagFailed") : nil
+        let commandError = results.compactMap { result -> FileCommandError? in
+            if case .failure(let err as FileCommandError) = result { return err }
+            return nil
+        }.first
+        if let commandError {
+            setUndoableAction(nil)
+            diagnostic = .key(commandError == .tooManyWaiting ? "fileCommand.tooManyWaiting" : "fileCommand.timedOutUnverified")
+        } else {
+            diagnostic = failed ? .key("error.tagFailed") : nil
+        }
         let change = Self.makeChange(directories: [], removed: [], added: [], tags: written, changesContainers: false, origin: id, undoes: nil,
                                      knownFolders: knownCanonicalFolders)
         applyOwnChange(change)
@@ -428,7 +448,7 @@ extension MacViewerModel {
         decodeTask?.cancel()
         let executor = GroupIntoFolderExecutor(organizer: fileOrganizer, trash: trashOperator)
         defer { applyDeferredRecursiveListing() }
-        let outcome = await executor.execute(entries: entries, folderName: trimmed, in: parent, runner: batchRunner)
+        let outcome = await executor.execute(entries: entries, folderName: trimmed, in: parent, volumeKey: volumeLockKey(for: parent), runner: batchRunner)
         switch outcome {
         case .completed(let folderURL, let moves):
             let (change, files) = await prepareChange(removed: moves.map(\.originalURL), added: [folderURL] + moves.map(\.movedURL),
@@ -461,6 +481,14 @@ extension MacViewerModel {
             await refreshBrowserAfterFileChange()
             showCurrentEntry()
             diagnostic = .failures(errors)
+            return nil
+        case .timedOutUnverified:
+            setUndoableAction(nil)
+            diagnostic = .key("fileCommand.timedOutUnverified")
+            return nil
+        case .rollbackUnverified:
+            setUndoableAction(nil)
+            diagnostic = .key("fileCommand.rollbackUnverified")
             return nil
         }
     }
@@ -509,6 +537,8 @@ extension MacViewerModel {
             publishChange(directories: Array(Set(items.map { $0.url.deletingLastPathComponent() })) + (destination.map { [$0] } ?? []),
                           removed: gone,
                           changesContainers: items.contains { $0.kind.isContainer })
+        case .timedOutUnverified, .rollbackUnverified:
+            setUndoableAction(nil)
         }
         if case .rolledBack = outcome {} else if items.contains(where: { $0.kind.isContainer }) {
             await refreshBrowserAfterFileChange()
@@ -569,6 +599,10 @@ extension MacViewerModel {
             diagnostic = .key("batch.rolledBack")
         case .rollbackFailed(let errors):
             diagnostic = .failures(errors)
+        case .timedOutUnverified:
+            diagnostic = .key("fileCommand.timedOutUnverified")
+        case .rollbackUnverified:
+            diagnostic = .key("fileCommand.rollbackUnverified")
         }
     }
 

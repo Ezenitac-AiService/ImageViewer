@@ -84,6 +84,22 @@ public final class FileCommandExecutor: @unchecked Sendable {
     /// Runs `operation` on a dedicated background worker thread, bounded by `timeout`
     /// and the per-volume / global standing-call limits.
     public func run<T: Sendable>(
+        volumeKey: VolumeLockKey,
+        timeout: Duration? = nil,
+        _ operation: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        let keyString: String
+        if let fsID = volumeKey.fsID {
+            keyString = "\(volumeKey.mountPath)|\(fsID.val0):\(fsID.val1)"
+        } else {
+            keyString = "\(volumeKey.mountPath)|unknown"
+        }
+        return try await run(volumeKey: keyString, timeout: timeout, operation)
+    }
+
+    /// Runs `operation` on a dedicated background worker thread, bounded by `timeout`
+    /// and the per-volume / global standing-call limits.
+    public func run<T: Sendable>(
         volumeKey: String,
         timeout: Duration? = nil,
         _ operation: @escaping @Sendable () throws -> T

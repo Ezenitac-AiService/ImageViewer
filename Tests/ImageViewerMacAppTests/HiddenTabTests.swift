@@ -202,7 +202,7 @@ struct HiddenTabTests {
         let two = await f.session(showing: f.a)
         two.selectEntry(at: 3)
         two.hideTab()
-        one.copyCurrentToFolder(destinationFolderURL: f.b.deletingLastPathComponent())
+        await one.copyCurrentToFolderAsync(destinationFolderURL: f.b.deletingLastPathComponent())
         try FileManager.default.copyItem(at: f.a.appendingPathComponent("img001.png"), to: f.a.appendingPathComponent("img000.png"))
         one.publishChange(added: [f.a.appendingPathComponent("img000.png")])
         await one.runBatchTrash(one.items("img002.png"))
@@ -245,11 +245,11 @@ struct HiddenTabTests {
         one.selectEntry(at: 0)
         one.requestRename()
         one.renameBaseNameInput = "renamed"
-        one.confirmRename()
+        await one.confirmRenameAsync()
         await one.runBatchTrash(one.items("img002.png"))
         one.requestRename(one.items("img004.png").first?.entry)
         one.renameBaseNameInput = "img002"
-        one.confirmRename()
+        await one.confirmRenameAsync()
         two.showTab()
         #expect(await waitUntil { !two.isCatchingUp })
         #expect(two.session.currentEntry?.id == "renamed.png")
@@ -270,7 +270,7 @@ struct HiddenTabTests {
         await one.runBatchTrash(one.items("img001.png"))
         one.requestRename(one.items("img003.png").first?.entry)
         one.renameBaseNameInput = "img001"
-        one.confirmRename()
+        await one.confirmRenameAsync()
         two.showTab()
         #expect(await waitUntil { !two.isCatchingUp })
         await two.confirmBatchTrash()
@@ -310,8 +310,8 @@ struct HiddenTabTests {
             #expect(two.newFolderPrompt == nil)
         } else {
             switch prompt {
-            case .trash: two.confirmMoveToTrash()
-            case .rename: two.confirmRename()
+            case .trash: await two.confirmMoveToTrashAsync()
+            case .rename: await two.confirmRenameAsync()
             default: await two.confirmBatchTrash()
             }
         }

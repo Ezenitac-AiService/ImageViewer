@@ -87,7 +87,7 @@ struct TrashDeletionFlowTests {
         model.toggleTrashFocusedButton()
         #expect(model.trashConfirmation?.focusedButton == .moveToTrash)
         model.setTrashRememberChoice(true)
-        model.confirmMoveToTrash()
+        await model.confirmMoveToTrashAsync()
 
         #expect(model.settings.confirmBeforeTrash == false)
         #expect(store.load().settings.confirmBeforeTrash == false)
@@ -95,7 +95,7 @@ struct TrashDeletionFlowTests {
         #expect(model.lastTrashedRecord != nil)
 
         // Undo restores the removed entry back into the session (`Q3: A`).
-        model.undoLastTrash()
+        await model.undoLastActionAsync()
         #expect(model.session.entries.count == 2)
         #expect(model.lastTrashedRecord == nil)
         #expect(op.restoreCalls.count == 1)
@@ -114,23 +114,26 @@ struct TrashDeletionFlowTests {
         model.updateSettings(maxPixelMegapixels: 150, slideshowIntervalSeconds: 3.0, locale: .en, confirmBeforeTrash: false)
 
         model.requestMoveToTrash()
+        await model.waitForActiveFileCommand()
         #expect(model.session.entries.count == 2)
         #expect(model.diagnosticMessage == model.localized("error.trashUnsupported"))
 
         // Undo collision leaves record intact and shows collision message.
         op.trashResult = .success(dir.appendingPathComponent(".trashed-one.png"))
         model.requestMoveToTrash()
+        await model.waitForActiveFileCommand()
         #expect(model.session.entries.count == 1)
         op.restoreError = .undoCollision
-        model.undoLastTrash()
+        await model.undoLastActionAsync()
         #expect(model.session.entries.count == 1)
         #expect(model.diagnosticMessage == model.localized("error.trashUndoCollision"))
 
         // singleFile mode Undo directs user to Finder Trash (`S3`).
         model.openSingleFile(url: urls[0])
         model.requestMoveToTrash()
+        await model.waitForActiveFileCommand()
         #expect(model.session.entries.isEmpty)
-        model.undoLastTrash()
+        await model.undoLastActionAsync()
         #expect(model.diagnosticMessage == model.localized("error.trashUndoFinder"))
     }
 
@@ -191,6 +194,7 @@ struct TrashDeletionFlowTests {
         #expect(model.thumbnailCoordinator.states[entry.id] == .loading)
 
         model.requestMoveToTrash()
+        await model.waitForActiveFileCommand()
         #expect(model.session.entries.count == 2)
         #expect(model.diagnosticMessage == model.localized("error.trashPermissionDenied"))
         // After failure the thumbnail must be re-requested (not left nil/purged showing a stuck spinner).

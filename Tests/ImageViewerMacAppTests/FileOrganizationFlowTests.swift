@@ -115,7 +115,7 @@ struct FileOrganizationFlowTests {
         model.requestRename()
         #expect(model.isRenamePresented)
         model.renameBaseNameInput = "renamed_one"
-        model.confirmRename()
+        await model.confirmRenameAsync()
 
         let renamed = dir.appendingPathComponent("renamed_one.jpg")
         #expect(!model.isRenamePresented)
@@ -123,17 +123,17 @@ struct FileOrganizationFlowTests {
         #expect(model.session.currentEntry?.url.lastPathComponent == "renamed_one.jpg")
 
         // Undo rename
-        model.undoLastAction()
+        await model.undoLastActionAsync()
         #expect(FileManager.default.fileExists(atPath: orig.path))
         #expect(model.session.currentEntry?.url.lastPathComponent == "one.jpg")
 
         // Move to folder on same temp volume & Undo move
-        model.moveCurrentToFolder(destinationFolderURL: dest)
+        await model.moveCurrentToFolderAsync(destinationFolderURL: dest)
         let moved = dest.appendingPathComponent("one.jpg")
         #expect(FileManager.default.fileExists(atPath: moved.path))
         #expect(model.session.entries.isEmpty)
 
-        model.undoLastAction()
+        await model.undoLastActionAsync()
         #expect(FileManager.default.fileExists(atPath: orig.path))
         #expect(model.session.entries.count == 1)
     }
@@ -159,12 +159,12 @@ struct FileOrganizationFlowTests {
         tagOp.store[resolvedImg] = ["여행", "빨간색"]
 
         // Toggle red off -> custom tag preserved
-        model.toggleColorTag(.red)
+        await model.toggleColorTagAsync(.red)
         #expect(tagOp.store[resolvedImg] == ["여행"])
         #expect(model.entryTags["pic.jpg"]?.isEmpty == true)
 
         // Toggle blue on -> custom tag preserved
-        model.toggleColorTag(.blue)
+        await model.toggleColorTagAsync(.blue)
         #expect(tagOp.store[resolvedImg]?.contains("여행") == true)
         #expect(model.entryTags["pic.jpg"]?.contains(.blue) == true)
     }
