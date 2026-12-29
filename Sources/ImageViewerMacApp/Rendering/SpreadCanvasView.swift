@@ -22,6 +22,7 @@ public struct SpreadCanvasView: View {
     public let onMagnify: @MainActor (Double) -> Void
     public let onPanDelta: @MainActor (CGPoint) -> Void
     public let onWheelNavigate: @MainActor (WheelNavigationAction) -> Void
+    public let onWheelZoom: @MainActor (Double, CGPoint) -> Void
     public let onDoubleClick: @MainActor () -> Void
     public let onEdgeClick: @MainActor (EdgeClickAction) -> Void
 
@@ -41,6 +42,7 @@ public struct SpreadCanvasView: View {
         onMagnify: @escaping @MainActor (Double) -> Void = { _ in },
         onPanDelta: @escaping @MainActor (CGPoint) -> Void = { _ in },
         onWheelNavigate: @escaping @MainActor (WheelNavigationAction) -> Void = { _ in },
+        onWheelZoom: @escaping @MainActor (Double, CGPoint) -> Void = { _, _ in },
         onDoubleClick: @escaping @MainActor () -> Void = {},
         onEdgeClick: @escaping @MainActor (EdgeClickAction) -> Void = { _ in }
     ) {
@@ -59,6 +61,7 @@ public struct SpreadCanvasView: View {
         self.onMagnify = onMagnify
         self.onPanDelta = onPanDelta
         self.onWheelNavigate = onWheelNavigate
+        self.onWheelZoom = onWheelZoom
         self.onDoubleClick = onDoubleClick
         self.onEdgeClick = onEdgeClick
     }
@@ -139,8 +142,11 @@ public struct SpreadCanvasView: View {
                         mouseOptions: mouseOptions,
                         readingDirection: readingDirection,
                         isZoomedIn: !isAtFit,
+                        transform: transform,
+                        contentSize: spreadRect.size,
                         onPanDelta: onPanDelta,
-                        onWheelNavigate: onWheelNavigate
+                        onWheelNavigate: onWheelNavigate,
+                        onWheelZoom: onWheelZoom
                     )
                     .allowsHitTesting(true)
 
@@ -197,13 +203,16 @@ extension View {
     }
 }
 
-/// Transparent AppKit scroll-wheel bridge reusing `CanvasHostNSView.scrollWheel` routing (`020`, FR-008).
+/// Transparent AppKit scroll-wheel bridge reusing `CanvasHostNSView.scrollWheel` routing (`020`, FR-008; `028`, FR-001).
 private struct SpreadScrollCaptureView: NSViewRepresentable {
     let mouseOptions: CanvasMouseOptions
     let readingDirection: ReadingDirection
     let isZoomedIn: Bool
+    let transform: ViewTransform
+    let contentSize: CGSize
     let onPanDelta: @MainActor (CGPoint) -> Void
     let onWheelNavigate: @MainActor (WheelNavigationAction) -> Void
+    let onWheelZoom: @MainActor (Double, CGPoint) -> Void
 
     func makeNSView(context: Context) -> ScrollCaptureNSView {
         let view = ScrollCaptureNSView()
@@ -219,13 +228,28 @@ private struct SpreadScrollCaptureView: NSViewRepresentable {
         view.mouseOptions = mouseOptions
         view.readingDirection = readingDirection
         view.isZoomedIn = isZoomedIn
+        view.transform = transform
+        view.contentSize = contentSize
         view.onPanDelta = onPanDelta
         view.onWheelNavigate = onWheelNavigate
+        view.onWheelZoom = onWheelZoom
     }
 }
 
+/// Normalized scroll input passed through `ScrollCaptureNSView` routing (also used directly in unit tests).
+struct ScrollInputSnapshot {
+    let deltaX: CGFloat
+    let deltaY: CGFloat
+    let hasPreciseScrollingDeltas: Bool
+    let isPhased: Bool
+    let isMomentum: Bool
+    let optionDown: Bool
+    let locationInView: CGPoint
+    let timestamp: Double
+}
+
 @MainActor
-private final class ScrollCaptureNSView: NSView {
+final class ScrollCaptureNSView: NSView {
     var mouseOptions = CanvasMouseOptions() {
         didSet {
             if mouseOptions.wheelMode != wheelRouter.mode || mouseOptions.wheelSensitivity != wheelRouter.sensitivity {
@@ -235,45 +259,178 @@ private final class ScrollCaptureNSView: NSView {
     }
     var readingDirection: ReadingDirection = .leftToRight
     var isZoomedIn = false
+    var transform = ViewTransform()
+    var contentSize: CGSize = .zero
     var onPanDelta: (@MainActor (CGPoint) -> Void)?
     var onWheelNavigate: (@MainActor (WheelNavigationAction) -> Void)?
+    var onWheelZoom: (@MainActor (Double, CGPoint) -> Void)?
+
     private var wheelRouter = WheelInputRouter(mode: .navigate, sensitivity: AppSettings.defaultWheelSensitivity)
+    private var wheelDebouncer = WheelNavigationDebouncer()
+    nonisolated(unsafe) private var scrollMonitor: Any?
+
+    var hasScrollMonitor: Bool { scrollMonitor != nil }
+
+    deinit {
+        if let monitor = scrollMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        // Only intercept scroll-wheel events; let SwiftUI handle clicks, drags, and magnification.
+        // Only intercept scroll-wheel events via the local monitor; let SwiftUI handle clicks, drags, and magnification.
         return nil
     }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            removeScrollMonitor()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            installScrollMonitorIfNeeded()
+        } else {
+            removeScrollMonitor()
+        }
+    }
+
+    func installScrollMonitorIfNeeded() {
+        guard scrollMonitor == nil, window != nil else { return }
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self else { return event }
+            guard self.shouldMonitorEvent(eventWindow: event.window, locationInWindow: event.locationInWindow) else {
+                return event
+            }
+            return self.handleScrollWheel(event) ? nil : event
+        }
+    }
+
+    func removeScrollMonitor() {
+        if let monitor = scrollMonitor {
+            NSEvent.removeMonitor(monitor)
+            scrollMonitor = nil
+        }
+    }
+
+    func shouldMonitorEvent(eventWindow: NSWindow?, locationInWindow: NSPoint) -> Bool {
+        guard let window = self.window,
+              eventWindow === window,
+              !self.isHiddenOrHasHiddenAncestor else {
+            return false
+        }
+        return bounds.contains(convert(locationInWindow, from: nil))
+    }
+
     override func scrollWheel(with event: NSEvent) {
-        let optionDown = event.modifierFlags.contains(.option)
-        let isPhased = !event.phase.isEmpty
-        let isMomentumEvent = !event.momentumPhase.isEmpty
-        if isZoomedIn, wheelRouter.effectiveMode(optionDown: optionDown) == .navigate {
-            onPanDelta?(CGPoint(x: event.scrollingDeltaX, y: -event.scrollingDeltaY))
-            return
-        }
-        if abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
-            let action = wheelRouter.routeHorizontal(
-                deltaX: Double(event.scrollingDeltaX),
-                readingDirection: readingDirection,
-                hasPreciseDeltas: event.hasPreciseScrollingDeltas,
-                isPhased: isPhased,
-                isMomentum: isMomentumEvent,
-                now: event.timestamp
-            )
-            if action != .none { onWheelNavigate?(action) }
-            return
-        }
-        let route = wheelRouter.route(
-            deltaY: Double(event.scrollingDeltaY),
-            hasPreciseDeltas: event.hasPreciseScrollingDeltas,
-            isPhased: isPhased,
-            isMomentum: isMomentumEvent,
-            optionDown: optionDown,
-            now: event.timestamp
+        _ = handleScrollWheel(event)
+    }
+
+    @discardableResult
+    func handleScrollWheel(_ event: NSEvent) -> Bool {
+        let snapshot = ScrollInputSnapshot(
+            deltaX: event.scrollingDeltaX,
+            deltaY: event.scrollingDeltaY,
+            hasPreciseScrollingDeltas: event.hasPreciseScrollingDeltas,
+            isPhased: !event.phase.isEmpty,
+            isMomentum: !event.momentumPhase.isEmpty,
+            optionDown: event.modifierFlags.contains(.option),
+            locationInView: convert(event.locationInWindow, from: nil),
+            timestamp: event.timestamp
         )
-        if case .navigate(let action) = route, action != .none {
-            onWheelNavigate?(action)
+        return handleScrollInput(snapshot)
+    }
+
+    @discardableResult
+    func handleScrollInput(_ input: ScrollInputSnapshot) -> Bool {
+        let isTrackpad = input.hasPreciseScrollingDeltas && (input.isPhased || input.isMomentum)
+        if !isTrackpad {
+            // Discrete mouse wheel: mode, sensitivity, and Option inversion (mirroring `CanvasHostNSView`).
+            if isZoomedIn, wheelRouter.effectiveMode(optionDown: input.optionDown) == .navigate {
+                onPanDelta?(CGPoint(x: input.deltaX, y: -input.deltaY))
+                return true
+            }
+            if wheelRouter.effectiveMode(optionDown: input.optionDown) == .navigate,
+               abs(input.deltaX) > abs(input.deltaY) {
+                let action = wheelRouter.routeHorizontal(
+                    deltaX: Double(input.deltaX),
+                    readingDirection: readingDirection,
+                    hasPreciseDeltas: input.hasPreciseScrollingDeltas,
+                    isPhased: input.isPhased,
+                    isMomentum: input.isMomentum,
+                    now: input.timestamp
+                )
+                if action != .none {
+                    onWheelNavigate?(action)
+                    return true
+                }
+                return false
+            }
+            let route = wheelRouter.route(
+                deltaY: Double(input.deltaY),
+                hasPreciseDeltas: input.hasPreciseScrollingDeltas,
+                isPhased: input.isPhased,
+                isMomentum: input.isMomentum,
+                optionDown: input.optionDown,
+                now: input.timestamp
+            )
+            switch route {
+            case .navigate(let action):
+                if action != .none {
+                    onWheelNavigate?(action)
+                    return true
+                }
+                return false
+            case .zoom(let factor):
+                guard factor != 1 else { return false }
+                let target = wheelZoomTarget(factor: factor, anchor: input.locationInView)
+                onWheelZoom?(target.scale, target.pan)
+                return true
+            case .passthrough:
+                break
+            }
         }
+        return handleLegacyScrollWheel(input)
+    }
+
+    private func handleLegacyScrollWheel(_ input: ScrollInputSnapshot) -> Bool {
+        if isZoomedIn {
+            onPanDelta?(CGPoint(x: input.deltaX, y: -input.deltaY))
+            return true
+        }
+        let action = wheelDebouncer.consume(
+            deltaY: Double(input.deltaY),
+            hasPreciseDeltas: input.hasPreciseScrollingDeltas,
+            isMomentum: input.isMomentum,
+            now: input.timestamp
+        )
+        if action != .none {
+            onWheelNavigate?(action)
+            return true
+        }
+        return false
+    }
+
+    func wheelZoomTarget(factor: Double, anchor: CGPoint) -> (scale: Double, pan: CGPoint) {
+        let backing = Double(window?.backingScaleFactor ?? 1.0)
+        var target = transform
+        target.setZoom(factor * ViewportGeometry.equivalentManualScale(
+            imageSize: contentSize,
+            viewportSize: bounds.size,
+            transform: transform,
+            backingScaleFactor: backing
+        ))
+        let pan = ViewportGeometry.anchoredPan(
+            imageSize: contentSize,
+            viewportSize: bounds.size,
+            current: transform,
+            target: target,
+            anchor: anchor,
+            backingScaleFactor: backing
+        )
+        return (target.zoomScale, pan)
     }
 }
