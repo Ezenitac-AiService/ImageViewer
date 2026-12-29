@@ -13,6 +13,7 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 - **Reconcile `024` & `025` milestones (`028` US3)**: Updated `docs/ROADMAP.md` and `docs/ROADMAP.en.md` against the `Macmini9,1` (`f13bd89`) measurement record and `027` verification results to separate satisfied items, externally gated items, and remaining open work.
+- **Per-volume locking & `30 s` bounded file commands (`028` US2)**: Routed all user file commands (Rename, Move, Copy, Move to Trash, Finder tags, New Folder from Selection, Undo) off the main actor through a bounded worker pool (`FileCommandExecutor`: `8` standing per volume, `16` global) and per-volume `(mountPath, fsID)` locking. Silent volumes show a waiting notice with VoiceOver announcement after `1 s`, stop waiting at `30 s`, and clear that tab's Undo (`⌘Z`) slot when the final file state cannot be verified. Pressing `⌘Q` or `⌘W` waits up to `2 s` before offering **Keep Waiting** (default) or **Quit Anyway** / **Close Anyway**. (An OS kernel call already in flight may still delay relaunch until the volume answers.)
 
 ## [2.0.0-alpha.4] - 2026-12-29 (color profile residual risk, manual check results)
 

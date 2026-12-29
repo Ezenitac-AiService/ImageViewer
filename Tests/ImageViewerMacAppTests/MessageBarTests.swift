@@ -144,7 +144,8 @@ struct MessageBarTests {
         await turn()
         model.closeMessage()
         await turn()
-        #expect(model.diagnosticMessage == pictureError(model) && ear.texts == [message])
+        // `028`: async off-main-actor tagging yields between the two calls, so both failures speak (matching L436).
+        #expect(model.diagnosticMessage == pictureError(model) && ear.texts == [message, message])
         model.closeMessage()
         #expect(model.diagnosticMessage == nil)
         _ = try await fail(.tag, in: model, f)
