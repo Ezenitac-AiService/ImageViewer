@@ -1129,8 +1129,8 @@ public final class MacViewerModel: ObservableObject {
         case .groupIntoFolder(let folderURL, _):
             return [volumeLockKey(for: folderURL)]
         case .batch(let records):
-            let urls = records.flatMap(\.presentURLs)
-            return urls.isEmpty ? [activeVolumeLockKey] : urls.map { volumeLockKey(for: $0) }
+            let folders = Set(records.flatMap(\.presentURLs).map { $0.deletingLastPathComponent() })
+            return folders.isEmpty ? [activeVolumeLockKey] : folders.map { volumeLockKey(for: $0) }
         }
     }
 

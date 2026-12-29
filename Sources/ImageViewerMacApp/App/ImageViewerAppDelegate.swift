@@ -272,6 +272,7 @@ public final class ImageViewerAppDelegate: NSObject, NSApplicationDelegate {
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let working = sessions().filter(\.hasActiveFileCommand)
         guard !working.isEmpty else { return .terminateNow }
+        for model in working { model.batchRunner.cancel() }
         let waitDuration = quitWait
         let prompt = quitPrompt
         Task {

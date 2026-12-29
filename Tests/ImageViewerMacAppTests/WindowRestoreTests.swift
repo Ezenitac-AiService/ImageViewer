@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import os
 @testable import ImageViewerCore
 @testable import ImageViewerMacApp
 
@@ -1174,17 +1175,19 @@ struct WindowRestoreTests {
         #expect(await waitUntil { next.pendingDeferredTabs != nil && next.controllers.count == 3 })
         let host = try #require(next.frontController)
         let release = DispatchSemaphore(value: 0)
+        let enteredFlag = OSAllocatedUnfairLock(initialState: false)
         let batch = Task {
             _ = await host.model.batchRunner.run(
                 kind: .copy, items: [0], name: { "\($0)" },
                 perform: { item -> Int in
+                    enteredFlag.withLock { $0 = true }
                     release.wait()
                     return item
                 },
                 rollback: { _ in throw FileOrganizationError.permissionDenied }
             )
         }
-        #expect(await waitUntil { host.model.batchRunner.isRunning })
+        #expect(await waitUntil { enteredFlag.withLock { $0 } })
         try f.pressCloseButton(of: host.window)
         #expect(next.controllers.count == 1 && next.controllers.first === host && next.pendingDeferredTabs == nil)
         #expect(host.model.gallery.notice?.kind != .tabsNotRestored, "it could still close")

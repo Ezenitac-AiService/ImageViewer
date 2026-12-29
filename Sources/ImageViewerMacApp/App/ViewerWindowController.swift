@@ -162,6 +162,9 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         if model.hasActiveFileCommand {
             guard !isEndingOperation else { return false }
             isEndingOperation = true
+            // Request cancel synchronously before the async Task hop so callers/tests releasing
+            // an in-flight item immediately after `windowShouldClose` always enter rollback (`019` T188).
+            model.batchRunner.cancel()
             let waitDuration = quitWait
             let prompt = quitPrompt
             Task {
