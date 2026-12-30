@@ -484,6 +484,9 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         }
         let width = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
         let height = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
+        guard width > 0, height > 0 else {
+            throw ViewerError.decodeFailed
+        }
         try OverflowMath.validatePixelCount(width: width, height: height, limit: limits.maxPixelCount)
 
         let rawOrientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue
@@ -574,6 +577,9 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
             contentHeadroom: finalHeadroom
         )
 
+        guard oriented.width > 0, oriented.height > 0 else {
+            throw ViewerError.decodeFailed
+        }
         let sourceBPC = max(finalProfile.bitsPerComponent, oriented.bitsPerComponent)
         guard let surfaceFormat = SurfacePixelFormat.recommended(
             isWideGamut: finalProfile.isWideGamut,
