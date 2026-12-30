@@ -28,7 +28,7 @@ public enum ImageIODecoder {
         // DeviceRGB reports `nil` or `kCGColorSpaceDeviceRGB` with no ICC payload and causes P3 oversaturation.
         // Valid custom ICC profiles (`CGColorSpace(iccData:)`) also report `name == nil`, so check `copyICCData()`.
         let deviceRGBName = CGColorSpaceCreateDeviceRGB().name
-        if (existing.name == nil || existing.name == deviceRGBName),
+        if existing.name == nil || existing.name == deviceRGBName,
            existing.model == .rgb,
            existing.copyICCData() == nil {
             return image.copy(colorSpace: srgb) ?? image

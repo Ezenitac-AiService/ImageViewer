@@ -591,7 +591,7 @@ public final class CanvasHostNSView: NSView {
                 )
             } else {
                 let dynamicRange: DynamicRangeKind
-                if let cs = image?.colorSpace, (CGColorSpaceUsesExtendedRange(cs) || CGColorSpaceUsesITUR_2100TF(cs)) {
+                if let cs = image?.colorSpace, CGColorSpaceUsesExtendedRange(cs) || CGColorSpaceUsesITUR_2100TF(cs) {
                     dynamicRange = .hdrLinearOrTransfer
                 } else if image?.colorSpace?.isWideGamutRGB == true {
                     dynamicRange = .sdrWideGamut
