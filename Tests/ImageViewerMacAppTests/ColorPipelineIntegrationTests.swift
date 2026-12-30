@@ -247,4 +247,106 @@ struct ColorPipelineIntegrationTests {
             #expect(layer.colorspace?.name == CGColorSpace.extendedLinearDisplayP3)
         }
     }
+
+    // MARK: - US3: Thumbnails, Hidden-Tab Preview, Clipboard ICC, 512 MB Fallback
+
+    @Test("Gain-map HDR thumbnail decodes strictly as SDR bgra8 Display P3 (never HDR)")
+    func gainMapThumbnailIsWideGamutSDR() throws {
+        let jpg = try #require(ColorFixtureBuilder.makeGainMapHDRJPEG())
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("iv-thumb-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("hdr.jpg")
+        try jpg.write(to: file)
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+
+        var outData: Data?
+        var outError: NSNumber?
+        IsolatedImageDecoder().decodeThumbnail(
+            generationID: 1,
+            fileHandle: handle,
+            maxPixelSize: 160,
+            maxCompressedBytes: ResourceLimits.default.maxCompressedFileBytes,
+            maxOutputBytes: ResourceLimits.default.maxAnimationStreamBytes
+        ) { _, metadata, errorCode in
+            outData = metadata
+            outError = errorCode
+        }
+        #expect(outError == nil)
+        let meta = try JSONDecoder().decode(DecodedFrameMetadata.self, from: try #require(outData))
+        #expect(meta.declaredPixelFormat == .bgra8)
+        #expect(meta.colorSpace.canonicalName == CGColorSpace.displayP3 as String)
+        #expect(meta.colorSpace.iccProfileData == nil)
+    }
+
+    @Test("TabVisibility.reduced preserves Display P3 for wide-gamut images")
+    func hiddenTabPreviewPreservesDisplayP3() throws {
+        let p3 = ColorFixtureBuilder.displayP3
+        let ctx = try #require(CGContext(
+            data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+            space: p3, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ))
+        let img = try #require(ctx.makeImage())
+        let reduced = try #require(MacViewerModel.reduced(img))
+        #expect(reduced.colorSpace?.name == CGColorSpace.displayP3)
+    }
+
+    @Test("FileOrganizationService.prepareSDRDisplayP3CGImage tone-maps linear HDR cleanly into SDR Display P3")
+    func clipboardToneMapsLinearHDRToSDRP3() throws {
+        let extLinP3 = ColorFixtureBuilder.extendedLinearDisplayP3
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+            | CGBitmapInfo.floatComponents.rawValue
+            | CGBitmapInfo.byteOrder16Little.rawValue
+        let ctx = try #require(CGContext(
+            data: nil, width: 4, height: 4, bitsPerComponent: 16, bytesPerRow: 0,
+            space: extLinP3, bitmapInfo: bitmapInfo
+        ))
+        ctx.setFillColor(try #require(CGColor(colorSpace: extLinP3, components: [3.0, 0.5, 0.2, 1.0])))
+        ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        let hdrImg = try #require(ctx.makeImage())
+        let sdrImg = try #require(SystemClipboardAndFinderPresenter.prepareSDRDisplayP3CGImage(from: hdrImg))
+        #expect(sdrImg.colorSpace?.name == CGColorSpace.displayP3)
+        #expect(sdrImg.bitsPerComponent == 8)
+    }
+
+    @Test("decodeFrame falls back from rgba16Half to bgra8 Display P3 when maxOutputBytes is tight, then fails closed")
+    func outputBudgetFallbackAndRefusal() throws {
+        let p3 = try #require(ColorFixtureBuilder.makeSolidPNG(width: 16, height: 16, components: [0.2, 0.8, 0.4, 1.0], colorSpace: ColorFixtureBuilder.displayP3))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("iv-cap-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("p3.png")
+        try p3.write(to: file)
+
+        func runWithCap(_ cap: Int64) throws -> DecodedFrameMetadata {
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            var outData: Data?
+            var outError: NSNumber?
+            IsolatedImageDecoder().decodeFrame(
+                generationID: 1,
+                fileHandle: handle,
+                frameIndex: 0,
+                maxPixelCount: ResourceLimits.default.maxPixelCount,
+                maxCompressedBytes: ResourceLimits.default.maxCompressedFileBytes,
+                maxOutputBytes: cap,
+                decodeToHDR: false
+            ) { _, metadata, errorCode in
+                outData = metadata
+                outError = errorCode
+            }
+            if let code = outError?.intValue, let err = ViewerError(rawValue: code) { throw err }
+            return try JSONDecoder().decode(DecodedFrameMetadata.self, from: try #require(outData))
+        }
+
+        // 16×16: 64-byte aligned 8 B/px = 128*16 = 2048 B; 4 B/px = 64*16 = 1024 B.
+        let fallbackMeta = try runWithCap(1500)
+        #expect(fallbackMeta.declaredPixelFormat == .bgra8)
+        #expect(fallbackMeta.colorSpace.canonicalName == CGColorSpace.displayP3 as String)
+
+        #expect(throws: ViewerError.pixelLimitExceeded) {
+            _ = try runWithCap(512)
+        }
+    }
 }

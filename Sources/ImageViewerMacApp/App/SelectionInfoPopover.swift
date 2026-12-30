@@ -40,6 +40,14 @@ public struct SelectionInfoPopover: View {
                 Divider()
                 row(localize("info.selection.dimensions"), "\(single.pixelWidth) × \(single.pixelHeight)")
                 row(localize("info.selection.format"), single.format.rawValue.uppercased())
+                if let cp = single.colorProfile {
+                    let profileValue = (cp.origin == .untaggedFallbackSRGB || cp.origin == .invalidFallbackSRGB)
+                        ? localize("info.colorProfile.srgbFallback")
+                        : cp.displayName
+                    row(localize("info.colorProfile"), profileValue)
+                    row(localize("info.bitDepth"), String(format: localize("info.bitDepth.value"), cp.bitsPerComponent))
+                    row(localize("info.dynamicRange"), Self.dynamicRangeText(cp.dynamicRange, localize: localize))
+                }
                 if let date = summary.singleCaptureDate {
                     row(localize("info.selection.captured"), Self.captureText(date, locale: AppLanguage.formatLocale(for: locale)))
                 }
@@ -73,6 +81,15 @@ public struct SelectionInfoPopover: View {
         if let aperture = camera.aperture { rows.append(("info.selection.aperture", String(format: "f/%.1f", aperture))) }
         if let iso = camera.iso { rows.append(("info.selection.iso", "\(iso)")) }
         return rows
+    }
+
+    static func dynamicRangeText(_ range: DynamicRangeKind, localize: (String) -> String) -> String {
+        switch range {
+        case .sdrStandard: return localize("info.dynamicRange.sdr")
+        case .sdrWideGamut: return localize("info.dynamicRange.sdrWideGamut")
+        case .hdrGainMap: return localize("info.dynamicRange.hdrGainMap")
+        case .hdrLinearOrTransfer: return localize("info.dynamicRange.hdr")
+        }
     }
 
     private var title: String {

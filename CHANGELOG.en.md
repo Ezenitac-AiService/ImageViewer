@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Wide Color Gamut & HDR Pipeline Advancement (`029`)**:
+  - **Eliminate wide-gamut SDR washout & preserve unnamed custom ICC (`US1`)**: Standardized `.rgba16Half` full-frame surfaces on canonical `CGColorSpace.extendedLinearDisplayP3` (`iccProfileData = nil`) and gated EDR strictly on `dynamicRange.isHDR`. Updated `ImageIODecoder.ensureColorManaged` to preserve valid unnamed custom ICC profiles and `applyOrientation` to preserve 16-bit float and non-RGB precision.
+  - **Gain-map & linear HDR decoding with SDR tone-mapping (`US2`)**: Added `decodeToHDR: Bool` to XPC `decodeFrame`/`decodeArchiveEntry` so gain-map HDR (`ISOGainMap`/`HDRGainMap`) re-decodes to its embedded SDR base rendition in SDR mode, while linear/PQ/HLG HDR applies a GPU SDR shoulder tone-mapping pass (`sdrToneMapFragment`, Display P3 luminance weights with `NaN`/`+Inf` guards).
+  - **Live multi-display adaptation, SDR P3 thumbnails/clipboard & `512 MB` fallback (`US3`)**: Added reusable `DisplayCapabilityMonitor` for instant single-image and two-page spread updates across displays; kept thumbnails and hidden-tab previews in wide-gamut SDR (`Display P3`/`sRGB`); routed gain-map HDR clipboard copies through XPC `decodeToHDR: false` with linear HDR tone-mapping and `CGImageDestination` PNG ICC preservation; enforced stride-aware `.rgba16Half` → `.bgra8` (`Display P3`) → `pixelLimitExceeded` fallback.
+  - **Color profile, bit depth & dynamic-range info UI (`US4`)**: Added a compact single-line summary to `InfoHUDView` (`⌘I`) and dedicated per-field rows (including `sRGB (Fallback)`) to `SelectionInfoPopover` with `ko`/`en` parity and VoiceOver labels.
+
 ### Fixed
 - **Two-page view mouse wheel navigation & zoom (`028` US1, `H5`)**: Added a window-scoped local scroll monitor in `ScrollCaptureNSView` so wheel navigation, zoom, `Option` inversion, LTR/RTL reading direction, and horizontal scrolling work in two-page mode just like single-page mode.
 - **Standalone page indicator in active two-page layout (`028` US1, `020` FR-014)**: Display the page indicator (`1 / 7`) and matching VoiceOver label for standalone pages (cover, wide, animated, video, or unpaired final page) while two-page layout is active. Hide it when `Auto When Wide` narrows to single-page layout.

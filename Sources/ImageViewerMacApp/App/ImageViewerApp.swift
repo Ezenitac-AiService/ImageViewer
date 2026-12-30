@@ -70,13 +70,22 @@ public final class MacViewerModel: ObservableObject {
     public var knownSpreadMetadata: [String: ImageMetadata] = [:]
     var lastSpreadDecodeToken: UInt64 = 0
     var spreadPartnerDecodeTask: Task<Void, Never>?
-    /// Active display color/EDR capability snapshot (`029`, updated live by `DisplayCapabilityMonitor` in PR 2).
+    /// Active display color/EDR capability snapshot (`029`, updated live by `DisplayCapabilityMonitor`).
     @Published public var displayCapability: DisplayCapabilitySnapshot = .sdrDefault
+    /// Monotonic counter incremented on display/profile changes to force immediate canvas redraws.
+    @Published public var displayChangeRevision: Int = 0
     /// Tracks whether the active `currentSurface`/`secondarySurface` were requested with `decodeToHDR`.
     var lastDecodedToHDR: Bool?
     /// Whether full-frame decoding should request HDR (`kCGImageSourceDecodeToHDR`).
     public var shouldDecodeToHDR: Bool {
         settings.hdrDisplayEnabled && displayCapability.supportsHDR
+    }
+
+    public func updateDisplayCapability(_ snapshot: DisplayCapabilitySnapshot) {
+        let previousDecodeToHDR = shouldDecodeToHDR
+        displayCapability = snapshot
+        displayChangeRevision &+= 1
+        handleDynamicRangePreferenceChange(previousDecodeToHDR: previousDecodeToHDR)
     }
     /// Recognizing text in the displayed picture (`019` data-model §4).
     @Published var recognition: RecognitionState = .idle
@@ -1357,7 +1366,29 @@ public final class MacViewerModel: ObservableObject {
         if let current = currentImage {
             cgImage = current
         } else if let frame = currentSurface {
-            cgImage = CanvasHostNSView.copyCGImage(from: frame)
+            // Re-decode gain-map HDR to its embedded SDR base rendition via XPC (Constitution VII).
+            if frame.metadata.colorProfile?.dynamicRange == .hdrGainMap,
+               lastDecodedToHDR == true,
+               let entry = session.currentEntry {
+                let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
+                let sdrFrame: IsolatedDecodedFrame?
+                if let descriptor = entry.archiveDescriptor {
+                    sdrFrame = try? await isolatedDecoderClient.decodeArchiveEntry(
+                        url: entry.url, generationID: 0, descriptor: descriptor,
+                        passwordData: activeArchivePassword, frameIndex: frame.frameIndex,
+                        limits: limits, decodeToHDR: false
+                    )
+                } else {
+                    sdrFrame = try? await isolatedDecoderClient.decodeFrame(
+                        url: entry.url, generationID: 0, frameIndex: frame.frameIndex,
+                        limits: limits, opensByUser: false, decodeToHDR: false
+                    )
+                }
+                cgImage = sdrFrame.flatMap { CanvasHostNSView.copyCGImage(from: $0) }
+                    ?? CanvasHostNSView.copyCGImage(from: frame)
+            } else {
+                cgImage = CanvasHostNSView.copyCGImage(from: frame)
+            }
         } else {
             cgImage = nil
         }
@@ -1919,7 +1950,8 @@ public final class MacViewerModel: ObservableObject {
                 fileSizeBytes: info.fileSizeBytes,
                 exifOrientation: info.exifOrientation
             ),
-            zoomScale: session.zoomScale
+            zoomScale: session.zoomScale,
+            colorProfile: info.colorProfile
         )
     }
 
@@ -2031,7 +2063,12 @@ public final class MacViewerModel: ObservableObject {
                 if let entryID = self?.session.currentEntry?.id {
                     self?.knownSpreadMetadata[entryID] = meta
                 }
-                self?.currentInfo = ImageInfoSnapshot(url: url, metadata: meta, zoomScale: self?.session.zoomScale ?? 1.0)
+                self?.currentInfo = ImageInfoSnapshot(
+                    url: url,
+                    metadata: meta,
+                    zoomScale: self?.session.zoomScale ?? 1.0,
+                    colorProfile: frame.metadata.colorProfile
+                )
                 self?.lastSpreadDecodeToken = token
                 self?.syncSpreadPartnerDecode(generationToken: token)
                 if self?.activeSpread?.isPaired == true {
@@ -2513,6 +2550,13 @@ public struct InfoHUDView: View {
             Text("\(model.localized("info.frames")): \(info.frameCount)")
             Text("\(model.localized("info.orientation")): \(info.exifOrientation.rawValue)")
             Text("\(model.localized("info.zoom")): \(info.zoomPercent)%")
+            if let cp = info.colorProfile {
+                let summary = Self.compactColorSummary(for: cp, localize: model.localized)
+                Text(summary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityLabel(String(format: model.localized("info.hud.colorSummary.accessibility"), summary))
+            }
             let tags = model.session.currentEntry.map { model.fileTags($0.id) } ?? []
             if !tags.isEmpty {
                 let labels = FinderColorTag.allCases
@@ -2525,7 +2569,15 @@ public struct InfoHUDView: View {
         }
         .font(.caption.monospacedDigit())
         .padding(10)
+        .frame(maxWidth: 380, alignment: .leading)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    static func compactColorSummary(for cp: ColorProfileMetadata, localize: (String) -> String) -> String {
+        let profile = (cp.origin == .untaggedFallbackSRGB || cp.origin == .invalidFallbackSRGB) ? "sRGB" : cp.displayName
+        let depth = String(format: localize("info.bitDepth.value"), cp.bitsPerComponent)
+        let range = cp.dynamicRange.isHDR ? localize("info.dynamicRange.hdr") : localize("info.dynamicRange.sdr")
+        return "\(profile) · \(depth) · \(range)"
     }
 }
 
