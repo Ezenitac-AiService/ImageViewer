@@ -31,6 +31,8 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
     private(set) var sourceTexture: MTLTexture?
     private var sourceImageRef: CGImage?
     public var hdrDisplayEnabled: Bool = true
+    private(set) var currentDynamicRange: DynamicRangeKind = .sdrStandard
+    private var currentWantsEDR: Bool = false
     private var currentSourceColorSpace: CGColorSpace?
     private var currentPixelFormat: MTLPixelFormat = .bgra8Unorm_srgb
     private var currentTransform: ViewTransform = ViewTransform()
@@ -39,6 +41,9 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
     /// What `rotatedScratchTexture` currently holds, so plain redraws do not rotate again.
     private var rotatedSource: MTLTexture?
     private var rotatedTurns = 0
+    private var toneMappedScratchTexture: MTLTexture?
+    private var toneMappedSource: MTLTexture?
+    private var toneMapPipeline: MTLRenderPipelineState?
     private var rotationLibrary: MTLLibrary?
     private var rotationPipelines: [MTLPixelFormat: MTLRenderPipelineState] = [:]
 
@@ -99,9 +104,9 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
            name == CGColorSpace.sRGB || name == CGColorSpace.linearSRGB {
             return (.bgra8Unorm_srgb, srgb)
         }
-        if cs.isWideGamutRGB {
-            let p3 = CGColorSpace(name: CGColorSpace.displayP3) ?? cs
-            return (.rgba16Float, p3)
+        if cs.isWideGamutRGB || CGColorSpaceUsesExtendedRange(cs) || CGColorSpaceUsesITUR_2100TF(cs) {
+            let extLinP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) ?? CGColorSpace(name: CGColorSpace.displayP3) ?? cs
+            return (.rgba16Float, extLinP3)
         }
         return (.bgra8Unorm_srgb, cs)
     }
@@ -114,9 +119,11 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
         colorSpace: ColorSpacePayload,
         pixelFormat: SurfacePixelFormat,
         transform: ViewTransform,
-        in mtkView: MTKView
+        in mtkView: MTKView,
+        dynamicRange: DynamicRangeKind = .sdrStandard
     ) -> Bool {
         currentTransform = transform
+        currentDynamicRange = dynamicRange
         let width = IOSurfaceGetWidth(surface)
         let height = IOSurfaceGetHeight(surface)
         let metalFormat: MTLPixelFormat
@@ -226,7 +233,14 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
     ) {
         let maxEDR = Double(mtkView.window?.screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1.0)
         let isFloat = (pixelFormat == .rgba16Float)
-        if HDRDisplayPolicy.shouldEnableEDR(userEnabled: hdrDisplayEnabled, screenMaxEDR: maxEDR, isFloatSurface: isFloat) {
+        let wantsEDR = HDRDisplayPolicy.shouldEnableEDR(
+            userEnabled: hdrDisplayEnabled,
+            screenMaxEDR: maxEDR,
+            isFloatSurface: isFloat,
+            dynamicRange: currentDynamicRange
+        )
+        currentWantsEDR = wantsEDR
+        if wantsEDR {
             metalLayer.wantsExtendedDynamicRangeContent = true
             metalLayer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
                 ?? CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
@@ -238,10 +252,12 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
     }
 
     private func resolveColorSpace(from colorSpace: ColorSpacePayload) -> CGColorSpace? {
-        if let icc = colorSpace.iccProfileData, let fromICC = CGColorSpace(iccData: icc as CFData) {
+        if let name = colorSpace.canonicalName, let fromName = CGColorSpace(name: name as CFString) {
+            return fromName
+        } else if let icc = colorSpace.iccProfileData,
+                  icc.count <= ColorSpacePayload.maxICCBytes,
+                  let fromICC = CGColorSpace(iccData: icc as CFData) {
             return fromICC
-        } else if let name = colorSpace.canonicalName {
-            return CGColorSpace(name: name as CFString)
         } else {
             return CGColorSpace(name: CGColorSpace.sRGB)
         }
@@ -252,14 +268,18 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
     public func update(
         image: CGImage?,
         transform: ViewTransform,
-        in mtkView: MTKView
+        in mtkView: MTKView,
+        dynamicRange: DynamicRangeKind = .sdrStandard
     ) -> Bool {
         currentTransform = transform
+        currentDynamicRange = dynamicRange
         guard let image else {
             sourceTexture = nil
             sourceImageRef = nil
             rotatedScratchTexture = nil
             rotatedSource = nil
+            toneMappedScratchTexture = nil
+            toneMappedSource = nil
             mtkView.needsDisplay = true
             return true
         }
@@ -318,12 +338,75 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
             }
         }
 
-        // Wide-gamut / fallback path: preserve source color space via explicit CGContext -> MTLTexture.
+        // Wide-gamut / float path: preserve extended linear Display P3 when budget allows (`029` `R3`, `C2`).
         let width = image.width
         let height = image.height
+        let pixels = (try? OverflowMath.pixelCount(width: width, height: height)) ?? Int64.max
+        let (halfBytes, halfOverflow) = pixels.multipliedReportingOverflow(by: 8)
+        let useHalfFloat = (pixelFormat == .rgba16Float) && !halfOverflow && halfBytes <= maxTextureBytes
+
+        if useHalfFloat,
+           let extLinP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) {
+            let bytesPerRow = width * 8
+            var rawPixels = Data(count: bytesPerRow * height)
+            let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+                | CGBitmapInfo.floatComponents.rawValue
+                | CGBitmapInfo.byteOrder16Little.rawValue
+            let drawn = rawPixels.withUnsafeMutableBytes { ptr -> Bool in
+                guard let base = ptr.baseAddress,
+                      let ctx = CGContext(
+                          data: base,
+                          width: width,
+                          height: height,
+                          bitsPerComponent: 16,
+                          bytesPerRow: bytesPerRow,
+                          space: extLinP3,
+                          bitmapInfo: bitmapInfo
+                      ) else {
+                    return false
+                }
+                ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                return true
+            }
+            if drawn {
+                let desc = MTLTextureDescriptor.texture2DDescriptor(
+                    pixelFormat: .rgba16Float,
+                    width: width,
+                    height: height,
+                    mipmapped: true
+                )
+                desc.usage = [.shaderRead]
+                if let tex = device.makeTexture(descriptor: desc) {
+                    rawPixels.withUnsafeBytes { ptr in
+                        if let base = ptr.baseAddress {
+                            tex.replace(
+                                region: MTLRegionMake2D(0, 0, width, height),
+                                mipmapLevel: 0,
+                                withBytes: base,
+                                bytesPerRow: bytesPerRow
+                            )
+                        }
+                    }
+                    if let cmd = commandQueue.makeCommandBuffer(),
+                       let blit = cmd.makeBlitCommandEncoder() {
+                        blit.generateMipmaps(for: tex)
+                        blit.endEncoding()
+                        cmd.commit()
+                    }
+                    return tex
+                }
+            }
+        }
+
+        // Memory-safe 8-bit fallback preserving Display P3 for wide-gamut images.
         let bytesPerRow = width * 4
         var rawPixels = Data(count: bytesPerRow * height)
-        let targetCS = colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let targetCS: CGColorSpace
+        if colorSpace?.isWideGamutRGB == true {
+            targetCS = CGColorSpace(name: CGColorSpace.displayP3) ?? colorSpace!
+        } else {
+            targetCS = colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        }
         let drawn = rawPixels.withUnsafeMutableBytes { ptr -> Bool in
             guard let base = ptr.baseAddress,
                   let ctx = CGContext(
@@ -391,12 +474,22 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
         }
 
         if let srcTexture = sourceTexture, let filter = lanczosFilter {
+            let toneMappedOrSource: MTLTexture
+            if currentDynamicRange == .hdrLinearOrTransfer,
+               !currentWantsEDR,
+               srcTexture.pixelFormat == .rgba16Float,
+               let mapped = toneMappedTexture(from: srcTexture, commandBuffer: commandBuffer) {
+                toneMappedOrSource = mapped
+            } else {
+                toneMappedOrSource = srcTexture
+            }
+
             let activeSource: MTLTexture
             if ((currentTransform.quarterTurns % 4) + 4) % 4 != 0,
-               let rotated = rotatedTexture(from: srcTexture, quarterTurns: currentTransform.quarterTurns, commandBuffer: commandBuffer) {
+               let rotated = rotatedTexture(from: toneMappedOrSource, quarterTurns: currentTransform.quarterTurns, commandBuffer: commandBuffer) {
                 activeSource = rotated
             } else {
-                activeSource = srcTexture
+                activeSource = toneMappedOrSource
             }
 
             let dstSize = CGSize(width: dstTexture.width, height: dstTexture.height)
@@ -514,6 +607,55 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
         return pipeline
     }
 
+    /// Smooth GPU SDR shoulder tone-mapping pass for linear/transfer HDR when EDR is off (`029` `R2`, `C2`).
+    func toneMappedTexture(
+        from source: MTLTexture,
+        commandBuffer: MTLCommandBuffer
+    ) -> MTLTexture? {
+        if let cached = toneMappedScratchTexture, toneMappedSource === source {
+            return cached
+        }
+        if toneMapPipeline == nil {
+            if rotationLibrary == nil {
+                rotationLibrary = try? device.makeLibrary(source: Self.rotationShaderSource, options: nil)
+            }
+            if let library = rotationLibrary {
+                let desc = MTLRenderPipelineDescriptor()
+                desc.vertexFunction = library.makeFunction(name: "rotationVertex")
+                desc.fragmentFunction = library.makeFunction(name: "sdrToneMapFragment")
+                desc.colorAttachments[0].pixelFormat = .rgba16Float
+                toneMapPipeline = try? device.makeRenderPipelineState(descriptor: desc)
+            }
+        }
+        guard let pipeline = toneMapPipeline else { return nil }
+        if toneMappedScratchTexture == nil
+            || toneMappedScratchTexture?.width != source.width
+            || toneMappedScratchTexture?.height != source.height {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba16Float,
+                width: source.width,
+                height: source.height,
+                mipmapped: false
+            )
+            desc.storageMode = .private
+            desc.usage = [.shaderRead, .renderTarget]
+            toneMappedScratchTexture = device.makeTexture(descriptor: desc)
+        }
+        toneMappedSource = nil
+        guard let dst = toneMappedScratchTexture else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = dst
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setFragmentTexture(source, index: 0)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        toneMappedSource = source
+        return dst
+    }
+
     /// Exact texel copy (no filtering): each output pixel reads its source pixel.
     private static let rotationShaderSource = """
     #include <metal_stdlib>
@@ -536,6 +678,24 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
             : turns == 2 ? uint2(w - 1 - p.x, h - 1 - p.y)
             : uint2(w - 1 - p.y, p.x);
         return source.read(from);
+    }
+
+    fragment float4 sdrToneMapFragment(
+        float4 position [[position]],
+        texture2d<float, access::read> source [[texture(0)]]
+    ) {
+        float4 px = source.read(uint2(position.xy));
+        float3 safeRGB = select(float3(0.0), clamp(px.rgb, 0.0, 65504.0), isfinite(px.rgb));
+        float alpha = isfinite(px.a) ? clamp(px.a, 0.0, 1.0) : 1.0;
+        // Linear Display P3 luminance weights matching the canonical `.rgba16Float` surface.
+        float luma = dot(safeRGB, float3(0.2289746, 0.6917385, 0.0792869));
+        if (luma <= 0.8) {
+            return float4(clamp(safeRGB, 0.0, 1.0), alpha);
+        }
+        float excess = luma - 0.8;
+        float mappedLuma = 0.8 + (0.2 * excess) / (excess + 0.2);
+        float scale = mappedLuma / max(luma, 1e-5);
+        return float4(clamp(safeRGB * scale, 0.0, 1.0), alpha);
     }
     """
 }

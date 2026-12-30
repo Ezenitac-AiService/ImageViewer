@@ -440,3 +440,13 @@
 "fileCommand.close.title" = "A file operation has not finished";
 "fileCommand.close.message" = "A file operation is still waiting on an unresponsive volume and its state could not be verified. You can keep waiting or close this window anyway.";
 "fileCommand.close.closeAnyway" = "Close Anyway";
+"info.colorProfile" = "Color Profile";
+"info.bitDepth" = "Bit Depth";
+"info.dynamicRange" = "Dynamic Range";
+"info.colorProfile.srgbFallback" = "sRGB (Fallback)";
+"info.dynamicRange.sdr" = "SDR";
+"info.dynamicRange.sdrWideGamut" = "SDR (Wide Gamut)";
+"info.dynamicRange.hdr" = "HDR";
+"info.dynamicRange.hdrGainMap" = "HDR (Gain Map)";
+"info.bitDepth.value" = "%d-bit";
+"info.hud.colorSummary.accessibility" = "Color info: %@";

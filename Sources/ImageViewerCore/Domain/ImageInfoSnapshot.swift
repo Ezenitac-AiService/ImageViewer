@@ -10,8 +10,14 @@ public struct ImageInfoSnapshot: Equatable, Sendable {
     public let frameCount: Int
     public let exifOrientation: ExifOrientation
     public let zoomPercent: Int
+    public let colorProfile: ColorProfileMetadata?
 
-    public init(url: URL, metadata: ImageMetadata, zoomScale: Double) {
+    public init(
+        url: URL,
+        metadata: ImageMetadata,
+        zoomScale: Double,
+        colorProfile: ColorProfileMetadata? = nil
+    ) {
         self.basename = LogRedactor.sanitize(url.lastPathComponent)
         self.format = metadata.format
         self.pixelWidth = max(0, metadata.pixelWidth)
@@ -21,5 +27,6 @@ public struct ImageInfoSnapshot: Equatable, Sendable {
         self.exifOrientation = metadata.exifOrientation
         let clampedZoom = zoomScale.isFinite ? max(0.1, min(32.0, zoomScale)) : 1.0
         self.zoomPercent = Int((clampedZoom * 100.0).rounded())
+        self.colorProfile = colorProfile
     }
 }

@@ -579,15 +579,26 @@ public final class CanvasHostNSView: NSView {
 
         if let renderer = metalRenderer, let mtk = metalView {
             if let frame = surfaceFrame {
+                let dynamicRange = frame.metadata.colorProfile?.dynamicRange
+                    ?? (frame.metadata.declaredPixelFormat == .rgba16Half ? .sdrWideGamut : .sdrStandard)
                 _ = renderer.update(
                     surface: frame.surface,
                     colorSpace: frame.metadata.colorSpace,
                     pixelFormat: frame.metadata.declaredPixelFormat,
                     transform: transform,
-                    in: mtk
+                    in: mtk,
+                    dynamicRange: dynamicRange
                 )
             } else {
-                _ = renderer.update(image: image, transform: transform, in: mtk)
+                let dynamicRange: DynamicRangeKind
+                if let cs = image?.colorSpace, CGColorSpaceUsesExtendedRange(cs) || CGColorSpaceUsesITUR_2100TF(cs) {
+                    dynamicRange = .hdrLinearOrTransfer
+                } else if image?.colorSpace?.isWideGamutRGB == true {
+                    dynamicRange = .sdrWideGamut
+                } else {
+                    dynamicRange = .sdrStandard
+                }
+                _ = renderer.update(image: image, transform: transform, in: mtk, dynamicRange: dynamicRange)
             }
         } else {
             if let frame = surfaceFrame {
@@ -638,14 +649,14 @@ public final class CanvasHostNSView: NSView {
         let height = IOSurfaceGetHeight(surface)
         guard width > 0, height > 0 else { return nil }
         let colorSpace: CGColorSpace
-        if let icc = frame.metadata.colorSpace.iccProfileData,
-           let parsed = CGColorSpace(iccData: icc as CFData) {
+        if let name = frame.metadata.colorSpace.canonicalName,
+           let parsed = CGColorSpace(name: name as CFString) {
             colorSpace = parsed
-        } else if let name = frame.metadata.colorSpace.canonicalName,
-                  let parsed = CGColorSpace(name: name as CFString) {
+        } else if let icc = frame.metadata.colorSpace.iccProfileData,
+                  let parsed = CGColorSpace(iccData: icc as CFData) {
             colorSpace = parsed
         } else {
-            colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+            colorSpace = CGColorSpace(name: frame.metadata.declaredPixelFormat == .rgba16Half ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.sRGB)!
         }
 
         let bpc = (frame.metadata.declaredPixelFormat == .rgba16Half) ? 16 : 8

@@ -16,8 +16,8 @@ public enum AnimationTiming {
 /// Color and orientation of a picture that the isolated helper has decoded (`UX-A1`, `UX-C1`). Nothing here reads a
 /// file: only `Sources/ImageViewerDecoderService` parses pictures (Constitution VII, `019` T193).
 public enum ImageIODecoder {
-    /// Preserves embedded ICC color spaces (e.g., Display P3, AdobeRGB) untouched and assigns
-    /// explicit `CGColorSpace.sRGB` only to untagged / generic DeviceRGB images (`FR-013`).
+    /// Preserves embedded ICC color spaces (including unnamed custom ICC profiles) untouched
+    /// and assigns explicit `CGColorSpace.sRGB` only to untagged / generic DeviceRGB images (`FR-013`, `029`).
     public static func ensureColorManaged(_ image: CGImage) -> CGImage {
         guard let srgb = CGColorSpace(name: CGColorSpace.sRGB) else {
             return image
@@ -25,15 +25,19 @@ public enum ImageIODecoder {
         guard let existing = image.colorSpace else {
             return image.copy(colorSpace: srgb) ?? image
         }
-        // DeviceRGB reports `nil` or `kCGColorSpaceDeviceRGB` and causes P3 oversaturation if left untagged.
+        // DeviceRGB reports `nil` or `kCGColorSpaceDeviceRGB` with no ICC payload and causes P3 oversaturation.
+        // Valid custom ICC profiles (`CGColorSpace(iccData:)`) also report `name == nil`, so check `copyICCData()`.
         let deviceRGBName = CGColorSpaceCreateDeviceRGB().name
-        if (existing.name == nil || existing.name == deviceRGBName) && existing.model == .rgb {
+        if existing.name == nil || existing.name == deviceRGBName,
+           existing.model == .rgb,
+           existing.copyICCData() == nil {
             return image.copy(colorSpace: srgb) ?? image
         }
         return image
     }
 
     /// Applies all 8 EXIF orientations including mirrored (2, 4, 5, 7) and dimension swaps (5...8).
+    /// Preserves 16-bit half-float / wide-gamut / non-RGB precision without clamping HDR to 8-bit (`029` `R1`).
     public static func applyOrientation(_ image: CGImage, orientation: ExifOrientation) -> CGImage? {
         guard orientation != .up else { return image }
         let width = CGFloat(image.width)
@@ -69,15 +73,37 @@ public enum ImageIODecoder {
             transform = transform.translatedBy(x: height, y: 0).rotated(by: .pi / 2)  // a quarter turn to the left
         }
 
-        let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let sourceCS = image.colorSpace
+        let isNonRGB = (sourceCS?.model != .rgb)
+        let isHDRorExtended = sourceCS.map { CGColorSpaceUsesExtendedRange($0) || CGColorSpaceUsesITUR_2100TF($0) } ?? false
+        let isWideGamut = sourceCS?.isWideGamutRGB ?? false
+        let useHalfFloat = isHDRorExtended || isNonRGB || isWideGamut || image.bitsPerComponent > 8
+
+        let space: CGColorSpace
+        let bpc: Int
+        let bitmapInfo: UInt32
+        if useHalfFloat, let extLinP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) {
+            space = extLinP3
+            bpc = 16
+            bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+                | CGBitmapInfo.floatComponents.rawValue
+                | CGBitmapInfo.byteOrder16Little.rawValue
+        } else {
+            space = (sourceCS?.model == .rgb ? sourceCS : nil)
+                ?? CGColorSpace(name: CGColorSpace.sRGB)
+                ?? CGColorSpaceCreateDeviceRGB()
+            bpc = 8
+            bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        }
+
         guard let ctx = CGContext(
             data: nil,
             width: max(1, Int(targetWidth)),
             height: max(1, Int(targetHeight)),
-            bitsPerComponent: 8,
+            bitsPerComponent: bpc,
             bytesPerRow: 0,
             space: space,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            bitmapInfo: bitmapInfo
         ) else {
             return nil
         }

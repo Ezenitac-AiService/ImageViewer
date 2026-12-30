@@ -20,6 +20,14 @@ public protocol DecoderXPCTransport: AnyObject, Sendable {
         limits: ResourceLimits
     ) async throws -> IsolatedDecodedFrame
 
+    func decodeFrame(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        frameIndex: Int,
+        limits: ResourceLimits,
+        decodeToHDR: Bool
+    ) async throws -> IsolatedDecodedFrame
+
     func decodeThumbnail(
         generationID: UInt64,
         fileHandle: FileHandle,
@@ -41,6 +49,16 @@ public protocol DecoderXPCTransport: AnyObject, Sendable {
         passwordData: Data?,
         frameIndex: Int,
         limits: ResourceLimits
+    ) async throws -> IsolatedDecodedFrame
+
+    func decodeArchiveEntry(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        descriptor: ArchiveEntryDescriptor,
+        passwordData: Data?,
+        frameIndex: Int,
+        limits: ResourceLimits,
+        decodeToHDR: Bool
     ) async throws -> IsolatedDecodedFrame
 
     func decodeArchiveThumbnail(
@@ -80,6 +98,28 @@ public protocol DecoderXPCTransport: AnyObject, Sendable {
 extension DecoderXPCTransport {
     public func end() async { await invalidate() }
     public func endRecognitions() async {}
+
+    public func decodeFrame(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        frameIndex: Int,
+        limits: ResourceLimits,
+        decodeToHDR: Bool
+    ) async throws -> IsolatedDecodedFrame {
+        try await decodeFrame(generationID: generationID, fileHandle: fileHandle, frameIndex: frameIndex, limits: limits)
+    }
+
+    public func decodeArchiveEntry(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        descriptor: ArchiveEntryDescriptor,
+        passwordData: Data?,
+        frameIndex: Int,
+        limits: ResourceLimits,
+        decodeToHDR: Bool
+    ) async throws -> IsolatedDecodedFrame {
+        try await decodeArchiveEntry(generationID: generationID, fileHandle: fileHandle, descriptor: descriptor, passwordData: passwordData, frameIndex: frameIndex, limits: limits)
+    }
 
     /// A transport that only decodes.
     public func recognizeText(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognitionReply {
@@ -230,6 +270,22 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
         frameIndex: Int,
         limits: ResourceLimits
     ) async throws -> IsolatedDecodedFrame {
+        try await decodeFrame(
+            generationID: generationID,
+            fileHandle: fileHandle,
+            frameIndex: frameIndex,
+            limits: limits,
+            decodeToHDR: true
+        )
+    }
+
+    public func decodeFrame(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        frameIndex: Int,
+        limits: ResourceLimits,
+        decodeToHDR: Bool
+    ) async throws -> IsolatedDecodedFrame {
         try await withCheckedThrowingContinuation { continuation in
             let conn = activeConnection {}
             let guardBox = ReplyGuard()
@@ -248,7 +304,8 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
                 frameIndex: frameIndex,
                 maxPixelCount: limits.maxPixelCount,
                 maxCompressedBytes: limits.maxCompressedFileBytes,
-                maxOutputBytes: limits.maxAnimationStreamBytes
+                maxOutputBytes: limits.maxAnimationStreamBytes,
+                decodeToHDR: decodeToHDR
             ) { surface, data, errorCode in
                 guard guardBox.tryFinish() else { return }
                 if let code = errorCode?.intValue, let err = ViewerError(rawValue: code) {
@@ -384,6 +441,26 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
         frameIndex: Int,
         limits: ResourceLimits
     ) async throws -> IsolatedDecodedFrame {
+        try await decodeArchiveEntry(
+            generationID: generationID,
+            fileHandle: fileHandle,
+            descriptor: descriptor,
+            passwordData: passwordData,
+            frameIndex: frameIndex,
+            limits: limits,
+            decodeToHDR: true
+        )
+    }
+
+    public func decodeArchiveEntry(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        descriptor: ArchiveEntryDescriptor,
+        passwordData: Data?,
+        frameIndex: Int,
+        limits: ResourceLimits,
+        decodeToHDR: Bool
+    ) async throws -> IsolatedDecodedFrame {
         let descriptorData = try JSONEncoder().encode(descriptor)
         return try await withCheckedThrowingContinuation { continuation in
             let conn = activeConnection {}
@@ -404,7 +481,8 @@ public final class LiveNSXPCTransport: DecoderXPCTransport, @unchecked Sendable 
                 passwordData: passwordData,
                 frameIndex: frameIndex,
                 maxPixelCount: limits.maxPixelCount,
-                maxOutputBytes: limits.maxAnimationStreamBytes
+                maxOutputBytes: limits.maxAnimationStreamBytes,
+                decodeToHDR: decodeToHDR
             ) { surface, data, errorCode in
                 guard guardBox.tryFinish() else { return }
                 if let code = errorCode?.intValue, let err = ViewerError(rawValue: code) {
@@ -736,7 +814,8 @@ public actor IsolatedDecoderClient {
         generationID: UInt64,
         frameIndex: Int = 0,
         limits: ResourceLimits = .default,
-        opensByUser: Bool = false
+        opensByUser: Bool = false,
+        decodeToHDR: Bool = true
     ) async throws -> IsolatedDecodedFrame {
         let file = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.path), isDirectory: false)
 
@@ -762,7 +841,8 @@ public actor IsolatedDecoderClient {
                 generationID: generationID,
                 fileHandle: input.handle,
                 frameIndex: frameIndex,
-                limits: limits
+                limits: limits,
+                decodeToHDR: decodeToHDR
             )
             guard decoded.metadata.generationID == generationID else {
                 throw ViewerError.decodeFailed
@@ -866,7 +946,8 @@ public actor IsolatedDecoderClient {
         descriptor: ArchiveEntryDescriptor,
         passwordData: Data?,
         frameIndex: Int = 0,
-        limits: ResourceLimits = .default
+        limits: ResourceLimits = .default,
+        decodeToHDR: Bool = true
     ) async throws -> IsolatedDecodedFrame {
         let file = URL(fileURLWithPath: ContainerLocation.normalizeCanonicalPath(url.path), isDirectory: false)
         let frame: IsolatedDecodedFrame = try await enqueueRequest(
@@ -882,7 +963,8 @@ public actor IsolatedDecoderClient {
                 descriptor: descriptor,
                 passwordData: passwordData,
                 frameIndex: frameIndex,
-                limits: limits
+                limits: limits,
+                decodeToHDR: decodeToHDR
             )
             guard decoded.metadata.generationID == generationID else {
                 throw ViewerError.helperCrashed

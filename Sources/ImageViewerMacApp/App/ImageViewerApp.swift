@@ -70,6 +70,14 @@ public final class MacViewerModel: ObservableObject {
     public var knownSpreadMetadata: [String: ImageMetadata] = [:]
     var lastSpreadDecodeToken: UInt64 = 0
     var spreadPartnerDecodeTask: Task<Void, Never>?
+    /// Active display color/EDR capability snapshot (`029`, updated live by `DisplayCapabilityMonitor` in PR 2).
+    @Published public var displayCapability: DisplayCapabilitySnapshot = .sdrDefault
+    /// Tracks whether the active `currentSurface`/`secondarySurface` were requested with `decodeToHDR`.
+    var lastDecodedToHDR: Bool?
+    /// Whether full-frame decoding should request HDR (`kCGImageSourceDecodeToHDR`).
+    public var shouldDecodeToHDR: Bool {
+        settings.hdrDisplayEnabled && displayCapability.supportsHDR
+    }
     /// Recognizing text in the displayed picture (`019` data-model §4).
     @Published var recognition: RecognitionState = .idle
     /// What is selected in the recognized text.
@@ -838,12 +846,30 @@ public final class MacViewerModel: ObservableObject {
 
     public func toggleHDRDisplay() {
         guard !hasOpenPrompt else { return }
+        let previousDecodeToHDR = shouldDecodeToHDR
         updateSettings(
             maxPixelMegapixels: settings.maxPixelMegapixels,
             slideshowIntervalSeconds: settings.slideshowIntervalSeconds,
             locale: settings.locale,
             hdrDisplayEnabled: !settings.hdrDisplayEnabled
         )
+        handleDynamicRangePreferenceChange(previousDecodeToHDR: previousDecodeToHDR)
+    }
+
+    func handleDynamicRangePreferenceChange(previousDecodeToHDR: Bool) {
+        let newDecodeToHDR = shouldDecodeToHDR
+        guard previousDecodeToHDR != newDecodeToHDR else { return }
+        let currentIsGainMap = (currentSurface?.metadata.colorProfile?.dynamicRange == .hdrGainMap)
+        let secondaryIsGainMap = (secondarySurface?.metadata.colorProfile?.dynamicRange == .hdrGainMap)
+        if currentIsGainMap || secondaryIsGainMap {
+            whileHidden.preview = nil
+            secondaryEntryID = nil
+            if currentIsGainMap, let entry = session.currentEntry {
+                scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true, isNewImage: false)
+            } else if secondaryIsGainMap {
+                syncSpreadPartnerDecode(generationToken: lastSpreadDecodeToken)
+            }
+        }
     }
 
     public func openEntryFromBrowser(at index: Int) {
@@ -1948,6 +1974,8 @@ public final class MacViewerModel: ObservableObject {
         let activeEntryDescriptor = session.currentEntry?.archiveDescriptor
         let archivePassword = activeArchivePassword
 
+        let decodeToHDR = shouldDecodeToHDR
+        lastDecodedToHDR = decodeToHDR
         decodeTask = Task { [weak self] in
             let token = await coordinator.advance()
             do {
@@ -1960,7 +1988,8 @@ public final class MacViewerModel: ObservableObject {
                         generationID: token,
                         descriptor: activeEntryDescriptor,
                         passwordData: archivePassword,
-                        limits: limits
+                        limits: limits,
+                        decodeToHDR: decodeToHDR
                     )
                 } else {
                     frame = try await decoderClient.decodeFrame(
@@ -1968,7 +1997,8 @@ public final class MacViewerModel: ObservableObject {
                         generationID: token,
                         frameIndex: 0,
                         limits: limits,
-                        opensByUser: opensByUser
+                        opensByUser: opensByUser,
+                        decodeToHDR: decodeToHDR
                     )
                 }
 
@@ -2026,14 +2056,16 @@ public final class MacViewerModel: ObservableObject {
                                     descriptor: activeEntryDescriptor,
                                     passwordData: archivePassword,
                                     frameIndex: nextIndex,
-                                    limits: limits
+                                    limits: limits,
+                                    decodeToHDR: decodeToHDR
                                 )
                             } else {
                                 nextFrame = try await decoderClient.decodeFrame(
                                     url: url,
                                     generationID: token,
                                     frameIndex: nextIndex,
-                                    limits: limits
+                                    limits: limits,
+                                    decodeToHDR: decodeToHDR
                                 )
                             }
                         } catch is CancellationError {
