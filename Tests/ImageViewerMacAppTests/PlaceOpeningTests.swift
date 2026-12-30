@@ -774,14 +774,14 @@ struct PlaceOpeningTests {
         #expect(await virtualClock.waitForWaiters(1))
         await virtualClock.advance(by: .seconds(1))
         let decodeNotice = String(format: model.localized("tab.waiting"), "img001.png")
-        #expect(model.archiveOpeningNotice == decodeNotice)
+        #expect(await waitUntil { model.archiveOpeningNotice == decodeNotice })
 
         // Opening notice takes priority over decode.
         _ = model.beginPlaceOpening(url: f.b, kind: .folder, clock: virtualClock.clock)
         #expect(await virtualClock.waitForWaiters(1))
         await virtualClock.advance(by: .seconds(1))
         let openingNotice = String(format: model.localized("archive.opening.notice"), f.b.lastPathComponent)
-        #expect(model.archiveOpeningNotice == openingNotice)
+        #expect(await waitUntil { model.archiveOpeningNotice == openingNotice })
 
         // Cancelling opening reveals decode again.
         model.cancelActiveWaitingNotice()
