@@ -92,7 +92,11 @@ enum ColorFixtureBuilder {
         var out = Data(png.prefix(8))
         var offset = 8
         while offset + 12 <= png.count {
-            let len = png.subdata(in: offset..<(offset + 4)).withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
+            let b0 = UInt32(png[offset]) << 24
+            let b1 = UInt32(png[offset + 1]) << 16
+            let b2 = UInt32(png[offset + 2]) << 8
+            let b3 = UInt32(png[offset + 3])
+            let len = b0 | b1 | b2 | b3
             let chunkEnd = offset + 12 + Int(len)
             guard chunkEnd <= png.count else { break }
             let type = String(bytes: png[(offset + 4)..<(offset + 8)], encoding: .ascii) ?? ""
