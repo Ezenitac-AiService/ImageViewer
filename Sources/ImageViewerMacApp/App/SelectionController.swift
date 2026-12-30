@@ -688,7 +688,11 @@ extension MacViewerModel {
                     format: meta.format, pixelWidth: meta.pixelWidth, pixelHeight: meta.pixelHeight,
                     frameCount: meta.frameCount, fileSizeBytes: meta.fileSizeBytes, exifOrientation: meta.exifOrientation
                 )
-                summary.attachSingle(ImageInfoSnapshot(url: entry.url, metadata: metadata, zoomScale: 1), captureDate: meta.captureDate, camera: meta.camera)
+                summary.attachSingle(
+                    ImageInfoSnapshot(url: entry.url, metadata: metadata, zoomScale: 1, colorProfile: meta.colorProfile),
+                    captureDate: meta.captureDate,
+                    camera: meta.camera
+                )
                 self.selectionInfo = summary
             }
             guard !folders.isEmpty, let root else { return }

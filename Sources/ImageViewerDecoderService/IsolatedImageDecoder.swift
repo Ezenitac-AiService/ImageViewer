@@ -130,6 +130,7 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceThumbnailMaxPixelSize: clampedSize,
+                    kCGImageSourceDecodeRequest: kCGImageSourceDecodeToSDR,
                 ]
                 guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
                       let props = CGImageSourceCopyPropertiesAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any] else {
@@ -145,9 +146,10 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                     return
                 }
                 let colorManaged = ImageIODecoder.ensureColorManaged(thumb)
-                let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
-                let effectiveCS: CGColorSpace = (colorManaged.colorSpace?.model == .rgb) ? colorManaged.colorSpace! : srgb
-                let canonicalName = effectiveCS.name.map { $0 as String }
+                let thumbIsWide = colorManaged.colorSpace.map {
+                    $0.model != .rgb || $0.isWideGamutRGB || CGColorSpaceUsesExtendedRange($0) || CGColorSpaceUsesITUR_2100TF($0)
+                } ?? false
+                let canonicalName = Self.canonicalSurfaceColorSpaceName(for: .bgra8, isWideGamut: thumbIsWide)
                 let envelope = DecodedFrameMetadata(
                     generationID: generationID,
                     format: format,
@@ -301,6 +303,7 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceThumbnailMaxPixelSize: clampedSize,
+                    kCGImageSourceDecodeRequest: kCGImageSourceDecodeToSDR,
                 ]
                 guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
                       let props = CGImageSourceCopyPropertiesAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any] else {
@@ -316,9 +319,10 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                     return
                 }
                 let colorManaged = ImageIODecoder.ensureColorManaged(thumb)
-                let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
-                let effectiveCS: CGColorSpace = (colorManaged.colorSpace?.model == .rgb) ? colorManaged.colorSpace! : srgb
-                let canonicalName = effectiveCS.name.map { $0 as String }
+                let thumbIsWide = colorManaged.colorSpace.map {
+                    $0.model != .rgb || $0.isWideGamutRGB || CGColorSpaceUsesExtendedRange($0) || CGColorSpaceUsesITUR_2100TF($0)
+                } ?? false
+                let canonicalName = Self.canonicalSurfaceColorSpaceName(for: .bgra8, isWideGamut: thumbIsWide)
                 let envelope = DecodedFrameMetadata(
                     generationID: generationID,
                     format: format,

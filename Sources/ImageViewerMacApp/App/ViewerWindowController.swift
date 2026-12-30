@@ -28,6 +28,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
 
     func disableCallbacks() {
         callbacksEnabled = false
+        displayMonitor?.stop()
     }
     /// macOS remembers under this name, for all processes of the app, whether the tab bar is shown. Only the tests change it.
     static var tabbingIdentifier = "viewer"
@@ -40,6 +41,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
     /// The tab group at the last look, which tells who joined whom.
     weak var knownTabGroup: NSWindowTabGroup?
     private var titleUpdates: AnyCancellable?
+    private var displayMonitor: DisplayCapabilityMonitor?
     private var isEndingOperation = false
     /// Maximum wait before asking the user to keep waiting or close anyway (`028` FR-008a).
     var quitWait: Duration = .seconds(2)
@@ -75,6 +77,15 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
             .map { Self.title(for: $0, viewMode: $1, madeFor: $2) }
             .removeDuplicates()
             .sink { [weak window] in window?.title = $0 }
+        let monitor = DisplayCapabilityMonitor(window: window) { [weak self] snapshot in
+            guard let self, self.callbacksEnabled else { return }
+            self.model.updateDisplayCapability(snapshot)
+        }
+        monitor.start()
+        if let initial = monitor.lastSnapshot {
+            model.displayCapability = initial
+        }
+        displayMonitor = monitor
     }
 
     /// Builds the views when the tab is first shown. Many tabs open at once, and each would take a moment
@@ -207,6 +218,7 @@ final class ViewerWindowController: NSObject, NSWindowDelegate {
         titleUpdates = nil
         // Never fall back to `ContainerLocation.canonicalize` on close or quit (`027` T058, R1).
         let record = model.shownPlace != nil ? model.place : model.place(canonicalize: { $0 })
+        displayMonitor?.stop()
         model.endSession()
         onClose(self, record)
     }

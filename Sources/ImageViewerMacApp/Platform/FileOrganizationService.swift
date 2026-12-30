@@ -1,7 +1,9 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
 import ImageViewerCore
+import UniformTypeIdentifiers
 import os
 
 /// Narrow OS boundary for explicit user-initiated file organization (`Constitution IV`, `v4.4.0`).
@@ -212,14 +214,118 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
 
     public func copyImage(_ image: CGImage) async -> Bool {
         await write { pasteboard in
-            guard let pngData = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            let prepared = Self.prepareSDRDisplayP3CGImage(from: image) ?? image
+            let mutable = NSMutableData()
+            guard let dest = CGImageDestinationCreateWithData(mutable, UTType.png.identifier as CFString, 1, nil) else {
+                return false
+            }
+            CGImageDestinationAddImage(dest, prepared, nil)
+            guard CGImageDestinationFinalize(dest) else {
                 return false
             }
             pasteboard.clearContents()
             let item = NSPasteboardItem()
-            item.setData(pngData, forType: .png)
+            item.setData(mutable as Data, forType: .png)
             return pasteboard.writeObjects([item])
         }
+    }
+
+    /// Converts extended-range linear / PQ / HLG HDR images into SDR `Display P3` 8-bit using
+    /// luminance-preserving shoulder tone-mapping (Display P3 primaries), while preserving SDR
+    /// images' wide-gamut `Display P3` or `sRGB` color profile (`029` `FR-007`, `C4`).
+    nonisolated static func prepareSDRDisplayP3CGImage(from image: CGImage) -> CGImage? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return nil }
+        let cs = image.colorSpace
+        let isHDR = cs.map { CGColorSpaceUsesExtendedRange($0) || CGColorSpaceUsesITUR_2100TF($0) } ?? false
+        let isWide = cs?.isWideGamutRGB ?? false
+        guard isHDR else {
+            // For SDR wide-gamut images, preserve Display P3; for sRGB/untagged keep sRGB.
+            if isWide, let p3 = CGColorSpace(name: CGColorSpace.displayP3) {
+                guard let ctx = CGContext(
+                    data: nil, width: width, height: height,
+                    bitsPerComponent: 8, bytesPerRow: 0, space: p3,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+                ) else { return nil }
+                ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                return ctx.makeImage()
+            }
+            return image
+        }
+
+        // HDR -> linear float32 Display P3 -> CPU shoulder tone-map -> SDR Display P3 8-bit.
+        // Overflow-safe pre-allocation check honoring `<= 512 MB` ceiling (CWE-190 / CWE-400).
+        guard let extLinP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3),
+              let p3 = CGColorSpace(name: CGColorSpace.displayP3),
+              let pixelCount = try? OverflowMath.pixelCount(width: width, height: height) else {
+            return nil
+        }
+        let (floatBytes, bytesOverflow) = pixelCount.multipliedReportingOverflow(by: 16)
+        let (floatCount64, countOverflow) = pixelCount.multipliedReportingOverflow(by: 4)
+        let (rowBytes64, rowOverflow) = Int64(width).multipliedReportingOverflow(by: 16)
+        guard !bytesOverflow, !countOverflow, !rowOverflow,
+              floatBytes > 0, floatBytes <= ResourceLimits.defaultMaxAnimationStreamBytes,
+              let floatCount = Int(exactly: floatCount64),
+              let rowBytes = Int(exactly: rowBytes64) else {
+            return nil
+        }
+        var floats = [Float](repeating: 0, count: floatCount)
+        let floatInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+            | CGBitmapInfo.floatComponents.rawValue
+            | CGBitmapInfo.byteOrder32Little.rawValue
+        let drewFloat = floats.withUnsafeMutableBytes { ptr -> Bool in
+            guard let base = ptr.baseAddress,
+                  let ctx = CGContext(
+                      data: base, width: width, height: height,
+                      bitsPerComponent: 32, bytesPerRow: rowBytes,
+                      space: extLinP3, bitmapInfo: floatInfo
+                  ) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drewFloat else { return nil }
+
+        // Apply Display P3 luminance-preserving shoulder tone-map identical to `sdrToneMapFragment`.
+        for i in stride(from: 0, to: floatCount, by: 4) {
+            let r = floats[i].isFinite ? max(0, min(floats[i], 65_504)) : 0
+            let g = floats[i + 1].isFinite ? max(0, min(floats[i + 1], 65_504)) : 0
+            let b = floats[i + 2].isFinite ? max(0, min(floats[i + 2], 65_504)) : 0
+            let a = floats[i + 3].isFinite ? max(0, min(floats[i + 3], 1)) : 1
+            let luma = 0.2289746 * r + 0.6917385 * g + 0.0792869 * b
+            if luma > 0.8 {
+                let excess = luma - 0.8
+                let mappedLuma = 0.8 + (0.2 * excess) / (excess + 0.2)
+                let scale = mappedLuma / max(luma, 1e-5)
+                floats[i] = max(0, min(r * scale, 1))
+                floats[i + 1] = max(0, min(g * scale, 1))
+                floats[i + 2] = max(0, min(b * scale, 1))
+            } else {
+                floats[i] = max(0, min(r, 1))
+                floats[i + 1] = max(0, min(g, 1))
+                floats[i + 2] = max(0, min(b, 1))
+            }
+            floats[i + 3] = a
+        }
+
+        guard let toneMapped = floats.withUnsafeMutableBytes({ ptr -> CGImage? in
+            guard let base = ptr.baseAddress,
+                  let ctx = CGContext(
+                      data: base, width: width, height: height,
+                      bitsPerComponent: 32, bytesPerRow: rowBytes,
+                      space: extLinP3, bitmapInfo: floatInfo
+                  ) else { return nil }
+            return ctx.makeImage()
+        }),
+        let outCtx = CGContext(
+            data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: p3,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else {
+            return nil
+        }
+        outCtx.draw(toneMapped, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return outCtx.makeImage()
     }
 
     public func copyText(_ text: String) async -> Bool {

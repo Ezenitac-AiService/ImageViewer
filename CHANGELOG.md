@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+### 추가됨 (Added)
+- **광색역 색 정확도·HDR 파이프라인 고도화 (`029`)**:
+  - **광색역 SDR 들뜸 제거 & 무명 커스텀 ICC 보존 (`US1`)**: `.rgba16Half` 정규 표면을 `CGColorSpace.extendedLinearDisplayP3`(`iccProfileData = nil`)로 통일하고, `HDRDisplayPolicy`가 `dynamicRange.isHDR`일 때만 EDR을 활성화합니다. `ImageIODecoder.ensureColorManaged`가 유효한 무명 커스텀 ICC 프로필을 유지하고, `applyOrientation`이 16비트 float·비-RGB 색공간을 보존합니다.
+  - **게인맵/선형 HDR 판별 & SDR 톤매핑 (`US2`)**: XPC `decodeFrame`/`decodeArchiveEntry`에 `decodeToHDR: Bool`을 추가해 게인맵 HDR(`ISOGainMap`/`HDRGainMap`)은 SDR 모드에서 내장 SDR 기본 이미지로 재디코딩하고, 선형/PQ/HLG HDR은 GPU SDR 톤매핑 패스(`sdrToneMapFragment`, Display P3 휘도·`NaN`/`+Inf` 방어)로 부드럽게 압축합니다.
+  - **멀티 디스플레이 실시간 적응·썸네일/클립보드·`512 MB` 폴백 (`US3`)**: 재사용 가능한 `DisplayCapabilityMonitor`로 창 이동·프로파일 변경 시 단일/2페이지 화면을 즉시 갱신하고, 썸네일·숨은 탭 미리보기는 광색역 SDR(`Display P3`/`sRGB`), 클립보드 복사(`⌘C`)는 게인맵 XPC SDR 재디코딩 + 선형 HDR 톤매핑 + `CGImageDestination` PNG ICC 보존을 수행합니다. `512 MB` 초과 시 `.rgba16Half` → `.bgra8`(`Display P3`) → `pixelLimitExceeded`로 안전하게 폴백합니다.
+  - **색 프로파일·비트 심도·동적 범위 표시 (`US4`)**: `InfoHUDView`(`⌘I`)에 1줄 요약(`Display P3 · 16비트 · HDR`), `SelectionInfoPopover`에 개별 행(`sRGB (폴백)` 안내 포함)을 추가했습니다(`ko`/`en` + VoiceOver).
+
 ### 수정됨 (Fixed)
 - **2페이지 보기 마우스 휠 탐색·확대 (`028` US1, `H5`)**: `ScrollCaptureNSView`의 창 범위 로컬 스크롤 모니터를 통해 2페이지 보기에서도 휠 탐색·확대·`Option` 반전·좌우 읽기 방향·가로 휠이 단일 페이지와 동일하게 동작합니다.
 - **2페이지 모드 단독 페이지 표시기 (`028` US1, `020` FR-014)**: 2페이지 레이아웃이 활성화된 상태에서 표지·와이드·애니메이션·동영상·마지막 홀수 페이지가 단독으로 표시될 때도 페이지 표시기(`1 / 7`)와 VoiceOver 레이블을 표시합니다. `Auto When Wide`가 창 폭으로 인해 단일 페이지로 좁아진 경우에는 숨깁니다.

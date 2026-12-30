@@ -105,8 +105,11 @@ extension MacViewerModel {
     nonisolated static func reduced(_ image: CGImage) -> CGImage? {
         let scale = min(1, Double(HiddenTabState.maxPreviewSide) / Double(max(image.width, image.height)))
         let size = (width: max(1, Int(Double(image.width) * scale)), height: max(1, Int(Double(image.height) * scale)))
+        let isWide = image.colorSpace.map { $0.isWideGamutRGB || CGColorSpaceUsesExtendedRange($0) || CGColorSpaceUsesITUR_2100TF($0) } ?? false
+        let targetSpace = (isWide ? CGColorSpace(name: CGColorSpace.displayP3) : CGColorSpace(name: CGColorSpace.sRGB))
+            ?? CGColorSpace(name: CGColorSpace.sRGB)!
         guard let context = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                                      space: targetSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         context.interpolationQuality = .medium
         context.draw(image, in: CGRect(x: 0, y: 0, width: size.width, height: size.height))
