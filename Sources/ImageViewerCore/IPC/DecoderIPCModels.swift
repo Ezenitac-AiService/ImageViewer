@@ -58,7 +58,7 @@ public struct ColorProfileMetadata: Codable, Equatable, Sendable {
         self.bitsPerComponent = max(1, min(32, bitsPerComponent))
         self.isWideGamut = isWideGamut ?? dynamicRange.isWideGamut
         if let headroom = contentHeadroom, headroom.isFinite, headroom > 1.0 {
-            self.contentHeadroom = headroom
+            self.contentHeadroom = min(headroom, 64.0)
         } else {
             self.contentHeadroom = nil
         }

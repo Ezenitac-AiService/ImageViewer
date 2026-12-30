@@ -252,10 +252,12 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
     }
 
     private func resolveColorSpace(from colorSpace: ColorSpacePayload) -> CGColorSpace? {
-        if let icc = colorSpace.iccProfileData, let fromICC = CGColorSpace(iccData: icc as CFData) {
+        if let name = colorSpace.canonicalName, let fromName = CGColorSpace(name: name as CFString) {
+            return fromName
+        } else if let icc = colorSpace.iccProfileData,
+                  icc.count <= ColorSpacePayload.maxICCBytes,
+                  let fromICC = CGColorSpace(iccData: icc as CFData) {
             return fromICC
-        } else if let name = colorSpace.canonicalName {
-            return CGColorSpace(name: name as CFString)
         } else {
             return CGColorSpace(name: CGColorSpace.sRGB)
         }
@@ -276,6 +278,8 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
             sourceImageRef = nil
             rotatedScratchTexture = nil
             rotatedSource = nil
+            toneMappedScratchTexture = nil
+            toneMappedSource = nil
             mtkView.needsDisplay = true
             return true
         }
@@ -681,14 +685,17 @@ public final class MetalImageRenderer: NSObject, MTKViewDelegate {
         texture2d<float, access::read> source [[texture(0)]]
     ) {
         float4 px = source.read(uint2(position.xy));
-        float luma = dot(max(px.rgb, float3(0.0)), float3(0.2126, 0.7152, 0.0722));
+        float3 safeRGB = select(float3(0.0), clamp(px.rgb, 0.0, 65504.0), isfinite(px.rgb));
+        float alpha = isfinite(px.a) ? clamp(px.a, 0.0, 1.0) : 1.0;
+        // Linear Display P3 luminance weights matching the canonical `.rgba16Float` surface.
+        float luma = dot(safeRGB, float3(0.2289746, 0.6917385, 0.0792869));
         if (luma <= 0.8) {
-            return float4(clamp(px.rgb, 0.0, 1.0), px.a);
+            return float4(clamp(safeRGB, 0.0, 1.0), alpha);
         }
         float excess = luma - 0.8;
         float mappedLuma = 0.8 + (0.2 * excess) / (excess + 0.2);
         float scale = mappedLuma / max(luma, 1e-5);
-        return float4(clamp(px.rgb * scale, 0.0, 1.0), px.a);
+        return float4(clamp(safeRGB * scale, 0.0, 1.0), alpha);
     }
     """
 }
