@@ -2335,7 +2335,7 @@ public struct MainViewerView: View {
                             rightSurface: leftIsAnchor ? model.secondarySurface : model.currentSurface,
                             rightAspectRatio: model.spreadAspectRatio(for: rightIndex),
                             transform: model.session.transform,
-                            hdrDisplayEnabled: model.settings.hdrDisplayEnabled,
+                            hdrDisplayEnabled: model.shouldDecodeToHDR,
                             mouseOptions: CanvasMouseOptions(settings: model.settings),
                             readingDirection: model.viewOptions.readingDirection,
                             isPointerInputSuppressed: model.shortcutContext.hasBlockingFocus,
@@ -2357,7 +2357,7 @@ public struct MainViewerView: View {
                         transitionTrigger: model.transitionTrigger,
                         activeTransitionEffect: model.activeTransitionEffect,
                         transitionDuration: model.settings.slideshowTransitionDurationSeconds,
-                        hdrDisplayEnabled: model.settings.hdrDisplayEnabled,
+                        hdrDisplayEnabled: model.shouldDecodeToHDR,
                         onMagnify: { model.zoomBy(factor: $0) },
                         onPanDelta: { model.panBy(delta: $0) },
                         onWheelNavigate: { action in

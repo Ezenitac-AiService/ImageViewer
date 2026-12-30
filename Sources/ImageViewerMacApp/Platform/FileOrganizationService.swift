@@ -234,6 +234,9 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
     /// luminance-preserving shoulder tone-mapping (Display P3 primaries), while preserving SDR
     /// images' wide-gamut `Display P3` or `sRGB` color profile (`029` `FR-007`, `C4`).
     nonisolated static func prepareSDRDisplayP3CGImage(from image: CGImage) -> CGImage? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return nil }
         let cs = image.colorSpace
         let isHDR = cs.map { CGColorSpaceUsesExtendedRange($0) || CGColorSpaceUsesITUR_2100TF($0) } ?? false
         let isWide = cs?.isWideGamutRGB ?? false
@@ -241,25 +244,32 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
             // For SDR wide-gamut images, preserve Display P3; for sRGB/untagged keep sRGB.
             if isWide, let p3 = CGColorSpace(name: CGColorSpace.displayP3) {
                 guard let ctx = CGContext(
-                    data: nil, width: image.width, height: image.height,
+                    data: nil, width: width, height: height,
                     bitsPerComponent: 8, bytesPerRow: 0, space: p3,
                     bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
                 ) else { return nil }
-                ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
                 return ctx.makeImage()
             }
             return image
         }
 
         // HDR -> linear float32 Display P3 -> CPU shoulder tone-map -> SDR Display P3 8-bit.
-        let width = image.width
-        let height = image.height
-        guard width > 0, height > 0,
-              let extLinP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3),
-              let p3 = CGColorSpace(name: CGColorSpace.displayP3) else {
+        // Overflow-safe pre-allocation check honoring `<= 512 MB` ceiling (CWE-190 / CWE-400).
+        guard let extLinP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3),
+              let p3 = CGColorSpace(name: CGColorSpace.displayP3),
+              let pixelCount = try? OverflowMath.pixelCount(width: width, height: height) else {
             return nil
         }
-        let floatCount = width * height * 4
+        let (floatBytes, bytesOverflow) = pixelCount.multipliedReportingOverflow(by: 16)
+        let (floatCount64, countOverflow) = pixelCount.multipliedReportingOverflow(by: 4)
+        let (rowBytes64, rowOverflow) = Int64(width).multipliedReportingOverflow(by: 16)
+        guard !bytesOverflow, !countOverflow, !rowOverflow,
+              floatBytes > 0, floatBytes <= ResourceLimits.defaultMaxAnimationStreamBytes,
+              let floatCount = Int(exactly: floatCount64),
+              let rowBytes = Int(exactly: rowBytes64) else {
+            return nil
+        }
         var floats = [Float](repeating: 0, count: floatCount)
         let floatInfo = CGImageAlphaInfo.premultipliedLast.rawValue
             | CGBitmapInfo.floatComponents.rawValue
@@ -268,7 +278,7 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
             guard let base = ptr.baseAddress,
                   let ctx = CGContext(
                       data: base, width: width, height: height,
-                      bitsPerComponent: 32, bytesPerRow: width * 16,
+                      bitsPerComponent: 32, bytesPerRow: rowBytes,
                       space: extLinP3, bitmapInfo: floatInfo
                   ) else { return false }
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
@@ -302,7 +312,7 @@ public final class SystemClipboardAndFinderPresenter: ClipboardAndFinderPresenti
             guard let base = ptr.baseAddress,
                   let ctx = CGContext(
                       data: base, width: width, height: height,
-                      bitsPerComponent: 32, bytesPerRow: width * 16,
+                      bitsPerComponent: 32, bytesPerRow: rowBytes,
                       space: extLinP3, bitmapInfo: floatInfo
                   ) else { return nil }
             return ctx.makeImage()
