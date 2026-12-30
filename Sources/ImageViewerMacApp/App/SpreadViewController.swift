@@ -239,8 +239,11 @@ extension MacViewerModel {
             return
         }
         let partnerEntry = session.entries[partnerIndex]
+        let decodeToHDR = shouldDecodeToHDR
         if secondaryEntryID == partnerEntry.id, secondarySurface != nil || secondaryImage != nil {
-            return
+            if secondarySurface?.metadata.colorProfile?.dynamicRange != .hdrGainMap || lastDecodedToHDR == decodeToHDR {
+                return
+            }
         }
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
         let coordinator = self.generationCoordinator
@@ -266,14 +269,16 @@ extension MacViewerModel {
                         generationID: token,
                         descriptor: partnerDescriptor,
                         passwordData: archivePassword,
-                        limits: limits
+                        limits: limits,
+                        decodeToHDR: decodeToHDR
                     )
                 } else {
                     frame = try await decoderClient.decodeFrame(
                         url: partnerURL,
                         generationID: token,
                         frameIndex: 0,
-                        limits: limits
+                        limits: limits,
+                        decodeToHDR: decodeToHDR
                     )
                 }
                 guard await coordinator.isCurrent(token), !Task.isCancelled else {

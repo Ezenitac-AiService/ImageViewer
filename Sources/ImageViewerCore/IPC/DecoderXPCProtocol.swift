@@ -21,6 +21,7 @@ import IOSurface
         maxPixelCount: Int64,
         maxCompressedBytes: Int64,
         maxOutputBytes: Int64,
+        decodeToHDR: Bool,
         reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
     )
 
@@ -49,6 +50,7 @@ import IOSurface
         frameIndex: Int,
         maxPixelCount: Int64,
         maxOutputBytes: Int64,
+        decodeToHDR: Bool,
         reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
     )
 
@@ -100,7 +102,7 @@ public enum DecoderXPCInterface {
         if let allowedSurfaceClasses = NSSet(object: IOSurface.self) as? Set<AnyHashable> {
             interface.setClasses(
                 allowedSurfaceClasses,
-                for: #selector(ImageViewerDecoderXPCProtocol.decodeFrame(generationID:fileHandle:frameIndex:maxPixelCount:maxCompressedBytes:maxOutputBytes:reply:)),
+                for: #selector(ImageViewerDecoderXPCProtocol.decodeFrame(generationID:fileHandle:frameIndex:maxPixelCount:maxCompressedBytes:maxOutputBytes:decodeToHDR:reply:)),
                 argumentIndex: 0,
                 ofReply: true
             )
@@ -112,7 +114,7 @@ public enum DecoderXPCInterface {
             )
             interface.setClasses(
                 allowedSurfaceClasses,
-                for: #selector(ImageViewerDecoderXPCProtocol.decodeArchiveEntry(generationID:fileHandle:descriptorData:passwordData:frameIndex:maxPixelCount:maxOutputBytes:reply:)),
+                for: #selector(ImageViewerDecoderXPCProtocol.decodeArchiveEntry(generationID:fileHandle:descriptorData:passwordData:frameIndex:maxPixelCount:maxOutputBytes:decodeToHDR:reply:)),
                 argumentIndex: 0,
                 ofReply: true
             )

@@ -50,6 +50,28 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         maxOutputBytes: Int64,
         reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
     ) {
+        decodeFrame(
+            generationID: generationID,
+            fileHandle: fileHandle,
+            frameIndex: frameIndex,
+            maxPixelCount: maxPixelCount,
+            maxCompressedBytes: maxCompressedBytes,
+            maxOutputBytes: maxOutputBytes,
+            decodeToHDR: true,
+            reply: reply
+        )
+    }
+
+    public func decodeFrame(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        frameIndex: Int,
+        maxPixelCount: Int64,
+        maxCompressedBytes: Int64,
+        maxOutputBytes: Int64,
+        decodeToHDR: Bool,
+        reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
+    ) {
         autoreleasepool {
             do {
                 let safeFrameIndex = max(0, frameIndex)
@@ -65,7 +87,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                     format: format,
                     generationID: generationID,
                     frameIndex: safeFrameIndex,
-                    limits: limits
+                    limits: limits,
+                    decodeToHDR: decodeToHDR
                 )
                 guard let surface = makeIOSurface(from: cgImage, envelope: envelope, maxBytes: limits.maxAnimationStreamBytes) else {
                     reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
@@ -184,6 +207,30 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         maxOutputBytes: Int64,
         reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
     ) {
+        decodeArchiveEntry(
+            generationID: generationID,
+            fileHandle: fileHandle,
+            descriptorData: descriptorData,
+            passwordData: passwordData,
+            frameIndex: frameIndex,
+            maxPixelCount: maxPixelCount,
+            maxOutputBytes: maxOutputBytes,
+            decodeToHDR: true,
+            reply: reply
+        )
+    }
+
+    public func decodeArchiveEntry(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        descriptorData: Data,
+        passwordData: Data?,
+        frameIndex: Int,
+        maxPixelCount: Int64,
+        maxOutputBytes: Int64,
+        decodeToHDR: Bool,
+        reply: @escaping (IOSurface?, Data?, NSNumber?) -> Void
+    ) {
         autoreleasepool {
             do {
                 let safeFrameIndex = max(0, frameIndex)
@@ -207,7 +254,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
                     format: format,
                     generationID: generationID,
                     frameIndex: safeFrameIndex,
-                    limits: limits
+                    limits: limits,
+                    decodeToHDR: decodeToHDR
                 )
                 guard let surface = makeIOSurface(from: cgImage, envelope: envelope, maxBytes: limits.maxAnimationStreamBytes) else {
                     reply(nil, nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
@@ -442,19 +490,20 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         let orientation = ExifOrientation.from(rawTag: rawOrientation)
         let frameCount = max(1, CGImageSourceGetCount(source))
         let bpc = (props[kCGImagePropertyDepth] as? NSNumber)?.intValue ?? 8
-        let colorModel = (props[kCGImagePropertyColorModel] as? String) ?? ""
-        let isWide = (props[kCGImagePropertyProfileName] as? String)?.localizedCaseInsensitiveContains("P3") == true
-            || colorModel.localizedCaseInsensitiveContains("P3")
-        let surfaceFormat = SurfacePixelFormat.recommended(
-            isWideGamut: isWide,
+        let colorProfile = Self.inspectColorProfile(source: source, frameIndex: frameIndex, format: format, props: props, decodedImage: nil, sourceData: data)
+        guard let surfaceFormat = SurfacePixelFormat.recommended(
+            isWideGamut: colorProfile.isWideGamut,
+            isHDR: colorProfile.dynamicRange.isHDR,
             bitsPerComponent: bpc,
             width: width,
             height: height,
             maxBytes: limits.maxAnimationStreamBytes
-        )
+        ) else {
+            throw ViewerError.pixelLimitExceeded
+        }
+        let canonicalName = Self.canonicalSurfaceColorSpaceName(for: surfaceFormat, isWideGamut: colorProfile.isWideGamut)
         let rawDuration = Self.extractFrameDelay(from: props)
         let duration = AnimationTiming.normalizedDuration(rawDuration, fallback: limits.defaultMinFrameDelaySeconds)
-        let profileName = props[kCGImagePropertyProfileName] as? String
 
         return DecodedFrameMetadata(
             generationID: generationID,
@@ -465,13 +514,14 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
             fileSizeBytes: Int64(data.count),
             exifOrientation: orientation,
             frameDurationSeconds: duration,
-            colorSpace: ColorSpacePayload(canonicalName: profileName, iccProfileData: nil),
+            colorSpace: ColorSpacePayload(canonicalName: canonicalName, iccProfileData: nil),
             declaredPixelFormat: surfaceFormat,
             captureDate: ExifCaptureDate.parse((props[kCGImagePropertyExifDictionary] as? [CFString: Any])?[kCGImagePropertyExifDateTimeOriginal]),
             camera: CameraMetadata.parse(
                 tiff: props[kCGImagePropertyTIFFDictionary] as? [CFString: Any],
                 exif: props[kCGImagePropertyExifDictionary] as? [CFString: Any]
-            )
+            ),
+            colorProfile: colorProfile
         )
     }
 
@@ -480,7 +530,8 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         format: ImageFormat,
         generationID: UInt64,
         frameIndex: Int,
-        limits: ResourceLimits
+        limits: ResourceLimits,
+        decodeToHDR: Bool = true
     ) throws -> (CGImage, DecodedFrameMetadata) {
         let baseEnvelope = try inspectEnvelope(
             data: data,
@@ -489,30 +540,53 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
             frameIndex: frameIndex,
             limits: limits
         )
-        let opts: [CFString: Any] = [kCGImageSourceShouldCache: false]
-        guard let source = CGImageSourceCreateWithData(data as CFData, opts as CFDictionary),
-              let rawImage = CGImageSourceCreateImageAtIndex(source, frameIndex, opts as CFDictionary) else {
+        let decodeOpts: [CFString: Any] = [
+            kCGImageSourceShouldCache: false,
+            kCGImageSourceDecodeRequest: decodeToHDR ? kCGImageSourceDecodeToHDR : kCGImageSourceDecodeToSDR,
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let rawImage = CGImageSourceCreateImageAtIndex(source, frameIndex, decodeOpts as CFDictionary) else {
             throw ViewerError.decodeFailed
         }
+        let props = (CGImageSourceCopyPropertiesAtIndex(source, frameIndex, [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any]) ?? [:]
         let colorManaged = ImageIODecoder.ensureColorManaged(rawImage)
         let oriented = ImageIODecoder.applyOrientation(colorManaged, orientation: baseEnvelope.exifOrientation) ?? colorManaged
 
-        // Compute one effective RGB color space for BOTH the IOSurface pixels and the reply envelope (`G1`, `G2`, `T028`).
-        let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
-        let effectiveCS: CGColorSpace = (oriented.colorSpace?.model == .rgb) ? oriented.colorSpace! : srgb
-        let canonicalName = effectiveCS.name.map { $0 as String }
-        var iccData: Data? = nil
-        if let rawICC = effectiveCS.copyICCData() as Data?, rawICC.count <= ColorSpacePayload.maxICCBytes {
-            iccData = rawICC
-        }
-        let isWide = effectiveCS.isWideGamutRGB
-        let surfaceFormat = SurfacePixelFormat.recommended(
-            isWideGamut: isWide,
-            bitsPerComponent: oriented.bitsPerComponent,
+        let resolvedProfile = Self.inspectColorProfile(
+            source: source,
+            frameIndex: frameIndex,
+            format: format,
+            props: props,
+            decodedImage: colorManaged,
+            sourceData: data
+        )
+        // Preserve `.hdrGainMap` classification even when re-decoded to SDR so HDR toggle knows to re-decode.
+        let finalDynamicRange: DynamicRangeKind = (baseEnvelope.colorProfile?.dynamicRange == .hdrGainMap)
+            ? .hdrGainMap
+            : resolvedProfile.dynamicRange
+        let finalHeadroom: Double? = resolvedProfile.contentHeadroom ?? baseEnvelope.colorProfile?.contentHeadroom
+        let finalProfile = ColorProfileMetadata(
+            displayName: resolvedProfile.displayName,
+            origin: resolvedProfile.origin,
+            dynamicRange: finalDynamicRange,
+            bitsPerComponent: max(resolvedProfile.bitsPerComponent, baseEnvelope.colorProfile?.bitsPerComponent ?? colorManaged.bitsPerComponent),
+            isWideGamut: resolvedProfile.isWideGamut || finalDynamicRange.isWideGamut,
+            contentHeadroom: finalHeadroom
+        )
+
+        let sourceBPC = max(finalProfile.bitsPerComponent, oriented.bitsPerComponent)
+        guard let surfaceFormat = SurfacePixelFormat.recommended(
+            isWideGamut: finalProfile.isWideGamut,
+            isHDR: finalProfile.dynamicRange.isHDR,
+            bitsPerComponent: sourceBPC,
             width: oriented.width,
             height: oriented.height,
             maxBytes: limits.maxAnimationStreamBytes
-        )
+        ) else {
+            throw ViewerError.pixelLimitExceeded
+        }
+        // Canonical named surface (`extendedLinearDisplayP3`, `displayP3`, or `sRGB`) with `iccProfileData = nil` (`M6`).
+        let canonicalName = Self.canonicalSurfaceColorSpaceName(for: surfaceFormat, isWideGamut: finalProfile.isWideGamut)
         let finalEnvelope = DecodedFrameMetadata(
             generationID: generationID,
             format: baseEnvelope.format,
@@ -522,12 +596,217 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
             fileSizeBytes: baseEnvelope.fileSizeBytes,
             exifOrientation: baseEnvelope.exifOrientation,
             frameDurationSeconds: baseEnvelope.frameDurationSeconds,
-            colorSpace: ColorSpacePayload(canonicalName: canonicalName, iccProfileData: iccData),
+            colorSpace: ColorSpacePayload(canonicalName: canonicalName, iccProfileData: nil),
             declaredPixelFormat: surfaceFormat,
             captureDate: baseEnvelope.captureDate,
-            camera: baseEnvelope.camera
+            camera: baseEnvelope.camera,
+            colorProfile: finalProfile
         )
         return (oriented, finalEnvelope)
+    }
+
+    static func canonicalSurfaceColorSpaceName(for format: SurfacePixelFormat, isWideGamut: Bool) -> String {
+        switch format {
+        case .rgba16Half:
+            return CGColorSpace.extendedLinearDisplayP3 as String
+        case .bgra8, .rgb10a2Packed:
+            return (isWideGamut ? CGColorSpace.displayP3 : CGColorSpace.sRGB) as String
+        }
+    }
+
+    private static func hasGainMapAuxiliaryData(source: CGImageSource, frameIndex: Int) -> Bool {
+        if CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, frameIndex, kCGImageAuxiliaryDataTypeHDRGainMap) != nil {
+            return true
+        }
+        if CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, frameIndex, kCGImageAuxiliaryDataTypeISOGainMap) != nil {
+            return true
+        }
+        return false
+    }
+
+    static func inspectColorProfile(
+        source: CGImageSource,
+        frameIndex: Int,
+        format: ImageFormat,
+        props: [CFString: Any],
+        decodedImage: CGImage?,
+        sourceData: Data
+    ) -> ColorProfileMetadata {
+        let bpc = max(
+            1,
+            min(32, (props[kCGImagePropertyDepth] as? NSNumber)?.intValue ?? decodedImage?.bitsPerComponent ?? 8)
+        )
+        let hasGainMap = hasGainMapAuxiliaryData(source: source, frameIndex: frameIndex)
+        let isLinearHDRFormat = (format == .exr || format == .hdr)
+        let profileNameProp = (props[kCGImagePropertyProfileName] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let colorModelProp = (props[kCGImagePropertyColorModel] as? String) ?? ""
+        let rawHeadroom: Double? = decodedImage.flatMap {
+            let h = Double($0.contentHeadroom)
+            return (h.isFinite && h > 1.0) ? h : nil
+        }
+
+        if let cs = decodedImage?.colorSpace {
+            // Check ICC byte cap & validity before trusting profile (`FR-008`, `SC-005`).
+            if let rawICC = cs.copyICCData() as Data? {
+                if rawICC.count > ColorSpacePayload.maxICCBytes || CGColorSpace(iccData: rawICC as CFData) == nil {
+                    return ColorProfileMetadata(
+                        displayName: "sRGB",
+                        origin: .invalidFallbackSRGB,
+                        dynamicRange: .sdrStandard,
+                        bitsPerComponent: bpc,
+                        isWideGamut: false,
+                        contentHeadroom: nil
+                    )
+                }
+            }
+
+            let isHDRCS = CGColorSpaceUsesITUR_2100TF(cs) || CGColorSpaceUsesExtendedRange(cs)
+            let isHDR = hasGainMap || isLinearHDRFormat || isHDRCS || (rawHeadroom != nil)
+            let deviceRGBName = CGColorSpaceCreateDeviceRGB().name
+
+            // Non-RGB color models (`CMYK`, `Grayscale`, `Lab`) convert into wide-gamut Display P3 (`FR-005`).
+            if cs.model != .rgb {
+                let modelFallback: String
+                switch cs.model {
+                case .cmyk: modelFallback = "CMYK"
+                case .monochrome: modelFallback = "Grayscale"
+                case .lab: modelFallback = "Lab"
+                default: modelFallback = "Display P3"
+                }
+                let rawName = profileNameProp ?? (cs.name as String?) ?? modelFallback
+                let dynamicRange: DynamicRangeKind = hasGainMap ? .hdrGainMap : (isLinearHDRFormat ? .hdrLinearOrTransfer : .sdrWideGamut)
+                return ColorProfileMetadata(
+                    displayName: ColorProfileMetadata.sanitizeDisplayName(rawName, fallback: modelFallback),
+                    origin: .convertedFromNonRGB,
+                    dynamicRange: dynamicRange,
+                    bitsPerComponent: bpc,
+                    isWideGamut: true,
+                    contentHeadroom: rawHeadroom
+                )
+            }
+
+            // Untagged / DeviceRGB with no ICC falls back safely to sRGB (`FR-002`).
+            if (cs.name == nil || cs.name == deviceRGBName) && cs.copyICCData() == nil && !isHDR {
+                return ColorProfileMetadata(
+                    displayName: "sRGB",
+                    origin: .untaggedFallbackSRGB,
+                    dynamicRange: .sdrStandard,
+                    bitsPerComponent: bpc,
+                    isWideGamut: false,
+                    contentHeadroom: nil
+                )
+            }
+
+            let isWide = isHDR || cs.isWideGamutRGB
+            let dynamicRange: DynamicRangeKind
+            if hasGainMap {
+                dynamicRange = .hdrGainMap
+            } else if isLinearHDRFormat || isHDRCS || (rawHeadroom != nil) {
+                dynamicRange = .hdrLinearOrTransfer
+            } else if isWide {
+                dynamicRange = .sdrWideGamut
+            } else {
+                dynamicRange = .sdrStandard
+            }
+
+            let rawName = friendlyColorSpaceName(cs: cs, profileNameProp: profileNameProp)
+            let origin: ColorProfileOrigin
+            if (cs.name == CGColorSpace.sRGB) && (profileNameProp == nil || profileNameProp?.isEmpty == true) && !hasGainMap && !isLinearHDRFormat {
+                origin = .untaggedFallbackSRGB
+            } else {
+                origin = .embedded
+            }
+            return ColorProfileMetadata(
+                displayName: rawName,
+                origin: origin,
+                dynamicRange: dynamicRange,
+                bitsPerComponent: bpc,
+                isWideGamut: isWide,
+                contentHeadroom: rawHeadroom
+            )
+        }
+
+        // Metadata-only path (`inspectEnvelope`, `decodedImage == nil`).
+        let isNonRGB = colorModelProp.localizedCaseInsensitiveContains("CMYK")
+            || colorModelProp.localizedCaseInsensitiveContains("Gray")
+            || colorModelProp.localizedCaseInsensitiveContains("Lab")
+        let lowerProfile = (profileNameProp ?? "").lowercased()
+        let isWideByName = lowerProfile.contains("p3")
+            || lowerProfile.contains("adobe")
+            || lowerProfile.contains("prophoto")
+            || lowerProfile.contains("romm")
+            || lowerProfile.contains("2020")
+            || lowerProfile.contains("2100")
+            || isNonRGB
+        let isHDR = hasGainMap || isLinearHDRFormat || lowerProfile.contains("pq") || lowerProfile.contains("hlg")
+        let dynamicRange: DynamicRangeKind
+        if hasGainMap {
+            dynamicRange = .hdrGainMap
+        } else if isLinearHDRFormat || lowerProfile.contains("pq") || lowerProfile.contains("hlg") {
+            dynamicRange = .hdrLinearOrTransfer
+        } else if isWideByName {
+            dynamicRange = .sdrWideGamut
+        } else {
+            dynamicRange = .sdrStandard
+        }
+
+        if isNonRGB {
+            let modelFallback = colorModelProp.localizedCaseInsensitiveContains("CMYK") ? "CMYK"
+                : colorModelProp.localizedCaseInsensitiveContains("Gray") ? "Grayscale" : "Lab"
+            return ColorProfileMetadata(
+                displayName: ColorProfileMetadata.sanitizeDisplayName(profileNameProp ?? modelFallback, fallback: modelFallback),
+                origin: .convertedFromNonRGB,
+                dynamicRange: dynamicRange,
+                bitsPerComponent: bpc,
+                isWideGamut: true,
+                contentHeadroom: nil
+            )
+        }
+
+        if (profileNameProp == nil || profileNameProp?.isEmpty == true) && !isHDR {
+            return ColorProfileMetadata(
+                displayName: "sRGB",
+                origin: .untaggedFallbackSRGB,
+                dynamicRange: .sdrStandard,
+                bitsPerComponent: bpc,
+                isWideGamut: false,
+                contentHeadroom: nil
+            )
+        }
+
+        return ColorProfileMetadata(
+            displayName: ColorProfileMetadata.sanitizeDisplayName(profileNameProp ?? (isWideByName ? "Display P3" : "sRGB")),
+            origin: .embedded,
+            dynamicRange: dynamicRange,
+            bitsPerComponent: bpc,
+            isWideGamut: isWideByName || isHDR,
+            contentHeadroom: nil
+        )
+    }
+
+    private static func friendlyColorSpaceName(cs: CGColorSpace, profileNameProp: String?) -> String {
+        if let prop = profileNameProp, !prop.isEmpty {
+            return ColorProfileMetadata.sanitizeDisplayName(prop)
+        }
+        guard let name = cs.name else {
+            return cs.isWideGamutRGB ? "Custom Wide Gamut" : "Custom ICC"
+        }
+        switch name {
+        case CGColorSpace.sRGB: return "sRGB"
+        case CGColorSpace.linearSRGB: return "Linear sRGB"
+        case CGColorSpace.extendedLinearSRGB: return "Extended Linear sRGB"
+        case CGColorSpace.displayP3: return "Display P3"
+        case CGColorSpace.displayP3_PQ: return "Display P3 PQ"
+        case CGColorSpace.displayP3_HLG: return "Display P3 HLG"
+        case CGColorSpace.extendedLinearDisplayP3: return "Extended Linear Display P3"
+        case CGColorSpace.adobeRGB1998: return "Adobe RGB (1998)"
+        case CGColorSpace.rommrgb: return "ProPhoto RGB"
+        case CGColorSpace.itur_2020: return "Rec. 2020"
+        case CGColorSpace.itur_2100_PQ: return "Rec. 2100 PQ"
+        case CGColorSpace.itur_2100_HLG: return "Rec. 2100 HLG"
+        default:
+            return ColorProfileMetadata.sanitizeDisplayName(name as String)
+        }
     }
 
     private static func extractFrameDelay(from props: [CFString: Any]) -> Double? {
@@ -581,7 +860,15 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
 
         let baseAddress = IOSurfaceGetBaseAddress(surface)
         let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
-        let targetCS: CGColorSpace = (image.colorSpace?.model == .rgb) ? image.colorSpace! : srgb
+        let targetCS: CGColorSpace
+        if let name = envelope.colorSpace.canonicalName, let named = CGColorSpace(name: name as CFString) {
+            targetCS = named
+        } else {
+            targetCS = (image.colorSpace?.model == .rgb) ? image.colorSpace! : srgb
+        }
+        if envelope.declaredPixelFormat == .rgb10a2Packed {
+            return nil
+        }
         let bpc = (envelope.declaredPixelFormat == .rgba16Half) ? 16 : 8
         let bitmapInfo: UInt32
         if envelope.declaredPixelFormat == .rgba16Half {

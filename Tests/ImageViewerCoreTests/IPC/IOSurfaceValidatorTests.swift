@@ -98,7 +98,7 @@ struct IOSurfaceValidatorTests {
         }
     }
 
-    @Test("Adaptive pixel format picks bgra8, rgb10a2Packed, or rgba16Half strictly within 512 MB")
+    @Test("Adaptive pixel format picks bgra8, rgba16Half, or nil strictly within 512 MB")
     func adaptivePixelFormatSelection() {
         #expect(SurfacePixelFormat.recommended(
             isWideGamut: false,
@@ -116,14 +116,23 @@ struct IOSurfaceValidatorTests {
             maxBytes: ResourceLimits.defaultMaxAnimationStreamBytes
         ) == .rgba16Half)
 
-        // 100 MP wide-gamut (> ~67 MP for 8 B/px) MUST choose 4 B/px packed 10-bit to stay <= 512 MB (`M1`).
+        // 100 MP wide-gamut (> ~64 MP for 8 B/px) MUST fall back to 4 B/px bgra8 (displayP3) to stay <= 512 MB (`029` FR-004, Q3 Option A).
         #expect(SurfacePixelFormat.recommended(
             isWideGamut: true,
             bitsPerComponent: 10,
             width: 10_000,
             height: 10_000,
             maxBytes: ResourceLimits.defaultMaxAnimationStreamBytes
-        ) == .rgb10a2Packed)
+        ) == .bgra8)
+
+        // 256 MP (> 512 MB even at 4 B/px) MUST return nil so caller fails closed with pixelLimitExceeded.
+        #expect(SurfacePixelFormat.recommended(
+            isWideGamut: true,
+            bitsPerComponent: 10,
+            width: 16_000,
+            height: 16_000,
+            maxBytes: ResourceLimits.defaultMaxAnimationStreamBytes
+        ) == nil)
     }
 
     @Test("HelperHealthState and DecoderBoundaryMetrics store safe non-PII state")
@@ -150,7 +159,7 @@ struct IOSurfaceValidatorTests {
     func xpcInterfaceAllowsSecureIOSurface() throws {
         #expect(IOSurface.supportsSecureCoding)
         let interface = DecoderXPCInterface.make()
-        let sel = #selector(ImageViewerDecoderXPCProtocol.decodeFrame(generationID:fileHandle:frameIndex:maxPixelCount:maxCompressedBytes:maxOutputBytes:reply:))
+        let sel = #selector(ImageViewerDecoderXPCProtocol.decodeFrame(generationID:fileHandle:frameIndex:maxPixelCount:maxCompressedBytes:maxOutputBytes:decodeToHDR:reply:))
         let allowed = interface.classes(for: sel, argumentIndex: 0, ofReply: true)
         #expect(allowed.contains { ($0.base as? AnyClass) === IOSurface.self })
 
@@ -158,7 +167,7 @@ struct IOSurfaceValidatorTests {
         let thumbAllowed = interface.classes(for: thumbSel, argumentIndex: 0, ofReply: true)
         #expect(thumbAllowed.contains { ($0.base as? AnyClass) === IOSurface.self })
 
-        let archSel = #selector(ImageViewerDecoderXPCProtocol.decodeArchiveEntry(generationID:fileHandle:descriptorData:passwordData:frameIndex:maxPixelCount:maxOutputBytes:reply:))
+        let archSel = #selector(ImageViewerDecoderXPCProtocol.decodeArchiveEntry(generationID:fileHandle:descriptorData:passwordData:frameIndex:maxPixelCount:maxOutputBytes:decodeToHDR:reply:))
         let archAllowed = interface.classes(for: archSel, argumentIndex: 0, ofReply: true)
         #expect(archAllowed.contains { ($0.base as? AnyClass) === IOSurface.self })
 

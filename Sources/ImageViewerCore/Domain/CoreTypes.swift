@@ -20,14 +20,37 @@ public enum ImageFormat: String, CaseIterable, Codable, Sendable {
     case hdr = "public.radiance"
 }
 
-/// Pure HDR / Extended Dynamic Range (EDR) activation policy (`014`, `H1`).
+/// Active display color/EDR capability snapshot (`029`, reusable by `022-webm-hardware-playback`).
+public struct DisplayCapabilitySnapshot: Equatable, Sendable {
+    public let screenID: UInt32?
+    public let maxEDRHeadroom: Double
+    public let supportsHDR: Bool
+    public let colorSpaceName: String?
+
+    public init(
+        screenID: UInt32? = nil,
+        maxEDRHeadroom: Double = 1.0,
+        colorSpaceName: String? = nil
+    ) {
+        self.screenID = screenID
+        let clampedEDR = maxEDRHeadroom.isFinite ? max(1.0, maxEDRHeadroom) : 1.0
+        self.maxEDRHeadroom = clampedEDR
+        self.supportsHDR = clampedEDR > 1.0
+        self.colorSpaceName = colorSpaceName.map { LogRedactor.sanitize($0) }
+    }
+
+    public static let sdrDefault = DisplayCapabilitySnapshot(screenID: nil, maxEDRHeadroom: 1.0, colorSpaceName: nil)
+}
+
+/// Pure HDR / Extended Dynamic Range (EDR) activation policy (`014` H1, `029` FR-001/FR-003).
 public enum HDRDisplayPolicy {
     public static func shouldEnableEDR(
         userEnabled: Bool,
         screenMaxEDR: Double,
-        isFloatSurface: Bool
+        isFloatSurface: Bool,
+        dynamicRange: DynamicRangeKind
     ) -> Bool {
-        userEnabled && screenMaxEDR.isFinite && screenMaxEDR > 1.0 && isFloatSurface
+        userEnabled && screenMaxEDR.isFinite && screenMaxEDR > 1.0 && isFloatSurface && dynamicRange.isHDR
     }
 }
 

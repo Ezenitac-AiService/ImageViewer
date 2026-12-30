@@ -30,12 +30,13 @@ struct ExtendedFormatsAndHDRTests {
         #expect(!filtered.contains("com.adobe.photoshop-image"))
     }
 
-    @Test("HDRDisplayPolicy enables EDR strictly when all 3 conditions hold (H1)")
+    @Test("HDRDisplayPolicy enables EDR strictly when all 4 conditions hold (`014` H1, `029` FR-001/FR-003)")
     func hdrPolicyLogic() {
-        #expect(HDRDisplayPolicy.shouldEnableEDR(userEnabled: true, screenMaxEDR: 2.0, isFloatSurface: true))
-        #expect(!HDRDisplayPolicy.shouldEnableEDR(userEnabled: false, screenMaxEDR: 2.0, isFloatSurface: true))
-        #expect(!HDRDisplayPolicy.shouldEnableEDR(userEnabled: true, screenMaxEDR: 1.0, isFloatSurface: true))
-        #expect(!HDRDisplayPolicy.shouldEnableEDR(userEnabled: true, screenMaxEDR: 2.0, isFloatSurface: false))
+        #expect(HDRDisplayPolicy.shouldEnableEDR(userEnabled: true, screenMaxEDR: 2.0, isFloatSurface: true, dynamicRange: .hdrLinearOrTransfer))
+        #expect(!HDRDisplayPolicy.shouldEnableEDR(userEnabled: false, screenMaxEDR: 2.0, isFloatSurface: true, dynamicRange: .hdrLinearOrTransfer))
+        #expect(!HDRDisplayPolicy.shouldEnableEDR(userEnabled: true, screenMaxEDR: 1.0, isFloatSurface: true, dynamicRange: .hdrLinearOrTransfer))
+        #expect(!HDRDisplayPolicy.shouldEnableEDR(userEnabled: true, screenMaxEDR: 2.0, isFloatSurface: false, dynamicRange: .hdrLinearOrTransfer))
+        #expect(!HDRDisplayPolicy.shouldEnableEDR(userEnabled: true, screenMaxEDR: 2.0, isFloatSurface: true, dynamicRange: .sdrWideGamut))
     }
 
     @Test("AppSettings loads legacy JSON without hdrDisplayEnabled as true")
