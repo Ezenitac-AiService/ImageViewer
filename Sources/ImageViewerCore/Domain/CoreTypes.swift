@@ -78,6 +78,7 @@ public enum ViewerError: Int, Error, Codable, Equatable, Sendable {
     case helperTimedOut = 13
     case helperUnavailable = 14
     case fileReadFailed = 15
+    case unsupportedCodec = 16
 }
 
 /// Supported UI locale preferences.

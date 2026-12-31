@@ -84,6 +84,25 @@ public protocol DecoderXPCTransport: AnyObject, Sendable {
         limits: ResourceLimits
     ) async throws -> RecognizedCodesReply
 
+    func inspectWebM(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxFileSizeBytes: UInt64,
+        maxElements: Int
+    ) async throws -> WebMContainerMetadata
+
+    func readWebMClusterPackets(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        clusterOffset: UInt64,
+        videoTrackNumber: UInt64,
+        alphaMode: Bool,
+        timecodeScaleNanoseconds: UInt64,
+        maxClusterBytes: Int,
+        maxFrameBytes: Int,
+        maxElements: Int
+    ) async throws -> WebMClusterPackets
+
     /// Requests the helper to cancel all recognitions running on this connection and reply only after they return
     /// (`027` R7, T025).
     func endRecognitions() async
@@ -127,6 +146,29 @@ extension DecoderXPCTransport {
     }
     public func readCodes(generationID: UInt64, fileHandle: FileHandle, source: RecognitionSource, limits: ResourceLimits) async throws -> RecognizedCodesReply {
         throw ViewerError.helperUnavailable
+    }
+
+    public func inspectWebM(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxFileSizeBytes: UInt64,
+        maxElements: Int
+    ) async throws -> WebMContainerMetadata {
+        throw ViewerError.unsupportedFormat
+    }
+
+    public func readWebMClusterPackets(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        clusterOffset: UInt64,
+        videoTrackNumber: UInt64,
+        alphaMode: Bool,
+        timecodeScaleNanoseconds: UInt64,
+        maxClusterBytes: Int,
+        maxFrameBytes: Int,
+        maxElements: Int
+    ) async throws -> WebMClusterPackets {
+        throw ViewerError.unsupportedFormat
     }
 }
 
@@ -1894,6 +1936,212 @@ public actor IsolatedDecoderClient {
             return FileSnapshot(of: url) == shown
         case .success(.unreadable), .failure:
             return true
+        }
+    }
+}
+
+// MARK: - LiveNSXPCTransport & IsolatedDecoderClient WebM Support (022, C1, FR-008, FR-015)
+
+extension LiveNSXPCTransport {
+    public func inspectWebM(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxFileSizeBytes: UInt64,
+        maxElements: Int
+    ) async throws -> WebMContainerMetadata {
+        let clampedFile = min(maxFileSizeBytes, WebMParserLimits.maxFileSizeBytes)
+        let clampedElems = min(max(1, maxElements), WebMParserLimits.maxElementsPerCall)
+        return try await withCheckedThrowingContinuation { continuation in
+            let conn = activeConnection {}
+            let guardBox = ReplyGuard()
+            guard let proxy = conn?.remoteObjectProxyWithErrorHandler({ _ in
+                guard guardBox.tryFinish() else { return }
+                continuation.resume(throwing: ViewerError.fileReadFailed)
+            }) as? ImageViewerDecoderXPCProtocol else {
+                guard guardBox.tryFinish() else { return }
+                continuation.resume(throwing: ViewerError.fileReadFailed)
+                return
+            }
+
+            proxy.inspectWebM(
+                generationID: generationID,
+                fileHandle: fileHandle,
+                maxFileSizeBytes: Int64(clamping: clampedFile),
+                maxElements: Int64(clampedElems)
+            ) { data, errorCode in
+                guard guardBox.tryFinish() else { return }
+                if let code = errorCode?.intValue, let err = ViewerError(rawValue: code) {
+                    continuation.resume(throwing: err)
+                    return
+                }
+                guard let data, data.count <= 16 * 1024 * 1024,
+                      let metadata = try? JSONDecoder().decode(WebMContainerMetadata.self, from: data) else {
+                    continuation.resume(throwing: ViewerError.decodeFailed)
+                    return
+                }
+                continuation.resume(returning: metadata)
+            }
+        }
+    }
+
+    public func readWebMClusterPackets(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        clusterOffset: UInt64,
+        videoTrackNumber: UInt64,
+        alphaMode: Bool,
+        timecodeScaleNanoseconds: UInt64,
+        maxClusterBytes: Int,
+        maxFrameBytes: Int,
+        maxElements: Int
+    ) async throws -> WebMClusterPackets {
+        let clampedCluster = min(max(1, maxClusterBytes), WebMParserLimits.maxClusterBufferBytes)
+        let clampedFrame = min(max(1, maxFrameBytes), WebMParserLimits.maxFrameBytes)
+        let clampedElems = min(max(1, maxElements), WebMParserLimits.maxElementsPerCall)
+        return try await withCheckedThrowingContinuation { continuation in
+            let conn = activeConnection {}
+            let guardBox = ReplyGuard()
+            guard let proxy = conn?.remoteObjectProxyWithErrorHandler({ _ in
+                guard guardBox.tryFinish() else { return }
+                continuation.resume(throwing: ViewerError.fileReadFailed)
+            }) as? ImageViewerDecoderXPCProtocol else {
+                guard guardBox.tryFinish() else { return }
+                continuation.resume(throwing: ViewerError.fileReadFailed)
+                return
+            }
+
+            proxy.readWebMClusterPackets(
+                generationID: generationID,
+                fileHandle: fileHandle,
+                clusterOffset: clusterOffset,
+                videoTrackNumber: videoTrackNumber,
+                alphaMode: alphaMode,
+                timecodeScaleNanoseconds: timecodeScaleNanoseconds,
+                maxClusterBytes: Int64(clampedCluster),
+                maxFrameBytes: Int64(clampedFrame),
+                maxElements: Int64(clampedElems)
+            ) { data, errorCode in
+                guard guardBox.tryFinish() else { return }
+                if let code = errorCode?.intValue, let err = ViewerError(rawValue: code) {
+                    continuation.resume(throwing: err)
+                    return
+                }
+                guard let data, data.count <= WebMParserLimits.maxClusterBufferBytes + 1_048_576 else {
+                    continuation.resume(throwing: ViewerError.decodeFailed)
+                    return
+                }
+                do {
+                    let packets = try WebMClusterPackets.decodeBinary(data)
+                    continuation.resume(returning: packets)
+                } catch {
+                    continuation.resume(throwing: ViewerError.decodeFailed)
+                }
+            }
+        }
+    }
+}
+
+extension IsolatedDecoderClient {
+    /// Opens an untrusted `.webm` file via `PlaceReader`/`FileReaderService.xpc` (or `OrdinaryFile.open`
+    /// symlink-rejecting check when no reader is attached) and inspects it inside `DecoderService.xpc`
+    /// with a `15 s` XPC timeout and `0` automatic retries (`022`, `C1`, `FR-008`, `FR-015`).
+    public func inspectWebM(
+        url: URL,
+        generationID: UInt64 = 1,
+        maxFileSizeBytes: UInt64 = WebMParserLimits.maxFileSizeBytes,
+        maxElements: Int = WebMParserLimits.maxElementsPerCall
+    ) async throws -> WebMContainerMetadata {
+        let input = try await openInputOffActor(url: url, checkReaderLimits: false)
+        defer { input.release() }
+        return try await inspectWebM(
+            fileHandle: input.handle,
+            generationID: generationID,
+            maxFileSizeBytes: maxFileSizeBytes,
+            maxElements: maxElements
+        )
+    }
+
+    public func inspectWebM(
+        fileHandle: FileHandle,
+        generationID: UInt64 = 1,
+        maxFileSizeBytes: UInt64 = WebMParserLimits.maxFileSizeBytes,
+        maxElements: Int = WebMParserLimits.maxElementsPerCall
+    ) async throws -> WebMContainerMetadata {
+        let transport = transportFactory()
+        return try await runWithTimeout(seconds: WebMParserLimits.xpcTimeoutSeconds) {
+            try await transport.inspectWebM(
+                generationID: generationID,
+                fileHandle: fileHandle,
+                maxFileSizeBytes: maxFileSizeBytes,
+                maxElements: maxElements
+            )
+        }
+    }
+
+    public func readWebMClusterPackets(
+        fileHandle: FileHandle,
+        clusterOffset: UInt64,
+        videoTrackNumber: UInt64,
+        alphaMode: Bool,
+        timecodeScaleNanoseconds: UInt64,
+        generationID: UInt64 = 1,
+        maxClusterBytes: Int = WebMParserLimits.maxClusterBufferBytes,
+        maxFrameBytes: Int = WebMParserLimits.maxFrameBytes,
+        maxElements: Int = WebMParserLimits.maxElementsPerCall
+    ) async throws -> WebMClusterPackets {
+        let transport = transportFactory()
+        return try await runWithTimeout(seconds: WebMParserLimits.xpcTimeoutSeconds) {
+            try await transport.readWebMClusterPackets(
+                generationID: generationID,
+                fileHandle: fileHandle,
+                clusterOffset: clusterOffset,
+                videoTrackNumber: videoTrackNumber,
+                alphaMode: alphaMode,
+                timecodeScaleNanoseconds: timecodeScaleNanoseconds,
+                maxClusterBytes: maxClusterBytes,
+                maxFrameBytes: maxFrameBytes,
+                maxElements: maxElements
+            )
+        }
+    }
+
+    private func runWithTimeout<T: Sendable>(
+        seconds: Int,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let guardBox = ReplyGuard()
+        return try await withCheckedThrowingContinuation { continuation in
+            let timerTask = Task.detached {
+                do {
+                    try await Task.sleep(for: .seconds(seconds))
+                    if guardBox.tryFinish() {
+                        continuation.resume(throwing: ViewerError.fileReadFailed)
+                    }
+                } catch {
+                    // Cancelled when operation finishes first.
+                }
+            }
+            Task.detached {
+                defer { timerTask.cancel() }
+                do {
+                    let value = try await operation()
+                    if guardBox.tryFinish() {
+                        continuation.resume(returning: value)
+                    }
+                } catch let viewerError as ViewerError {
+                    guard guardBox.tryFinish() else { return }
+                    switch viewerError {
+                    case .helperCrashed, .helperTimedOut, .helperUnavailable:
+                        continuation.resume(throwing: ViewerError.fileReadFailed)
+                    default:
+                        continuation.resume(throwing: viewerError)
+                    }
+                } catch {
+                    if guardBox.tryFinish() {
+                        continuation.resume(throwing: ViewerError.fileReadFailed)
+                    }
+                }
+            }
         }
     }
 }

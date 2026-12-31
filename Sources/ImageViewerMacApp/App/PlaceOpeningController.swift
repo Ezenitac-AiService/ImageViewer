@@ -103,7 +103,8 @@ func archiveErrorMessageKey(for error: Error) -> String {
              .decodeFailed,
              .bookmarkInvalidated,
              .settingsCorruptedOrOversized,
-             .helperUnavailable:
+             .helperUnavailable,
+             .unsupportedCodec:
             return "error.archiveCorrupt"
         }
     }

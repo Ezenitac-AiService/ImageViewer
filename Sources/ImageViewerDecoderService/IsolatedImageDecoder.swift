@@ -903,6 +903,73 @@ public final class IsolatedImageDecoder: NSObject, ImageViewerDecoderXPCProtocol
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return surface
     }
+
+    // MARK: - WebM Container Inspection & Cluster Demuxing (022, C1, FR-008)
+
+    public func inspectWebM(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxFileSizeBytes: Int64,
+        maxElements: Int64,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    ) {
+        _ = generationID
+        autoreleasepool {
+            do {
+                let clampedFile = min(UInt64(max(0, maxFileSizeBytes)), WebMParserLimits.maxFileSizeBytes)
+                let clampedElems = min(max(1, Int(clamping: maxElements)), WebMParserLimits.maxElementsPerCall)
+                let metadata = try WebMContainerParser.inspect(
+                    fileHandle: fileHandle,
+                    maxFileSizeBytes: clampedFile,
+                    maxElements: clampedElems
+                )
+                let encoded = try JSONEncoder().encode(metadata)
+                reply(encoded, nil)
+            } catch let err as ViewerError {
+                reply(nil, NSNumber(value: err.rawValue))
+            } catch {
+                reply(nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+            }
+        }
+    }
+
+    public func readWebMClusterPackets(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        clusterOffset: UInt64,
+        videoTrackNumber: UInt64,
+        alphaMode: Bool,
+        timecodeScaleNanoseconds: UInt64,
+        maxClusterBytes: Int64,
+        maxFrameBytes: Int64,
+        maxElements: Int64,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    ) {
+        _ = generationID
+        autoreleasepool {
+            do {
+                let clampedCluster = min(max(1, Int(clamping: maxClusterBytes)), WebMParserLimits.maxClusterBufferBytes)
+                let clampedFrame = min(max(1, Int(clamping: maxFrameBytes)), WebMParserLimits.maxFrameBytes)
+                let clampedElems = min(max(1, Int(clamping: maxElements)), WebMParserLimits.maxElementsPerCall)
+                let packets = try WebMContainerParser.readClusterPackets(
+                    fileHandle: fileHandle,
+                    clusterOffset: clusterOffset,
+                    videoTrackNumber: videoTrackNumber,
+                    alphaMode: alphaMode,
+                    timecodeScaleNanoseconds: timecodeScaleNanoseconds,
+                    maxClusterBytes: clampedCluster,
+                    maxFrameBytes: clampedFrame,
+                    maxElements: clampedElems
+                )
+                let encoded = try packets.encodeBinary()
+                reply(encoded, nil)
+            } catch let err as ViewerError {
+                reply(nil, NSNumber(value: err.rawValue))
+            } catch {
+                reply(nil, NSNumber(value: ViewerError.decodeFailed.rawValue))
+            }
+        }
+    }
 }
 
 /// `CGImage` never changes after it was made.

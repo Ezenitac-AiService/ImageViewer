@@ -450,3 +450,13 @@
 "info.dynamicRange.hdrGainMap" = "HDR (Gain Map)";
 "info.bitDepth.value" = "%d-bit";
 "info.hud.colorSummary.accessibility" = "Color info: %@";
+"webm.error.unsupportedCodec" = "This WebM codec (%@) is not supported for hardware decoding on this Mac.";
+"webm.error.invalidContainer" = "This WebM file is invalid or unsupported.";
+"webm.notice.noSeekIndex" = "Timeline seeking is unavailable because this file has no seek index.";
+"webm.transport.play" = "Play";
+"webm.transport.pause" = "Pause";
+"webm.transport.timeline" = "Timeline";
+"webm.transport.mutedNoAudio" = "Muted (audio track not supported)";
+"webm.transport.elapsed" = "Elapsed Time";
+"menu.webm.seekBackward" = "Seek Backward 5 Seconds";
+"menu.webm.seekForward" = "Seek Forward 5 Seconds";
