@@ -156,8 +156,8 @@ public final class WebMMetalRenderer {
     public func applyDynamicRange(to layer: CAMetalLayer) {
         let allowHDR = isHDRContent && hdrDisplayEnabled && displaySupportsHDR
         layer.preferredDynamicRange = allowHDR ? .high : .standard
-        // Match layer colorspace to SDR sRGB for SDR content to avoid Display P3 over-saturation (`022` PR 3, `Failure 5`).
-        layer.colorspace = isHDRContent
+        // Use extendedLinearDisplayP3 only when HDR/EDR is active; otherwise sRGB (`022` PR 3, `Failure 5`).
+        layer.colorspace = allowHDR
             ? (CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) ?? CGColorSpace(name: CGColorSpace.displayP3))
             : CGColorSpace(name: CGColorSpace.sRGB)
     }

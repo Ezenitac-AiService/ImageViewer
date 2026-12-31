@@ -243,12 +243,12 @@ struct WebMPlaybackTests {
         #expect(view.takesRightClick == false)
     }
 
-    @Test("PR3 Failure 1: MacViewerModel forwards webMController.objectWillChange")
+    @Test("PR3 Failure 1: WebMPlayerController publishes objectWillChange directly for WebMViewerContainer")
     @MainActor
     func modelForwardsWebMObjectWillChange() {
         let model = MacViewerModel()
         var changeCount = 0
-        let cancellable = model.objectWillChange.sink { changeCount += 1 }
+        let cancellable = model.webMController.objectWillChange.sink { changeCount += 1 }
         defer { cancellable.cancel() }
         model.webMController.setOverlayVisible(true)
         #expect(changeCount >= 1)

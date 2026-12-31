@@ -55,7 +55,7 @@ public enum WebMHardwareDecoder {
         }
         let profile = (profileHigh << 1) | profileLow
         if profile == 3 {
-            guard readBit() != nil else { return nil } // reserved_zero
+            guard readBit() == 0 else { return nil } // reserved_zero
         }
         guard let showExistingFrame = readBit(), showExistingFrame == 0 else { return nil }
         guard let frameType = readBit(), frameType == 0 else { return nil } // keyframe only

@@ -459,7 +459,6 @@ public final class MacViewerModel: ObservableObject {
     public var activeSecurityScopedURL: URL? { activeAccess?.url }
     private var lastRandomTransition: SlideshowTransitionEffect?
     private var galleryChangeForwarder: AnyCancellable?
-    private var webMChangeForwarder: AnyCancellable?
     private var batchStateForwarder: AnyCancellable?
     private var transitionSeed: UInt64 = 1
 
@@ -535,10 +534,6 @@ public final class MacViewerModel: ObservableObject {
         fileDetailsForwarder = scanCoordinator.$mediaInfo.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         // Menu enablement (Back/Forward) observes the viewer model only.
         galleryChangeForwarder = gallery.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
-        // WebM playback state/frames/overlay updates must immediately invalidate dependent views (`022` PR 3, `Failure 1`).
-        webMChangeForwarder = webMController.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
     }
@@ -2056,7 +2051,7 @@ public final class MacViewerModel: ObservableObject {
             }
             webMController.teardown()
             videoController.setHDRDisplayAllowed(shouldDecodeToHDR)
-        videoController.load(
+            videoController.load(
                 url: url,
                 autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
                 muted: settings.videoMutedByDefault,

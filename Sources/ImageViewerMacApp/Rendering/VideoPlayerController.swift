@@ -206,6 +206,7 @@ public final class VideoPlayerController: ObservableObject {
     @Published public private(set) var lastError: ViewerError?
     @Published public private(set) var isHDRDisplayAllowed: Bool = true
     private var sdrCompositionTask: Task<Void, Never>?
+    private var activeTemplateItem: AVPlayerItem?
 
     private struct VideoWish {
         let url: URL
@@ -238,12 +239,13 @@ public final class VideoPlayerController: ObservableObject {
         guard let queuePlayer = player else { return }
         let items = queuePlayer.items()
         if isHDRDisplayAllowed {
+            activeTemplateItem?.videoComposition = nil
             for item in items {
                 item.videoComposition = nil
             }
             return
         }
-        guard let asset = items.first?.asset else { return }
+        guard let asset = activeTemplateItem?.asset ?? items.first?.asset else { return }
         sdrCompositionTask = Task { [weak self] in
             guard let config = try? await AVVideoComposition.Configuration(for: asset) else { return }
             guard !Task.isCancelled, let self, !self.isHDRDisplayAllowed, self.player === queuePlayer else { return }
@@ -252,6 +254,7 @@ public final class VideoPlayerController: ObservableObject {
             sdrConfig.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
             sdrConfig.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
             let composition = AVVideoComposition(configuration: sdrConfig)
+            self.activeTemplateItem?.videoComposition = composition
             for item in queuePlayer.items() {
                 item.videoComposition = composition
             }
@@ -354,6 +357,7 @@ public final class VideoPlayerController: ObservableObject {
         let queuePlayer = AVQueuePlayer()
         queuePlayer.isMuted = wish.muted
         queuePlayer.actionAtItemEnd = wish.loop ? .none : .pause
+        activeTemplateItem = templateItem
 
         if wish.loop {
             playerLooper = AVPlayerLooper(player: queuePlayer, templateItem: templateItem)
@@ -467,6 +471,9 @@ public final class VideoPlayerController: ObservableObject {
         pendingWish = nil
         resumeTask?.cancel()
         resumeTask = nil
+        sdrCompositionTask?.cancel()
+        sdrCompositionTask = nil
+        activeTemplateItem = nil
         player?.pause()
         playerLooper?.disableLooping()
         playerLooper = nil
