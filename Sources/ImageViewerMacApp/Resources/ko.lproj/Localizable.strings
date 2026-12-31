@@ -450,3 +450,13 @@
 "info.dynamicRange.hdrGainMap" = "HDR (게인맵)";
 "info.bitDepth.value" = "%d비트";
 "info.hud.colorSummary.accessibility" = "색 정보: %@";
+"webm.error.unsupportedCodec" = "이 Mac에서 하드웨어 디코딩할 수 없는 WebM 코덱입니다(%@).";
+"webm.error.invalidContainer" = "올바르지 않거나 지원하지 않는 WebM 파일입니다.";
+"webm.notice.noSeekIndex" = "탐색 인덱스가 없어 구간 이동을 사용할 수 없습니다.";
+"webm.transport.play" = "재생";
+"webm.transport.pause" = "일시정지";
+"webm.transport.timeline" = "재생 위치";
+"webm.transport.mutedNoAudio" = "음소거(오디오 트랙 미지원)";
+"webm.transport.elapsed" = "경과 시간";
+"menu.webm.seekBackward" = "5초 뒤로 이동";
+"menu.webm.seekForward" = "5초 앞으로 이동";

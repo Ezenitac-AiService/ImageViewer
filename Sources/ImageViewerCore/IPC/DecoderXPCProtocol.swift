@@ -92,6 +92,29 @@ import IOSurface
     /// Ends all recognitions running on this connection and replies only after they have returned
     /// (`027` R7, T025). Messages on one XPC connection are serial, so the reply proves the reading stopped.
     func endRecognitions(reply: @escaping () -> Void)
+
+    /// Validates an untrusted WebM container and returns bounded JSON-encoded `WebMContainerMetadata` (`022`, `C1`).
+    func inspectWebM(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        maxFileSizeBytes: Int64,
+        maxElements: Int64,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    )
+
+    /// Extracts one bounded WebM Cluster into compact binary-framed `WebMClusterPackets` (`022`, `C1`).
+    func readWebMClusterPackets(
+        generationID: UInt64,
+        fileHandle: FileHandle,
+        clusterOffset: UInt64,
+        videoTrackNumber: UInt64,
+        alphaMode: Bool,
+        timecodeScaleNanoseconds: UInt64,
+        maxClusterBytes: Int64,
+        maxFrameBytes: Int64,
+        maxElements: Int64,
+        reply: @escaping (Data?, NSNumber?) -> Void
+    )
 }
 
 /// Single shared `NSXPCInterface` factory ensuring client and helper register identical

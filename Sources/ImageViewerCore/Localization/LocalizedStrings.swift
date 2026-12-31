@@ -44,6 +44,8 @@ public enum LocalizedStrings {
             return useKorean ? "격리된 이미지 디코더 서비스를 시작할 수 없습니다." : "The isolated image decoder service is unavailable."
         case .fileReadFailed:
             return useKorean ? "파일을 읽지 못했습니다. 나중에 다시 시도해 주세요." : "The file could not be read. Try again later."
+        case .unsupportedCodec:
+            return useKorean ? "이 Mac에서 하드웨어 디코딩할 수 없는 코덱입니다." : "This codec is not supported for hardware decoding on this Mac."
         }
     }
 }
