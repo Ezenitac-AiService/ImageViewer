@@ -158,6 +158,7 @@ struct PlaceOpeningTests {
 
                 // After 1 s: waiting text + VoiceOver announcement.
                 await vc.advance(by: .milliseconds(150))
+                #expect(await waitUntil { model.archiveOpeningNotice != nil })
                 let notice = try #require(model.archiveOpeningNotice)
                 #expect(notice.contains(f.b.lastPathComponent))
                 #expect(announcements == [notice])
