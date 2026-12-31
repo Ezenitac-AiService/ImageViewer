@@ -91,13 +91,15 @@ struct WebMPerfTests {
             if rss > peakRSS { peakRSS = rss }
         }
         let endRSS = currentResidentMemoryBytes()
+        // Shared test-runner processes may hold RSS from preceding suites, so measure WebM's own delta.
+        let peakDeltaRSS = max(0, peakRSS - baselineRSS)
         let netGrowth = max(0, endRSS - baselineRSS)
         let peakLimitBytes = Int64(PerfBudget.scaled(536_870_912)) // 512 MB
         let growthLimitBytes = Int64(PerfBudget.scaled(67_108_864)) // 64 MB
         let bytesPerMB = 1_048_576.0
-        PerfBudget.report("WebM 50-item peak RSS", Double(peakRSS) / bytesPerMB, limit: Double(peakLimitBytes) / bytesPerMB, unit: "MB")
+        PerfBudget.report("WebM 50-item peak RSS delta", Double(peakDeltaRSS) / bytesPerMB, limit: Double(peakLimitBytes) / bytesPerMB, unit: "MB")
         PerfBudget.report("WebM 50-item net RSS growth", Double(netGrowth) / bytesPerMB, limit: Double(growthLimitBytes) / bytesPerMB, unit: "MB")
-        #expect(peakRSS <= peakLimitBytes)
+        #expect(peakDeltaRSS <= peakLimitBytes)
         #expect(netGrowth <= growthLimitBytes)
     }
 }
