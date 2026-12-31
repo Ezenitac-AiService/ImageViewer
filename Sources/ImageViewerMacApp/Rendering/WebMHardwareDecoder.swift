@@ -4,6 +4,7 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import ImageViewerCore
+import os
 import VideoToolbox
 
 extension WebMHardwareCapability {
@@ -62,6 +63,10 @@ public enum WebMHardwareDecoder {
             throw ViewerError.unsupportedCodec
         }
 
+        guard width > 0, width <= WebMParserLimits.maxWidth,
+              height > 0, height <= WebMParserLimits.maxHeight else {
+            throw ViewerError.pixelLimitExceeded
+        }
         let extensions: [CFString: Any] = [
             kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: [atomKey: atomData] as CFDictionary,
         ]
@@ -168,8 +173,20 @@ public enum WebMHardwareDecoder {
         }
 
         final class PixelBox: @unchecked Sendable {
-            var buffer: CVPixelBuffer?
-            var status: OSStatus = noErr
+            private let lock = NSLock()
+            private var buffer: CVPixelBuffer?
+            private var status: OSStatus = noErr
+
+            func store(status: OSStatus, buffer: CVPixelBuffer?) {
+                lock.withLock {
+                    self.status = status
+                    self.buffer = buffer
+                }
+            }
+
+            func load() -> (buffer: CVPixelBuffer?, status: OSStatus) {
+                lock.withLock { (buffer, status) }
+            }
         }
         let box = PixelBox()
         let decodeStatus = VTDecompressionSessionDecodeFrame(
@@ -178,11 +195,11 @@ public enum WebMHardwareDecoder {
             flags: [],
             infoFlagsOut: nil
         ) { status, _, imageBuffer, _, _ in
-            box.status = status
-            box.buffer = imageBuffer
+            box.store(status: status, buffer: imageBuffer)
         }
         VTDecompressionSessionWaitForAsynchronousFrames(session)
-        guard decodeStatus == noErr, box.status == noErr, let pixelBuffer = box.buffer else {
+        let outcome = box.load()
+        guard decodeStatus == noErr, outcome.status == noErr, let pixelBuffer = outcome.buffer else {
             throw ViewerError.decodeFailed
         }
         return pixelBuffer
@@ -227,9 +244,7 @@ public enum WebMHardwareDecoder {
         let outW = max(1, Int((aspect.width * scale).rounded()))
         let outH = max(1, Int((aspect.height * scale).rounded()))
 
-        let colorSpace = metadata.colorInfo.isHDR
-            ? (CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB())
-            : (CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpace(name: CGColorSpace.sRGB)!)
+        let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpace(name: CGColorSpace.sRGB)!
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         let sx = CGFloat(outW) / max(1, ciImage.extent.width)
         let sy = CGFloat(outH) / max(1, ciImage.extent.height)

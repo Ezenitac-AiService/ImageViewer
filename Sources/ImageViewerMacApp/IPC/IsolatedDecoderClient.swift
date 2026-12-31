@@ -2026,7 +2026,7 @@ extension LiveNSXPCTransport {
                     continuation.resume(throwing: err)
                     return
                 }
-                guard let data else {
+                guard let data, data.count <= WebMParserLimits.maxClusterBufferBytes + 1_048_576 else {
                     continuation.resume(throwing: ViewerError.decodeFailed)
                     return
                 }
@@ -2109,28 +2109,39 @@ extension IsolatedDecoderClient {
         seconds: Int,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
+        let guardBox = ReplyGuard()
+        return try await withCheckedThrowingContinuation { continuation in
+            let timerTask = Task.detached {
                 do {
-                    return try await operation()
+                    try await Task.sleep(for: .seconds(seconds))
+                    if guardBox.tryFinish() {
+                        continuation.resume(throwing: ViewerError.fileReadFailed)
+                    }
+                } catch {
+                    // Cancelled when operation finishes first.
+                }
+            }
+            Task.detached {
+                defer { timerTask.cancel() }
+                do {
+                    let value = try await operation()
+                    if guardBox.tryFinish() {
+                        continuation.resume(returning: value)
+                    }
                 } catch let viewerError as ViewerError {
+                    guard guardBox.tryFinish() else { return }
                     switch viewerError {
                     case .helperCrashed, .helperTimedOut, .helperUnavailable:
-                        throw ViewerError.fileReadFailed
+                        continuation.resume(throwing: ViewerError.fileReadFailed)
                     default:
-                        throw viewerError
+                        continuation.resume(throwing: viewerError)
+                    }
+                } catch {
+                    if guardBox.tryFinish() {
+                        continuation.resume(throwing: ViewerError.fileReadFailed)
                     }
                 }
             }
-            group.addTask {
-                try await Task.sleep(for: .seconds(seconds))
-                throw ViewerError.fileReadFailed
-            }
-            guard let result = try await group.next() else {
-                throw ViewerError.fileReadFailed
-            }
-            group.cancelAll()
-            return result
         }
     }
 }

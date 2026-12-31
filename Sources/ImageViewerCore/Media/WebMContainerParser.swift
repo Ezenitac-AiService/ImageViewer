@@ -101,6 +101,7 @@ public enum WebMContainerParser {
     private static let idBlockAddID: UInt32 = 0xEE
     private static let idBlockAdditional: UInt32 = 0xA5
     private static let idBlockDuration: UInt32 = 0x9B
+    private static let idReferenceBlock: UInt32 = 0xFB
 
     private static let unknownSizeSentinel = UInt64.max
 
@@ -298,11 +299,11 @@ public enum WebMContainerParser {
         while pos < segmentEnd {
             let elem = try readElementHeader(reader: reader, at: pos, end: segmentEnd, counter: counter)
             if elem.id == idCluster {
+                guard elem.size != unknownSizeSentinel else {
+                    throw ViewerError.decodeFailed
+                }
                 if firstClusterOffset == nil {
                     firstClusterOffset = pos
-                }
-                if elem.size == unknownSizeSentinel {
-                    break
                 }
                 pos = elem.dataEnd
                 continue
@@ -614,7 +615,10 @@ public enum WebMContainerParser {
                     clusterTimestamp: clusterTimestamp,
                     timecodeScale: timecodeScaleNanoseconds,
                     isSimpleBlock: true,
+                    hasReferenceBlock: false,
+                    alphaMode: false,
                     alphaPayload: nil,
+                    blockAddID: 1,
                     durationNs: nil,
                     maxFrameBytes: clampedFrame
                 )
@@ -630,11 +634,14 @@ public enum WebMContainerParser {
                 var alphaBytes: Data?
                 var blockAddID: UInt64 = 1
                 var blockDur: UInt64?
+                var hasReferenceBlock = false
                 try walkChildren(reader: mem, start: s, end: s + sz, depth: d + 1, counter: counter) { gid, gs, gsz, gd in
                     guard gd <= WebMParserLimits.maxNestingDepth else { throw ViewerError.decodeFailed }
                     switch gid {
                     case idBlock:
                         blockBytes = try mem.read(at: gs, count: Int(gsz))
+                    case idReferenceBlock:
+                        hasReferenceBlock = true
                     case idBlockDuration:
                         let ticks = try readUnsignedInt(mem.read(at: gs, count: Int(gsz)))
                         let (ns, ov) = ticks.multipliedReportingOverflow(by: timecodeScaleNanoseconds)
@@ -665,16 +672,16 @@ public enum WebMContainerParser {
                     }
                 }
                 guard let blockBytes else { return }
-                if alphaMode && (blockAddID != 1 || alphaBytes == nil) {
-                    throw ViewerError.decodeFailed
-                }
                 let extracted = try parseBlock(
                     blockBytes,
                     videoTrackNumber: videoTrackNumber,
                     clusterTimestamp: clusterTimestamp,
                     timecodeScale: timecodeScaleNanoseconds,
                     isSimpleBlock: false,
-                    alphaPayload: alphaMode ? alphaBytes : nil,
+                    hasReferenceBlock: hasReferenceBlock,
+                    alphaMode: alphaMode,
+                    alphaPayload: alphaBytes,
+                    blockAddID: blockAddID,
                     durationNs: blockDur,
                     maxFrameBytes: clampedFrame
                 )
@@ -717,7 +724,10 @@ public enum WebMContainerParser {
         clusterTimestamp: UInt64,
         timecodeScale: UInt64,
         isSimpleBlock: Bool,
+        hasReferenceBlock: Bool,
+        alphaMode: Bool,
         alphaPayload: Data?,
+        blockAddID: UInt64,
         durationNs: UInt64?,
         maxFrameBytes: Int
     ) throws -> [WebMVideoFramePacket] {
@@ -725,12 +735,21 @@ public enum WebMContainerParser {
         guard !bytes.isEmpty else { throw ViewerError.decodeFailed }
         let (trackNum, trackLen) = try readVintValue(bytes, at: 0)
         guard trackNum == videoTrackNumber else { return [] }
+        let resolvedAlpha: Data?
+        if alphaMode && !isSimpleBlock {
+            guard blockAddID == 1, let alphaPayload, !alphaPayload.isEmpty else {
+                throw ViewerError.decodeFailed
+            }
+            resolvedAlpha = alphaPayload
+        } else {
+            resolvedAlpha = nil
+        }
         let headerEnd = trackLen + 3
         guard headerEnd <= bytes.count else { throw ViewerError.decodeFailed }
         let relRaw = (UInt16(bytes[trackLen]) << 8) | UInt16(bytes[trackLen + 1])
         let relTimestamp = Int16(bitPattern: relRaw)
         let flags = bytes[trackLen + 2]
-        let isKeyframe = isSimpleBlock ? ((flags & 0x80) != 0) : true
+        let isKeyframe = isSimpleBlock ? ((flags & 0x80) != 0) : !hasReferenceBlock
         let lacing = (flags >> 1) & 0x03
 
         // Checked signed-offset timestamp math (CWE-190).
@@ -751,7 +770,7 @@ public enum WebMContainerParser {
                 durationNanoseconds: durationNs,
                 isKeyframe: isKeyframe,
                 payload: payload,
-                alphaPayload: alphaPayload
+                alphaPayload: resolvedAlpha
             )]
         }
 
@@ -775,6 +794,7 @@ public enum WebMContainerParser {
                     size += Int(b)
                     guard size <= maxFrameBytes else { throw ViewerError.decodeFailed }
                 }
+                guard size >= 1, sum <= bytes.count - p - size else { throw ViewerError.decodeFailed }
                 sizes.append(size)
                 sum += size
             }
@@ -792,7 +812,9 @@ public enum WebMContainerParser {
             // EBML lacing
             let (first, firstLen) = try readVintValue(bytes, at: p)
             p += firstLen
-            guard first <= UInt64(maxFrameBytes) else { throw ViewerError.decodeFailed }
+            guard first >= 1, first <= UInt64(maxFrameBytes), Int(first) <= bytes.count - p else {
+                throw ViewerError.decodeFailed
+            }
             var current = Int64(first)
             var sum = Int(first)
             sizes.append(Int(first))
@@ -801,7 +823,9 @@ public enum WebMContainerParser {
                 p += dLen
                 let bias = Int64((UInt64(1) << (7 * dLen - 1)) - 1)
                 current += Int64(rawDelta) - bias
-                guard current >= 1, current <= Int64(maxFrameBytes) else { throw ViewerError.decodeFailed }
+                guard current >= 1, current <= Int64(maxFrameBytes), sum <= bytes.count - p - Int(current) else {
+                    throw ViewerError.decodeFailed
+                }
                 sizes.append(Int(current))
                 sum += Int(current)
             }
@@ -821,7 +845,7 @@ public enum WebMContainerParser {
                 durationNanoseconds: durationNs,
                 isKeyframe: idx == 0 ? isKeyframe : false,
                 payload: payload,
-                alphaPayload: idx == 0 ? alphaPayload : nil
+                alphaPayload: idx == 0 ? resolvedAlpha : nil
             ))
         }
         return result

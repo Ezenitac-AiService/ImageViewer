@@ -244,42 +244,51 @@ public struct WebMClusterPackets: Codable, Equatable, Sendable {
     }
 
     public static func decodeBinary(_ data: Data) throws -> WebMClusterPackets {
-        let bytes = [UInt8](data)
-        var cursor = 0
-        guard bytes.count >= 26,
-              Array(bytes[0..<4]) == Self.magic else {
+        let maxTotal = WebMParserLimits.maxClusterBufferBytes + 1_048_576
+        guard data.count >= 26, data.count <= maxTotal else {
             throw ViewerError.decodeFailed
         }
-        cursor = 4
-        let clusterOffset = try readUInt64(bytes, cursor: &cursor)
-        let hasNext = try readUInt8(bytes, cursor: &cursor) != 0
-        let nextRaw = try readUInt64(bytes, cursor: &cursor)
-        let isEOF = try readUInt8(bytes, cursor: &cursor) != 0
-        let count = Int(try readUInt32(bytes, cursor: &cursor))
+        let base = data.startIndex
+        var cursor = base
+        let end = data.endIndex
+        guard data[base] == Self.magic[0],
+              data[data.index(base, offsetBy: 1)] == Self.magic[1],
+              data[data.index(base, offsetBy: 2)] == Self.magic[2],
+              data[data.index(base, offsetBy: 3)] == Self.magic[3] else {
+            throw ViewerError.decodeFailed
+        }
+        cursor = data.index(base, offsetBy: 4)
+        let clusterOffset = try readUInt64(data, cursor: &cursor, end: end)
+        let hasNext = try readUInt8(data, cursor: &cursor, end: end) != 0
+        let nextRaw = try readUInt64(data, cursor: &cursor, end: end)
+        let isEOF = try readUInt8(data, cursor: &cursor, end: end) != 0
+        let count = Int(try readUInt32(data, cursor: &cursor, end: end))
         guard count >= 0, count <= WebMParserLimits.maxElementsPerCall else {
             throw ViewerError.decodeFailed
         }
         var packets: [WebMVideoFramePacket] = []
         packets.reserveCapacity(min(count, 256))
         for _ in 0..<count {
-            let pts = try readUInt64(bytes, cursor: &cursor)
-            let hasDur = try readUInt8(bytes, cursor: &cursor) != 0
-            let durRaw = try readUInt64(bytes, cursor: &cursor)
-            let isKey = try readUInt8(bytes, cursor: &cursor) != 0
-            let payloadLen = Int(try readUInt32(bytes, cursor: &cursor))
+            let pts = try readUInt64(data, cursor: &cursor, end: end)
+            let hasDur = try readUInt8(data, cursor: &cursor, end: end) != 0
+            let durRaw = try readUInt64(data, cursor: &cursor, end: end)
+            let isKey = try readUInt8(data, cursor: &cursor, end: end) != 0
+            let payloadLen = Int(try readUInt32(data, cursor: &cursor, end: end))
             guard payloadLen >= 1, payloadLen <= WebMParserLimits.maxFrameBytes,
-                  cursor <= bytes.count, payloadLen <= bytes.count - cursor else {
+                  data.distance(from: cursor, to: end) >= payloadLen else {
                 throw ViewerError.decodeFailed
             }
-            let payload = Data(bytes[cursor..<(cursor + payloadLen)])
-            cursor += payloadLen
-            let alphaLen = Int(try readUInt32(bytes, cursor: &cursor))
+            let payloadEnd = data.index(cursor, offsetBy: payloadLen)
+            let payload = Data(data[cursor..<payloadEnd])
+            cursor = payloadEnd
+            let alphaLen = Int(try readUInt32(data, cursor: &cursor, end: end))
             guard alphaLen >= 0, alphaLen <= WebMParserLimits.maxFrameBytes,
-                  cursor <= bytes.count, alphaLen <= bytes.count - cursor else {
+                  data.distance(from: cursor, to: end) >= alphaLen else {
                 throw ViewerError.decodeFailed
             }
-            let alpha: Data? = alphaLen > 0 ? Data(bytes[cursor..<(cursor + alphaLen)]) : nil
-            cursor += alphaLen
+            let alphaEnd = data.index(cursor, offsetBy: alphaLen)
+            let alpha: Data? = alphaLen > 0 ? Data(data[cursor..<alphaEnd]) : nil
+            cursor = alphaEnd
             packets.append(WebMVideoFramePacket(
                 presentationTimeNanoseconds: pts,
                 durationNanoseconds: hasDur ? durRaw : nil,
@@ -288,7 +297,7 @@ public struct WebMClusterPackets: Codable, Equatable, Sendable {
                 alphaPayload: alpha
             ))
         }
-        guard cursor == bytes.count else {
+        guard cursor == end else {
             throw ViewerError.decodeFailed
         }
         return WebMClusterPackets(
@@ -309,30 +318,30 @@ public struct WebMClusterPackets: Codable, Equatable, Sendable {
         withUnsafeBytes(of: &be) { data.append(contentsOf: $0) }
     }
 
-    private static func readUInt8(_ bytes: [UInt8], cursor: inout Int) throws -> UInt8 {
-        guard cursor < bytes.count else { throw ViewerError.decodeFailed }
-        let v = bytes[cursor]
-        cursor += 1
+    private static func readUInt8(_ data: Data, cursor: inout Data.Index, end: Data.Index) throws -> UInt8 {
+        guard cursor < end else { throw ViewerError.decodeFailed }
+        let v = data[cursor]
+        cursor = data.index(after: cursor)
         return v
     }
 
-    private static func readUInt32(_ bytes: [UInt8], cursor: inout Int) throws -> UInt32 {
-        guard cursor <= bytes.count, bytes.count - cursor >= 4 else { throw ViewerError.decodeFailed }
-        let v = (UInt32(bytes[cursor]) << 24)
-            | (UInt32(bytes[cursor + 1]) << 16)
-            | (UInt32(bytes[cursor + 2]) << 8)
-            | UInt32(bytes[cursor + 3])
-        cursor += 4
-        return v
+    private static func readUInt32(_ data: Data, cursor: inout Data.Index, end: Data.Index) throws -> UInt32 {
+        guard data.distance(from: cursor, to: end) >= 4 else { throw ViewerError.decodeFailed }
+        let b0 = UInt32(data[cursor])
+        let b1 = UInt32(data[data.index(cursor, offsetBy: 1)])
+        let b2 = UInt32(data[data.index(cursor, offsetBy: 2)])
+        let b3 = UInt32(data[data.index(cursor, offsetBy: 3)])
+        cursor = data.index(cursor, offsetBy: 4)
+        return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
     }
 
-    private static func readUInt64(_ bytes: [UInt8], cursor: inout Int) throws -> UInt64 {
-        guard cursor <= bytes.count, bytes.count - cursor >= 8 else { throw ViewerError.decodeFailed }
+    private static func readUInt64(_ data: Data, cursor: inout Data.Index, end: Data.Index) throws -> UInt64 {
+        guard data.distance(from: cursor, to: end) >= 8 else { throw ViewerError.decodeFailed }
         var v: UInt64 = 0
         for i in 0..<8 {
-            v = (v << 8) | UInt64(bytes[cursor + i])
+            v = (v << 8) | UInt64(data[data.index(cursor, offsetBy: i)])
         }
-        cursor += 8
+        cursor = data.index(cursor, offsetBy: 8)
         return v
     }
 }
