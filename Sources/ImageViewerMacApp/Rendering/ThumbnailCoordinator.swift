@@ -449,10 +449,9 @@ public final class ThumbnailCoordinator: ObservableObject {
         let maxPixelSize = key.maxPixelSize
         let cgImage: CGImage? = await VideoReadingGate.shared.run { () async -> CGImage? in
             do {
-                let handle = try await Task.detached(priority: .utility) {
-                    try OrdinaryFile.open(url)
-                }.value
-                defer { try? handle.close() }
+                let opened = try await decoderClient.openWebMInput(url: url)
+                defer { opened.release() }
+                let handle = opened.fileHandle
                 let metadata = try await decoderClient.inspectWebM(fileHandle: handle, generationID: generationID)
                 guard !Task.isCancelled else { return nil }
                 let capability = WebMHardwareCapability.current()

@@ -4,9 +4,107 @@ import Foundation
 import ImageViewerCore
 import VideoToolbox
 
+/// Result box carrying decoded `CVPixelBuffer` handles from the background decode actor back to `@MainActor`.
+private final class DecodedPixelPair: @unchecked Sendable {
+    let colorBuffer: CVPixelBuffer
+    let alphaBuffer: CVPixelBuffer?
+
+    init(colorBuffer: CVPixelBuffer, alphaBuffer: CVPixelBuffer?) {
+        self.colorBuffer = colorBuffer
+        self.alphaBuffer = alphaBuffer
+    }
+}
+
+/// Serial background worker owning hardware `VTDecompressionSession` handles so frame decoding
+/// and `VTDecompressionSessionWaitForAsynchronousFrames` never block `@MainActor` (`022`, `FR-015`, `SC-002`).
+private actor WebMFrameDecodeWorker {
+    private var colorFormatDesc: CMVideoFormatDescription?
+    private var colorSession: VTDecompressionSession?
+    private var alphaFormatDesc: CMVideoFormatDescription?
+    private var alphaSession: VTDecompressionSession?
+    private var alphaMode: Bool = false
+
+    func configure(metadata: WebMContainerMetadata) throws {
+        invalidate()
+        let colorDesc = try WebMHardwareDecoder.makeFormatDescription(
+            codec: metadata.codec,
+            width: metadata.pixelWidth,
+            height: metadata.pixelHeight,
+            codecPrivate: metadata.codecPrivate,
+            colorInfo: metadata.colorInfo
+        )
+        let colorSess = try WebMHardwareDecoder.makeHardwareSession(formatDescription: colorDesc)
+        var alphaDesc: CMVideoFormatDescription?
+        var alphaSess: VTDecompressionSession?
+        if metadata.alphaMode {
+            do {
+                let desc = try WebMHardwareDecoder.makeFormatDescription(
+                    codec: metadata.codec,
+                    width: metadata.pixelWidth,
+                    height: metadata.pixelHeight,
+                    codecPrivate: metadata.codecPrivate,
+                    colorInfo: metadata.colorInfo
+                )
+                let sess = try WebMHardwareDecoder.makeHardwareSession(formatDescription: desc)
+                alphaDesc = desc
+                alphaSess = sess
+            } catch {
+                VTDecompressionSessionInvalidate(colorSess)
+                throw error
+            }
+        }
+        colorFormatDesc = colorDesc
+        colorSession = colorSess
+        alphaFormatDesc = alphaDesc
+        alphaSession = alphaSess
+        alphaMode = metadata.alphaMode
+    }
+
+    func decode(packet: WebMVideoFramePacket) throws -> DecodedPixelPair {
+        guard let colorFormatDesc, let colorSession else {
+            throw ViewerError.decodeFailed
+        }
+        let colorBuf = try WebMHardwareDecoder.decodeFrame(
+            packet: packet.payload,
+            formatDescription: colorFormatDesc,
+            session: colorSession,
+            presentationTimeNanoseconds: packet.presentationTimeNanoseconds
+        )
+        var alphaBuf: CVPixelBuffer?
+        if alphaMode {
+            guard let alphaPayload = packet.alphaPayload,
+                  let alphaFormatDesc,
+                  let alphaSession else {
+                throw ViewerError.decodeFailed
+            }
+            alphaBuf = try WebMHardwareDecoder.decodeFrame(
+                packet: alphaPayload,
+                formatDescription: alphaFormatDesc,
+                session: alphaSession,
+                presentationTimeNanoseconds: packet.presentationTimeNanoseconds
+            )
+        }
+        return DecodedPixelPair(colorBuffer: colorBuf, alphaBuffer: alphaBuf)
+    }
+
+    func invalidate() {
+        if let colorSession {
+            VTDecompressionSessionInvalidate(colorSession)
+        }
+        if let alphaSession {
+            VTDecompressionSessionInvalidate(alphaSession)
+        }
+        colorSession = nil
+        alphaSession = nil
+        colorFormatDesc = nil
+        alphaFormatDesc = nil
+        alphaMode = false
+    }
+}
+
 /// `@MainActor` controller managing hardware-only `.webm` playback, bounded cluster prefetch,
-/// optional `AlphaMode = 1` dual-session decoding, seeking, tab hide/show intent preservation,
-/// and deterministic teardown (`022`, `FR-002`–`FR-011`, `C2`, `C3`).
+/// optional `AlphaMode = 1` dual-session decoding off the main actor, seeking, tab hide/show
+/// intent preservation, and deterministic teardown (`022`, `FR-002`–`FR-011`, `C2`, `C3`).
 @MainActor
 public final class WebMPlayerController: ObservableObject {
     @Published public private(set) var state = WebMPlaybackSessionState()
@@ -18,14 +116,11 @@ public final class WebMPlayerController: ObservableObject {
 
     private let decoderClient: IsolatedDecoderClient
     private let capabilityProvider: @Sendable () -> WebMHardwareCapability
+    private let decodeWorker = WebMFrameDecodeWorker()
     public var onFailureAnnouncement: (@MainActor (String) -> Void)?
 
     private var activeURL: URL?
-    private var fileHandle: FileHandle?
-    private var colorFormatDesc: CMVideoFormatDescription?
-    private var colorSession: VTDecompressionSession?
-    private var alphaFormatDesc: CMVideoFormatDescription?
-    private var alphaSession: VTDecompressionSession?
+    private var openedInput: IsolatedDecoderClient.OpenedWebMInput?
 
     private var currentClusterOffset: UInt64?
     private var nextClusterOffset: UInt64?
@@ -75,18 +170,18 @@ public final class WebMPlayerController: ObservableObject {
 
         activeTask = Task { [weak self] in
             guard let self else { return }
+            var inspectedCodecID: String?
             do {
-                let handle = try await Task.detached(priority: .userInitiated) {
-                    try OrdinaryFile.open(url)
-                }.value
+                let opened = try await self.decoderClient.openWebMInput(url: url)
                 guard self.state.generationID == genID, !Task.isCancelled else {
-                    try? handle.close()
+                    opened.release()
                     return
                 }
-                self.fileHandle = handle
+                self.openedInput = opened
 
-                let meta = try await self.decoderClient.inspectWebM(fileHandle: handle, generationID: genID)
+                let meta = try await self.decoderClient.inspectWebM(fileHandle: opened.fileHandle, generationID: genID)
                 guard self.state.generationID == genID, !Task.isCancelled else { return }
+                inspectedCodecID = meta.codec.codecID
 
                 let capability = self.capabilityProvider()
                 guard capability.supportsHardwareDecode(for: meta.codec) else {
@@ -94,34 +189,13 @@ public final class WebMPlayerController: ObservableObject {
                     return
                 }
 
-                let colorDesc = try WebMHardwareDecoder.makeFormatDescription(
-                    codec: meta.codec,
-                    width: meta.pixelWidth,
-                    height: meta.pixelHeight,
-                    codecPrivate: meta.codecPrivate,
-                    colorInfo: meta.colorInfo
-                )
-                let colorSess = try WebMHardwareDecoder.makeHardwareSession(formatDescription: colorDesc)
-                var alphaDesc: CMVideoFormatDescription?
-                var alphaSess: VTDecompressionSession?
-                if meta.alphaMode {
-                    alphaDesc = try WebMHardwareDecoder.makeFormatDescription(
-                        codec: meta.codec,
-                        width: meta.pixelWidth,
-                        height: meta.pixelHeight,
-                        codecPrivate: meta.codecPrivate,
-                        colorInfo: meta.colorInfo
-                    )
-                    if let alphaDesc {
-                        alphaSess = try WebMHardwareDecoder.makeHardwareSession(formatDescription: alphaDesc)
-                    }
+                try await self.decodeWorker.configure(metadata: meta)
+                guard self.state.generationID == genID, !Task.isCancelled else {
+                    await self.decodeWorker.invalidate()
+                    return
                 }
 
                 self.metadata = meta
-                self.colorFormatDesc = colorDesc
-                self.colorSession = colorSess
-                self.alphaFormatDesc = alphaDesc
-                self.alphaSession = alphaSess
                 self.currentClusterOffset = meta.firstClusterOffset
                 self.nextClusterOffset = meta.firstClusterOffset
                 self.packetQueue.removeAll()
@@ -143,7 +217,7 @@ public final class WebMPlayerController: ObservableObject {
                 }
                 self.packetQueue.removeFirst()
 
-                guard self.decodeAndPresent(packet: firstPacket, locale: locale, generationID: genID) else {
+                guard await self.decodeAndPresent(packet: firstPacket, locale: locale, generationID: genID) else {
                     return
                 }
 
@@ -159,7 +233,7 @@ public final class WebMPlayerController: ObservableObject {
                 }
             } catch let error as ViewerError {
                 guard self.state.generationID == genID, !Task.isCancelled else { return }
-                self.fail(Self.mapFailure(error), locale: locale, generationID: genID)
+                self.fail(Self.mapFailure(error, codecID: inspectedCodecID), locale: locale, generationID: genID)
             } catch {
                 guard self.state.generationID == genID, !Task.isCancelled else { return }
                 self.fail(.invalidContainer, locale: locale, generationID: genID)
@@ -258,22 +332,8 @@ public final class WebMPlayerController: ObservableObject {
         playbackTask?.cancel()
         playbackTask = nil
         loadCompletion = nil
+        releasePlaybackResources()
 
-        if let colorSession {
-            VTDecompressionSessionInvalidate(colorSession)
-        }
-        if let alphaSession {
-            VTDecompressionSessionInvalidate(alphaSession)
-        }
-        colorSession = nil
-        alphaSession = nil
-        colorFormatDesc = nil
-        alphaFormatDesc = nil
-
-        if let fileHandle {
-            try? fileHandle.close()
-        }
-        fileHandle = nil
         activeURL = nil
         metadata = nil
         packetQueue.removeAll()
@@ -285,6 +345,13 @@ public final class WebMPlayerController: ObservableObject {
         currentAlphaBuffer = nil
         lastFailureMessage = nil
         state = WebMPlaybackSessionState(phase: .idle, generationID: nextGen)
+    }
+
+    private func releasePlaybackResources() {
+        let worker = decodeWorker
+        Task { await worker.invalidate() }
+        openedInput?.release()
+        openedInput = nil
     }
 
     private func restartFromBeginning(metadata: WebMContainerMetadata, locale: AppLocale) {
@@ -315,7 +382,7 @@ public final class WebMPlayerController: ObservableObject {
                 if let idx = self.packetQueue.firstIndex(of: keyPacket) {
                     self.packetQueue.removeFirst(idx + 1)
                 }
-                guard self.decodeAndPresent(packet: keyPacket, locale: locale, generationID: genID) else {
+                guard await self.decodeAndPresent(packet: keyPacket, locale: locale, generationID: genID) else {
                     return
                 }
                 if resumePlay {
@@ -326,7 +393,7 @@ public final class WebMPlayerController: ObservableObject {
                 }
             } catch let error as ViewerError {
                 guard self.state.generationID == genID, !Task.isCancelled else { return }
-                self.fail(Self.mapFailure(error), locale: locale, generationID: genID)
+                self.fail(Self.mapFailure(error, codecID: self.metadata?.codec.codecID), locale: locale, generationID: genID)
             } catch {
                 guard self.state.generationID == genID, !Task.isCancelled else { return }
                 self.fail(.invalidContainer, locale: locale, generationID: genID)
@@ -344,6 +411,7 @@ public final class WebMPlayerController: ObservableObject {
                         if self.state.loopsAtEnd, let metadata = self.metadata {
                             self.restartFromBeginning(metadata: metadata, locale: locale)
                         } else {
+                            self.state.wantsPlay = false
                             self.state.phase = .ended
                         }
                         return
@@ -355,13 +423,14 @@ public final class WebMPlayerController: ObservableObject {
                             if self.state.loopsAtEnd, let metadata = self.metadata {
                                 self.restartFromBeginning(metadata: metadata, locale: locale)
                             } else {
+                                self.state.wantsPlay = false
                                 self.state.phase = .ended
                             }
                             return
                         }
                     } catch let error as ViewerError {
                         guard self.state.generationID == generationID, !Task.isCancelled else { return }
-                        self.fail(Self.mapFailure(error), locale: locale, generationID: generationID)
+                        self.fail(Self.mapFailure(error, codecID: self.metadata?.codec.codecID), locale: locale, generationID: generationID)
                         return
                     } catch {
                         guard self.state.generationID == generationID, !Task.isCancelled else { return }
@@ -372,7 +441,7 @@ public final class WebMPlayerController: ObservableObject {
 
                 let packet = self.packetQueue.removeFirst()
                 let sleepNs = packet.durationNanoseconds ?? 33_333_333
-                guard self.decodeAndPresent(packet: packet, locale: locale, generationID: generationID) else {
+                guard await self.decodeAndPresent(packet: packet, locale: locale, generationID: generationID) else {
                     return
                 }
                 let clampedSleepNs = min(max(sleepNs, 8_000_000), 250_000_000)
@@ -382,12 +451,12 @@ public final class WebMPlayerController: ObservableObject {
     }
 
     private func fetchNextCluster(generationID: UInt64) async throws -> Bool {
-        guard let metadata, let handle = fileHandle, let offset = nextClusterOffset else {
+        guard let metadata, let openedInput, let offset = nextClusterOffset else {
             isEndOfStream = true
             return false
         }
         let result = try await decoderClient.readWebMClusterPackets(
-            fileHandle: handle,
+            fileHandle: openedInput.fileHandle,
             clusterOffset: offset,
             videoTrackNumber: metadata.videoTrackNumber,
             alphaMode: metadata.alphaMode,
@@ -406,45 +475,23 @@ public final class WebMPlayerController: ObservableObject {
         packet: WebMVideoFramePacket,
         locale: AppLocale,
         generationID: UInt64
-    ) -> Bool {
-        guard let metadata, let colorFormatDesc, let colorSession else {
-            fail(.decodeFailed, locale: locale, generationID: generationID)
-            return false
-        }
+    ) async -> Bool {
         // Fail closed on backward mid-stream timestamps (`022`, `FR-009`).
         if let lastPTS = lastPresentedPTSNs, packet.presentationTimeNanoseconds < lastPTS {
             fail(.invalidContainer, locale: locale, generationID: generationID)
             return false
         }
         do {
-            let colorBuf = try WebMHardwareDecoder.decodeFrame(
-                packet: packet.payload,
-                formatDescription: colorFormatDesc,
-                session: colorSession,
-                presentationTimeNanoseconds: packet.presentationTimeNanoseconds
-            )
-            var alphaBuf: CVPixelBuffer?
-            if metadata.alphaMode {
-                guard let alphaPayload = packet.alphaPayload,
-                      let alphaFormatDesc,
-                      let alphaSession else {
-                    fail(.decodeFailed, locale: locale, generationID: generationID)
-                    return false
-                }
-                alphaBuf = try WebMHardwareDecoder.decodeFrame(
-                    packet: alphaPayload,
-                    formatDescription: alphaFormatDesc,
-                    session: alphaSession,
-                    presentationTimeNanoseconds: packet.presentationTimeNanoseconds
-                )
-            }
+            let pair = try await decodeWorker.decode(packet: packet)
+            guard state.generationID == generationID, !Task.isCancelled else { return false }
             lastPresentedPTSNs = packet.presentationTimeNanoseconds
             state.currentTimeSeconds = Double(packet.presentationTimeNanoseconds) / 1_000_000_000.0
-            currentColorBuffer = colorBuf
-            currentAlphaBuffer = alphaBuf
+            currentColorBuffer = pair.colorBuffer
+            currentAlphaBuffer = pair.alphaBuffer
             frameSequence &+= 1
             return true
         } catch {
+            guard state.generationID == generationID, !Task.isCancelled else { return false }
             fail(.decodeFailed, locale: locale, generationID: generationID)
             return false
         }
@@ -454,8 +501,10 @@ public final class WebMPlayerController: ObservableObject {
         guard state.generationID == generationID else { return }
         playbackTask?.cancel()
         playbackTask = nil
+        releasePlaybackResources()
         let msg = Self.errorMessage(for: failure, locale: locale)
         lastFailureMessage = msg
+        state.wantsPlay = false
         state.phase = .failed(failure)
         currentColorBuffer = nil
         currentAlphaBuffer = nil
@@ -465,9 +514,9 @@ public final class WebMPlayerController: ObservableObject {
         callback?(.failure(failure))
     }
 
-    public static func mapFailure(_ error: ViewerError) -> WebMPlaybackFailure {
+    public static func mapFailure(_ error: ViewerError, codecID: String? = nil) -> WebMPlaybackFailure {
         switch error {
-        case .unsupportedCodec: return .unsupportedCodec("unknown")
+        case .unsupportedCodec: return .unsupportedCodec(codecID ?? "unknown")
         case .spoofedOrScriptablePayload: return .spoofedOrScriptablePayload
         case .symlinkRejected: return .symlinkRejected
         case .fileReadFailed, .helperCrashed, .helperTimedOut, .helperUnavailable: return .fileReadFailed

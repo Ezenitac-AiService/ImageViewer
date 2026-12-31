@@ -75,9 +75,9 @@ struct WebMPlaybackTests {
         let ended = await waitUntil(timeout: .seconds(5)) { controller.state.phase == .ended }
         #expect(ended)
 
-        // Tab hide/show preserves wantsPlay and currentTimeSeconds
+        // Tab hide/show preserves wantsPlay (false after non-looping .ended) and currentTimeSeconds
         let snapshot = controller.deferForHide()
-        #expect(snapshot.wantsPlay == true)
+        #expect(snapshot.wantsPlay == false)
         controller.revealFromHide(at: 0.25, wantsPlay: false, locale: .ko)
         #expect(controller.state.currentTimeSeconds == 0.25)
         #expect(controller.state.wantsPlay == false)
@@ -128,14 +128,11 @@ struct WebMPlaybackTests {
         CVPixelBufferLockBaseAddress(alphaBuf, [])
         if let cb = CVPixelBufferGetBaseAddress(colorBuf)?.assumingMemoryBound(to: UInt8.self),
            let ab = CVPixelBufferGetBaseAddress(alphaBuf)?.assumingMemoryBound(to: UInt8.self) {
-            let cbpr = CVPixelBufferGetBytesPerRow(colorBuf)
-            let abpr = CVPixelBufferGetBytesPerRow(alphaBuf)
             // Pixel (0,0): pure red, opaque (alpha 255). Pixel (1,0): pure red, transparent (alpha 0).
             cb[0] = 0; cb[1] = 0; cb[2] = 255; cb[3] = 255
             cb[4] = 0; cb[5] = 0; cb[6] = 255; cb[7] = 255
             ab[0] = 255; ab[1] = 255; ab[2] = 255; ab[3] = 255
             ab[4] = 0; ab[5] = 0; ab[6] = 0; ab[7] = 255
-            _ = cbpr; _ = abpr
         }
         CVPixelBufferUnlockBaseAddress(alphaBuf, [])
         CVPixelBufferUnlockBaseAddress(colorBuf, [])

@@ -55,7 +55,15 @@ public final class WebMMetalRenderer {
         constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
         float4 color = colorTex.sample(linearSampler, in.texCoord);
         if (u.clampToSDR != 0u) {
-            color.rgb = clamp(color.rgb, float3(0.0), float3(1.0));
+            // NaN / +Inf safe Reinhard shoulder tone-mapping using Display P3 luminance weights (`029`).
+            float3 safeRGB = select(color.rgb, float3(0.0), isnan(color.rgb));
+            safeRGB = clamp(safeRGB, float3(0.0), float3(65504.0));
+            float luma = dot(safeRGB, float3(0.2289746, 0.6917385, 0.0792869));
+            if (luma > 1.0) {
+                float mapped = luma / (1.0 + luma);
+                safeRGB *= (mapped / luma);
+            }
+            color.rgb = clamp(safeRGB, float3(0.0), float3(1.0));
         }
         float alpha = 1.0;
         if (u.hasAlpha != 0u) {
@@ -111,7 +119,7 @@ public final class WebMMetalRenderer {
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = vertexFunc
         desc.fragmentFunction = fragmentFunc
-        desc.colorAttachments[0].pixelFormat = .bgra8Unorm
+        desc.colorAttachments[0].pixelFormat = .rgba16Float
         desc.colorAttachments[0].isBlendingEnabled = true
         desc.colorAttachments[0].rgbBlendOperation = .add
         desc.colorAttachments[0].alphaBlendOperation = .add
@@ -133,7 +141,7 @@ public final class WebMMetalRenderer {
 
     public func configure(layer: CAMetalLayer) {
         layer.device = device
-        layer.pixelFormat = .bgra8Unorm
+        layer.pixelFormat = .rgba16Float
         layer.framebufferOnly = true
         layer.isOpaque = false
         layer.backgroundColor = NSColor.clear.cgColor
@@ -142,11 +150,7 @@ public final class WebMMetalRenderer {
 
     public func applyDynamicRange(to layer: CAMetalLayer) {
         let allowHDR = isHDRContent && hdrDisplayEnabled && displaySupportsHDR
-        if #available(macOS 26.0, *) {
-            layer.preferredDynamicRange = allowHDR ? .high : .standard
-        } else {
-            layer.wantsExtendedDynamicRangeContent = allowHDR
-        }
+        layer.preferredDynamicRange = allowHDR ? .high : .standard
         layer.colorspace = allowHDR
             ? (CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) ?? CGColorSpace(name: CGColorSpace.displayP3))
             : (CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpace(name: CGColorSpace.sRGB))

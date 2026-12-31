@@ -104,11 +104,7 @@ public final class VideoCanvasNSView: NSView {
     }
 
     private static func applyDynamicRangeRecursively(to layer: CALayer, allowHDR: Bool) {
-        if #available(macOS 26.0, *) {
-            layer.preferredDynamicRange = allowHDR ? .high : .standard
-        } else if let avLayer = layer as? AVPlayerLayer {
-            avLayer.wantsExtendedDynamicRangeContent = allowHDR
-        }
+        layer.preferredDynamicRange = allowHDR ? .high : .standard
         layer.sublayers?.forEach { applyDynamicRangeRecursively(to: $0, allowHDR: allowHDR) }
     }
 

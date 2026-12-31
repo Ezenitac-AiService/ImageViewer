@@ -56,16 +56,16 @@
 
 1. **`023` — Korean Subtitle Handling (reserved)**
    - Evaluate video subtitle display and Korean subtitle encoding/rendering quality
-3. **`024-release-hardening` — Signing, Notarization & Manual Acceptance** (formerly `020-release-hardening`, reconciled in `028` US3)
+2. **`024-release-hardening` — Signing, Notarization & Manual Acceptance** (formerly `020-release-hardening`, reconciled in `028` US3)
    - **Satisfied (`1`)**: Sandboxed `.app` bookmark size check (`017` `T066`/`H1`, `04191d7`, `Mac17,2`, `macOS 27.3.1`, `800 B` bookmark / `settings.json` `2165 B <= 4096 B`)
    - **Gated on external account, hardware, or human check (`8`)**: Developer ID signing & Apple notarization, physical HDR/EDR display brightness verification, real `JXL`/`EXR`/`PSD`/`DDS`/`HDR`/video fixture visual verification, fullscreen pointer return on real mouse movement (`H3`; auto-hide verified), VoiceOver speech checks (`H2`, `H9`, `H10`), real network volume (`H4`), clean-Mac first launch (`H11`), Mac mini View menu across 20 openings (`H12`)
    - **Open (`1`)**: Manual desktop acceptance records for Finder `Reveal`, sandboxed `NSOpenPanel`, and cross-app `Cmd+V`
-4. **`025-perf-harness` — Apple Silicon Benchmark Harness** (formerly `021-perf-harness`, reconciled in `028` US3)
+3. **`025-perf-harness` — Apple Silicon Benchmark Harness** (formerly `021-perf-harness`, reconciled in `028` US3)
    - **Satisfied (`6`, `f13bd89`, `Macmini9,1`, `8 GB`, `macOS 27.3.1`, Swift `6.4.4`, all met at attempt 1)**: 10,000-entry first screen `706 ms` (`<= 1 s`), `openFolder` 10,000 pictures to first shown `746 ms` (`<= 1 s`), filter per keystroke `8.23 ms` (`<= 100 ms`), layout/cache/header/info/new-folder/selection/lookup budgets, all measured main-actor control latencies max `92.9 ms` (`<= 100 ms`), memory growth after `100` silent tries `0 MB` (`<= 10 MB`)
    - **Open (`2`)**: Standing `<= 470 MB` peak-memory automated gate (currently only interactive `footprint` output exists in `limits-check.py memory`), and syncing the remaining `11` timing rows plus interactive part 2 from M1
-5. **`019` follow-up — volumes that stop answering (`027` US1 + `028` US2 complete)**
+4. **`019` follow-up — volumes that stop answering (`027` US1 + `028` US2 complete)**
    - Folder listings and file reads run in the read-only `FileReaderService.xpc`, and file commands (Rename, Move, Copy, Trash, tags, New Folder, Undo) run off the main actor under per-volume locks and `FileCommandExecutor` (`8` standing per volume, `16` global), bounding both to `30 s` (`1 s` waiting notice with VoiceOver announcement, Undo slot cleared on unverified timeout/rollback, `2 s` `⌘Q`/`⌘W` wait with **Keep Waiting** / **Quit Anyway** or **Close Anyway**). Remaining limits: quitting during `AVFoundation` video/thumbnail/length reads, an in-flight OS kernel file call, or external item choices on a silent volume can prevent immediate relaunch until the volume answers.
-6. **Deferred / `Unavailable` Formats**
+5. **Deferred / `Unavailable` Formats**
    - `.7z`, `.rar` extended archives (requires GPLv3/security audit & dependency decision)
    - `.pcx`, `.mkv`, `.avi` non-native formats
    - `iOS` (excluded under Constitution `v4.4.0`)

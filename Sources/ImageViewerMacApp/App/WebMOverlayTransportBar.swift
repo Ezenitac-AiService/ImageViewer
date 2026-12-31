@@ -84,6 +84,9 @@ public struct WebMOverlayTransportBar: View {
                         .onChange(of: isScrubberFocused) { _, focused in
                             onScrubberFocusChanged(focused)
                         }
+                        .onDisappear {
+                            onScrubberFocusChanged(false)
+                        }
                         .accessibilityLabel(text("webm.transport.timeline"))
 
                         Text(ContainerScanCoordinator.durationText(duration))
