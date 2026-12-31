@@ -324,6 +324,7 @@ public final class ThumbnailCoordinator: ObservableObject {
         prefetchTask = Task(priority: .utility) { [weak self] in
             for entry in targets {
                 guard !Task.isCancelled else { return }
+                if entry.mediaKind == .video { continue }
                 let key = ThumbnailCacheKey(entryID: entry.id, maxPixelSize: ThumbnailCacheKey.defaultPixelSize)
                 let alreadyReady = await MainActor.run { self?.states[entry.id] == .ready || self?.states[entry.id] == .failedPlaceholder }
                 if alreadyReady { continue }
@@ -407,6 +408,10 @@ public final class ThumbnailCoordinator: ObservableObject {
     /// (avoiding `macOS 15`-deprecated synchronous `copyCGImage`, `016`, `V1`), checking the file
     /// off the main actor via `PlaceReader` and bounding `AVFoundation` concurrency to `<= 8` (`027` R7, T027).
     private func generateVideoThumbnail(url: URL, entryID: String, generationID: UInt64, key: ThumbnailCacheKey, profile: ThumbnailCacheProfile) async {
+        if url.pathExtension.lowercased() == "webm" {
+            await generateWebMThumbnail(url: url, entryID: entryID, generationID: generationID, key: key, profile: profile)
+            return
+        }
         let checkResult = await VideoReadingGate.checkVideoLeadingBytes(
             url: url,
             placeReader: placeReader,
@@ -424,6 +429,62 @@ public final class ThumbnailCoordinator: ObservableObject {
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = maxSize
             return try? await generator.image(at: .zero).image
+        } ?? nil
+        guard isCurrent(entryID: entryID, generationID: generationID) else { return }
+        guard let cgImage else {
+            states[entryID] = .failedPlaceholder
+            return
+        }
+        let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        let byteEstimate = Int64(max(1, cgImage.bytesPerRow * cgImage.height))
+        store(nsImage, for: key, byteCount: byteEstimate, profile: profile)
+        images[entryID] = nsImage
+        states[entryID] = .ready
+    }
+
+    /// Generates a bounded first-keyframe SDR thumbnail for a `.webm` file via `DecoderService.xpc`
+    /// and hardware-only `VideoToolbox` (`022`, `FR-012`, `C3`). Fails closed with `0` retries.
+    private func generateWebMThumbnail(url: URL, entryID: String, generationID: UInt64, key: ThumbnailCacheKey, profile: ThumbnailCacheProfile) async {
+        let decoderClient = self.client
+        let maxPixelSize = key.maxPixelSize
+        let cgImage: CGImage? = await VideoReadingGate.shared.run { () async -> CGImage? in
+            do {
+                let opened = try await decoderClient.openWebMInput(url: url)
+                defer { opened.release() }
+                let handle = opened.fileHandle
+                let metadata = try await decoderClient.inspectWebM(fileHandle: handle, generationID: generationID)
+                guard !Task.isCancelled else { return nil }
+                let capability = WebMHardwareCapability.current()
+                guard capability.supportsHardwareDecode(for: metadata.codec) else {
+                    return nil
+                }
+                var offset: UInt64? = metadata.firstClusterOffset
+                var keyframe: WebMVideoFramePacket?
+                var clustersChecked = 0
+                while let clusterOffset = offset, clustersChecked < 4, keyframe == nil {
+                    guard !Task.isCancelled else { return nil }
+                    let cluster = try await decoderClient.readWebMClusterPackets(
+                        fileHandle: handle,
+                        clusterOffset: clusterOffset,
+                        videoTrackNumber: metadata.videoTrackNumber,
+                        alphaMode: metadata.alphaMode,
+                        timecodeScaleNanoseconds: metadata.timecodeScaleNanoseconds,
+                        generationID: generationID
+                    )
+                    keyframe = cluster.packets.first(where: \.isKeyframe)
+                    offset = cluster.isEndOfStream ? nil : cluster.nextClusterOffset
+                    clustersChecked += 1
+                }
+                guard let keyframe else { return nil }
+                return try WebMHardwareDecoder.decodeThumbnail(
+                    metadata: metadata,
+                    keyframePacket: keyframe,
+                    maxPixelSize: maxPixelSize,
+                    capability: capability
+                )
+            } catch {
+                return nil
+            }
         } ?? nil
         guard isCurrent(entryID: entryID, generationID: generationID) else { return }
         guard let cgImage else {

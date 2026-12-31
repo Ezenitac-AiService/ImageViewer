@@ -7,6 +7,12 @@
 ## [Unreleased]
 
 ### 추가됨 (Added)
+- **WebM 하드웨어 가속 재생 (`022`)**:
+  - **격리 파싱·하드웨어 디코딩 (`US1`, `US2`)**: 외부 의존성과 `DecoderService.entitlements` 변경 없이 EBML/WebM 파싱과 클러스터 디먹싱을 `DecoderService.xpc`(`inspectWebM`, 압축 바이너리 프레이밍 `readWebMClusterPackets`)에서 실행합니다. Apple Silicon `VideoToolbox` 하드웨어 전용(`RequireHardwareAcceleratedVideoDecoder: true`, 소프트웨어 폴백·재시도 `0`)으로 **VP9(M1+)** 및 **AV1(M3+/M5)** 을 재생합니다.
+  - **보안·상한선 (`US2`)**: 스크립트 접두어(`SVG`/`XML`/`HTML`/`PDF`/`PS`/`MVG`), `matroska` DocType, `ContentEncodings`, 심볼릭 링크를 fail-closed로 거부하고, `4 GB` 파일·`8 B` VINT·깊이 `8`·`32 MB` 클러스터·`16 MB` 프레임·`7680×4320` 해상도·`1,000,000` 요소/호출·`65,536` `CuePoint`·`15 s` XPC 타임아웃을 강제합니다.
+  - **투명 알파·오버레이 컨트롤·단축키 (`US1`)**: `AlphaMode = 1`(`BlockAdditions`)은 이중 하드웨어 세션 + Metal 합성으로 렌더링하며, `DisplayWidth`/`DisplayHeight` 비율을 유지합니다. 호버/포커스 오버레이 바는 재생 중 `opacity`로 마운트돼 `Tab` 포커스가 가능하고, `Cues` 부재 시 탐색 비활성 안내, `Duration` 부재 시 경과 시간만 표시, 오디오 트랙 존재 시 음소거(미지원) 표시를 제공합니다. `Shift+←`/`Shift+→`(±5 s 방향 탐색)는 `ShortcutGate`를 거치며 스크러버 포커스 중에는 캔버스 `←`/`→` 탐색을 억제합니다.
+  - **미지원 코덱 안내 & 기존 동영상 동적 HDR/SDR (`US3`)**: M1/M2의 AV1, VP8, 알 수 없는 코덱은 `ko`/`en` 안내와 VoiceOver 공지로 fail-closed 처리합니다. `VideoCanvasView`도 `hdrDisplayEnabled`와 `DisplayCapabilityMonitor`에 따라 `AVPlayerItem` 재성성 없이 동적으로 HDR/SDR 범위를 전환합니다(`FR-011`).
+  - **등록·썸네일·재생 시간·압축 제외 (`US4`)**: `org.webmproject.webm`(`LSHandlerRank = Alternate`)을 등록하고 `DirectoryEnumerator.videoExtensions`에 추가했으며, 첫 키프레임 SDR P3 썸네일(`scheduleIdlePrefetch` `.video` 보호 포함)과 `MM:SS` 재생 시간을 추출합니다. `.zip`/`.cbz` 압축 파일 내부에서는 `.webm`을 계속 제외합니다.
 - **광색역 색 정확도·HDR 파이프라인 고도화 (`029`)**:
   - **광색역 SDR 들뜸 제거 & 무명 커스텀 ICC 보존 (`US1`)**: `.rgba16Half` 정규 표면을 `CGColorSpace.extendedLinearDisplayP3`(`iccProfileData = nil`)로 통일하고, `HDRDisplayPolicy`가 `dynamicRange.isHDR`일 때만 EDR을 활성화합니다. `ImageIODecoder.ensureColorManaged`가 유효한 무명 커스텀 ICC 프로필을 유지하고, `applyOrientation`이 16비트 float·비-RGB 색공간을 보존합니다.
   - **게인맵/선형 HDR 판별 & SDR 톤매핑 (`US2`)**: XPC `decodeFrame`/`decodeArchiveEntry`에 `decodeToHDR: Bool`을 추가해 게인맵 HDR(`ISOGainMap`/`HDRGainMap`)은 SDR 모드에서 내장 SDR 기본 이미지로 재디코딩하고, 선형/PQ/HLG HDR은 GPU SDR 톤매핑 패스(`sdrToneMapFragment`, Display P3 휘도·`NaN`/`+Inf` 방어)로 부드럽게 압축합니다.

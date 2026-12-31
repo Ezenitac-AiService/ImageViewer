@@ -18,7 +18,7 @@
 | `.zip`, `.cbz` 읽기 전용 압축 파일 뷰어 | **Core** | `DecoderService.xpc` 내부 랜덤 액세스 스트리밍, `64 KB` raw DEFLATE(`CWE-409` 방어), `ZipCrypto` + WinZip `AES` `AE-2`, `CP949`/`CP932` 폴백 + 5원칙 자연 정렬 기본. `021`: 암호화 압축 포함 움직이는 이미지(`GIF`, `WebP` 등) 재생, 손상된 뒤쪽 프레임 시 마지막 정상 프레임 유지, WebP 컨테이너 헤더 엄격 검증 |
 | JXL, EXR, PSD, DDS, HDR/Radiance (확장 포맷) 및 Metal HDR/EDR 표시 | **Extended** | 시스템 `CGImageSourceCopyTypeIdentifiers()` 동적 교차 검증, 스크립트 거부 우선 매직 바이트 스니핑, EDR 토글 기본 ON (`029`: `extendedLinearDisplayP3` 정규 16비트 표면, 게인맵/선형 HDR 판별, GPU SDR 톤매핑, 실시간 멀티 디스플레이 적응, SDR P3 썸네일/클립보드, Info HUD/Show Info 색 정보) |
 | Finder에서 보기 / 파일·이미지 복사(PNG) / 이름 변경(확장자 보존·APFS 대소문자 2단계 롤백) / 이동(동일 볼륨 원자적)·복사 / 통합 단일 슬롯 `⌘Z` Undo / Finder 7색 컬러 태그(커스텀 보존·OR 필터) | **Core** | 헌장 `v4.4.0` 기반 사용자 명시적 작업 전용(`DecoderService.xpc` 쓰기 0), 압축 파일 내부는 이미지 복사·상위 압축 파일 Reveal만 허용 |
-| `.mp4`, `.mov`, `.m4v` 네이티브 동영상 썸네일 및 인라인 재생 | **Core** | 무외부 의존성 Apple `AVFoundation`/`AVKit`(비동기 `image(at:)`, `AVQueuePlayer`/`AVPlayerLooper` 명시적 `teardown()`), 음소거 자동 재생·반복 기본, `Space` 재생/일시정지, 압축 파일 내부 제외 |
-| PCX, `.webm`, `.mkv`, `.avi`, `.7z`, `.rar` | **Unavailable** | 후속 마일스톤으로 이관 (`.webm`은 `022` 예정) |
+| `.mp4`, `.mov`, `.m4v`, `.webm` 네이티브 동영상 썸네일 및 인라인 재생 | **Core** | 무외부 의존성 Apple `AVFoundation`/`AVKit`(`.mp4`/`.mov`/`.m4v`, `FR-011` 동적 HDR/SDR) 및 `DecoderService.xpc` + `VideoToolbox` 하드웨어 전용(`.webm`: VP9 M1+, AV1 M3+/M5, `AlphaMode = 1`, 오디오 미지원 음소거 표시, M1 AV1 fail-closed 안내). 음소거 자동 재생·반복 기본, `Space` 재생/일시정지, `Shift+←`/`Shift+→` ±5 s 탐색(`.webm`), 압축 파일 내부 제외 |
+| PCX, `.mkv`, `.avi`, `.7z`, `.rar` | **Unavailable** | 후속 마일스톤으로 이관 |
 | 자동 업데이터 | **Unavailable** | 외부 네트워크 클라이언트 `0개` |
 | XPC 디코더 헬퍼 격리 (`DecoderService.xpc`) 및 파일 리더 격리 (`FileReaderService.xpc`) | **Core** | 두 프로세스 모두 독립 최소 샌드박스 (`app-sandbox` 단독, `inherit` 없음). `DecoderService.xpc`: `IOSurface` 제로 CPU 복사 + 커널 속성 교차 검증, `15 s` 타임아웃, 동일 파일 `0`회 재시도. `FileReaderService.xpc`: 읽기 전용 폴더·파일 읽기 격리, 무응답 볼륨 `30 s` 제한 |

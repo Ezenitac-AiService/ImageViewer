@@ -42,7 +42,7 @@ struct VideoMediaModelsTests {
 
     @Test("DirectoryEnumerator keeps videoExtensions strictly separate from candidateExtensions (V4, Q3: A)")
     func videoExtensionsAreSeparateFromImages() {
-        #expect(DirectoryEnumerator.videoExtensions == ["mp4", "mov", "m4v"])
+        #expect(DirectoryEnumerator.videoExtensions == ["mp4", "mov", "m4v", "webm"])
         #expect(DirectoryEnumerator.candidateExtensions.isDisjoint(with: DirectoryEnumerator.videoExtensions))
     }
 

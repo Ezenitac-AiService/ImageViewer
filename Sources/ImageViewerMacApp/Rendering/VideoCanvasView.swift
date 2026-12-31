@@ -6,6 +6,9 @@ import SwiftUI
 /// and deterministic `dismantleNSView` detachment (`V2`).
 public struct VideoCanvasView: NSViewRepresentable {
     public let player: AVPlayer?
+    /// `022` `FR-011` dynamic HDR/SDR clamping without recreating `AVPlayerItem`.
+    public let hdrDisplayEnabled: Bool
+    public let displaySupportsHDR: Bool
     /// `018` right-drag gestures (FR-009, T104); the other mouse options do not apply to video.
     public let mouseOptions: CanvasMouseOptions
     public let isPointerInputSuppressed: Bool
@@ -14,12 +17,16 @@ public struct VideoCanvasView: NSViewRepresentable {
 
     public init(
         player: AVPlayer?,
+        hdrDisplayEnabled: Bool = true,
+        displaySupportsHDR: Bool = false,
         mouseOptions: CanvasMouseOptions = CanvasMouseOptions(),
         isPointerInputSuppressed: Bool = false,
         onGestureCommand: @escaping @MainActor (GalleryCommand) -> Void = { _ in },
         onGestureHint: @escaping @MainActor (DragDirection?) -> Void = { _ in }
     ) {
         self.player = player
+        self.hdrDisplayEnabled = hdrDisplayEnabled
+        self.displaySupportsHDR = displaySupportsHDR
         self.mouseOptions = mouseOptions
         self.isPointerInputSuppressed = isPointerInputSuppressed
         self.onGestureCommand = onGestureCommand
@@ -45,6 +52,7 @@ public struct VideoCanvasView: NSViewRepresentable {
         view.onGestureCommand = onGestureCommand
         view.onGestureHint = onGestureHint
         view.isPointerInputSuppressed = isPointerInputSuppressed
+        view.applyDynamicRange(hdrDisplayEnabled: hdrDisplayEnabled, displaySupportsHDR: displaySupportsHDR)
     }
 
     public static func dismantleNSView(_ nsView: VideoCanvasNSView, coordinator: ()) {
@@ -85,6 +93,22 @@ public final class VideoCanvasNSView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     var takesRightClick: Bool { mouseOptions.rightDragGesturesEnabled && !isPointerInputSuppressed }
+
+    /// Dynamically updates `preferredDynamicRange` and `wantsExtendedDynamicRangeContent`
+    /// across the `AVPlayerView` layer subtree without recreating `AVPlayerItem` (`022`, `FR-011`, `C5`).
+    public func applyDynamicRange(hdrDisplayEnabled: Bool, displaySupportsHDR: Bool) {
+        let allowHDR = hdrDisplayEnabled && displaySupportsHDR
+        if let rootLayer = playerView.layer {
+            Self.applyDynamicRangeRecursively(to: rootLayer, allowHDR: allowHDR)
+        }
+    }
+
+    private static func applyDynamicRangeRecursively(to layer: CALayer, allowHDR: Bool) {
+        layer.preferredDynamicRange = allowHDR ? .high : .standard
+        for sublayer in layer.sublayers ?? [] {
+            applyDynamicRangeRecursively(to: sublayer, allowHDR: allowHDR)
+        }
+    }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)

@@ -2045,6 +2045,36 @@ extension IsolatedDecoderClient {
     /// Opens an untrusted `.webm` file via `PlaceReader`/`FileReaderService.xpc` (or `OrdinaryFile.open`
     /// symlink-rejecting check when no reader is attached) and inspects it inside `DecoderService.xpc`
     /// with a `15 s` XPC timeout and `0` automatic retries (`022`, `C1`, `FR-008`, `FR-015`).
+    /// Holds a `FileHandle` opened through `PlaceReader` / `FileReaderService.xpc` (or `OrdinaryFile.open`
+    /// when no `PlaceReader` is configured) so callers keep `30 s` silent-volume cancellation and symlink rejection.
+    public final class OpenedWebMInput: @unchecked Sendable {
+        public let fileHandle: FileHandle
+        private let onRelease: @Sendable () -> Void
+        private let lock = NSLock()
+        private var released = false
+
+        fileprivate init(fileHandle: FileHandle, onRelease: @escaping @Sendable () -> Void) {
+            self.fileHandle = fileHandle
+            self.onRelease = onRelease
+        }
+
+        public func release() {
+            let shouldRelease = lock.withLock { () -> Bool in
+                guard !released else { return false }
+                released = true
+                return true
+            }
+            if shouldRelease { onRelease() }
+        }
+    }
+
+    public func openWebMInput(url: URL) async throws -> OpenedWebMInput {
+        let input = try await openInputOffActor(url: url, checkReaderLimits: false)
+        return OpenedWebMInput(fileHandle: input.handle) {
+            input.release()
+        }
+    }
+
     public func inspectWebM(
         url: URL,
         generationID: UInt64 = 1,

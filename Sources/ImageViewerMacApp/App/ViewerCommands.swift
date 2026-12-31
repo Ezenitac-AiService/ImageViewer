@@ -106,6 +106,12 @@ struct ViewerCommands: Commands {
                 Button(text("menu.slideshow")) { model.toggleSpaceAction() }
                     .keyboardShortcut(" ", modifiers: [])
                     .disabled(!model.allows(.slideshow))
+                Button(text("menu.webm.seekBackward")) { model.seekActiveWebM(deltaSeconds: -5.0) }
+                    .keyboardShortcut(.leftArrow, modifiers: .shift)
+                    .disabled(!model.isCurrentEntryWebM || !ShortcutGate.allows(.webmSeekBackward, context: model.shortcutContext))
+                Button(text("menu.webm.seekForward")) { model.seekActiveWebM(deltaSeconds: 5.0) }
+                    .keyboardShortcut(.rightArrow, modifiers: .shift)
+                    .disabled(!model.isCurrentEntryWebM || !ShortcutGate.allows(.webmSeekForward, context: model.shortcutContext))
                 Divider()
                 Button(text("menu.sidebar")) { model.toggleSidebar() }
                     .keyboardShortcut("l", modifiers: .command)

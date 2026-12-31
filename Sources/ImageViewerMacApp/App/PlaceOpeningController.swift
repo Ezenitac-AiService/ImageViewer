@@ -499,7 +499,7 @@ extension MacViewerModel {
         selectedItemID: String?
     ) {
         stopSlideshow()
-        videoController.teardown()
+        teardownVideoControllers()
         decodeTask?.cancel()
         clearSpreadPartner()
 
@@ -728,7 +728,7 @@ extension MacViewerModel {
     /// Everything the window gives up for the archive, in one step.
     private func leaveForArchive(_ url: URL, entries: [ImageEntry], currentIndex: Int? = nil, replacesAccess: Bool, access: FolderAccessGrant?) {
         stopSlideshow()
-        videoController.teardown()
+        teardownVideoControllers()
         decodeTask?.cancel()
         clearSpreadPartner()
         if replacesAccess {

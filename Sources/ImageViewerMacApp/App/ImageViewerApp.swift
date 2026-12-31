@@ -375,6 +375,22 @@ public final class MacViewerModel: ObservableObject {
     }
     public let thumbnailCoordinator: ThumbnailCoordinator
     public let videoController = VideoPlayerController()
+    public let webMController = WebMPlayerController()
+    /// `022` `true` when the `.webm` overlay scrubber has keyboard focus (`C4`).
+    @Published public var isWebMScrubberFocused: Bool = false
+    public var isCurrentEntryWebM: Bool {
+        session.currentEntry?.mediaKind == .video
+            && session.currentEntry?.url.pathExtension.lowercased() == "webm"
+    }
+    public func seekActiveWebM(deltaSeconds: Double) {
+        guard isCurrentEntryWebM else { return }
+        webMController.seekDirectional(deltaSeconds: deltaSeconds, locale: settings.locale)
+    }
+    func teardownVideoControllers() {
+        isWebMScrubberFocused = false
+        videoController.teardown()
+        webMController.teardown()
+    }
     /// `017` container / history / boundary state (`GalleryNavigationModel.swift`).
     public let gallery: GalleryNavigationModel
     /// `017` browser background fill (counts, collages, archive covers, durations).
@@ -587,7 +603,7 @@ public final class MacViewerModel: ObservableObject {
         closeFilePrompts()
         cancelActiveOpening()  // the last opening wins
         stopSlideshow()
-        videoController.teardown()
+        teardownVideoControllers()
         // A file that returns keeps its access: a renamed URL could not claim it again.
         if !keepsAccess {
             takeAccess(to: acquireSecurityScope ? url : nil)
@@ -614,6 +630,30 @@ public final class MacViewerModel: ObservableObject {
         showNoPicture()
         setUndoableAction(nil)
         pictureWillLoad(session.currentEntry, opensByUser: true)
+        if url.pathExtension.lowercased() == "webm" {
+            webMController.onFailureAnnouncement = { [weak self] msg in
+                self?.gallery.announce(msg, .high)
+            }
+            webMController.load(
+                url: url,
+                autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
+                loop: settings.videoLoopEnabled,
+                isHidden: isTabHidden,
+                locale: settings.locale
+            ) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success:
+                    self.pictureDidLoad(error: nil, opensByUser: true)
+                case .failure(let failure):
+                    self.pictureDidLoad(
+                        error: WebMPlayerController.localizedErrorMessage(for: failure),
+                        opensByUser: true
+                    )
+                }
+            }
+            return
+        }
         videoController.load(
             url: url,
             autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
@@ -635,7 +675,9 @@ public final class MacViewerModel: ObservableObject {
 
     public func toggleSpaceAction() {
         guard !hasOpenPrompt else { return }
-        if session.currentEntry?.mediaKind == .video {
+        if isCurrentEntryWebM {
+            webMController.togglePlayPause(locale: settings.locale)
+        } else if session.currentEntry?.mediaKind == .video {
             videoController.togglePlayPause()
         } else {
             toggleSlideshow()
@@ -647,7 +689,7 @@ public final class MacViewerModel: ObservableObject {
         closeFilePrompts()
         cancelActiveOpening()  // the last opening wins
         stopSlideshow()
-        videoController.teardown()
+        teardownVideoControllers()
         // A file that returns keeps its access: a renamed URL could not claim it again.
         if !keepsAccess {
             takeAccess(to: acquireSecurityScope ? url : nil)
@@ -962,11 +1004,11 @@ public final class MacViewerModel: ObservableObject {
         )
         if settings.confirmBeforeTrash {
             makeWayForPrompt()
-            videoController.teardown()
+            teardownVideoControllers()
             promptFiles = WatchedFiles([entry.url], knownFolders: knownCanonicalFolders)
             trashConfirmation = captured
         } else {
-            videoController.teardown()
+            teardownVideoControllers()
             launchSingleCommand { [weak self] in
                 await self?.executeMoveToTrashAsync(target: captured, persistRememberChoice: false)
                 self?.restoreTornDownVideoIfCurrent(captured.entryID)  // when nothing was moved
@@ -1411,7 +1453,7 @@ public final class MacViewerModel: ObservableObject {
         }
         guard let entry = target ?? session.currentEntry else { return }
         makeWayForPrompt()
-        videoController.teardown()
+        teardownVideoControllers()
         renameTarget = entry
         renameBaseNameInput = entry.url.deletingPathExtension().lastPathComponent
         renameFailure = nil
@@ -1978,6 +2020,34 @@ public final class MacViewerModel: ObservableObject {
             currentImage = nil
             currentSurface = nil
             currentInfo = nil
+            if url.pathExtension.lowercased() == "webm" {
+                teardownVideoControllers()
+                webMController.onFailureAnnouncement = { [weak self] msg in
+                    self?.gallery.announce(msg, .high)
+                }
+                webMController.load(
+                    url: url,
+                    autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
+                    loop: settings.videoLoopEnabled,
+                    isHidden: isTabHidden,
+                    locale: settings.locale
+                ) { [weak self] result in
+                    guard let self else { return }
+                    self.endDecodeWaitingNotice(id: decodeNoticeID, isPartner: false)
+                    switch result {
+                    case .success:
+                        self.pictureDidLoad(error: nil, opensByUser: opensByUser, isSlideshowAdvance: isSlideshowAdvance)
+                    case .failure(let failure):
+                        self.pictureDidLoad(
+                            error: WebMPlayerController.localizedErrorMessage(for: failure),
+                            opensByUser: opensByUser,
+                            isSlideshowAdvance: isSlideshowAdvance
+                        )
+                    }
+                }
+                return
+            }
+            webMController.teardown()
             videoController.load(
                 url: url,
                 autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
@@ -1998,7 +2068,7 @@ public final class MacViewerModel: ObservableObject {
             }
             return
         }
-        videoController.teardown()
+        teardownVideoControllers()
         let limits = ResourceLimits(maxPixelCount: Int64(settings.maxPixelMegapixels) * 1_000_000)
         let coordinator = self.generationCoordinator
         let decoderClient = self.isolatedDecoderClient
@@ -2164,7 +2234,7 @@ public final class MacViewerModel: ObservableObject {
         endDecodeWaitingNotice(isPartner: false)
         endDecodeWaitingNotice(isPartner: true)
         stopSlideshow()
-        videoController.teardown()
+        teardownVideoControllers()
         decodeTask?.cancel()
         clearSpreadPartner()
         relistTask?.cancel()
@@ -2316,9 +2386,40 @@ public struct MainViewerView: View {
                         ThumbnailBrowserView(model: model, coordinator: model.thumbnailCoordinator)
                     } else if model.isTabHidden {
                         Color.clear  // the canvas would keep its screen buffers (`019` SC-003)
+                    } else if model.isCurrentEntryWebM {
+                        ZStack(alignment: .bottom) {
+                            WebMCanvasView(
+                                colorBuffer: model.webMController.currentColorBuffer,
+                                alphaBuffer: model.webMController.currentAlphaBuffer,
+                                frameSequence: model.webMController.frameSequence,
+                                isHDR: model.webMController.metadata?.colorInfo.isHDR ?? false,
+                                presentationAspectSize: model.webMController.metadata?.presentationAspectSize ?? .zero,
+                                hdrDisplayEnabled: model.settings.hdrDisplayEnabled,
+                                displaySupportsHDR: model.displayCapability.supportsHDR,
+                                mouseOptions: CanvasMouseOptions(settings: model.settings),
+                                isPointerInputSuppressed: model.shortcutContext.hasBlockingFocus,
+                                onHoverChanged: { model.webMController.setOverlayVisible($0) },
+                                onGestureCommand: { command in Task { await model.runInputCommand(command) } },
+                                onGestureHint: { model.gestureHint = $0 }
+                            )
+                            if case .failed(let failure) = model.webMController.state.phase {
+                                WebMErrorNoticeView(failure: failure, locale: model.settings.locale)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                            WebMOverlayTransportBar(
+                                state: model.webMController.state,
+                                locale: model.settings.locale,
+                                onTogglePlayPause: { model.webMController.togglePlayPause(locale: model.settings.locale) },
+                                onSeek: { model.webMController.seek(toSeconds: $0, locale: model.settings.locale) },
+                                onScrubberFocusChanged: { model.isWebMScrubberFocused = $0 }
+                            )
+                            .padding(.bottom, 20)
+                        }
                     } else if model.session.currentEntry?.mediaKind == .video {
                         VideoCanvasView(
                             player: model.videoController.player,
+                            hdrDisplayEnabled: model.settings.hdrDisplayEnabled,
+                            displaySupportsHDR: model.displayCapability.supportsHDR,
                             mouseOptions: CanvasMouseOptions(settings: model.settings),
                             isPointerInputSuppressed: model.shortcutContext.hasBlockingFocus,
                             onGestureCommand: { command in Task { await model.runInputCommand(command) } },
