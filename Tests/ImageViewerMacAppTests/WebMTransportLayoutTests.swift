@@ -64,4 +64,35 @@ struct WebMTransportLayoutTests {
             }
         }
     }
+
+    @Test("PR3 Failure 6: WebMOverlayTransportBar stays mounted during .playing when hidden so AppKit key-view loop reaches controls")
+    @MainActor
+    func transportBarHiddenOpacityForTabFocus() {
+        #expect(WebMOverlayTransportBar.hiddenOpacity > 0)
+        #expect(WebMOverlayTransportBar.hiddenOpacity <= 0.02)
+
+        let hiddenPlaying = WebMPlaybackSessionState(
+            phase: .playing,
+            currentTimeSeconds: 3.0,
+            durationSeconds: 12.0,
+            isSeekable: true,
+            hasAudioTrack: true,
+            isOverlayVisible: false,
+            showsNoCuesNotice: false
+        )
+        #expect(WebMOverlayTransportBar.shouldMount(for: hiddenPlaying.phase))
+        for locale in [AppLocale.ko, AppLocale.en] {
+            let host = NSHostingView(rootView: WebMOverlayTransportBar(
+                state: hiddenPlaying,
+                locale: locale,
+                onTogglePlayPause: {},
+                onSeek: { _ in }
+            ))
+            host.frame = NSRect(x: 0, y: 0, width: 640, height: 120)
+            host.layoutSubtreeIfNeeded()
+            let fitting = host.fittingSize
+            #expect(fitting.width > 0 && fitting.width <= 640)
+            #expect(fitting.height > 0 && fitting.height <= 120)
+        }
+    }
 }

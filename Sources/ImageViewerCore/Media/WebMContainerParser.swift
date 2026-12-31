@@ -45,6 +45,12 @@ public enum WebMCueIndex {
             }
             return cues.last
         } else if deltaNs < 0 {
+            let absDelta = deltaNs == Int64.min ? UInt64(Int64.max) + 1 : UInt64(-deltaNs)
+            let targetNs = currentNs > absDelta ? currentNs - absDelta : 0
+            if let candidate = directScrubTarget(for: targetNs, cues: cues),
+               candidate.timeNanoseconds < currentNs {
+                return candidate
+            }
             if let prev = cues.last(where: { $0.timeNanoseconds < currentNs }) {
                 return prev
             }
@@ -81,6 +87,7 @@ public enum WebMContainerParser {
     private static let idAlphaMode: UInt32 = 0x53C0
     private static let idColour: UInt32 = 0x55B0
     private static let idMatrixCoefficients: UInt32 = 0x55B1
+    private static let idBitsPerChannel: UInt32 = 0x55B2
     private static let idRange: UInt32 = 0x55B9
     private static let idTransferCharacteristics: UInt32 = 0x55BA
     private static let idPrimaries: UInt32 = 0x55BB
@@ -222,6 +229,7 @@ public enum WebMContainerParser {
         var transferCharacteristics: UInt64?
         var matrixCoefficients: UInt64?
         var range: UInt64?
+        var bitsPerChannel: UInt64?
         var hasContentEncodings: Bool = false
     }
 
@@ -384,7 +392,8 @@ public enum WebMContainerParser {
             primaries: selected.primaries,
             transferCharacteristics: selected.transferCharacteristics,
             matrixCoefficients: selected.matrixCoefficients,
-            range: selected.range
+            range: selected.range,
+            bitsPerChannel: selected.bitsPerChannel
         )
 
         return WebMContainerMetadata(
@@ -510,6 +519,9 @@ public enum WebMContainerParser {
                         track.transferCharacteristics = try readUnsignedInt(reader.read(at: cs, count: Int(csz)))
                     case idMatrixCoefficients:
                         track.matrixCoefficients = try readUnsignedInt(reader.read(at: cs, count: Int(csz)))
+                    case idBitsPerChannel:
+                        let bits = try readUnsignedInt(reader.read(at: cs, count: Int(csz)))
+                        track.bitsPerChannel = (8...12).contains(bits) ? bits : nil
                     case idRange:
                         track.range = try readUnsignedInt(reader.read(at: cs, count: Int(csz)))
                     default:

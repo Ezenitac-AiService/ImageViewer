@@ -24,16 +24,21 @@ private actor WebMFrameDecodeWorker {
     private var alphaSession: VTDecompressionSession?
     private var alphaMode: Bool = false
 
-    func configure(metadata: WebMContainerMetadata) throws {
+    func configure(metadata: WebMContainerMetadata, firstKeyframePayload: Data?) throws {
         invalidate()
+        let isHDR = WebMHardwareDecoder.shouldUseHDRPixelFormat(
+            colorInfo: metadata.colorInfo,
+            firstKeyframePayload: firstKeyframePayload
+        )
         let colorDesc = try WebMHardwareDecoder.makeFormatDescription(
             codec: metadata.codec,
             width: metadata.pixelWidth,
             height: metadata.pixelHeight,
             codecPrivate: metadata.codecPrivate,
-            colorInfo: metadata.colorInfo
+            colorInfo: metadata.colorInfo,
+            firstKeyframePayload: firstKeyframePayload
         )
-        let colorSess = try WebMHardwareDecoder.makeHardwareSession(formatDescription: colorDesc)
+        let colorSess = try WebMHardwareDecoder.makeHardwareSession(formatDescription: colorDesc, isHDR: isHDR)
         var alphaDesc: CMVideoFormatDescription?
         var alphaSess: VTDecompressionSession?
         if metadata.alphaMode {
@@ -43,9 +48,10 @@ private actor WebMFrameDecodeWorker {
                     width: metadata.pixelWidth,
                     height: metadata.pixelHeight,
                     codecPrivate: metadata.codecPrivate,
-                    colorInfo: metadata.colorInfo
+                    colorInfo: metadata.colorInfo,
+                    firstKeyframePayload: nil
                 )
-                let sess = try WebMHardwareDecoder.makeHardwareSession(formatDescription: desc)
+                let sess = try WebMHardwareDecoder.makeHardwareSession(formatDescription: desc, isHDR: false)
                 alphaDesc = desc
                 alphaSess = sess
             } catch {
@@ -189,12 +195,6 @@ public final class WebMPlayerController: ObservableObject {
                     return
                 }
 
-                try await self.decodeWorker.configure(metadata: meta)
-                guard self.state.generationID == genID, !Task.isCancelled else {
-                    await self.decodeWorker.invalidate()
-                    return
-                }
-
                 self.metadata = meta
                 self.currentClusterOffset = meta.firstClusterOffset
                 self.nextClusterOffset = meta.firstClusterOffset
@@ -216,6 +216,12 @@ public final class WebMPlayerController: ObservableObject {
                     return
                 }
                 self.packetQueue.removeFirst()
+
+                try await self.decodeWorker.configure(metadata: meta, firstKeyframePayload: firstPacket.payload)
+                guard self.state.generationID == genID, !Task.isCancelled else {
+                    await self.decodeWorker.invalidate()
+                    return
+                }
 
                 guard await self.decodeAndPresent(packet: firstPacket, locale: locale, generationID: genID) else {
                     return
@@ -401,10 +407,27 @@ public final class WebMPlayerController: ObservableObject {
         }
     }
 
+    /// Computes wall-clock sleep duration for `framePTSNs` anchored to `(anchorPTSNs, anchorClock)`
+    /// so playback tracks actual inter-frame PTS deltas and subtracts decode time (`022` PR 3, `Failure 2`).
+    public nonisolated static func nextFrameWaitDuration(
+        framePTSNs: UInt64,
+        anchorPTSNs: UInt64,
+        anchorClock: ContinuousClock.Instant,
+        now: ContinuousClock.Instant
+    ) -> Duration {
+        guard framePTSNs > anchorPTSNs else { return .zero }
+        let deltaNs = framePTSNs - anchorPTSNs
+        let target = anchorClock + .nanoseconds(Int64(clamping: deltaNs))
+        guard target > now else { return .zero }
+        return min(now.duration(to: target), .milliseconds(500))
+    }
+
     private func startPlaybackLoop(locale: AppLocale, generationID: UInt64) {
         playbackTask?.cancel()
         playbackTask = Task { [weak self] in
             guard let self else { return }
+            var anchorPTSNs: UInt64?
+            var anchorClock: ContinuousClock.Instant?
             while self.state.generationID == generationID && self.state.phase == .playing && !Task.isCancelled {
                 if self.packetQueue.isEmpty {
                     if self.isEndOfStream || self.nextClusterOffset == nil {
@@ -440,12 +463,25 @@ public final class WebMPlayerController: ObservableObject {
                 }
 
                 let packet = self.packetQueue.removeFirst()
-                let sleepNs = packet.durationNanoseconds ?? 33_333_333
+                if anchorPTSNs == nil || anchorClock == nil {
+                    anchorPTSNs = self.lastPresentedPTSNs ?? packet.presentationTimeNanoseconds
+                    anchorClock = ContinuousClock.now
+                }
+                if let aPTS = anchorPTSNs, let aClock = anchorClock {
+                    let wait = Self.nextFrameWaitDuration(
+                        framePTSNs: packet.presentationTimeNanoseconds,
+                        anchorPTSNs: aPTS,
+                        anchorClock: aClock,
+                        now: ContinuousClock.now
+                    )
+                    if wait > .zero {
+                        try? await Task.sleep(for: wait)
+                    }
+                    guard self.state.generationID == generationID && self.state.phase == .playing && !Task.isCancelled else { return }
+                }
                 guard await self.decodeAndPresent(packet: packet, locale: locale, generationID: generationID) else {
                     return
                 }
-                let clampedSleepNs = min(max(sleepNs, 8_000_000), 250_000_000)
-                try? await Task.sleep(nanoseconds: clampedSleepNs)
             }
         }
     }

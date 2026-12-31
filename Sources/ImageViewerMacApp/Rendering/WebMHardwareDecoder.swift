@@ -25,12 +25,74 @@ extension WebMHardwareCapability {
 /// Hardware-only `VideoToolbox` wrapper for WebM VP9/AV1 decoding and first-keyframe SDR thumbnails
 /// (`022`, `FR-002`, `FR-010`, `FR-012`, `C3`). Never falls back to software decoding.
 public enum WebMHardwareDecoder {
+    /// Inspects the VP9 uncompressed header of a keyframe to recover profile and bit depth
+    /// when `CodecPrivate` is absent (`022` PR 3, `Failure 3`).
+    public static func parseVP9HeaderProfileAndBitDepth(_ packet: Data) -> (profile: UInt8, bitDepth: UInt8)? {
+        let bytes = [UInt8](packet)
+        guard bytes.count >= 5 else { return nil }
+        var bitOffset = 0
+        func readBit() -> UInt8? {
+            let byteIndex = bitOffset / 8
+            guard byteIndex < bytes.count else { return nil }
+            let shift = 7 - (bitOffset % 8)
+            bitOffset += 1
+            return (bytes[byteIndex] >> shift) & 1
+        }
+        func readBits(_ count: Int) -> UInt32? {
+            var value: UInt32 = 0
+            for _ in 0..<count {
+                guard let bit = readBit() else { return nil }
+                value = (value << 1) | UInt32(bit)
+            }
+            return value
+        }
+
+        // frame_marker must be 0b10
+        guard readBits(2) == 2,
+              let profileLow = readBit(),
+              let profileHigh = readBit() else {
+            return nil
+        }
+        let profile = (profileHigh << 1) | profileLow
+        if profile == 3 {
+            guard readBit() == 0 else { return nil } // reserved_zero
+        }
+        guard let showExistingFrame = readBit(), showExistingFrame == 0 else { return nil }
+        guard let frameType = readBit(), frameType == 0 else { return nil } // keyframe only
+        guard readBit() != nil else { return nil } // show_frame
+        guard readBit() != nil else { return nil } // error_resilient_mode
+        // VP9 keyframe sync code: 0x49 0x83 0x42
+        guard readBits(8) == 0x49, readBits(8) == 0x83, readBits(8) == 0x42 else {
+            return nil
+        }
+        if profile >= 2 {
+            guard let tenOrTwelveBit = readBit() else { return nil }
+            // VP9 spec §6.2.2: ten_or_twelve_bit == 0 -> 10-bit, == 1 -> 12-bit.
+            return (profile, tenOrTwelveBit == 0 ? 10 : 12)
+        }
+        return (profile, 8)
+    }
+
+    /// Determines whether hardware decoding should allocate an HDR-capable pixel buffer (`kCVPixelFormatType_64RGBAHalf`),
+    /// checking EBML `Colour` metadata (`isHDR`, `bitsPerChannel > 8`) and falling back to the VP9 keyframe header
+    /// when `Colour`/`BitsPerChannel` is absent (`022` Phase 9, `T045`).
+    public static func shouldUseHDRPixelFormat(colorInfo: WebMColorInfo, firstKeyframePayload: Data?) -> Bool {
+        if colorInfo.isHDR || (colorInfo.bitsPerChannel ?? 8) > 8 {
+            return true
+        }
+        if let bitDepth = firstKeyframePayload.flatMap(parseVP9HeaderProfileAndBitDepth)?.bitDepth, bitDepth > 8 {
+            return true
+        }
+        return false
+    }
+
     public static func makeFormatDescription(
         codec: WebMVideoCodec,
         width: Int,
         height: Int,
         codecPrivate: Data?,
-        colorInfo: WebMColorInfo
+        colorInfo: WebMColorInfo,
+        firstKeyframePayload: Data? = nil
     ) throws -> CMVideoFormatDescription {
         let cmCodec: CMVideoCodecType
         let atomKey: String
@@ -43,13 +105,23 @@ public enum WebMHardwareDecoder {
             if let codecPrivate, codecPrivate.count >= 12 {
                 atomData = codecPrivate
             } else {
-                // Default vpcC v1 box: profile 0, level 10, 8-bit 4:2:0.
-                let primaries = UInt8(clamping: colorInfo.primaries ?? 1)
-                let transfer = UInt8(clamping: colorInfo.transferCharacteristics ?? 1)
-                let matrix = UInt8(clamping: colorInfo.matrixCoefficients ?? 1)
+                // Synthesize vpcC v1 box from VP9 keyframe header / EBML Colour metadata (`022` PR 3, `Failure 3`).
+                let headerInfo = firstKeyframePayload.flatMap(parseVP9HeaderProfileAndBitDepth)
+                let detectedBits: UInt8 = {
+                    if let headerBits = headerInfo?.bitDepth { return headerBits }
+                    if let ebmlBits = colorInfo.bitsPerChannel, (8...12).contains(ebmlBits) {
+                        return UInt8(ebmlBits)
+                    }
+                    return colorInfo.isHDR ? 10 : 8
+                }()
+                let profile: UInt8 = headerInfo?.profile ?? (detectedBits > 8 ? 2 : 0)
+                let primaries = UInt8(clamping: colorInfo.primaries ?? (colorInfo.isHDR ? 9 : 1))
+                let transfer = UInt8(clamping: colorInfo.transferCharacteristics ?? (colorInfo.isHDR ? 16 : 1))
+                let matrix = UInt8(clamping: colorInfo.matrixCoefficients ?? (colorInfo.isHDR ? 9 : 1))
                 let fullRange: UInt8 = (colorInfo.range == 2) ? 1 : 0
-                let bitChromaRange: UInt8 = (8 << 4) | fullRange
-                atomData = Data([0x01, 0x00, 0x00, 0x00, 0x00, 0x0A, bitChromaRange, primaries, transfer, matrix, 0x00, 0x00])
+                let chromaSubsampling: UInt8 = 1 // 4:2:0 vertical
+                let bitChromaRange: UInt8 = (detectedBits << 4) | (chromaSubsampling << 1) | fullRange
+                atomData = Data([0x01, 0x00, 0x00, 0x00, profile, 0x0A, bitChromaRange, primaries, transfer, matrix, 0x00, 0x00])
             }
         case .av1:
             cmCodec = kCMVideoCodecType_AV1
@@ -87,13 +159,15 @@ public enum WebMHardwareDecoder {
 
     public static func makeHardwareSession(
         formatDescription: CMVideoFormatDescription,
-        outputPixelFormat: OSType = kCVPixelFormatType_32BGRA
+        isHDR: Bool = false,
+        outputPixelFormat: OSType? = nil
     ) throws -> VTDecompressionSession {
+        let resolvedFormat = outputPixelFormat ?? (isHDR ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA)
         let spec: [CFString: Any] = [
             kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: true,
         ]
         let attrs: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: outputPixelFormat,
+            kCVPixelBufferPixelFormatTypeKey: resolvedFormat,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
             kCVPixelBufferMetalCompatibilityKey: true,
         ]
@@ -219,14 +293,16 @@ public enum WebMHardwareDecoder {
         guard keyframePacket.isKeyframe else {
             throw ViewerError.decodeFailed
         }
+        let isHDR = shouldUseHDRPixelFormat(colorInfo: metadata.colorInfo, firstKeyframePayload: keyframePacket.payload)
         let formatDesc = try makeFormatDescription(
             codec: metadata.codec,
             width: metadata.pixelWidth,
             height: metadata.pixelHeight,
             codecPrivate: metadata.codecPrivate,
-            colorInfo: metadata.colorInfo
+            colorInfo: metadata.colorInfo,
+            firstKeyframePayload: keyframePacket.payload
         )
-        let session = try makeHardwareSession(formatDescription: formatDesc)
+        let session = try makeHardwareSession(formatDescription: formatDesc, isHDR: isHDR)
         defer { VTDecompressionSessionInvalidate(session) }
 
         let pixelBuffer = try decodeFrame(

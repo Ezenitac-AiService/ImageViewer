@@ -3,6 +3,7 @@ import Foundation
 import ImageViewerCore
 import ImageViewerDecoderService
 import Testing
+import VideoToolbox
 @testable import ImageViewerMacApp
 
 @Suite("022 WebM hardware decoder, XPC boundary, and fault-injection tests")
@@ -400,5 +401,36 @@ struct WebMIntegrationTests {
         )
         #expect(model.currentInfo == nil)
         #expect(model.isCurrentEntryWebM)
+    }
+
+    @Test("PR3 Failure 3: VP9 Profile 2 10-bit PQ header synthesizes valid vpcC and HDR hardware session without CodecPrivate")
+    func vp9Profile2TenBitPQHardwareSession() throws {
+        // Minimal VP9 uncompressed header bits for Profile 2, keyframe, 10-bit (VP9 spec §6.2 / §6.2.2):
+        // frame_marker = 10 (2b), profile_low_bit = 0 (1b), profile_high_bit = 1 (1b),
+        // show_existing_frame = 0 (1b), frame_type = 0 (keyframe, 1b), show_frame = 1 (1b),
+        // error_resilient_mode = 0 (1b) -> 0b10_0_1_0_0_1_0 = 0x92
+        // Bytes 1-3: sync_code = 0x49 0x83 0x42; Byte 4 MSB: ten_or_twelve_bit = 0 (10-bit)
+        let vp9Profile2Header = Data([0x92, 0x49, 0x83, 0x42, 0x00, 0x00, 0x00, 0x00])
+        let parsed = WebMHardwareDecoder.parseVP9HeaderProfileAndBitDepth(vp9Profile2Header)
+        #expect(parsed?.profile == 2)
+        #expect(parsed?.bitDepth == 10)
+
+        let hdrColor = WebMColorInfo(primaries: 9, transferCharacteristics: 16, matrixCoefficients: 9, range: 1, bitsPerChannel: 10)
+        let desc = try WebMHardwareDecoder.makeFormatDescription(
+            codec: .vp9,
+            width: 1920,
+            height: 1080,
+            codecPrivate: nil,
+            colorInfo: hdrColor,
+            firstKeyframePayload: vp9Profile2Header
+        )
+        let sess = try WebMHardwareDecoder.makeHardwareSession(formatDescription: desc, isHDR: true)
+        VTDecompressionSessionInvalidate(sess)
+
+        // When EBML Colour/BitsPerChannel is absent, VP9 Profile 2 10-bit header alone selects HDR pixel format.
+        #expect(WebMHardwareDecoder.shouldUseHDRPixelFormat(colorInfo: WebMColorInfo(), firstKeyframePayload: vp9Profile2Header) == true)
+        // 8-bit Profile 0 header with default Colour metadata stays SDR.
+        let vp9Profile0Header = Data([0x82, 0x49, 0x83, 0x42, 0x00, 0x00, 0x00, 0x00])
+        #expect(WebMHardwareDecoder.shouldUseHDRPixelFormat(colorInfo: WebMColorInfo(), firstKeyframePayload: vp9Profile0Header) == false)
     }
 }
