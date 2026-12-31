@@ -105,7 +105,9 @@ public final class VideoCanvasNSView: NSView {
 
     private static func applyDynamicRangeRecursively(to layer: CALayer, allowHDR: Bool) {
         layer.preferredDynamicRange = allowHDR ? .high : .standard
-        layer.sublayers?.forEach { applyDynamicRangeRecursively(to: $0, allowHDR: allowHDR) }
+        for sublayer in layer.sublayers ?? [] {
+            applyDynamicRangeRecursively(to: sublayer, allowHDR: allowHDR)
+        }
     }
 
     public override func hitTest(_ point: NSPoint) -> NSView? {
