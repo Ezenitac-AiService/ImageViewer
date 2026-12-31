@@ -58,13 +58,13 @@ public enum WebMCueIndex {
 /// Designed to run inside `DecoderService.xpc` with zero external dependencies and CWE-190 checked math.
 public enum WebMContainerParser {
     // EBML / Matroska / WebM element IDs
-    private static let idEBMLHeader: UInt32 = 0x1A45DFA3
+    private static let idEBMLHeader: UInt32 = 0x1A45_DFA3
     private static let idDocType: UInt32 = 0x4282
-    private static let idSegment: UInt32 = 0x18538067
-    private static let idInfo: UInt32 = 0x1549A966
+    private static let idSegment: UInt32 = 0x1853_8067
+    private static let idInfo: UInt32 = 0x1549_A966
     private static let idTimecodeScale: UInt32 = 0x2AD7B1
     private static let idDuration: UInt32 = 0x4489
-    private static let idTracks: UInt32 = 0x1654AE6B
+    private static let idTracks: UInt32 = 0x1654_AE6B
     private static let idTrackEntry: UInt32 = 0xAE
     private static let idTrackNumber: UInt32 = 0xD7
     private static let idTrackType: UInt32 = 0x83
@@ -85,13 +85,13 @@ public enum WebMContainerParser {
     private static let idTransferCharacteristics: UInt32 = 0x55BA
     private static let idPrimaries: UInt32 = 0x55BB
     private static let idContentEncodings: UInt32 = 0x6D80
-    private static let idCues: UInt32 = 0x1C53BB6B
+    private static let idCues: UInt32 = 0x1C53_BB6B
     private static let idCuePoint: UInt32 = 0xBB
     private static let idCueTime: UInt32 = 0xB3
     private static let idCueTrackPositions: UInt32 = 0xB7
     private static let idCueTrack: UInt32 = 0xF7
     private static let idCueClusterPosition: UInt32 = 0xF1
-    public static let idCluster: UInt32 = 0x1F43B675
+    public static let idCluster: UInt32 = 0x1F43_B675
     private static let idClusterTimestamp: UInt32 = 0xE7
     private static let idSimpleBlock: UInt32 = 0xA3
     private static let idBlockGroup: UInt32 = 0xA0

@@ -4,8 +4,8 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import ImageViewerCore
-import os
 import VideoToolbox
+import os
 
 extension WebMHardwareCapability {
     private static let registerOnce: Void = {
