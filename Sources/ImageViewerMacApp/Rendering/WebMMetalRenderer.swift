@@ -148,12 +148,18 @@ public final class WebMMetalRenderer {
         applyDynamicRange(to: layer)
     }
 
+    public func setContentHDR(_ isHDR: Bool, on layer: CAMetalLayer) {
+        self.isHDRContent = isHDR
+        applyDynamicRange(to: layer)
+    }
+
     public func applyDynamicRange(to layer: CAMetalLayer) {
         let allowHDR = isHDRContent && hdrDisplayEnabled && displaySupportsHDR
         layer.preferredDynamicRange = allowHDR ? .high : .standard
-        layer.colorspace = allowHDR
+        // Match layer colorspace to SDR sRGB for SDR content to avoid Display P3 over-saturation (`022` PR 3, `Failure 5`).
+        layer.colorspace = isHDRContent
             ? (CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) ?? CGColorSpace(name: CGColorSpace.displayP3))
-            : (CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpace(name: CGColorSpace.sRGB))
+            : CGColorSpace(name: CGColorSpace.sRGB)
     }
 
     public func render(
@@ -178,13 +184,16 @@ public final class WebMMetalRenderer {
         let colorH = CVPixelBufferGetHeight(colorBuffer)
         guard colorW > 0, colorH > 0 else { return }
 
+        let colorPixelFormat: MTLPixelFormat = (CVPixelBufferGetPixelFormatType(colorBuffer) == kCVPixelFormatType_64RGBAHalf)
+            ? .rgba16Float
+            : .bgra8Unorm
         var newColorTex: CVMetalTexture?
         guard CVMetalTextureCacheCreateTextureFromImage(
             kCFAllocatorDefault,
             cache,
             colorBuffer,
             nil,
-            .bgra8Unorm,
+            colorPixelFormat,
             colorW,
             colorH,
             0,

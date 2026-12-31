@@ -204,6 +204,8 @@ public final class VideoPlayerController: ObservableObject {
     @Published public private(set) var activeURL: URL?
     @Published public private(set) var isChecking: Bool = false
     @Published public private(set) var lastError: ViewerError?
+    @Published public private(set) var isHDRDisplayAllowed: Bool = true
+    private var sdrCompositionTask: Task<Void, Never>?
 
     private struct VideoWish {
         let url: URL
@@ -221,6 +223,40 @@ public final class VideoPlayerController: ObservableObject {
     private var checkingTask: Task<Void, Never>?
     private var checkingGeneration: UInt64 = 0
     private var pendingWish: VideoWish?
+
+    /// Dynamically toggles SDR clamping via `AVVideoComposition` (`ITU_R_709_2`) on active
+    /// `AVPlayerItem`s without recreating them (`022` PR 3, `Failure 4`, `FR-011`).
+    public func setHDRDisplayAllowed(_ allowHDR: Bool) {
+        guard isHDRDisplayAllowed != allowHDR else { return }
+        isHDRDisplayAllowed = allowHDR
+        applyHDRPolicyToCurrentItems()
+    }
+
+    private func applyHDRPolicyToCurrentItems() {
+        sdrCompositionTask?.cancel()
+        sdrCompositionTask = nil
+        guard let queuePlayer = player else { return }
+        let items = queuePlayer.items()
+        if isHDRDisplayAllowed {
+            for item in items {
+                item.videoComposition = nil
+            }
+            return
+        }
+        guard let asset = items.first?.asset else { return }
+        sdrCompositionTask = Task { [weak self] in
+            guard let config = try? await AVVideoComposition.Configuration(for: asset) else { return }
+            guard !Task.isCancelled, let self, !self.isHDRDisplayAllowed, self.player === queuePlayer else { return }
+            var sdrConfig = config
+            sdrConfig.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+            sdrConfig.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+            sdrConfig.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+            let composition = AVVideoComposition(configuration: sdrConfig)
+            for item in queuePlayer.items() {
+                item.videoComposition = composition
+            }
+        }
+    }
 
     public init() {}
 
@@ -327,6 +363,7 @@ public final class VideoPlayerController: ObservableObject {
 
         player = queuePlayer
         activeURL = wish.url
+        applyHDRPolicyToCurrentItems()
         if let position = wish.resumePosition {
             resume(at: position, playing: wish.desiredPlaying)
         } else if wish.desiredPlaying {

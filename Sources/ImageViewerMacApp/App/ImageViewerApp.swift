@@ -459,6 +459,7 @@ public final class MacViewerModel: ObservableObject {
     public var activeSecurityScopedURL: URL? { activeAccess?.url }
     private var lastRandomTransition: SlideshowTransitionEffect?
     private var galleryChangeForwarder: AnyCancellable?
+    private var webMChangeForwarder: AnyCancellable?
     private var batchStateForwarder: AnyCancellable?
     private var transitionSeed: UInt64 = 1
 
@@ -534,6 +535,10 @@ public final class MacViewerModel: ObservableObject {
         fileDetailsForwarder = scanCoordinator.$mediaInfo.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }
         // Menu enablement (Back/Forward) observes the viewer model only.
         galleryChangeForwarder = gallery.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+        // WebM playback state/frames/overlay updates must immediately invalidate dependent views (`022` PR 3, `Failure 1`).
+        webMChangeForwarder = webMController.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }
     }
@@ -654,6 +659,7 @@ public final class MacViewerModel: ObservableObject {
             }
             return
         }
+        videoController.setHDRDisplayAllowed(shouldDecodeToHDR)
         videoController.load(
             url: url,
             autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
@@ -909,6 +915,7 @@ public final class MacViewerModel: ObservableObject {
 
     func handleDynamicRangePreferenceChange(previousDecodeToHDR: Bool) {
         let newDecodeToHDR = shouldDecodeToHDR
+        videoController.setHDRDisplayAllowed(newDecodeToHDR)
         guard previousDecodeToHDR != newDecodeToHDR else { return }
         let currentIsGainMap = (currentSurface?.metadata.colorProfile?.dynamicRange == .hdrGainMap)
         let secondaryIsGainMap = (secondarySurface?.metadata.colorProfile?.dynamicRange == .hdrGainMap)
@@ -2048,7 +2055,8 @@ public final class MacViewerModel: ObservableObject {
                 return
             }
             webMController.teardown()
-            videoController.load(
+            videoController.setHDRDisplayAllowed(shouldDecodeToHDR)
+        videoController.load(
                 url: url,
                 autoplay: settings.videoAutoplayEnabled && !hasOpenPrompt,
                 muted: settings.videoMutedByDefault,
@@ -2387,34 +2395,10 @@ public struct MainViewerView: View {
                     } else if model.isTabHidden {
                         Color.clear  // the canvas would keep its screen buffers (`019` SC-003)
                     } else if model.isCurrentEntryWebM {
-                        ZStack(alignment: .bottom) {
-                            WebMCanvasView(
-                                colorBuffer: model.webMController.currentColorBuffer,
-                                alphaBuffer: model.webMController.currentAlphaBuffer,
-                                frameSequence: model.webMController.frameSequence,
-                                isHDR: model.webMController.metadata?.colorInfo.isHDR ?? false,
-                                presentationAspectSize: model.webMController.metadata?.presentationAspectSize ?? .zero,
-                                hdrDisplayEnabled: model.settings.hdrDisplayEnabled,
-                                displaySupportsHDR: model.displayCapability.supportsHDR,
-                                mouseOptions: CanvasMouseOptions(settings: model.settings),
-                                isPointerInputSuppressed: model.shortcutContext.hasBlockingFocus,
-                                onHoverChanged: { model.webMController.setOverlayVisible($0) },
-                                onGestureCommand: { command in Task { await model.runInputCommand(command) } },
-                                onGestureHint: { model.gestureHint = $0 }
-                            )
-                            if case .failed(let failure) = model.webMController.state.phase {
-                                WebMErrorNoticeView(failure: failure, locale: model.settings.locale)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }
-                            WebMOverlayTransportBar(
-                                state: model.webMController.state,
-                                locale: model.settings.locale,
-                                onTogglePlayPause: { model.webMController.togglePlayPause(locale: model.settings.locale) },
-                                onSeek: { model.webMController.seek(toSeconds: $0, locale: model.settings.locale) },
-                                onScrubberFocusChanged: { model.isWebMScrubberFocused = $0 }
-                            )
-                            .padding(.bottom, 20)
-                        }
+                        WebMViewerContainer(
+                            model: model,
+                            controller: model.webMController
+                        )
                     } else if model.session.currentEntry?.mediaKind == .video {
                         VideoCanvasView(
                             player: model.videoController.player,
@@ -2633,6 +2617,52 @@ public struct MainViewerView: View {
                 _ = model.handleDroppedURLs(urls)
             }
             return true
+        }
+    }
+}
+
+/// Shared viewer canvas background color so images, spreads, and transparent/letterboxed WebM
+/// follow a single source of truth when the app background color changes (`022` PR 3, `Spec 2`).
+public enum ViewerCanvasBackdrop {
+    public static let color: Color = .black
+    public static let nsColor: NSColor = .black
+}
+
+@MainActor
+private struct WebMViewerContainer: View {
+    @ObservedObject var model: MacViewerModel
+    @ObservedObject var controller: WebMPlayerController
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            ViewerCanvasBackdrop.color
+                .ignoresSafeArea()
+            WebMCanvasView(
+                colorBuffer: controller.currentColorBuffer,
+                alphaBuffer: controller.currentAlphaBuffer,
+                frameSequence: controller.frameSequence,
+                isHDR: controller.metadata?.colorInfo.isHDR ?? false,
+                presentationAspectSize: controller.metadata?.presentationAspectSize ?? .zero,
+                hdrDisplayEnabled: model.settings.hdrDisplayEnabled,
+                displaySupportsHDR: model.displayCapability.supportsHDR,
+                mouseOptions: CanvasMouseOptions(settings: model.settings),
+                isPointerInputSuppressed: model.shortcutContext.hasBlockingFocus,
+                onHoverChanged: { controller.setOverlayVisible($0) },
+                onGestureCommand: { command in Task { await model.runInputCommand(command) } },
+                onGestureHint: { model.gestureHint = $0 }
+            )
+            if case .failed(let failure) = controller.state.phase {
+                WebMErrorNoticeView(failure: failure, locale: model.settings.locale)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            WebMOverlayTransportBar(
+                state: controller.state,
+                locale: model.settings.locale,
+                onTogglePlayPause: { controller.togglePlayPause(locale: model.settings.locale) },
+                onSeek: { controller.seek(toSeconds: $0, locale: model.settings.locale) },
+                onScrubberFocusChanged: { model.isWebMScrubberFocused = $0 }
+            )
+            .padding(.bottom, 20)
         }
     }
 }

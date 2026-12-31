@@ -81,12 +81,26 @@ struct WebMContainerParserTests {
         #expect(WebMCueIndex.directionalSeekTarget(currentNs: 2 * sec, deltaNs: 5_000_000_000, durationNs: 25 * sec, cues: cues)?.timeNanoseconds == 10 * sec)
         // Shift+Right from near end clamps to last cue.
         #expect(WebMCueIndex.directionalSeekTarget(currentNs: 21 * sec, deltaNs: 5_000_000_000, durationNs: 25 * sec, cues: cues)?.timeNanoseconds == 20 * sec)
-        // Shift+Left (-5 s) from t=12 s jumps strictly before current time (10 s).
-        #expect(WebMCueIndex.directionalSeekTarget(currentNs: 12 * sec, deltaNs: -5_000_000_000, durationNs: 25 * sec, cues: cues)?.timeNanoseconds == 10 * sec)
+        // Shift+Left (-5 s) from t=12 s targets 7 s -> nearest preceding cue 0 s (Post-T033 Spec 1 Changed Expectation: was 10 * sec).
+        #expect(WebMCueIndex.directionalSeekTarget(currentNs: 12 * sec, deltaNs: -5_000_000_000, durationNs: 25 * sec, cues: cues)?.timeNanoseconds == 0)
+        // Shift+Left (-5 s) from t=16 s on a 10 s GOP targets 11 s -> cue 10 s.
+        #expect(WebMCueIndex.directionalSeekTarget(currentNs: 16 * sec, deltaNs: -5_000_000_000, durationNs: 25 * sec, cues: cues)?.timeNanoseconds == 10 * sec)
+        // Shift+Left (-5 s) on 1 s GOPs from t=33 s targets 28 s (not 32 s).
+        let oneSecCues = (0...40).map { WebMCuePoint(timeNanoseconds: UInt64($0) * sec, clusterFileOffset: UInt64(100 + $0 * 10)) }
+        #expect(WebMCueIndex.directionalSeekTarget(currentNs: 33 * sec, deltaNs: -5_000_000_000, durationNs: 40 * sec, cues: oneSecCues)?.timeNanoseconds == 28 * sec)
         // Shift+Left from t=10 s jumps to 0 s.
         #expect(WebMCueIndex.directionalSeekTarget(currentNs: 10 * sec, deltaNs: -5_000_000_000, durationNs: 25 * sec, cues: cues)?.timeNanoseconds == 0)
         // Shift+Left from t=0 s clamps to 0 s.
         #expect(WebMCueIndex.directionalSeekTarget(currentNs: 0, deltaNs: -5_000_000_000, durationNs: 25 * sec, cues: cues)?.timeNanoseconds == 0)
+    }
+
+    @Test("WebMColorInfo preserves optional bitsPerChannel from EBML Colour 0x55B2")
+    func colorInfoBitsPerChannel() {
+        let tenBit = WebMColorInfo(primaries: 9, transferCharacteristics: 16, matrixCoefficients: 9, range: 1, bitsPerChannel: 10)
+        #expect(tenBit.bitsPerChannel == 10)
+        #expect(tenBit.isHDR)
+        let defaultColor = WebMColorInfo()
+        #expect(defaultColor.bitsPerChannel == nil)
     }
 
     @Test("WebMClusterPackets binary framing round-trips packets and optional alphaPayload")

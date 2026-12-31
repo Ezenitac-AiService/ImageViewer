@@ -110,7 +110,7 @@ public struct SpreadCanvasView: View {
             let spreadRect = CGRect(x: spreadOriginX, y: spreadOriginY, width: spreadWidth, height: spreadHeight)
 
             ZStack {
-                Color.black
+                ViewerCanvasBackdrop.color
 
                 HStack(spacing: 0) {
                     ImageCanvasView(

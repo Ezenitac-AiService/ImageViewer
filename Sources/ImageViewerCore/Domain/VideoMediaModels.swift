@@ -62,17 +62,20 @@ public struct WebMColorInfo: Codable, Equatable, Sendable {
     public let transferCharacteristics: UInt64?
     public let matrixCoefficients: UInt64?
     public let range: UInt64?
+    public let bitsPerChannel: UInt64?
 
     public init(
         primaries: UInt64? = nil,
         transferCharacteristics: UInt64? = nil,
         matrixCoefficients: UInt64? = nil,
-        range: UInt64? = nil
+        range: UInt64? = nil,
+        bitsPerChannel: UInt64? = nil
     ) {
         self.primaries = primaries
         self.transferCharacteristics = transferCharacteristics
         self.matrixCoefficients = matrixCoefficients
         self.range = range
+        self.bitsPerChannel = bitsPerChannel
     }
 
     /// `true` for PQ (16) or HLG (18) transfer characteristics.

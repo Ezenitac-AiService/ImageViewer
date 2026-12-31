@@ -64,4 +64,10 @@ struct WebMTransportLayoutTests {
             }
         }
     }
+
+    @Test("PR3 Failure 6: WebMOverlayTransportBar keeps non-zero hiddenOpacity so AppKit key-view loop does not skip controls")
+    func transportBarHiddenOpacityForTabFocus() {
+        #expect(WebMOverlayTransportBar.hiddenOpacity > 0)
+        #expect(WebMOverlayTransportBar.hiddenOpacity <= 0.02)
+    }
 }

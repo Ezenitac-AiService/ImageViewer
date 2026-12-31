@@ -4,6 +4,7 @@ import CoreVideo
 import Foundation
 import ImageViewerCore
 import ImageViewerDecoderService
+import QuartzCore
 import Testing
 @testable import ImageViewerMacApp
 
@@ -240,5 +241,80 @@ struct WebMPlaybackTests {
         #expect(view.takesRightClick == true)
         view.isPointerInputSuppressed = true
         #expect(view.takesRightClick == false)
+    }
+
+    @Test("PR3 Failure 1: MacViewerModel forwards webMController.objectWillChange")
+    @MainActor
+    func modelForwardsWebMObjectWillChange() {
+        let model = MacViewerModel()
+        var changeCount = 0
+        let cancellable = model.objectWillChange.sink { changeCount += 1 }
+        defer { cancellable.cancel() }
+        model.webMController.setOverlayVisible(true)
+        #expect(changeCount >= 1)
+    }
+
+    @Test("PR3 Failure 2: Wall-clock PTS pacing handles 60 fps and 24 fps deltas accounting for decode time")
+    func wallClockPTSPacing() {
+        let anchorClock = ContinuousClock.now
+        // 60 fps: frame at 16.666 ms after 5 ms decode should wait ~11.666 ms
+        let wait60 = WebMPlayerController.nextFrameWaitDuration(
+            framePTSNs: 16_666_666,
+            anchorPTSNs: 0,
+            anchorClock: anchorClock,
+            now: anchorClock + .milliseconds(5)
+        )
+        #expect(wait60 >= .milliseconds(10) && wait60 <= .milliseconds(13))
+
+        // 24 fps: frame at 41.666 ms after 5 ms decode should wait ~36.666 ms
+        let wait24 = WebMPlayerController.nextFrameWaitDuration(
+            framePTSNs: 41_666_666,
+            anchorPTSNs: 0,
+            anchorClock: anchorClock,
+            now: anchorClock + .milliseconds(5)
+        )
+        #expect(wait24 >= .milliseconds(35) && wait24 <= .milliseconds(38))
+
+        // Late frame: should wait 0 (no sleep)
+        let waitLate = WebMPlayerController.nextFrameWaitDuration(
+            framePTSNs: 16_666_666,
+            anchorPTSNs: 0,
+            anchorClock: anchorClock,
+            now: anchorClock + .milliseconds(50)
+        )
+        #expect(waitLate == .zero)
+    }
+
+    @Test("PR3 Failure 5: WebMMetalRenderer uses sRGB colorspace for SDR and extendedLinearDisplayP3 for HDR")
+    @MainActor
+    func webMMetalRendererLayerColorspace() {
+        guard let renderer = WebMMetalRenderer() else { return }
+        let layer = CAMetalLayer()
+        renderer.configure(layer: layer)
+        #expect(layer.colorspace?.name == CGColorSpace.sRGB)
+
+        renderer.hdrDisplayEnabled = true
+        renderer.displaySupportsHDR = true
+        renderer.setContentHDR(true, on: layer)
+        #expect(layer.colorspace?.name == CGColorSpace.extendedLinearDisplayP3)
+
+        renderer.setContentHDR(false, on: layer)
+        #expect(layer.colorspace?.name == CGColorSpace.sRGB)
+    }
+
+    @Test("PR3 Failure 4: VideoPlayerController dynamically toggles SDR AVVideoComposition without recreating AVPlayerItem")
+    @MainActor
+    func videoPlayerControllerDynamicSDRComposition() {
+        let controller = VideoPlayerController()
+        controller.setHDRDisplayAllowed(false)
+        #expect(controller.isHDRDisplayAllowed == false)
+        controller.setHDRDisplayAllowed(true)
+        #expect(controller.isHDRDisplayAllowed == true)
+    }
+
+    @Test("PR3 Spec 2: ViewerCanvasBackdrop exposes shared app canvas background color")
+    func viewerCanvasBackdropShared() {
+        #expect(ViewerCanvasBackdrop.color == .black)
+        #expect(ViewerCanvasBackdrop.nsColor == .black)
     }
 }

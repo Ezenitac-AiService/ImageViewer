@@ -30,6 +30,9 @@ public struct WebMOverlayTransportBar: View {
         self.onScrubberFocusChanged = onScrubberFocusChanged
     }
 
+    /// Non-zero opacity when hidden so AppKit's key-view loop still includes transport controls under `-AppleKeyboardUIMode 3` (`022` PR 3, `Failure 6`).
+    public static let hiddenOpacity: Double = 0.01
+
     public static func shouldMount(for phase: WebMPlaybackSessionState.Phase) -> Bool {
         switch phase {
         case .readyPaused, .playing, .paused, .ended:
@@ -64,6 +67,7 @@ public struct WebMOverlayTransportBar: View {
                             .frame(width: 24, height: 24)
                     }
                     .buttonStyle(.borderless)
+                    .focusable(true)
                     .focused($isPlayButtonFocused)
                     .accessibilityLabel(text(state.phase == .playing ? "webm.transport.pause" : "webm.transport.play"))
 
@@ -105,7 +109,8 @@ public struct WebMOverlayTransportBar: View {
             .padding(.vertical, 10)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
             .frame(maxWidth: 560)
-            .opacity(effectiveVisible ? 1 : 0)
+            .opacity(effectiveVisible ? 1 : Self.hiddenOpacity)
+            .allowsHitTesting(effectiveVisible)
             .animation(.easeInOut(duration: 0.15), value: effectiveVisible)
         }
     }
