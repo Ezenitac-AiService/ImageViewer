@@ -304,12 +304,35 @@ struct WebMPlaybackTests {
 
     @Test("PR3 Failure 4: VideoPlayerController dynamically toggles SDR AVVideoComposition without recreating AVPlayerItem")
     @MainActor
-    func videoPlayerControllerDynamicSDRComposition() {
+    func videoPlayerControllerDynamicSDRComposition() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("webm-sdr-comp-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let mp4URL = try await GalleryFixtureBuilder.writeClip("sample.mp4", in: dir)
+        let model = GalleryTestModel.make(settingsDir: dir)
+
         let controller = VideoPlayerController()
+        controller.load(url: mp4URL, autoplay: false, muted: true, loop: true, placeReader: model.context.placeReader)
+        let loaded = await waitUntil(timeout: .seconds(5)) { controller.player?.currentItem != nil }
+        #expect(loaded)
+        let originalItem = try #require(controller.player?.currentItem)
+
         controller.setHDRDisplayAllowed(false)
         #expect(controller.isHDRDisplayAllowed == false)
+        let applied = await waitUntil(timeout: .seconds(5)) { originalItem.videoComposition != nil }
+        #expect(applied)
+        let comp = try #require(originalItem.videoComposition)
+        #expect(comp.colorPrimaries == AVVideoColorPrimaries_ITU_R_709_2)
+        #expect(comp.colorTransferFunction == AVVideoTransferFunction_ITU_R_709_2)
+        #expect(comp.colorYCbCrMatrix == AVVideoYCbCrMatrix_ITU_R_709_2)
+        #expect(controller.player?.currentItem === originalItem)
+
         controller.setHDRDisplayAllowed(true)
         #expect(controller.isHDRDisplayAllowed == true)
+        #expect(originalItem.videoComposition == nil)
+        #expect(controller.player?.currentItem === originalItem)
+
+        controller.teardown()
     }
 
     @Test("PR3 Spec 2: ViewerCanvasBackdrop exposes shared app canvas background color")

@@ -73,6 +73,19 @@ public enum WebMHardwareDecoder {
         return (profile, 8)
     }
 
+    /// Determines whether hardware decoding should allocate an HDR-capable pixel buffer (`kCVPixelFormatType_64RGBAHalf`),
+    /// checking EBML `Colour` metadata (`isHDR`, `bitsPerChannel > 8`) and falling back to the VP9 keyframe header
+    /// when `Colour`/`BitsPerChannel` is absent (`022` Phase 9, `T045`).
+    public static func shouldUseHDRPixelFormat(colorInfo: WebMColorInfo, firstKeyframePayload: Data?) -> Bool {
+        if colorInfo.isHDR || (colorInfo.bitsPerChannel ?? 8) > 8 {
+            return true
+        }
+        if let bitDepth = firstKeyframePayload.flatMap(parseVP9HeaderProfileAndBitDepth)?.bitDepth, bitDepth > 8 {
+            return true
+        }
+        return false
+    }
+
     public static func makeFormatDescription(
         codec: WebMVideoCodec,
         width: Int,
@@ -280,7 +293,7 @@ public enum WebMHardwareDecoder {
         guard keyframePacket.isKeyframe else {
             throw ViewerError.decodeFailed
         }
-        let isHDR = metadata.colorInfo.isHDR || (metadata.colorInfo.bitsPerChannel ?? 8) > 8
+        let isHDR = shouldUseHDRPixelFormat(colorInfo: metadata.colorInfo, firstKeyframePayload: keyframePacket.payload)
         let formatDesc = try makeFormatDescription(
             codec: metadata.codec,
             width: metadata.pixelWidth,

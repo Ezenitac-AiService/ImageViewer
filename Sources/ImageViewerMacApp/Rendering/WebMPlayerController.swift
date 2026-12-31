@@ -26,7 +26,10 @@ private actor WebMFrameDecodeWorker {
 
     func configure(metadata: WebMContainerMetadata, firstKeyframePayload: Data?) throws {
         invalidate()
-        let isHDR = metadata.colorInfo.isHDR || (metadata.colorInfo.bitsPerChannel ?? 8) > 8
+        let isHDR = WebMHardwareDecoder.shouldUseHDRPixelFormat(
+            colorInfo: metadata.colorInfo,
+            firstKeyframePayload: firstKeyframePayload
+        )
         let colorDesc = try WebMHardwareDecoder.makeFormatDescription(
             codec: metadata.codec,
             width: metadata.pixelWidth,

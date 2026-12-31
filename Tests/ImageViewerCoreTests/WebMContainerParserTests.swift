@@ -95,12 +95,51 @@ struct WebMContainerParserTests {
     }
 
     @Test("WebMColorInfo preserves optional bitsPerChannel from EBML Colour 0x55B2")
-    func colorInfoBitsPerChannel() {
+    func colorInfoBitsPerChannel() throws {
         let tenBit = WebMColorInfo(primaries: 9, transferCharacteristics: 16, matrixCoefficients: 9, range: 1, bitsPerChannel: 10)
         #expect(tenBit.bitsPerChannel == 10)
         #expect(tenBit.isHDR)
         let defaultColor = WebMColorInfo()
         #expect(defaultColor.bitsPerChannel == nil)
+
+        func makeWebMWithBitsPerChannel(_ bits: UInt64) -> Data {
+            let ebmlHeader = WebMFixtureBuilder.element(
+                id: [0x1A, 0x45, 0xDF, 0xA3],
+                payload: WebMFixtureBuilder.element(id: [0x42, 0x82], payload: Array("webm".utf8))
+            )
+            let info = WebMFixtureBuilder.element(
+                id: [0x15, 0x49, 0xA9, 0x66],
+                payload: WebMFixtureBuilder.element(id: [0x2A, 0xD7, 0xB1], payload: WebMFixtureBuilder.uintBytes(1_000_000))
+            )
+            let colour = WebMFixtureBuilder.element(
+                id: [0x55, 0xB0],
+                payload: WebMFixtureBuilder.element(id: [0x55, 0xB2], payload: WebMFixtureBuilder.uintBytes(bits))
+            )
+            let video = WebMFixtureBuilder.element(
+                id: [0xE0],
+                payload: WebMFixtureBuilder.element(id: [0xB0], payload: WebMFixtureBuilder.uintBytes(64))
+                    + WebMFixtureBuilder.element(id: [0xBA], payload: WebMFixtureBuilder.uintBytes(64))
+                    + colour
+            )
+            let trackEntry = WebMFixtureBuilder.element(
+                id: [0xAE],
+                payload: WebMFixtureBuilder.element(id: [0xD7], payload: WebMFixtureBuilder.uintBytes(1))
+                    + WebMFixtureBuilder.element(id: [0x83], payload: WebMFixtureBuilder.uintBytes(1))
+                    + WebMFixtureBuilder.element(id: [0x86], payload: Array("V_VP9".utf8))
+                    + video
+            )
+            let tracks = WebMFixtureBuilder.element(id: [0x16, 0x54, 0xAE, 0x6B], payload: trackEntry)
+            let cluster = WebMFixtureBuilder.element(
+                id: [0x1F, 0x43, 0xB6, 0x75],
+                payload: WebMFixtureBuilder.element(id: [0xE7], payload: WebMFixtureBuilder.uintBytes(0))
+            )
+            let segment = WebMFixtureBuilder.element(id: [0x18, 0x53, 0x80, 0x67], payload: info + tracks + cluster)
+            return Data(ebmlHeader + segment)
+        }
+
+        #expect(try WebMContainerParser.inspect(data: makeWebMWithBitsPerChannel(10)).colorInfo.bitsPerChannel == 10)
+        #expect(try WebMContainerParser.inspect(data: makeWebMWithBitsPerChannel(7)).colorInfo.bitsPerChannel == nil)
+        #expect(try WebMContainerParser.inspect(data: makeWebMWithBitsPerChannel(16)).colorInfo.bitsPerChannel == nil)
     }
 
     @Test("WebMClusterPackets binary framing round-trips packets and optional alphaPayload")

@@ -426,5 +426,11 @@ struct WebMIntegrationTests {
         )
         let sess = try WebMHardwareDecoder.makeHardwareSession(formatDescription: desc, isHDR: true)
         VTDecompressionSessionInvalidate(sess)
+
+        // When EBML Colour/BitsPerChannel is absent, VP9 Profile 2 10-bit header alone selects HDR pixel format.
+        #expect(WebMHardwareDecoder.shouldUseHDRPixelFormat(colorInfo: WebMColorInfo(), firstKeyframePayload: vp9Profile2Header) == true)
+        // 8-bit Profile 0 header with default Colour metadata stays SDR.
+        let vp9Profile0Header = Data([0x82, 0x49, 0x83, 0x42, 0x00, 0x00, 0x00, 0x00])
+        #expect(WebMHardwareDecoder.shouldUseHDRPixelFormat(colorInfo: WebMColorInfo(), firstKeyframePayload: vp9Profile0Header) == false)
     }
 }
