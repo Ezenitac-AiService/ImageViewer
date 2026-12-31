@@ -210,4 +210,195 @@ struct WebMIntegrationTests {
         }
         #expect(scaleErr?.intValue == ViewerError.decodeFailed.rawValue)
     }
+
+    // MARK: - Phase 4 (US4): Exposure, Registration, Archive Exclusion, Thumbnails & Duration
+
+    @Test("US4: DirectoryEnumerator recognizes .webm as video while FormatAllowlist and archive enumeration exclude it")
+    func directoryEnumeratorAndArchiveExclusion() throws {
+        #expect(DirectoryEnumerator.videoExtensions.contains("webm"))
+        #expect(!DirectoryEnumerator.candidateExtensions.contains("webm"))
+        #expect(DirectoryEnumerator.candidateExtensions.isDisjoint(with: DirectoryEnumerator.videoExtensions))
+        #expect(!FormatAllowlist.supportedUTIs(availableSystemUTIs: ["org.webmproject.webm", "public.png"]).contains("org.webmproject.webm"))
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("webm-dir-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let webmURL = dir.appendingPathComponent("clip.webm")
+        try WebMFixtureBuilder.makeValidVP9().write(to: webmURL)
+        let entries = try DirectoryEnumerator().enumerateImages(in: dir)
+        #expect(entries.count == 1)
+        #expect(entries.first?.mediaKind == .video)
+    }
+
+    @Test("US4: Info.plist.in declares org.webmproject.webm conforming to public.movie with LSHandlerRank = Alternate")
+    func infoPlistDeclaresWebMUTI() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let plistURL = repoRoot.appendingPathComponent("packaging/macos/Info.plist.in")
+        let data = try Data(contentsOf: plistURL)
+        let raw = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+
+        let docTypes = try #require(raw["CFBundleDocumentTypes"] as? [[String: Any]])
+        let webmDoc = docTypes.first { ($0["LSItemContentTypes"] as? [String])?.contains("org.webmproject.webm") == true }
+        let matchedDoc = try #require(webmDoc)
+        #expect(matchedDoc["LSHandlerRank"] as? String == "Alternate")
+
+        let imported = try #require(raw["UTImportedTypeDeclarations"] as? [[String: Any]])
+        let webmUTI = try #require(imported.first { $0["UTTypeIdentifier"] as? String == "org.webmproject.webm" })
+        #expect((webmUTI["UTTypeConformsTo"] as? [String])?.contains("public.movie") == true)
+        let tagSpec = try #require(webmUTI["UTTypeTagSpecification"] as? [String: Any])
+        #expect((tagSpec["public.filename-extension"] as? [String])?.contains("webm") == true)
+        #expect((tagSpec["public.mime-type"] as? [String])?.contains("video/webm") == true)
+    }
+
+    @Test("US4: ThumbnailCoordinator generates first-keyframe SDR thumbnail for .webm and fails closed on unsupported codec")
+    @MainActor
+    func thumbnailCoordinatorHandlesWebM() async throws {
+        let helper = IsolatedImageDecoder()
+        final class LocalWebMTransport: DecoderXPCTransport, @unchecked Sendable {
+            let helper: IsolatedImageDecoder
+            var decodeThumbnailCalls = 0
+            var inspectWebMCalls = 0
+            var readClusterCalls = 0
+            init(helper: IsolatedImageDecoder) { self.helper = helper }
+            func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata { throw ViewerError.unsupportedFormat }
+            func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.unsupportedFormat }
+            func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame {
+                decodeThumbnailCalls += 1
+                throw ViewerError.unsupportedFormat
+            }
+            func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult { throw ViewerError.unsupportedFormat }
+            func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.unsupportedFormat }
+            func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.unsupportedFormat }
+            func invalidate() async {}
+            func inspectWebM(generationID: UInt64, fileHandle: FileHandle, maxFileSizeBytes: UInt64, maxElements: Int) async throws -> WebMContainerMetadata {
+                inspectWebMCalls += 1
+                return try await withCheckedThrowingContinuation { cont in
+                    helper.inspectWebM(generationID: generationID, fileHandle: fileHandle, maxFileSizeBytes: Int64(clamping: maxFileSizeBytes), maxElements: Int64(clamping: maxElements)) { data, err in
+                        if let err { cont.resume(throwing: ViewerError(rawValue: err.intValue) ?? .decodeFailed); return }
+                        guard let data, let meta = try? JSONDecoder().decode(WebMContainerMetadata.self, from: data) else {
+                            cont.resume(throwing: ViewerError.decodeFailed); return
+                        }
+                        cont.resume(returning: meta)
+                    }
+                }
+            }
+            func readWebMClusterPackets(generationID: UInt64, fileHandle: FileHandle, clusterOffset: UInt64, videoTrackNumber: UInt64, alphaMode: Bool, timecodeScaleNanoseconds: UInt64, maxClusterBytes: Int, maxFrameBytes: Int, maxElements: Int) async throws -> WebMClusterPackets {
+                readClusterCalls += 1
+                return try await withCheckedThrowingContinuation { cont in
+                    helper.readWebMClusterPackets(generationID: generationID, fileHandle: fileHandle, clusterOffset: clusterOffset, videoTrackNumber: videoTrackNumber, alphaMode: alphaMode, timecodeScaleNanoseconds: timecodeScaleNanoseconds, maxClusterBytes: Int64(clamping: maxClusterBytes), maxFrameBytes: Int64(clamping: maxFrameBytes), maxElements: Int64(clamping: maxElements)) { data, err in
+                        if let err { cont.resume(throwing: ViewerError(rawValue: err.intValue) ?? .decodeFailed); return }
+                        guard let data, let packets = try? WebMClusterPackets.decodeBinary(data) else {
+                            cont.resume(throwing: ViewerError.decodeFailed); return
+                        }
+                        cont.resume(returning: packets)
+                    }
+                }
+            }
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("webm-thumb-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let goodURL = dir.appendingPathComponent("good.webm")
+        try WebMFixtureBuilder.makeValidVP9(displayWidth: 128, displayHeight: 64).write(to: goodURL)
+        let badURL = dir.appendingPathComponent("vp8.webm")
+        try WebMFixtureBuilder.buildWebM(tracks: [WebMFixtureBuilder.TrackSpec(codecID: "V_VP8", pixelWidth: 64, pixelHeight: 64)]).write(to: badURL)
+
+        let transport = LocalWebMTransport(helper: helper)
+        let client = IsolatedDecoderClient { transport }
+        let coordinator = ThumbnailCoordinator(client: client)
+
+        let goodEntry = ImageEntry(id: "good.webm", url: goodURL, detectedFormat: nil, fileSizeBytes: 100, mediaKind: .video)
+        let badEntry = ImageEntry(id: "vp8.webm", url: badURL, detectedFormat: nil, fileSizeBytes: 100, mediaKind: .video)
+
+        coordinator.requestThumbnail(for: goodEntry)
+        let goodReady = await waitUntil(timeout: .seconds(5)) { coordinator.states["good.webm"] == .ready }
+        #expect(goodReady)
+        #expect(coordinator.images["good.webm"] != nil)
+        if let img = coordinator.images["good.webm"] {
+            #expect(img.size.width >= img.size.height * 2 - 2)
+        }
+        #expect(transport.decodeThumbnailCalls == 0)
+
+        let badCallsBefore = transport.inspectWebMCalls
+        coordinator.requestThumbnail(for: badEntry)
+        let badFailed = await waitUntil(timeout: .seconds(5)) { coordinator.states["vp8.webm"] == .failedPlaceholder }
+        #expect(badFailed)
+        #expect(transport.inspectWebMCalls - badCallsBefore == 1)
+
+        // Regression test: scheduleIdlePrefetch must not send .webm to ImageIO decodeThumbnail.
+        let prefetchEntry = ImageEntry(id: "prefetch.webm", url: goodURL, detectedFormat: nil, fileSizeBytes: 100, mediaKind: .video)
+        coordinator.scheduleIdlePrefetch(entries: [goodEntry, prefetchEntry], currentIndex: 0)
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(transport.decodeThumbnailCalls == 0)
+    }
+
+    @Test("US4: ContainerScanCoordinator extracts .webm duration via inspectWebM (bounded, nil when absent)")
+    @MainActor
+    func containerScanCoordinatorExtractsWebMDuration() async throws {
+        let helper = IsolatedImageDecoder()
+        final class DurationTransport: DecoderXPCTransport, @unchecked Sendable {
+            let helper: IsolatedImageDecoder
+            init(helper: IsolatedImageDecoder) { self.helper = helper }
+            func inspectMetadata(generationID: UInt64, fileHandle: FileHandle, limits: ResourceLimits) async throws -> DecodedFrameMetadata { throw ViewerError.unsupportedFormat }
+            func decodeFrame(generationID: UInt64, fileHandle: FileHandle, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.unsupportedFormat }
+            func decodeThumbnail(generationID: UInt64, fileHandle: FileHandle, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.unsupportedFormat }
+            func indexArchive(generationID: UInt64, fileHandle: FileHandle, maxEntries: Int, sortMode: NaturalSortMode) async throws -> ArchiveIndexResult { throw ViewerError.unsupportedFormat }
+            func decodeArchiveEntry(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, frameIndex: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.unsupportedFormat }
+            func decodeArchiveThumbnail(generationID: UInt64, fileHandle: FileHandle, descriptor: ArchiveEntryDescriptor, passwordData: Data?, maxPixelSize: Int, limits: ResourceLimits) async throws -> IsolatedDecodedFrame { throw ViewerError.unsupportedFormat }
+            func invalidate() async {}
+            func inspectWebM(generationID: UInt64, fileHandle: FileHandle, maxFileSizeBytes: UInt64, maxElements: Int) async throws -> WebMContainerMetadata {
+                try await withCheckedThrowingContinuation { cont in
+                    helper.inspectWebM(generationID: generationID, fileHandle: fileHandle, maxFileSizeBytes: Int64(clamping: maxFileSizeBytes), maxElements: Int64(clamping: maxElements)) { data, err in
+                        if let err { cont.resume(throwing: ViewerError(rawValue: err.intValue) ?? .decodeFailed); return }
+                        guard let data, let meta = try? JSONDecoder().decode(WebMContainerMetadata.self, from: data) else {
+                            cont.resume(throwing: ViewerError.decodeFailed); return
+                        }
+                        cont.resume(returning: meta)
+                    }
+                }
+            }
+            func readWebMClusterPackets(generationID: UInt64, fileHandle: FileHandle, clusterOffset: UInt64, videoTrackNumber: UInt64, alphaMode: Bool, timecodeScaleNanoseconds: UInt64, maxClusterBytes: Int, maxFrameBytes: Int, maxElements: Int) async throws -> WebMClusterPackets { throw ViewerError.unsupportedFormat }
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("webm-dur-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let withDur = dir.appendingPathComponent("with_dur.webm")
+        try WebMFixtureBuilder.makeValidVP9(duration: 12_500).write(to: withDur)
+        let noDur = dir.appendingPathComponent("no_dur.webm")
+        try WebMFixtureBuilder.makeValidVP9(duration: nil).write(to: noDur)
+
+        let scanner = ContainerScanCoordinator(client: IsolatedDecoderClient { DurationTransport(helper: helper) })
+        scanner.requestDuration(for: ImageEntry(id: "with_dur.webm", url: withDur, detectedFormat: nil, fileSizeBytes: 100, mediaKind: .video))
+        let loaded = await waitUntil(timeout: .seconds(5)) { scanner.videoDurations["with_dur.webm"] != nil }
+        #expect(loaded)
+        if let dur = scanner.videoDurations["with_dur.webm"] {
+            #expect(abs(dur - 12.5) < 0.1)
+        }
+
+        scanner.requestDuration(for: ImageEntry(id: "no_dur.webm", url: noDur, detectedFormat: nil, fileSizeBytes: 100, mediaKind: .video))
+        try? await Task.sleep(for: .milliseconds(250))
+        #expect(scanner.videoDurations["no_dur.webm"] == nil)
+    }
+
+    @Test("US4: Info HUD stays image-only (currentInfo == nil) for .webm video entries")
+    @MainActor
+    func infoHUDDisabledForWebM() {
+        let model = MacViewerModel()
+        let url = URL(fileURLWithPath: "/tmp/sample.webm")
+        model.session = ViewerSession(
+            accessMode: .singleFile(url: url),
+            entries: [ImageEntry(id: "sample.webm", url: url, detectedFormat: nil, fileSizeBytes: 100, mediaKind: .video)],
+            currentIndex: 0
+        )
+        #expect(model.currentInfo == nil)
+        #expect(model.isCurrentEntryWebM)
+    }
 }

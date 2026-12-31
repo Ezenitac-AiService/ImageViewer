@@ -19,6 +19,9 @@ public enum GalleryCommand: String, CaseIterable, Equatable, Sendable {
     case historyBackKey
     case openFilter
     case toggleBrowser
+    /// `022` `Shift+Left` / `Shift+Right` (±5 s directional WebM keyframe seek, `C4`).
+    case webmSeekBackward
+    case webmSeekForward
 }
 
 public enum GateAccessMode: Equatable, Sendable {
@@ -43,6 +46,8 @@ public struct ShortcutContext: Equatable, Sendable {
     public var isBatchProgressOverlay: Bool
     /// `019` question before an address opens in the browser (FR-017).
     public var isAddressOverlay: Bool
+    /// `022` focused WebM transport scrubber suppresses canvas `Left`/`Right` prev/next (`C4`).
+    public var isWebMScrubberFocused: Bool
     public var accessMode: GateAccessMode
     public var viewMode: GalleryViewMode
     public var isAtAuthorizedRoot: Bool
@@ -56,6 +61,7 @@ public struct ShortcutContext: Equatable, Sendable {
         isNewFolderPromptOverlay: Bool = false,
         isBatchProgressOverlay: Bool = false,
         isAddressOverlay: Bool = false,
+        isWebMScrubberFocused: Bool = false,
         accessMode: GateAccessMode,
         viewMode: GalleryViewMode,
         isAtAuthorizedRoot: Bool = false,
@@ -68,6 +74,7 @@ public struct ShortcutContext: Equatable, Sendable {
         self.isNewFolderPromptOverlay = isNewFolderPromptOverlay
         self.isBatchProgressOverlay = isBatchProgressOverlay
         self.isAddressOverlay = isAddressOverlay
+        self.isWebMScrubberFocused = isWebMScrubberFocused
         self.accessMode = accessMode
         self.viewMode = viewMode
         self.isAtAuthorizedRoot = isAtAuthorizedRoot
@@ -102,7 +109,11 @@ public enum ShortcutGate {
         case .goUp, .goUpKey:
             if context.accessMode == .singleFile { return .needsFolderAccess }
             return context.isAtAuthorizedRoot ? .deny : .allow
-        case .previousItem, .nextItem, .historyBack, .historyBackKey, .historyForward, .openFilter, .toggleBrowser:
+        case .previousItem, .nextItem:
+            return context.isWebMScrubberFocused ? .deny : .allow
+        case .webmSeekBackward, .webmSeekForward:
+            return context.viewMode == .single ? .allow : .deny
+        case .historyBack, .historyBackKey, .historyForward, .openFilter, .toggleBrowser:
             return .allow
         }
     }

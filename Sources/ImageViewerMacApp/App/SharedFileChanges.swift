@@ -900,7 +900,7 @@ extension MacViewerModel {
             grant: access
         )
         stopSlideshow()
-        videoController.teardown()
+        teardownVideoControllers()
         decodeTask?.cancel()
         // Close prompts without cancelling an active waiting opening.
         trashConfirmation = nil
@@ -1046,7 +1046,7 @@ extension MacViewerModel {
     private func loseLocation(_ url: URL, path: String, by change: FolderChange) {
         let currentItemID = session.currentEntry?.id
         stopSlideshow()
-        videoController.teardown()
+        teardownVideoControllers()
         decodeTask?.cancel()
         closeFilePrompts()
         clearActiveArchivePassword()

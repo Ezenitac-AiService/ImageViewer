@@ -26,7 +26,8 @@
 | `019-tabs-and-vision-tools` | PR #31 (`480452a`), #33 (`62f6b06`), #35 (`b72d5aa`), #36 (`f64e209`), #38 (`c9b8b1c`), #39 (`ae61aa1`), #40 (`8193d6c`), #41 (`7c04597`), #42 (`c7962d9`), #43 (`1d73ef7`), #46 (`9cf3ca2`), #44 (`d309ddd`), #47 (`6b93587`), #49 (`5309fb1`), #50 (`1a8a95c`), #52 (`382f7d9`), #53 (`fe2c13f`), #55 (`aa17108`), #56 (`1a0f351`), #57 (`ea0963a`), #58 (`000f571`), #60 (`35d6af2`), #62 (`49e93b0`), #63 (`4426acd`), #64 (`9c6186a`) | Independent windows, tabs and window restore, always on top, `Vision` text and QR recognition, division of local full checks, minimum OS `macOS 27.3`, release build/check commands, Mac mini (M1) added as target Mac, private folder exclusion (`T180`), launch-app guard and defense-in-depth hardening (`T151`/`T178`), Open decisions `O2`–`O9` fixes, deferred tab restore meeting M1 `500 ms` limit, window/tab close, tab bar, and video restore fixes (`T181`–`T190`), removal of unused decoding code (`T193`), format check before the length of a video is read (`T195`), and fixes for the fullscreen toolbar (`T197`) and a hang in the menu translation (`T199`) |
 | `020-two-page-spread-view` | PR #45 (`4fd5100`), #55 (`aa17108`) | Two-page spread view for wide screens: single page, two pages, two pages only when wide, reading direction (from left or right), shift by one page (`⌥⌘P`), solo display for videos, animated images, and wide images; PR #55 fixed 7 spread defects (`T179`) |
 | `021-archive-gif-and-webp-webm` | PR #54 (`258dcd3`) | Fixed animated image playback (GIF, WebP, etc., including encrypted archives) inside `.zip`/`.cbz`, strict WebP container header validation, last-frame retention on corrupt trailing frames, and current-frame text/QR recognition |
-| `029-wide-color-gamut-pipeline` | PR #71 (`c1564c6`), PR #72 | Canonical `extendedLinearDisplayP3` 16-bit surface eliminating wide-gamut SDR washout, unnamed custom ICC preservation, gain-map/linear HDR detection & GPU SDR tone-mapping, live multi-display adaptation (`DisplayCapabilityMonitor`), SDR P3 thumbnails/clipboard, `512 MB` fallback, Info HUD/Show Info color metadata UI |
+| `029-wide-color-gamut-pipeline` | PR #71 (`c1564c6`), PR #72 (`3ed45cf`) | Canonical `extendedLinearDisplayP3` 16-bit surface eliminating wide-gamut SDR washout, unnamed custom ICC preservation, gain-map/linear HDR detection & GPU SDR tone-mapping, live multi-display adaptation (`DisplayCapabilityMonitor`), SDR P3 thumbnails/clipboard, `512 MB` fallback, Info HUD/Show Info color metadata UI |
+| `022-webm-hardware-playback` | PR #73 (`d42cbc3`), PR 2 | Zero-dependency `DecoderService.xpc` EBML/WebM parsing + compact-binary framing, hardware-only `VideoToolbox` (VP9 M1+, AV1 M3+/M5, fail-closed M1 AV1 notice), `AlphaMode = 1` Metal compositing, overlay transport & shortcuts, `VideoCanvasView` dynamic HDR/SDR (`FR-011`), archive exclusion |
 
 ---
 
@@ -53,9 +54,7 @@
 
 > Renumbered from `020-release-hardening` and `021-perf-harness` to `024` and `025` to avoid colliding with merged `020-two-page-spread-view` and `021-archive-gif-and-webp-webm`, while keeping `022`/`023` reserved for WebM and Korean subtitles.
 
-1. **`022-webm-hardware-playback` — `.webm` Hardware-Accelerated Playback (planned)**
-   - Explore and implement `.webm` video playback using Apple Silicon hardware decoding
-2. **`023` — Korean Subtitle Handling (reserved)**
+1. **`023` — Korean Subtitle Handling (reserved)**
    - Evaluate video subtitle display and Korean subtitle encoding/rendering quality
 3. **`024-release-hardening` — Signing, Notarization & Manual Acceptance** (formerly `020-release-hardening`, reconciled in `028` US3)
    - **Satisfied (`1`)**: Sandboxed `.app` bookmark size check (`017` `T066`/`H1`, `04191d7`, `Mac17,2`, `macOS 27.3.1`, `800 B` bookmark / `settings.json` `2165 B <= 4096 B`)
@@ -67,7 +66,6 @@
 5. **`019` follow-up — volumes that stop answering (`027` US1 + `028` US2 complete)**
    - Folder listings and file reads run in the read-only `FileReaderService.xpc`, and file commands (Rename, Move, Copy, Trash, tags, New Folder, Undo) run off the main actor under per-volume locks and `FileCommandExecutor` (`8` standing per volume, `16` global), bounding both to `30 s` (`1 s` waiting notice with VoiceOver announcement, Undo slot cleared on unverified timeout/rollback, `2 s` `⌘Q`/`⌘W` wait with **Keep Waiting** / **Quit Anyway** or **Close Anyway**). Remaining limits: quitting during `AVFoundation` video/thumbnail/length reads, an in-flight OS kernel file call, or external item choices on a silent volume can prevent immediate relaunch until the volume answers.
 6. **Deferred / `Unavailable` Formats**
-   - `.webm` (unavailable until `022`)
    - `.7z`, `.rar` extended archives (requires GPLv3/security audit & dependency decision)
    - `.pcx`, `.mkv`, `.avi` non-native formats
    - `iOS` (excluded under Constitution `v4.4.0`)

@@ -26,7 +26,8 @@
 | `019-tabs-and-vision-tools` | PR #31 (`480452a`), #33 (`62f6b06`), #35 (`b72d5aa`), #36 (`f64e209`), #38 (`c9b8b1c`), #39 (`ae61aa1`), #40 (`8193d6c`), #41 (`7c04597`), #42 (`c7962d9`), #43 (`1d73ef7`), #46 (`9cf3ca2`), #44 (`d309ddd`), #47 (`6b93587`), #49 (`5309fb1`), #50 (`1a8a95c`), #52 (`382f7d9`), #53 (`fe2c13f`), #55 (`aa17108`), #56 (`1a0f351`), #57 (`ea0963a`), #58 (`000f571`), #60 (`35d6af2`), #62 (`49e93b0`), #63 (`4426acd`), #64 (`9c6186a`) | 독립된 창, 탭과 윈도우 복원, 항상 위, `Vision` 텍스트·QR 인식, 로컬 전체 검사 분담, 최소 OS `macOS 27.3`, 배포 파일 생성·확인 명령, Mac mini(M1) 대상 Mac 추가, 비공개 폴더 분리(`T180`), 실행 앱 차단 및 심층 방어 보강(`T151`/`T178`), Open decisions `O2`–`O9` 통합 수정, 지연 탭 복원 M1 `500 ms` 한도 충족, 복원 중 창·탭 닫기·탭 막대·동영상 복귀 결함 수정(`T181`–`T190`), 쓰지 않는 해석 코드 삭제(`T193`), 동영상 길이를 읽기 전 형식 확인(`T195`), 전체 화면 툴바(`T197`)와 메뉴 번역 멈춤(`T199`) 수정 |
 | `020-two-page-spread-view` | PR #45 (`4fd5100`), #55 (`aa17108`) | 넓은 화면의 2페이지 보기: 한 페이지, 두 페이지, 창이 넓을 때만 두 페이지, 읽는 방향(왼쪽·오른쪽부터), 한 페이지 밀기(`⌥⌘P`), 동영상·움직이는 이미지·가로로 긴 이미지는 한 장만 표시; PR #55에서 `T179` 2페이지 결함 7건 수정 |
 | `021-archive-gif-and-webp-webm` | PR #54 (`258dcd3`) | `.zip`/`.cbz` 내 움직이는 이미지(GIF, WebP 등, 암호화 압축 포함) 재생 수정, WebP 컨테이너 헤더 엄격 검증, 손상된 뒤쪽 프레임 시 마지막 정상 프레임 유지, 현재 표시 프레임 텍스트·QR 인식 |
-| `029-wide-color-gamut-pipeline` | PR #71 (`c1564c6`), PR #72 | 정규 `extendedLinearDisplayP3` 16비트 표면으로 광색역 SDR 들뜸 제거, 무명 커스텀 ICC 보존, 게인맵/선형 HDR 판별 및 GPU SDR 톤매핑, 실시간 멀티 디스플레이 적응(`DisplayCapabilityMonitor`), SDR P3 썸네일/클립보드, `512 MB` 폴백, Info HUD/Show Info 색 정보 UI |
+| `029-wide-color-gamut-pipeline` | PR #71 (`c1564c6`), PR #72 (`3ed45cf`) | 정규 `extendedLinearDisplayP3` 16비트 표면으로 광색역 SDR 들뜸 제거, 무명 커스텀 ICC 보존, 게인맵/선형 HDR 판별 및 GPU SDR 톤매핑, 실시간 멀티 디스플레이 적응(`DisplayCapabilityMonitor`), SDR P3 썸네일/클립보드, `512 MB` 폴백, Info HUD/Show Info 색 정보 UI |
+| `022-webm-hardware-playback` | PR #73 (`d42cbc3`), PR 2 | 무외부 의존성 `DecoderService.xpc` 격리 EBML/WebM 파싱 + 압축 바이너리 프레이밍, 하드웨어 전용 `VideoToolbox`(VP9 M1+, AV1 M3+/M5, M1 AV1 fail-closed 안내), `AlphaMode = 1` Metal 합성, 오버레이 컨트롤/단축키, `VideoCanvasView` 동적 HDR/SDR(`FR-011`), 압축 파일 제외 |
 
 ---
 
@@ -53,9 +54,7 @@
 
 > 병합된 `020-two-page-spread-view`·`021-archive-gif-and-webp-webm` 및 예약된 `022`/`023`(WebM·한국어 자막)과의 번호 충돌을 피하기 위해 기존 `020-release-hardening`·`021-perf-harness`를 각각 `024`·`025`로 재부여했습니다.
 
-1. **`022-webm-hardware-playback` — `.webm` 하드웨어 가속 재생 (계획됨)**
-   - Apple Silicon 하드웨어 디코딩 기반 `.webm` 동영상 재생 지원 검토 및 구현
-2. **`023` — 한국어 자막 처리 (예약됨)**
+1. **`023` — 한국어 자막 처리 (예약됨)**
    - 동영상 자막 표시 및 한국어 자막 인코딩·렌더링 품질 지원 검토
 3. **`024-release-hardening` — 서명·공증 및 수동 수용 검증** (구 `020-release-hardening`, `028` US3 정리 완료)
    - **완료(`1`)**: 샌드박스 `.app` 북마크 크기 확인(`017` `T066`/`H1`, `04191d7`, `Mac17,2`, `macOS 27.3.1`, `800 B` 북마크 / `settings.json` `2165 B <= 4096 B`)
@@ -67,7 +66,6 @@
 5. **`019` 후속 — 목록을 읽는 도중 응답을 멈춘 볼륨 (`027` US1 + `028` US2 구현 완료)**
    - 폴더 목록과 파일 읽기는 읽기 전용 `FileReaderService.xpc`로, 파일 명령(이름 변경·이동·복사·휴지통·태그·새 폴더·실행 취소)은 볼륨별 잠금과 유한 워커 풀(`FileCommandExecutor`)로 분리해 모두 최대 `30 s`로 제한했습니다(`1 s` 안내·VoiceOver 공지, 미확인 타임아웃/롤백 시 `⌘Z` 초기화, `⌘Q`/`⌘W` `2 s` 대기 후 **계속 기다리기** / **그래도 종료·닫기**). 남은 한계: 응답 없는 볼륨에서 `AVFoundation` 동영상·썸네일·길이 읽기, OS 커널에 묶인 파일 호출, 외부 항목 선택 중 종료하면 볼륨 응답 전까지 즉시 재실행이 안 될 수 있습니다.
 6. **보류 / `Unavailable` 포맷**
-   - `.webm` (`022` 구현 전까지 미지원)
    - `.7z`, `.rar` 확장 압축 포맷 (GPLv3 호환성·보안 감사 및 외부 의존성 결정 선행 필요)
    - `.pcx`, `.mkv`, `.avi` 비네이티브 포맷
    - `iOS` (헌장 `v4.4.0` 기준 미지원)

@@ -124,7 +124,7 @@ extension MacViewerModel {
             return
         }
         stopSlideshow()
-        videoController.teardown()
+        teardownVideoControllers()
         if items.count >= 2 || settings.confirmBeforeTrash {
             askBeforeTrashing(items)
         } else {
@@ -642,7 +642,7 @@ extension MacViewerModel {
         decodeTask?.cancel()
         clearSpreadPartner()
         whileHidden.forgetItem()
-        videoController.teardown()
+        teardownVideoControllers()
         currentImage = nil
         currentSurface = nil
         currentInfo = nil

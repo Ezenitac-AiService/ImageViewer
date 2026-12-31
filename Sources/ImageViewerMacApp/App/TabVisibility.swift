@@ -9,6 +9,7 @@ struct HiddenTabState {
 
     var preview: CGImage?
     var video: (position: CMTime, isPlaying: Bool)?
+    var webM: (position: Double, wantsPlay: Bool)?
     var hadSlideshow = false
     var wasReadingCaptureDates = false
     var previewTask: Task<Void, Never>?
@@ -19,6 +20,7 @@ struct HiddenTabState {
         previewTask = nil
         preview = nil
         video = nil
+        webM = nil
     }
 }
 
@@ -32,6 +34,9 @@ extension MacViewerModel {
         stopSlideshow()
         if videoController.player != nil || videoController.isChecking || videoController.hasPendingVideo {
             state.video = videoController.deferForHide()
+        }
+        if webMController.isActiveForCurrentSession {
+            state.webM = webMController.deferForHide()
         }
         decodeTask?.cancel()
         clearSpreadPartner()
@@ -68,7 +73,9 @@ extension MacViewerModel {
         guard let entry = session.currentEntry else { return }
         // Actual size counts pixels, and the small picture has fewer.
         if session.transform.fitMode != .actualSize { currentImage = state.preview }
-        if entry.mediaKind == .video, let video = state.video, videoController.hasPendingVideo(for: entry.url) {
+        if isCurrentEntryWebM, let webM = state.webM {
+            webMController.revealFromHide(at: webM.position, wantsPlay: webM.wantsPlay && !hasOpenPrompt, locale: settings.locale)
+        } else if entry.mediaKind == .video, let video = state.video, videoController.hasPendingVideo(for: entry.url) {
             videoController.revealFromHide(at: video.position, playing: video.isPlaying && !hasOpenPrompt)
         } else {
             scheduleDecode(url: entry.url, isSlideshowAdvance: false, keepsMessage: true, isNewImage: false)

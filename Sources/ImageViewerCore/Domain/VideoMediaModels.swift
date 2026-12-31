@@ -366,7 +366,7 @@ public struct WebMHardwareCapability: Equatable, Sendable {
 }
 
 /// UI-facing WebM playback failure taxonomy (`022`, `data-model.md` §2.9).
-public enum WebMPlaybackFailure: Equatable, Sendable {
+public enum WebMPlaybackFailure: Error, Equatable, Sendable {
     case unsupportedCodec(String)
     case invalidContainer
     case decodeFailed

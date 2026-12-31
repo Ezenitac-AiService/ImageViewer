@@ -25,7 +25,7 @@ public struct DirectoryEnumerator: DirectoryEnumerating {
     public static let archiveExtensions: Set<String> = ["zip", "cbz"]
 
     /// Strictly separate from `candidateExtensions` so `.zip`/`.cbz` archives remain images-only (`016`, `V4`, `Q3: A`).
-    public static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
+    public static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm"]
 
     public static let defaultMaxRecursiveDepth = 8
     public static let defaultMaxEntries = 10_000

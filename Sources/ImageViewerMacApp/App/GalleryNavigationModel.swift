@@ -228,6 +228,7 @@ extension MacViewerModel {
             isNewFolderPromptOverlay: newFolderPrompt != nil,
             isBatchProgressOverlay: batchRunner.isRunning,
             isAddressOverlay: addressConfirmation != nil,
+            isWebMScrubberFocused: isWebMScrubberFocused,
             accessMode: access,
             viewMode: viewMode == .browser ? .browser : .single,
             isAtAuthorizedRoot: atRoot,

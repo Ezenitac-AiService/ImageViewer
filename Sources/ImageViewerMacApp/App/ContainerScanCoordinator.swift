@@ -852,10 +852,11 @@ public final class ContainerScanCoordinator: ObservableObject {
         let id = entry.id
         let reader = self.placeReader
         let bookmark = self.rootBookmark
+        let decoderClient = self.client
         durationsAsked += 1
         let number = durationsAsked
         durationTasks[id] = (number, Task { [weak self] in
-            let seconds = await Self.readDuration(of: url, placeReader: reader, bookmark: bookmark)
+            let seconds = await Self.readDuration(of: url, placeReader: reader, bookmark: bookmark, decoderClient: decoderClient)
             guard let self, durationTasks[id]?.number == number else { return }
             durationTasks[id] = nil
             if let seconds, seconds.isFinite, seconds >= 0 { videoDurations[id] = seconds }
@@ -865,7 +866,19 @@ public final class ContainerScanCoordinator: ObservableObject {
     /// The same check as for playing and thumbnails comes first via `PlaceReader` off the main actor:
     /// macOS never parses a file that only has the name of a video, or a symbolic link (`V3`, `019` T195,
     /// `027` R7, T027). `AVFoundation` concurrency is bounded to `<= 8` even after callers give up.
-    private nonisolated static func readDuration(of url: URL, placeReader: PlaceReader?, bookmark: Data?) async -> Double? {
+    /// `.webm` durations are read exclusively via bounded `inspectWebM` (`022`, `FR-012`).
+    private nonisolated static func readDuration(
+        of url: URL,
+        placeReader: PlaceReader?,
+        bookmark: Data?,
+        decoderClient: IsolatedDecoderClient
+    ) async -> Double? {
+        if url.pathExtension.lowercased() == "webm" {
+            return await VideoReadingGate.shared.run { () async -> Double? in
+                guard !Task.isCancelled else { return nil }
+                return try? await decoderClient.inspectWebM(url: url).durationSeconds
+            } ?? nil
+        }
         let checkResult = await VideoReadingGate.checkVideoLeadingBytes(
             url: url,
             placeReader: placeReader,
